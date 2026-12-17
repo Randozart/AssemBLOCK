@@ -1,0 +1,128 @@
+---
+schema: "codex-work-plan/v1"
+created_at: "2026-12-17T11:14:26+01:00"
+timezone: "Europe/Amsterdam"
+status: "planned"
+baseline_commit: null
+supersedes: []
+superseded_by: []
+related: ["../../../briev-lang/docs/plans/2026-12-16-121033-bad-portable-selection.md"]
+---
+
+# AssemBLOCK · Academy and developer environment
+
+## Purpose
+
+Build real assembly programs visually and learn how the same program runs on different machines.
+
+## Approach and alternatives
+
+Two entry points share a Briev editor, project model, .bad exporter and execution evidence.
+
+- Separate teaching and development editors simplify onboarding initially but duplicate semantics and make graduation a rewrite.
+
+## Scope and documentation
+
+AssemBLOCK Academy and the standalone developer environment, from first block to executable artifact.
+
+## Two front doors
+
+The start screen offers **Academy** and **Developer environment** as equal choices. Give each a direct URL and a separate recent-work list. A returning user can reopen their last project or assignment in one action. No account required.
+
+| | Academy | Developer environment |
+|---|---|---|
+| First action | Pick a campaign or resume an assignment | New project, open file or try a sample |
+| Central question | Can you make this machine do the job? | What exactly does my program do on each target? |
+| Surrounding UI | Compact goal, test inputs, optional hints, stars | Files, target profiles, test vectors, build and trace tools |
+| Access | All campaign starting points open | All supported operations and tools available immediately |
+| Saved state | Attempts, personal bests, hints and campaign progress | Editable projects, fixtures, target choices and layout |
+
+**Open in Developer** forks the current attempt, including unfinished work, test cases and target settings. Editing that copy leaves the original attempt and score intact. **Try against assignment** runs a developer project against a chosen compatible assignment, explains incompatibilities and saves a new attempt on request. Only the Academy evaluator awards stars. A developer can ignore Academy entirely.
+
+## Academy · learn by changing a running machine
+
+Start inside the editor with a concrete task, visible inputs and a destination. Introduce a new instruction when it solves the problem on screen. Show the operation, operands, effects and a tiny before/after example beside the block. Keep deeper reference material optional. Let the learner predict a result, step, undo, reset and retry without losing progress. Fade highlights as they gain confidence.
+
+Each campaign starts with a self-contained first job. Offer a short playable refresher for prerequisite skills. A campaign map opens jobs directly. Stars unlock later stages within that campaign. Set thresholds below a perfect score so learners can revisit older jobs with new techniques. Never gate developer tools.
+
+| Campaign | Opening job | Later application |
+|---|---|---|
+| Registers | Put a parcel count into the requested register | Swap two live values without losing either |
+| Bits and bytes | Turn on one status light | Decode a packed signed sensor reading |
+| Control flow | Route a value based on a comparison | Scan a buffer with a bounded loop |
+| Memory and stack | Read the marked byte | Write a callable routine that preserves its caller's state |
+| Machine families | Match logical operands to physical registers | Compare two lowerings and justify a target override |
+| Bare metal | Inspect the first instruction after reset | Boot a small image on one documented emulated board |
+
+**First job — Double the shipment.** The incoming count is in r0. Return twice that count in r0. Start with 6 and a fixed return block. Highlight the two read sockets of ADD, let the learner reuse r0 and animate the write from 6 to 12. Change the input to 9 to expose hard-coded answers. Later show the shift solution and compare the actual encodings. Let either valid solution pass.
+
+**Scoring contract.** Each assignment declares input domain, initial state, observable outputs, allowed effects, execution budget and three visible criteria. The first star requires correctness on the assignment suite. Additional stars require correctness plus distinct job-specific goals, such as preserving a scratch register or meeting a byte budget on a named target. Show the first failing input and expected versus actual effects. Track best scores by challenge version and keep the program that earned them. A finite suite establishes tested cases only. Make exhaustive checks explicit when the domain permits them.
+
+## Developer environment · a visual assembly workbench
+
+- Drag instructions from a searchable palette into an ordered program. Tap to insert on phones. Support keyboard insertion, reordering, undo and redo. Use sockets for registers, immediates and labels. Draw optional branch edges over explicit instruction order, including fallthrough.
+- Keep the active instruction, reads, writes and clobbers visible. Show register values in binary, hex and signed or unsigned decimal at the selected width. Animate shifted bits, sign extension and discarded bits. Inspect memory, stack and target-specific condition state where applicable.
+- Provide reset, step by block, step by machine instruction, run, pause and breakpoints. Clearly mark unavailable controls for a given execution backend. On portrait screens keep the active block visible above a switchable state, source or target panel.
+- Select a block to inspect its emitted .bad lines, target assembly, disassembled bytes and trace. Allow one-to-many mappings and mark ambiguous or optimized-away ranges. Never invent a one-to-one relationship.
+- Compare code bytes, static instructions, executed instructions and measured memory accesses for the same fixture. Add register pressure when analysis supports it. Show target, ISA extensions, ABI, compiler version and input. QEMU instruction counts cannot establish hardware speed.
+- Export readable .bad independently of the editor. Offer assembly, object files and runnable binaries when the chosen harness or entry point supports them. Document how to rebuild outside AssemBLOCK.
+
+### Three depths of control
+
+1. **Portable.** Generic operations, symbolic values and logical registers. Let the compiler allocate where possible. Show which targets support this program and why a target is unavailable.
+2. **Architectural.** Reveal physical registers, ABI obligations and instruction selection. Allow explicit .bad site alternatives with a generic fallback. Surface clobbers, width differences and observable effects before comparing variants.
+3. **Bare metal.** Add sections, addresses, entry points, raw instructions, linker layout and a board profile. Use system emulation and a bounded boot test. Keep raw target-specific regions visible when switching targets.
+
+“Universal” means a common interface with explicit capability boundaries. The target matrix distinguishes emit, assemble, link, emulate and trace. No silent substitution for unsupported operations. Start with AArch64 and RV64, then add x86-64 and other profiles as each passes its own fixtures.
+
+## Shared implementation and contracts
+
+Author application logic in Briev. Use .rbv for the interface, .bv for project data, validation, simulation, grading and tool coordination, and .bad for generated assembly. Compiler-generated browser bindings are expected. Keep handwritten JavaScript out of the application. Treat brievc, assemblers, linkers and QEMU as external tools. Prototype pointer events, file access, subprocess handling and trace capture early. Record missing Briev capabilities before committing to workarounds.
+
+- **Project.** A versioned portable document stores stable block IDs, ordered operations, typed operands, labels, target profiles, input fixtures and optional layout. Keep Academy metadata separate. Autosave locally with explicit export and import. Validate before replacing existing work. Reject unknown versions safely.
+- **Source.** Generate deterministic .bad and a block-to-line map from the document. Use compiler vocabulary and target data where available. Start with a read-only source preview. Free-form source import requires a later round-trip design that preserves comments, raw regions and unsupported syntax.
+- **Execution.** Run immediate browser previews with explicit integer widths and a step limit. Label them simulated. Compile the exact exported bytes locally, link a fixture harness, execute under QEMU and compare observable state. Identify stale results after any edit or target change. Explain a disagreement at the earliest mapped boundary.
+- **Isolation.** Keep native execution local and opt-in. Treat imported programs as untrusted. Use an isolated worker, fixed tool arguments, restricted filesystem, no network, resource limits and termination on timeout. QEMU alone is insufficient isolation. Defer public execution until separately reviewed.
+- **Documentation.** Maintain the project schema, operation effects, target capability table, assignment format, reproducible build instructions and execution threat model alongside their implementations.
+
+## Baseline and first cross-target demonstration
+
+No AssemBLOCK application exists at planning time. The existing [packed sample](../../../briev-lang/examples/bad/packed-sample.bad) establishes a useful test case. See also the [portable selection plan](../../../briev-lang/docs/plans/2026-12-16-121033-bad-portable-selection.md).
+
+```asm
+section .text
+global unpack_sample
+unpack_sample:
+    sexth r0, r0
+    and r0, r1, r0
+    ret
+```
+
+With r0 = 0x8001 and r1 = 0x1ffff, the observed AArch64 build used SXTH. RV64 used SLLI then SRAI by 48. The RV64 intermediate was 0x8001000000000000. Both reached 0xffffffffffff8001 before AND and returned 0x18001 in the QEMU register traces. The test harness shifted the result before exiting. Check the full return register, not the process exit code. Different target extensions may change the sequence.
+
+Make this an Academy challenge and a developer sample. Highlight the same SEXTH block while stepping through both RV64 instructions. Let the learner change the input to 0x7fff and explain why the upper bits stay clear.
+
+## Delivery sequence and acceptance gates
+
+1. **Prove the interaction.** Build a portrait-friendly .rbv spike for dragging, tapping and keyboard placement. Save, reload and emit the packed sample. Verify the same program order and .bad bytes through each input method.
+2. **Deliver both entry points.** Ship Double the shipment, a blank developer project and the packed sample with shared editing, bounded preview, persistent attempts and clean export. Verify that a learner can fork a failed attempt, solve it, submit a copy and recover both originals after reload.
+3. **Connect real machines.** Run the local two-target pipeline. Check zero, 0x7fff, 0x8000, 0x8001, 0xffff and values carrying high bits with multiple masks. Compare full results and preserved state against an independent expected-value fixture. Test invalid operands, absent tools, stale traces, timeouts and isolation failures.
+4. **Expand from evidence.** Introduce branches, memory, stack, functions, architecture-specific sites and x86-64 with paired Academy jobs and developer fixtures. Require boundary cases, unsupported-target diagnostics and reproducible metrics for every new operation family.
+5. **Boot a program.** Export one documented board image, boot it in QEMU system mode and assert a visible output within a fixed budget. Preserve a minimal standalone rebuild recipe.
+
+## Verification
+
+- Open an Academy solution in the developer environment, reproduce its result on two machines and check emitted source, disassembly and traces. Confirm a fresh developer session requires no tutorial or unlocks.
+- Test keyboard-only and touch workflows, narrow portrait layouts, reduced motion, non-color state cues, interrupted saves, corrupt imports and backwards-compatible project loading.
+- Test the original hypothesis with matched tasks in block and text editors, alternating the starting tool. Record time to first correct solution, operand mistakes, ability to predict register changes and ability to modify exported code. If blocks increase errors or learners cannot explain the text, revise the mapping before expanding the curriculum.
+- Keep the first release small. Defer unrestricted source round trips, hosted execution, cycle estimates and broad architecture claims until each has independent evidence.
+
+## Results and evidence
+
+Record actual outcomes, affected contracts/docs, commits and evidence links as work completes.
+
+## Change history
+
+- 2026-12-17T11:14:26+01:00 — Plan created before implementation.
+
+- 2026-12-17T11:18:20+01:00 — User-confirmed guiding goal — “The ambition is that someone could start by learning what MOV does and eventually build a bootloader without ever leaving AssemBLOCK.” Make MOV the first playable action before Double the shipment. Test the entire path from a blank learner profile through Academy into Developer. The learner must be able to build a bootloader, load a second stage, transfer control and see that stage produce a recognizable result in the emulator, all from within AssemBLOCK. A boot screen alone does not demonstrate the handoff. After toolchain setup, no external editor, terminal command or manual project conversion should be required.
