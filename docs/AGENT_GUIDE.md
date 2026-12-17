@@ -29,7 +29,7 @@ Start here from a fresh checkout. The default assignment is **one verified packa
 | Program | `src/program.bv` owns typed documents, stable identities and the legacy decoder. The UI displays only the entry body; the model has no fixed slot count. |
 | Output | `src/emit.bv` produces portable and target-profile source, byte spans and diagnostics; `index.rbv` renders the visible target previews per row. |
 | Execution | `src/execution.bv` replays ordered instruction IDs with inline expansion and resumable budgets; `advance` exposes prefix controls. |
-| Project exchange | `src/project.bv` encodes/decodes the v1 JSON project and validates identities, references, limits and asset paths; `tests/projects/` holds reviewed fixtures. |
+| Project exchange | `src/project.bv` encodes/decodes the v1 JSON project and validates identities, references, limits and asset paths; `src/storage.bv` owns generation envelopes, conflict/quota handling, recovery and forks; `tests/projects/` and `tests/storage.bv` hold reviewed fixtures. |
 | Verification | [Makefile](../Makefile) builds bundled HTML and runs the Briev suites. [smoke.cjs](../smoke.cjs) exercises Chromium (including virtual scrolling) and checks selected programs with brievc, GNU cross-tools and QEMU. |
 | Future modules | Paths under src/ and tests/ on cards are proposed boundaries. Confirm Briev import, build and test support before creating a module. Keep equivalent code in index.rbv temporarily if packaging is the demonstrated blocker. |
 
@@ -40,6 +40,8 @@ Start here from a fresh checkout. The default assignment is **one verified packa
 - Preserve the existing working experience during migration. Do not expand four hand-coded slots to a larger fixed number. Declare memory, execution and display budgets with explicit diagnostics. No silent truncation, fallback or invented machine state.
 - Keep portable mode first. A hidden target can still have authored source. Never erase overrides, unknown syntax, comments or unrelated project data to make a conversion succeed.
 - Distinguish preview, compiled output, measured execution and proof. Never equate passing examples with equivalence. Never use emulated time to claim target hardware speed.
+
+- Persist projects through `src/storage.bv` generations, never by adding storage fields to the portable `Project` JSON. Keep active-copy IDs and view preferences in separate keys. Until GAP-2026-12-17-08 is fixed, guard browser project decode at `MAX_BROWSER_PROJECT_BYTES` (16 KiB) and keep explicit export available for larger drafts.
 - Native execution of user projects requires the isolation boundary in [execution](architecture/execution-model.md). Existing local fixture tests do not provide that boundary. Keep secrets, server details, logs and deployment handoffs private.
 
 ## Contract index

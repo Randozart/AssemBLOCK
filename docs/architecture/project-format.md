@@ -1,6 +1,6 @@
 # Project format and persistence
 
-Current v1 exchange contract (SAVE-001, 2026-12-17). `src/project.bv` provides deterministic encoding and bounded validation; browser-level autosave and explicit import/export controls remain SAVE-002. Use readable UTF-8 JSON with stable key ordering, order-preserving arrays and explicit schema versions. Keep machine-sized values as canonical decimal strings to avoid rounding in host tools.
+Current v1 exchange and local-persistence contract (SAVE-001/SAVE-002, 2026-12-17). `src/project.bv` provides deterministic encoding and bounded validation; `src/storage.bv` and `index.rbv` provide generation autosave, recovery, independent copies and explicit project I/O. Use readable UTF-8 JSON with stable key ordering, order-preserving arrays and explicit schema versions. Keep machine-sized values as canonical decimal strings to avoid rounding in host tools.
 
 ```json
 {
@@ -37,7 +37,7 @@ Current v1 exchange contract (SAVE-001, 2026-12-17). `src/project.bv` provides d
 
 - `encode(project) -> Result<String, List<Diagnostic>>` validates first and emits canonical UTF-8 JSON bytes. Key order is fixed, arrays preserve program order, instruction records are compact one-line objects, and the output ends with a single LF. `tests/projects/shipment.json` is the byte-exact reference for the documented example.
 - `decode(bytes, limits) -> Result<Project, List<Diagnostic>>` parses with `std/json`, enforces nesting depth and byte limits, rejects duplicate JSON object keys and unknown fields, checks typed operand payloads and override shapes, then validates global identity and reference rules. It returns the first failure with a JSON path subject such as `$.modules[0].bodies[0].instructions[1].args[2].imm`; no live project state is changed by a rejected candidate.
-- `validateProject(project, limits)` is shared by encode and decode. `documentToProject` creates one module around the current typed Document (with an explicit module id), `documentToProjectAuto` allocates a collision-free module id from the Document high-water mark, and `projectToDocument` flattens module bodies into the current Document adapter. The UI wiring for explicit import/export belongs to SAVE-002.
+- `validateProject(project, limits)` is shared by encode and decode. `documentToProject` creates one module around the current typed Document (with an explicit module id), `documentToProjectAuto` allocates a collision-free module id from the Document high-water mark, and `projectToDocument` flattens module bodies into the current Document adapter. The live editor uses the stable module-id adapter (`projectFromDocumentStable` in `src/storage.bv`) so repeated saves do not allocate a new module identity, and keeps profiles/fixtures/assets alongside the Document adapter. Import is validated completely before live state or stored generations change.
 
 ### Identities, modules and instructions
 
@@ -90,9 +90,30 @@ The sequence operands must match the instruction's destination and source A, the
 
 ## Save and recovery (SAVE-002)
 
-Validate size, depth, collection counts, names, duplicate keys and IDs, references, asset digests and relative paths before replacing live state. Disallow parent traversal, absolute paths and external fetches on import. Report the first failing path. Migrate copies one version at a time and preserve original bytes until validation succeeds. Unknown versions can still be downloaded unchanged.
+`src/storage.bv` owns a deterministic, testable in-memory generation store; `index.rbv` adapts it to browser `localStorage`. The v1 project object remains closed and portable: storage metadata is confined to generation envelopes and index records.
 
-Stage writes to a new generation and validate before changing the current pointer. Retain a last-good generation. Detect stale concurrent revisions, quota failures, storage denial and interrupted writes. Keep an unsaved indicator and offer manual export. On startup choose the newest verified generation and explain any recovery. Browser origin and profile changes require explicit export/import. No account is needed.
+### Key layout and envelopes
+
+- Active project ID: `assemblock:v1:active` (default `main`).
+- Preferences/session values: `assemblock:v1:preferences:<name>`; these are deliberately separate from project generations.
+- Project index: `assemblock:v1:project:<projectId>:index` with canonical JSON `{"schema":1,"current":2,"previous":1}`. `current` is the published generation; `previous` is the last verified fallback.
+- Immutable generation: `assemblock:v1:project:<projectId>:generation:<generation>`. Its strict envelope is `{"schema":1,"projectId":"<id>","generation":2,"project":"<canonical SAVE-001 project JSON string>"}`. Unknown fields, duplicate keys, schema mismatches, wrong project IDs or wrong generation numbers are rejected.
+
+### Save, conflict, quota and recovery
+
+`save(state, projectId, project, expectedGeneration)` validates and encodes the project, rejects a stale `expectedGeneration` without writing, stages a new generation payload, decodes it back with `decodeProjectEnvelope`, and only then updates the index to point at it. The previous generation remains available. Quota refusal, denied storage and write/read-back failures leave the prior index pointer intact; an orphan staged generation is ignored until replaced.
+
+`recover(state, projectId)` verifies the current generation first, then the previous pointer, then scans loaded generation records if the index is missing or damaged. A successful fallback repairs the index and returns a notice. In the browser, an unreadable current generation recovers the previous verified copy on startup, shows a recovery banner and offers **Export copy**.
+
+`forkProject(state, sourceProjectId, targetProjectId, project)` writes generation 1 under a fresh project ID (`copy-1`, `copy-2`, …). It never reads or rewrites the source namespace, so later edits to the fork leave the original generations and index byte-identical.
+
+### Explicit project I/O and browser boundary
+
+The Source panel's **Project I/O** disclosure offers **Export .assemblock**, **Fork copy**, **Recover**, and a paste field plus **Validate & import**. Export percent-encodes canonical SAVE-001 JSON into a data URL; `.bad` source download remains a separate action. Imports are decoded with the full SAVE-001 validation path before live state changes, so malformed JSON, duplicate/unknown fields, bad references/paths and future schemas leave both the current program and stored generation untouched. The workspace is origin-local; moving browsers or origins requires explicit export/import. No account is required.
+
+Autosave is debounced: committed edits mark the session unsaved immediately and one generation is written after a short pause. Quota failure, denied storage and stale concurrent revisions set a visible **Unsaved** state, enable the unload warning and keep explicit export available; a stale writer never overwrites a newer index.
+
+**Temporary browser guard (GAP-2026-12-17-08):** Briev webstack's `std/json` parser currently crashes Chromium around 254 parsed array entries. `index.rbv` therefore limits browser `projectDecode` input to `MAX_BROWSER_PROJECT_BYTES` (16 KiB). Above that, autosave pauses with a visible **Large draft** notice and paste import is refused with a diagnostic, but the draft remains editable and `.assemblock`/`.bad` export remain available. Native SAVE-001/SAVE-002 tests retain the full 2 MiB project limit. Remove this guard after the Briev parser defect is fixed.
 
 ## Separation
 

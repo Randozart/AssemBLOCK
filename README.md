@@ -14,7 +14,7 @@ Run `make build` with a current Briev checkout in `../briev-lang` and its releas
 
 - Search by mnemonic or keyword such as `double`. Set **Write**, **Read A**, **Read B** and **Literal** as needed. With no block selected, clicking a library entry appends. Drag a library entry onto an existing block to replace it, onto a **+** seam to insert before it, or onto the empty append row to add at the end. Drag a block within the program to reorder it.
 - The program canvas scrolls with a virtual window: only visible rows plus a bounded margin are rendered, so long programs stay responsive. The UI accepts up to 512 entry instructions and rejects the next insertion with a visible notice.
-- On touch or keyboard, select a program block or **+**, then choose a replacement or insertion from the library. Use the up/down arrows or the start/end links to move a selected block, or **Delete** to remove it. Moving preserves overrides. Replacing discards them. Undo restores one edit, including Clear. Edits rewind both registers. Reloading discards this session.
+- On touch or keyboard, select a program block or **+**, then choose a replacement or insertion from the library. Use the up/down arrows or the start/end links to move a selected block, or **Delete** to remove it. Moving preserves overrides. Replacing discards them. Undo restores one edit, including Clear. Edits rewind both registers. Committed edits autosave locally after a short pause and reload restores the newest verified generation.
 - MOV loads a decimal literal from 0 to 65535. ADD, SUB, AND, OR and XOR read A and B. SEXTH sign-extends A's low 16 bits. LSL and SLLI create doubling blocks with a target override. Overrides apply only to ADD with matching input registers; click a target cell to toggle its override.
 - Adding AArch64 shows the generated bank row chips `x0`/`w0` (and `x1`/`w1`) with ABI/range metadata; adding RV64 shows `a0`/`x10` and `a1`/`x11`. Reserved-register summaries appear with the relevant track, while the operand pickers reflect the visible aliases.
 - Try MOV with Write r1 and literal 32769, then SEXTH with Write r0 and Read A r1. Run to get −32767. Compare one AArch64 instruction with two RV64 shifts. The original r0 readout shows the signed value at the selected width; its bit cells and hex show only the low byte.
@@ -71,7 +71,38 @@ The reviewed fixtures live in [`tests/projects/`](tests/projects/README.md):
 `shipment.json` is the byte-exact example from
 [the project format](docs/architecture/project-format.md), and `long.json`
 contains six instructions. The Developer download remains the `.bad` source
-export; autosave and explicit project import/export controls are SAVE-002.
+export.
+
+## Local autosave, copies and project I/O (SAVE-002)
+
+The Source panel shows a compact save status and a **Project I/O** disclosure.
+Committed edits, undo, redo and calculator presets mark the session **Unsaved**
+immediately and coalesce into one autosave after a short pause. Each save
+writes a new immutable generation, decodes it back through the same recovery
+check, and only then moves the current pointer. The previous pointer is kept
+so a truncated current generation can be recovered on reload; the app then
+shows a recovery notice and offers **Export copy**.
+
+- **Fork copy** creates `copy-1`, `copy-2`, and so on in separate storage
+  namespaces. Editing a fork never changes the original project's index or
+  generations. Reloading returns to the last active copy.
+- **Export .assemblock** downloads the canonical SAVE-001 project JSON.
+  **Validate & import** accepts a pasted `.assemblock` payload, rejects
+  malformed and future-schema documents without changing live program or
+  stored generation, and autosaves a valid import as the next generation.
+- Quota refusal, denied storage and a stale concurrent revision leave the
+  live program unchanged in the editor, show an **Unsaved** state, and keep
+  explicit export available. The unload warning is enabled while a save is
+  pending.
+- Project content and generation metadata live in project keys; active project
+  ID and view/session preferences use separate keys. No layout state is
+  embedded in a `.assemblock` file.
+- **Temporary browser limit:** Briev webstack's `std/json` parser currently
+  crashes around 254 parsed array entries. AssemBLOCK therefore guards
+  autosave and paste-import at 16 KiB. A larger draft remains fully editable
+  and can still be exported with **Export .assemblock** or **Download .bad**,
+  but autosave pauses with a visible **Large draft** notice until the compiler
+  defect recorded as GAP-2026-12-17-08 is fixed.
 
 ## Verification
 

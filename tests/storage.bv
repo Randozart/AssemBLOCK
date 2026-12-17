@@ -1,0 +1,211 @@
+// SAVE-002: generation storage, verification, conflict, quota, recovery and
+// independent forks. The project fixtures are reviewed SAVE-001 shapes.
+import { is_err, is_ok, unwrap } from "std/result";
+import { Diagnostic, Document } from "../src/program.bv";
+import {
+    Project,
+    decode,
+    defaultProjectLimits,
+    documentToProject,
+    encode,
+    projectToDocument
+} from "../src/project.bv";
+import {
+    GenerationIndex,
+    RecoveryOutcome,
+    SaveOutcome,
+    StorageState,
+    activeProjectKey,
+    decodeIndex,
+    decodeProjectEnvelope,
+    encodeIndex,
+    encodeProjectEnvelope,
+    forkProject,
+    generationKey,
+    indexKey,
+    preferencesKey,
+    projectFromDocumentStable,
+    recover,
+    save,
+    storageDenied,
+    storageEmpty,
+    storageGet,
+    storageSet,
+    storageWithQuota
+} from "../src/storage.bv";
+
+defn sampleSixJson() -> String {
+    term "{\"schema\":1,\"nextId\":\"4\",\"entry\":\"2\",\"modules\":[{\"id\":\"1\",\"name\":\"main\",\"bodies\":[{\"id\":\"2\",\"kind\":\"entry\",\"name\":\"shipment\",\"exit\":\"ret\",\"instructions\":[{\"id\":\"3\",\"op\":\"mov\",\"args\":[{\"reg\":\"r0\"},{\"imm\":\"6\"}],\"overrides\":{}}]}]}],\"profiles\":[],\"fixtures\":[],\"assets\":[]}";
+};
+
+defn sampleNineJson() -> String {
+    term "{\"schema\":1,\"nextId\":\"4\",\"entry\":\"2\",\"modules\":[{\"id\":\"1\",\"name\":\"main\",\"bodies\":[{\"id\":\"2\",\"kind\":\"entry\",\"name\":\"shipment\",\"exit\":\"ret\",\"instructions\":[{\"id\":\"3\",\"op\":\"mov\",\"args\":[{\"reg\":\"r0\"},{\"imm\":\"9\"}],\"overrides\":{}}]}]}],\"profiles\":[],\"fixtures\":[],\"assets\":[]}";
+};
+
+defn sampleProject(raw: String) -> Project {
+    let decoded: Result<Project, List<Diagnostic>> = decode(raw, defaultProjectLimits());
+    term unwrap(decoded);
+};
+
+defn indexTextOf(state: StorageState, projectId: String) -> String {
+    term storageGet(state, indexKey(projectId), "");
+};
+
+test save_creates_verified_generations_and_reports_conflicts {
+    let six: Project = sampleProject(sampleSixJson());
+    let nine: Project = sampleProject(sampleNineJson());
+    let first: SaveOutcome = save(storageEmpty(), "main", six, 0);
+    expect first.ok;
+    expect first.conflict == false;
+    expect first.generation == 1;
+    expect first.previous == 0;
+    expect storageGet(first.state, generationKey("main", 1), "")::Length > 0;
+
+    let decodedIndex = decodeIndex(indexTextOf(first.state, "main"));
+    expect is_ok(decodedIndex);
+    let index: GenerationIndex = unwrap(decodedIndex);
+    expect index.current == 1;
+    expect index.previous == 0;
+
+    let second: SaveOutcome = save(first.state, "main", nine, 1);
+    expect second.ok;
+    expect second.generation == 2;
+    expect second.previous == 1;
+    let secondIndex: GenerationIndex = unwrap(decodeIndex(indexTextOf(second.state, "main")));
+    expect secondIndex.current == 2;
+    expect secondIndex.previous == 1;
+
+    let stale: SaveOutcome = save(second.state, "main", six, 1);
+    expect stale.ok == false;
+    expect stale.conflict;
+    expect stale.generation == 2;
+    expect indexTextOf(stale.state, "main") == indexTextOf(second.state, "main");
+    expect storageGet(stale.state, generationKey("main", 2), "")
+        == storageGet(second.state, generationKey("main", 2), "");
+};
+
+test quota_and_denied_storage_never_publish_the_pointer {
+    let six: Project = sampleProject(sampleSixJson());
+    let nine: Project = sampleProject(sampleNineJson());
+    let first: SaveOutcome = save(storageEmpty(), "main", six, 0);
+    expect first.ok;
+    let oldIndex: String = indexTextOf(first.state, "main");
+    let tight: StorageState = StorageState {
+        entries: first.state.entries,
+        quotaBytes: 1,
+        denied: false,
+    };
+    let blocked: SaveOutcome = save(tight, "main", nine, 1);
+    expect blocked.ok == false;
+    expect blocked.message == "quota-exceeded";
+    expect indexTextOf(blocked.state, "main") == oldIndex;
+    expect storageGet(blocked.state, generationKey("main", 2), "") == "";
+
+    let denied: StorageState = StorageState {
+        entries: first.state.entries,
+        quotaBytes: first.state.quotaBytes,
+        denied: true,
+    };
+    let rejected: SaveOutcome = save(denied, "main", nine, 1);
+    expect rejected.ok == false;
+    expect rejected.message == "storage-denied";
+    expect indexTextOf(rejected.state, "main") == oldIndex;
+
+    let tiny: SaveOutcome = save(storageWithQuota(1), "main", six, 0);
+    expect tiny.ok == false;
+    expect tiny.message == "quota-exceeded";
+    expect indexTextOf(tiny.state, "main") == "";
+};
+
+test truncated_current_generation_recovers_previous_copy {
+    let six: Project = sampleProject(sampleSixJson());
+    let nine: Project = sampleProject(sampleNineJson());
+    let first: SaveOutcome = save(storageEmpty(), "main", six, 0);
+    let second: SaveOutcome = save(first.state, "main", nine, 1);
+    let corruptResult = storageSet(second.state, generationKey("main", 2), "{\"schema\":1");
+    expect is_ok(corruptResult);
+    let corrupt: StorageState = unwrap(corruptResult);
+    let found: RecoveryOutcome = recover(corrupt, "main");
+    expect found.ok;
+    expect found.recovered;
+    expect found.generation == 1;
+    expect found.message::Length > 0;
+    let expectedSix: String = unwrap(encode(six));
+    let foundSix: String = unwrap(encode(found.project));
+    expect foundSix == expectedSix;
+    let repaired: GenerationIndex = unwrap(decodeIndex(indexTextOf(found.state, "main")));
+    expect repaired.current == 1;
+    expect repaired.previous == 0;
+};
+
+test damaged_index_is_repaired_from_verified_records {
+    let six: Project = sampleProject(sampleSixJson());
+    let nine: Project = sampleProject(sampleNineJson());
+    let first: SaveOutcome = save(storageEmpty(), "main", six, 0);
+    let second: SaveOutcome = save(first.state, "main", nine, 1);
+    let damagedResult = storageSet(second.state, indexKey("main"), "not-json");
+    expect is_ok(damagedResult);
+    let damaged: StorageState = unwrap(damagedResult);
+    let found: RecoveryOutcome = recover(damaged, "main");
+    expect found.ok;
+    expect found.recovered;
+    expect found.generation == 2;
+    expect unwrap(encode(found.project)) == unwrap(encode(nine));
+    let repaired: GenerationIndex = unwrap(decodeIndex(indexTextOf(found.state, "main")));
+    expect repaired.current == 2;
+    expect repaired.previous == 0;
+};
+
+test forks_have_independent_namespaces_and_generations {
+    let six: Project = sampleProject(sampleSixJson());
+    let nine: Project = sampleProject(sampleNineJson());
+    let original: SaveOutcome = save(storageEmpty(), "main", six, 0);
+    let forked: SaveOutcome = forkProject(original.state, "main", "copy-1", six);
+    expect forked.ok;
+    expect forked.generation == 1;
+    expect indexTextOf(forked.state, "main") == indexTextOf(original.state, "main");
+    expect storageGet(forked.state, generationKey("main", 1), "")
+        == storageGet(original.state, generationKey("main", 1), "");
+
+    let edited: SaveOutcome = save(forked.state, "copy-1", nine, 1);
+    expect edited.ok;
+    expect edited.generation == 2;
+    let originalIndex: GenerationIndex = unwrap(decodeIndex(indexTextOf(edited.state, "main")));
+    expect originalIndex.current == 1;
+    let forkIndex: GenerationIndex = unwrap(decodeIndex(indexTextOf(edited.state, "copy-1")));
+    expect forkIndex.current == 2;
+    let originalAgain: RecoveryOutcome = recover(edited.state, "main");
+    expect originalAgain.ok;
+    expect unwrap(encode(originalAgain.project)) == unwrap(encode(six));
+};
+
+test envelopes_are_strict_and_preferences_stay_outside_project_content {
+    let six: Project = sampleProject(sampleSixJson());
+    let encoded = encodeProjectEnvelope("main", 3, six);
+    expect is_ok(encoded);
+    let envelope: String = unwrap(encoded);
+    expect is_ok(decodeProjectEnvelope(envelope, "main", 3));
+    expect is_err(decodeProjectEnvelope(envelope, "other", 3));
+    expect is_err(decodeProjectEnvelope(envelope, "main", 4));
+    expect is_err(decodeProjectEnvelope("{\"schema\":1", "main", 3));
+    expect preferencesKey("mode") != indexKey("main");
+    expect preferencesKey("mode")::Length > 0;
+    expect activeProjectKey()::Length > 0;
+    // The storage envelope wraps canonical project JSON as a string; layout
+    // preferences never become fields in a project generation.
+    expect envelope::Length > 0;
+};
+
+test stable_document_adapter_keeps_module_identity {
+    let six: Project = sampleProject(sampleSixJson());
+    let document: Document = unwrap(projectToDocument(six));
+    let rebuilt = projectFromDocumentStable(document, "1000000000", "main", [], [], []);
+    expect is_ok(rebuilt);
+    let project: Project = unwrap(rebuilt);
+    expect project.modules[0].id == "1000000000";
+    expect project.nextId == "1000000001";
+    let roundTrip = projectToDocument(project);
+    expect is_ok(roundTrip);
+    let restored: Document = unwrap(roundTrip);
+    expect restored.nextId == 1000000001;
+};

@@ -12,6 +12,7 @@ test: build
 	$(BRIEVC) test $(CURDIR)/tests/calculator.bv
 	$(BRIEVC) test $(CURDIR)/tests/profiles.bv
 	$(BRIEVC) test $(CURDIR)/tests/project.bv
+	$(BRIEVC) test $(CURDIR)/tests/storage.bv
 	$(BRIEVC) test $(CURDIR)/tests/edits.bv
 	$(BRIEVC) test $(CURDIR)/tests/execution.bv
 	$(BRIEVC) test $(CURDIR)/tests/emit.bv

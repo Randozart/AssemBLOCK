@@ -345,3 +345,45 @@ Checks — final review-tree `make test` passed 57 Briev tests (9 CORE-002 + 8 I
 Evidence — portable label `save-001-portable-project-exchange`; complete logs remain private outside the checkout. Briev source was not rebuilt; GAP-2026-12-17-06 records the `reg` reserved-identifier workaround.
 Blockers — none; the Briev checkout remains externally dirty and is preserved.
 Next — SAVE-002 (`packages/foundation.md#save-002`), *Autosave and independent copies*.
+
+## SAVE-002 · active · 2026-12-17T23:23:32+01:00 · codex
+
+Baseline and plan — `5e9baae` (SAVE-001 complete); clean tracked tree; plan [save-002-autosave-independent-copies](../plans/2026-12-17-232332-save-002-autosave-independent-copies.md). Briev checkout `ebfa36c74` with unrelated external edits preserved; pinned release binary SHA-256 `3df3ececf927858526662f8cdfca9a30fee1c97b100db20cabe7056692b275e0`.
+Scope — add a pure generation store in `src/storage.bv`, browser `localStorage` lifecycle and explicit project import/export/fork controls in `index.rbv`, unit coverage in `tests/storage.bv`, and browser coverage in `smoke.cjs`. Keep project content separate from layout/session preferences.
+Checks — baseline SAVE-001 suite passed at `5e9baae`; SAVE-002 implementation and focused checks pending.
+Evidence — portable label `save-002-autosave-independent-copies`; private logs remain outside the checkout.
+Blockers — none in AssemBLOCK; do not rebuild or modify the externally dirty Briev checkout.
+Next — implement generation envelopes and recovery, wire browser persistence/project I/O, then run focused and full verification.
+
+## SAVE-002 · review · 2026-12-18T00:00:00+01:00 · codex
+
+Baseline and plan — `5e9baae` (SAVE-001 complete); plan [save-002-autosave-independent-copies](../plans/2026-12-17-232332-save-002-autosave-independent-copies.md). Briev checkout `ebfa36c74` external edits preserved; pinned release binary SHA-256 `3df3ececf927858526662f8cdfca9a30fee1c97b100db20cabe7056692b275e0`.
+
+Changed files — `src/storage.bv`, `src/project.bv` (private `oneError` rename and byte-wise decimal parsing), `index.rbv`, `tests/storage.bv`, `Makefile`, `smoke.cjs`, `README.md`, `docs/AGENT_GUIDE.md`, `docs/architecture/project-format.md`, `ISSUES.md`, `CHANGES.md` and queue/plan records.
+
+Behavior — generation-based autosave writes a new immutable envelope, verifies it through the recovery decoder and only then moves the index; previous generation is retained for truncated-current recovery with a visible notice and export; stale writes return conflict without clobbering; quota/denial leave the prior pointer intact and an unsaved indicator with export available. Forks use independent `copy-N` namespaces. Explicit `.assemblock` export percent-encodes canonical SAVE-001 JSON; paste import validates before changing live state and rejects malformed/future documents unchanged. Active project and preference keys stay outside project content. Browser edits debounce to one autosave; large drafts beyond 16 KiB pause autosave and remain exportable due the Briev webstack `std/json` parser cliff.
+
+Checks — `tests/storage.bv` passed 7/7; `tests/project.bv` passed 8/8; browser probes/Chromium smoke covered autosave reload, fork independence, export/import, quota, conflict, recovery, portrait geometry and 512-instruction large-draft guard (final full-suite gate pending after the added assertion). Briev findings recorded as GAP-2026-12-17-07/08/09 in `ISSUES.md`.
+
+Evidence — portable label `save-002-autosave-independent-copies`; private logs remain outside the checkout.
+
+Blockers — none in AssemBLOCK; Briev remains externally dirty and is not rebuilt. Large browser project decode remains intentionally guarded until the recorded `std/json` defect is fixed.
+
+Next — run the frozen-tree final gates, commit SAVE-002 and select ACA-001.
+
+
+## SAVE-002 · done · 2026-12-18T00:03:31+01:00 · codex
+
+Baseline and plan — `5e9baae` (SAVE-001 complete); plan [save-002-autosave-independent-copies](../plans/2026-12-17-232332-save-002-autosave-independent-copies.md). Briev checkout `ebfa36c74` external edits preserved; pinned release binary SHA-256 `3df3ececf927858526662f8cdfca9a30fee1c97b100db20cabe7056692b275e0`.
+
+Changed files — `src/storage.bv`, `src/project.bv` (private `oneError` rename and byte-wise decimal parsing), `index.rbv`, `tests/storage.bv`, `Makefile`, `smoke.cjs`, `README.md`, `docs/AGENT_GUIDE.md`, `docs/architecture/project-format.md`, `ISSUES.md`, `CHANGES.md`, `docs/implementation/DEPENDENCIES.md`, `docs/implementation/PROGRESS.md` and the SAVE-002 plan.
+
+Behavior — `src/storage.bv` defines key namespaces, strict index and generation envelopes, an in-memory quota/denial store, verified generation `save`, conflict-safe `recover` and independent `forkProject`. Browser `index.rbv` now debounces committed edits to one verified generation, restores the newest verified active copy on reload, recovers the previous copy from a truncated current generation with notice/export, keeps an unsaved indicator and unload warning on quota/conflict, forks to independent `copy-N` namespaces and exposes explicit `.assemblock` export plus validated paste import. Active project and view/session preferences stay outside project content. Large drafts above the 16 KiB browser decode guard pause autosave but remain editable/exportable and can still download `.bad`.
+
+Checks — final review-tree `make test` passed 64 Briev tests (9 CORE-002 + 8 ISA-001 + 6 ISA-002 + 5 REG-001 + 8 SAVE-001 + 7 SAVE-002 storage + 6 EDIT-001 + 7 RUN-001 + 4 SRC-001 + 4 UI-001), 20 legacy fixtures with 38 QEMU AArch64/RV64 target runs, five-instruction real-target checks, portrait/editor checks, calculator/register checks, and SAVE-002 auto/reload, fork, import/export, quota, conflict, recovery, layout and 512-instruction large-draft browser checks. `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `git diff --check`, `praetor validate --warn --target src` and root `praetor validate --warn` passed.
+
+Evidence — portable label `save-002-autosave-independent-copies`; complete logs remain private outside the checkout. Briev source was not rebuilt. GAP-2026-12-17-07, GAP-2026-12-17-08 and GAP-2026-12-17-09 in `ISSUES.md` record the webstack cast, JSON-parser crash and transaction/ABI workarounds.
+
+Blockers — none in AssemBLOCK; browser autosave/import above 16 KiB remains intentionally guarded until the Briev `std/json` defect is fixed. The Briev checkout remains externally dirty and is preserved.
+
+Next — ACA-001 (`packages/foundation.md#aca-001`), *Make Academy use the shared project*.

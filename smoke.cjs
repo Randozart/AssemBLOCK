@@ -10,6 +10,14 @@ const LEGACY_ROOT = resolve('tests/legacy');
 const LEGACY_MANIFEST = JSON.parse(readFileSync(resolve(LEGACY_ROOT, 'manifest.json'), 'utf8'));
 const PAGE_URL = pathToFileURL(resolve('build/index.html')).href;
 
+// SAVE-002 browser checks share localStorage by origin. Most legacy cases are
+// independent fresh sessions, so clear storage and reload before each one.
+async function freshPage(page) {
+    await page.goto(PAGE_URL, { waitUntil: 'domcontentloaded', timeout: 15000 });
+    await page.evaluate(() => localStorage.clear());
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+}
+
 // UI-001: rows are virtualized and stable IDs live in a hidden .rowId span.
 const rowAt = (page, n) => page.locator('.row:visible').nth(n - 1);
 const pieceAt = (page, n) => rowAt(page, n).locator('.piece');
@@ -77,7 +85,7 @@ async function exercise(page) {
         assert.equal(await page.locator("#bits .on").count(), n.toString(2).split("1").length - 1);
         assert.equal(await page.textContent('.read span'), '0x' + n.toString(16).toUpperCase().padStart(2, '0'));
     };
-    await page.goto(PAGE_URL, { waitUntil: 'domcontentloaded', timeout: 15000 });
+    await freshPage(page);
     await page.waitForFunction(
         () => document.querySelector('#value')?.textContent === '0',
         undefined,
@@ -178,7 +186,7 @@ async function dispatchLegacyAction(page, action) {
 // legacyCase(actions, profiles) -> source bytes, visible track lines, return bits, visible PC.
 function createLegacyCase(page) {
     return async function legacyCase(actions, profiles = []) {
-        await page.goto(PAGE_URL, { waitUntil: 'domcontentloaded', timeout: 15000 });
+        await freshPage(page);
         await page.waitForFunction(
             () => document.querySelector('#source')?.textContent.includes('shipment:'),
             undefined,
@@ -515,7 +523,7 @@ async function editModel(page) {
     const revision = async () => Number(await page.getAttribute('#modelRevision', 'data-model-revision'));
     const blockId = async id => rowAt(page, id).locator('.rowId').textContent();
 
-    await page.goto(PAGE_URL, { waitUntil: 'domcontentloaded', timeout: 15000 });
+    await freshPage(page);
     await page.waitForFunction(
         () => document.querySelector('#source')?.textContent.includes('shipment:'),
         undefined,
@@ -621,7 +629,7 @@ async function executionView(page) {
     );
     const revision = async () => Number(await page.getAttribute('#modelRevision', 'data-model-revision'));
 
-    await page.goto(PAGE_URL, { waitUntil: 'domcontentloaded', timeout: 15000 });
+    await freshPage(page);
     await page.waitForFunction(
         () => document.querySelector('#value')?.textContent === '0',
         undefined,
@@ -687,7 +695,7 @@ async function uiWindow(page) {
         { timeout: 10000 }
     );
 
-    await page.goto(PAGE_URL, { waitUntil: 'domcontentloaded', timeout: 15000 });
+    await freshPage(page);
     await page.waitForFunction(
         () => document.querySelector('#value')?.textContent === '0',
         undefined,
@@ -841,6 +849,19 @@ async function uiWindow(page) {
     assert.equal(await count(), '512');
     assert.equal(await source(), fullSource);
 
+    // The large-draft guard keeps this browser session alive past the Briev
+    // JSON-parser cliff while retaining explicit project and .bad export.
+    await page.waitForFunction(
+        () => (document.querySelector('.saveStrip')?.textContent || '').includes('Large draft'),
+        undefined,
+        { timeout: 12000 }
+    );
+    assert.equal(
+        await page.getAttribute('#projectDownload', 'href').then(href => href.startsWith('data:application/json')),
+        true,
+        'a large draft must remain explicitly exportable when autosave is paused'
+    );
+
     // Portrait and desktop both keep rows inside the canvas without document
     // overflow.
     for (const [width, height] of [[390, 844], [1280, 900]]) {
@@ -870,7 +891,7 @@ async function registerBanks(page) {
         expected,
         { timeout: 5000 }
     );
-    await page.goto(PAGE_URL, { waitUntil: 'domcontentloaded', timeout: 15000 });
+    await freshPage(page);
     await page.waitForFunction(
         () => document.querySelector('#value')?.textContent === '0',
         undefined,
@@ -965,7 +986,7 @@ async function calculatorView(page) {
         { timeout: 5000 }
     );
 
-    await page.goto(PAGE_URL, { waitUntil: 'domcontentloaded', timeout: 15000 });
+    await freshPage(page);
     await page.waitForFunction(
         () => document.querySelector('#value')?.textContent === '0',
         undefined,
@@ -1075,6 +1096,237 @@ async function calculatorView(page) {
     console.log('Passed width-aware calculator preset, flag and export-refusal checks');
 }
 
+
+// SAVE-002: local generations, reload, independent fork, explicit exchange and
+// the visible unsaved/refusal/recovery states.
+async function autosaveAndProjectIO(page) {
+    const indexFor = id => `assemblock:v1:project:${id}:index`;
+    const genFor = (id, generation) => `assemblock:v1:project:${id}:generation:${generation}`;
+    const readJson = async key => JSON.parse(await page.evaluate(k => localStorage.getItem(k), key));
+    const readText = key => page.evaluate(k => localStorage.getItem(k), key);
+    const waitSaved = generation => page.waitForFunction(
+        g => (document.querySelector('.saveStrip')?.textContent || '').includes('Saved · generation ' + g),
+        generation,
+        {timeout: 8000}
+    );
+
+    await freshPage(page);
+    await page.waitForFunction(
+        () => (document.querySelector('.saveStrip')?.textContent || '').includes('Local draft'),
+        undefined,
+        {timeout: 8000}
+    );
+    assert.equal(
+        await page.getAttribute('#projectDownload', 'href').then(href => href.startsWith('data:application/json')),
+        true,
+        'a fresh draft must still offer explicit project export'
+    );
+
+    await page.click('#dev');
+    await page.click('#mov');
+    await waitSaved(1);
+    await page.click('#add');
+    await waitSaved(2);
+    const adoptedSource = await page.textContent('#source');
+    assert.match(adoptedSource, /mov r0, 6\n    add r0, r0, r0/);
+    assert.deepEqual(await readJson(indexFor('main')), {schema: 1, current: 2, previous: 1});
+
+    // Reload the draft from the newest verified local generation.
+    await page.reload({waitUntil: 'domcontentloaded', timeout: 15000});
+    await page.waitForFunction(
+        () => (document.querySelector('#source')?.textContent || '').includes('add r0, r0, r0'),
+        undefined,
+        {timeout: 8000}
+    );
+    assert.equal(await page.locator('.row:visible').count(), 2);
+    assert.match(await page.innerText('.saveStrip'), /Saved · generation 2/);
+
+    // Fork to a fresh namespace. Keep the original generation bytes to prove
+    // that editing the fork never mutates the source project.
+    if (!(await page.locator('details.projectIO').getAttribute('open'))) {
+        await page.locator('details.projectIO summary').click();
+    }
+    const originalIndex = await readJson(indexFor('main'));
+    const originalGen1 = await readText(genFor('main', 1));
+    const originalGen2 = await readText(genFor('main', 2));
+    await page.click('#forkProject');
+    await page.waitForFunction(
+        () => localStorage.getItem('assemblock:v1:active') === 'copy-1',
+        undefined,
+        {timeout: 8000}
+    );
+    assert.match(await page.innerText('.ioNotice'), /Forked to copy-1/);
+    assert.deepEqual(await readJson(indexFor('main')), originalIndex);
+    assert.equal(await readText(genFor('main', 1)), originalGen1);
+    assert.equal(await readText(genFor('main', 2)), originalGen2);
+
+    await page.click('#dev');
+    await page.click('#nine');
+    await waitSaved(2);
+    assert.deepEqual(await readJson(indexFor('copy-1')), {schema: 1, current: 2, previous: 1});
+    assert.deepEqual(await readJson(indexFor('main')), originalIndex);
+    assert.equal(await readText(genFor('main', 2)), originalGen2);
+    const forkSource = await page.textContent('#source');
+    assert.match(forkSource, /mov r0, 9/);
+
+    await page.reload({waitUntil: 'domcontentloaded', timeout: 15000});
+    await page.waitForFunction(
+        () => (document.querySelector('#source')?.textContent || '').includes('mov r0, 9'),
+        undefined,
+        {timeout: 8000}
+    );
+    assert.equal(await page.evaluate(() => localStorage.getItem('assemblock:v1:active')), 'copy-1');
+    assert.match(await page.innerText('.saveStrip'), /Saved · generation 2/);
+
+    // Explicit export, malformed/future rejection without mutation, then a
+    // valid round-trip through the paste import boundary.
+    if (!(await page.locator('details.projectIO').getAttribute('open'))) {
+        await page.locator('details.projectIO summary').click();
+    }
+    const downloadPromise = page.waitForEvent('download');
+    await page.click('#projectDownload');
+    const downloaded = await downloadPromise;
+    assert.equal(downloaded.suggestedFilename(), 'project.assemblock');
+    const exported = readFileSync(await downloaded.path(), 'utf8');
+    const parsed = JSON.parse(exported);
+    assert.equal(parsed.schema, 1);
+    assert.equal(parsed.modules[0].bodies[0].instructions.length, 3);
+    const sourceBeforeImport = await page.textContent('#source');
+    const indexBeforeImport = await readJson(indexFor('copy-1'));
+
+    await page.fill('#importProject', '{"schema":2}');
+    await page.waitForTimeout(80);
+    await page.click('#importProjectBtn');
+    await page.waitForFunction(
+        () => (document.querySelector('.ioNotice')?.textContent || '').includes('Import rejected'),
+        undefined,
+        {timeout: 8000}
+    );
+    assert.match(await page.innerText('.ioNotice'), /unsupported-schema/);
+    assert.equal(await page.textContent('#source'), sourceBeforeImport);
+    assert.deepEqual(await readJson(indexFor('copy-1')), indexBeforeImport);
+
+    await page.fill('#importProject', exported);
+    await page.waitForTimeout(80);
+    await page.click('#importProjectBtn');
+    await page.waitForFunction(
+        () => (document.querySelector('.ioNotice')?.textContent || '').includes('Project validated and imported'),
+        undefined,
+        {timeout: 8000}
+    );
+    assert.equal(await page.textContent('#source'), sourceBeforeImport);
+    const afterImport = await readJson(indexFor('copy-1'));
+    assert.equal(afterImport.current, indexBeforeImport.current + 1);
+    assert.equal(afterImport.previous, indexBeforeImport.current);
+
+    // Quota denial: the in-memory edit remains, the stored pointer is untouched
+    // and explicit export still points at a valid project.
+    const indexBeforeQuota = await readJson(indexFor('copy-1'));
+    await page.evaluate(() => {
+        window.__savedSetItem = Storage.prototype.setItem;
+        Storage.prototype.setItem = function () { throw new DOMException('full', 'QuotaExceededError'); };
+    });
+    await page.click('#clear');
+    await page.waitForFunction(
+        () => {
+            const text = document.querySelector('.saveStrip')?.textContent || '';
+            return text.includes('Unsaved') && text.includes('quota-or-denied');
+        },
+        undefined,
+        {timeout: 8000}
+    );
+    assert.deepEqual(await readJson(indexFor('copy-1')), indexBeforeQuota);
+    assert.equal(
+        await page.getAttribute('#projectDownload', 'href').then(href => href.startsWith('data:application/json')),
+        true,
+        'quota failure must keep project export available'
+    );
+    await page.evaluate(() => { Storage.prototype.setItem = window.__savedSetItem; });
+    console.log('Passed autosave reload, independent fork, project import/export and quota checks');
+}
+
+async function recoveryConflictAndLayout(page) {
+    const indexFor = id => `assemblock:v1:project:${id}:index`;
+    const genFor = (id, generation) => `assemblock:v1:project:${id}:generation:${generation}`;
+    const readJson = async key => JSON.parse(await page.evaluate(k => localStorage.getItem(k), key));
+    const waitSaved = generation => page.waitForFunction(
+        g => (document.querySelector('.saveStrip')?.textContent || '').includes('Saved · generation ' + g),
+        generation,
+        {timeout: 8000}
+    );
+
+    await freshPage(page);
+    await page.click('#dev');
+    await page.click('#mov');
+    await waitSaved(1);
+    const previousSource = await page.textContent('#source');
+    await page.click('#add');
+    await waitSaved(2);
+
+    // Truncate the current generation, reload and recover the previous copy.
+    await page.evaluate(k => localStorage.setItem(k, '{"schema":1'), genFor('main', 2));
+    await page.reload({waitUntil: 'domcontentloaded', timeout: 15000});
+    await page.waitForFunction(
+        () => (document.querySelector('.recoveryNotice')?.textContent || '').includes('Recovered generation 1'),
+        undefined,
+        {timeout: 8000}
+    );
+    assert.equal(await page.textContent('#source'), previousSource);
+    assert.deepEqual(await readJson(indexFor('main')), {schema: 1, current: 1, previous: 0});
+    const recoveryDownload = page.waitForEvent('download');
+    await page.click('#recoveryExport');
+    const recoveryFile = await recoveryDownload;
+    assert.equal(recoveryFile.suggestedFilename(), 'project.assemblock');
+
+    // A stale in-memory writer must not overwrite a newer index pointer.
+    await freshPage(page);
+    await page.click('#dev');
+    await page.click('#mov');
+    await waitSaved(1);
+    await page.evaluate(k => {
+        const index = JSON.parse(localStorage.getItem(k));
+        index.previous = index.current;
+        index.current += 1;
+        localStorage.setItem(k, JSON.stringify(index));
+    }, indexFor('main'));
+    await page.click('#nine');
+    await page.waitForFunction(
+        () => (document.querySelector('.saveStrip')?.textContent || '').includes('revision conflict'),
+        undefined,
+        {timeout: 8000}
+    );
+    const conflicted = await readJson(indexFor('main'));
+    assert.equal(conflicted.current, 2, 'stale writer must leave the newer pointer intact');
+    assert.equal(
+        await page.getAttribute('#projectDownload', 'href').then(href => href.startsWith('data:application/json')),
+        true,
+        'conflict must leave the unsaved copy exportable'
+    );
+
+    // The new status and project I/O controls must fit portrait and desktop.
+    if (!(await page.locator('details.projectIO').getAttribute('open'))) {
+        await page.locator('details.projectIO summary').click();
+    }
+    for (const width of [320, 390, 1280]) {
+        await page.setViewportSize({width, height: 844});
+        await page.waitForTimeout(100);
+        const geometry = await page.evaluate(() => {
+            const strip = document.querySelector('.saveStrip').getBoundingClientRect();
+            const io = document.querySelector('.projectIO').getBoundingClientRect();
+            return {
+                overflow: document.documentElement.scrollWidth > innerWidth,
+                strip: {left: strip.left, right: strip.right},
+                io: {left: io.left, right: io.right},
+            };
+        });
+        assert.equal(geometry.overflow, false, 'document overflow at ' + width);
+        for (const [name, box] of Object.entries({strip: geometry.strip, io: geometry.io})) {
+            assert(box.left >= -1 && box.right <= width + 1, name + ' overflow at ' + width + ': ' + JSON.stringify(box));
+        }
+    }
+    console.log('Passed truncated-generation recovery, conflict protection and project I/O layout checks');
+}
+
 async function main() {
     const browser = await chromium.launch();
     try {
@@ -1091,6 +1343,8 @@ async function main() {
         await executionView(page);
         await uiWindow(page);
         await calculatorView(page);
+        await autosaveAndProjectIO(page);
+        await recoveryConflictAndLayout(page);
         await legacyBoundary(page, source);
         for (const width of [320, 390, 768, 801, 1024, 1152, 1366]) {
             await page.setViewportSize({ width, height: 800 });

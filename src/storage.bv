@@ -1,0 +1,737 @@
+// SAVE-002: generation-based local storage. A project namespace has a small
+// index (current and previous generation numbers) and immutable generation
+// envelopes. Writers validate and stage a new generation before moving the
+// index; recovery verifies the current generation and falls back to the
+// previous verified copy. Project content stays in the SAVE-001 Project JSON;
+// no layout or session preferences are embedded in a generation.
+import { to_string } from "std/string";
+import { json_parse, json_stringify, JsonValue } from "std/json.bv";
+import {
+    Body,
+    Definition,
+    Diagnostic,
+    Document,
+    makeDiagnostic
+} from "./program.bv";
+import {
+    Project,
+    ProjectAsset,
+    ProjectFixture,
+    ProjectLimits,
+    ProjectModule,
+    decode,
+    defaultProjectLimits,
+    encode,
+    validateProject
+} from "./project.bv";
+
+const STORAGE_SCHEMA: Int = 1;
+const DEFAULT_QUOTA_BYTES: Int = 16777216;
+const STORAGE_MAX_ID_DIGITS: Int = 18;
+
+// A fixed module identity for projects first created by the live editor.
+// Keeping it far above ordinary program IDs lets the Document high-water mark
+// advance without ever colliding with a body or instruction ID.
+const DEFAULT_MODULE_ID: String = "1000000000";
+
+defn defaultModuleId() -> String {
+    term DEFAULT_MODULE_ID;
+};
+
+struct StorageEntry {
+    key: String;
+    value: String;
+};
+
+struct StorageState {
+    entries: List<StorageEntry>;
+    quotaBytes: Int;
+    denied: Bool;
+};
+
+struct GenerationIndex {
+    current: Int;
+    previous: Int;
+};
+
+struct SaveOutcome {
+    ok: Bool;
+    conflict: Bool;
+    generation: Int;
+    previous: Int;
+    message: String;
+    state: StorageState;
+};
+
+struct RecoveryOutcome {
+    ok: Bool;
+    generation: Int;
+    recovered: Bool;
+    message: String;
+    project: Project;
+    state: StorageState;
+};
+
+defn storageDiagnostic(code: String, message: String) -> Diagnostic {
+    term makeDiagnostic(code, message, "storage");
+};
+
+defn okStorage(state: StorageState) -> Result<StorageState, String> {
+    term Ok(state);
+};
+
+defn storageEmpty() -> StorageState {
+    let entries: List<StorageEntry> = [];
+    term StorageState { entries: entries, quotaBytes: DEFAULT_QUOTA_BYTES, denied: false };
+};
+
+defn storageWithQuota(maxBytes: Int) -> StorageState {
+    let entries: List<StorageEntry> = [];
+    term StorageState { entries: entries, quotaBytes: maxBytes, denied: false };
+};
+
+defn storageDenied() -> StorageState {
+    let entries: List<StorageEntry> = [];
+    term StorageState { entries: entries, quotaBytes: DEFAULT_QUOTA_BYTES, denied: true };
+};
+
+// ── Key namespace ──────────────────────────────────────────────────────────
+
+defn activeProjectKey() -> String {
+    term "assemblock:v1:active";
+};
+
+defn preferencesKey(name: String) -> String {
+    term "assemblock:v1:preferences:" + name;
+};
+
+defn indexKey(projectId: String) -> String {
+    term "assemblock:v1:project:" + projectId + ":index";
+};
+
+defn generationKey(projectId: String, generation: Int) -> String {
+    term "assemblock:v1:project:" + projectId + ":generation:" + to_string(generation);
+};
+
+defn validStorageId(text: String) -> Bool {
+    when text::Length == 0 || text::Length > 64 { term false; };
+    foreach i in 0..text::Length {
+        let c: Int = byte_at(text, i);
+        let lower: Bool = c >= 97 && c <= 122;
+        let upper: Bool = c >= 65 && c <= 90;
+        let digit: Bool = c >= 48 && c <= 57;
+        let joiner: Bool = c == 45 || c == 95;
+        when !(lower || upper || digit || joiner) { term false; };
+    };
+    term true;
+};
+
+// ── In-memory store adapter (unit-testable persistence boundary) ──────────
+
+defn entryIndex(entries: List<StorageEntry>, key: String) -> Int {
+    foreach i in 0..entries::Length {
+        when entries[i].key == key { term i; };
+    };
+    term 0 - 1;
+};
+
+defn storageGet(state: StorageState, key: String, fallback: String) -> String {
+    let index: Int = entryIndex(state.entries, key);
+    when index < 0 { term fallback; };
+    term state.entries[index].value;
+};
+
+defn storageTotal(entries: List<StorageEntry>) -> Int {
+    let total: Int = 0;
+    foreach i in 0..entries::Length {
+        total += entries[i].key::Length + entries[i].value::Length;
+    };
+    term total;
+};
+
+defn replaceEntry(entries: List<StorageEntry>, key: String, value: String) -> List<StorageEntry> {
+    let next: List<StorageEntry> = [];
+    let replaced: Bool = false;
+    foreach i in 0..entries::Length {
+        when entries[i].key == key {
+            next <- StorageEntry { key: key, value: value };
+            replaced = true;
+        };
+        when entries[i].key != key { next <- entries[i]; };
+    };
+    when !replaced { next <- StorageEntry { key: key, value: value }; };
+    term next;
+};
+
+defn storageSet(state: StorageState, key: String, value: String)
+    -> Result<StorageState, String>
+{
+    when state.denied { term Err("storage-denied"); };
+    let nextEntries: List<StorageEntry> = replaceEntry(state.entries, key, value);
+    let total: Int = storageTotal(nextEntries);
+    when state.quotaBytes >= 0 && total > state.quotaBytes {
+        term Err("quota-exceeded");
+    };
+    term Ok(StorageState {
+        entries: nextEntries,
+        quotaBytes: state.quotaBytes,
+        denied: state.denied,
+    });
+};
+
+defn storageRemove(state: StorageState, key: String) -> StorageState {
+    let next: List<StorageEntry> = [];
+    foreach i in 0..state.entries::Length {
+        when state.entries[i].key != key { next <- state.entries[i]; };
+    };
+    term StorageState {
+        entries: next,
+        quotaBytes: state.quotaBytes,
+        denied: state.denied,
+    };
+};
+
+// ── Strict storage JSON helpers ────────────────────────────────────────────
+
+defn storageQuote(text: String) -> String {
+    let encoded: Result<String, String> = json_stringify(StrVal(text));
+    term match encoded {
+        Ok(value) => value,
+        Err(_) => "\"\"",
+    };
+};
+
+defn pairIndex(pairs: List<(String, JsonValue)>, key: String) -> Int {
+    foreach i in 0..pairs::Length {
+        when pairs[i].0 == key { term i; };
+    };
+    term 0 - 1;
+};
+
+defn checkStorageObject(value: JsonValue, allowed: List<String>)
+    -> Result<List<(String, JsonValue)>, Diagnostic>
+{
+    term match value {
+        Object(pairs) => {
+            foreach i in 0..pairs::Length {
+                let key: String = pairs[i].0;
+                let known: Bool = false;
+                foreach a in 0..allowed::Length {
+                    when allowed[a] == key { known = true; };
+                };
+                when !known {
+                    term Err(storageDiagnostic("storage-envelope-invalid", "Unexpected storage field '" + key + "'."));
+                };
+                foreach j in 0..i {
+                    when pairs[j].0 == key {
+                        term Err(storageDiagnostic("storage-envelope-invalid", "Duplicate storage field '" + key + "'."));
+                    };
+                };
+            };
+            Ok(pairs)
+        },
+        _ => Err(storageDiagnostic("storage-envelope-invalid", "Storage envelope is not an object.")),
+    };
+};
+
+defn requiredStorageValue(pairs: List<(String, JsonValue)>, key: String)
+    -> Result<JsonValue, Diagnostic>
+{
+    let index: Int = pairIndex(pairs, key);
+    when index < 0 {
+        term Err(storageDiagnostic("storage-envelope-invalid", "Storage envelope is missing '" + key + "'."));
+    };
+    term Ok(pairs[index].1);
+};
+
+defn requiredStorageString(pairs: List<(String, JsonValue)>, key: String)
+    -> Result<String, Diagnostic>
+{
+    let found: Result<JsonValue, Diagnostic> = requiredStorageValue(pairs, key);
+    let value: JsonValue = match found {
+        Ok(inner) => inner,
+        Err(error) => { term Err(error); },
+    };
+    term match value {
+        StrVal(text) => Ok(text),
+        _ => Err(storageDiagnostic("storage-envelope-invalid", "Storage field '" + key + "' must be a string.")),
+    };
+};
+
+defn requiredStorageInt(pairs: List<(String, JsonValue)>, key: String)
+    -> Result<Int, Diagnostic>
+{
+    let found: Result<JsonValue, Diagnostic> = requiredStorageValue(pairs, key);
+    let value: JsonValue = match found {
+        Ok(inner) => inner,
+        Err(error) => { term Err(error); },
+    };
+    term match value {
+        IntVal(number) => Ok(number),
+        _ => Err(storageDiagnostic("storage-envelope-invalid", "Storage field '" + key + "' must be an integer.")),
+    };
+};
+
+defn encodeIndex(index: GenerationIndex) -> String {
+    term "{\"schema\":" + to_string(STORAGE_SCHEMA)
+        + ",\"current\":" + to_string(index.current)
+        + ",\"previous\":" + to_string(index.previous) + "}";
+};
+
+defn decodeIndex(text: String) -> Result<GenerationIndex, Diagnostic> {
+    let parsed: Result<JsonValue, String> = json_parse(text);
+    let value: JsonValue = match parsed {
+        Ok(inner) => inner,
+        Err(_) => { term Err(storageDiagnostic("storage-index-corrupt", "The storage index is not valid JSON.")); },
+    };
+    let shape: Result<List<(String, JsonValue)>, Diagnostic> =
+        checkStorageObject(value, ["schema", "current", "previous"]);
+    let fields: List<(String, JsonValue)> = match shape {
+        Ok(inner) => inner,
+        Err(error) => { term Err(error); },
+    };
+    let schema: Int = match requiredStorageInt(fields, "schema") {
+        Ok(inner) => inner,
+        Err(error) => { term Err(error); },
+    };
+    let current: Int = match requiredStorageInt(fields, "current") {
+        Ok(inner) => inner,
+        Err(error) => { term Err(error); },
+    };
+    let previous: Int = match requiredStorageInt(fields, "previous") {
+        Ok(inner) => inner,
+        Err(error) => { term Err(error); },
+    };
+    when schema != STORAGE_SCHEMA {
+        term Err(storageDiagnostic("storage-index-version", "Storage index schema is not supported."));
+    };
+    when current < 1 || previous < 0 || previous >= current {
+        term Err(storageDiagnostic("storage-index-corrupt", "Storage index generations are not ordered."));
+    };
+    term Ok(GenerationIndex { current: current, previous: previous });
+};
+
+defn encodeProjectEnvelopeJson(projectId: String, generation: Int, projectJson: String)
+    -> Result<String, List<Diagnostic>>
+{
+    when !validStorageId(projectId) {
+        term Err([storageDiagnostic("invalid-project-id", "Storage project id is not valid.")]);
+    };
+    when generation < 1 {
+        term Err([storageDiagnostic("invalid-generation", "Storage generation must be positive.")]);
+    };
+    term Ok("{\"schema\":" + to_string(STORAGE_SCHEMA)
+        + ",\"projectId\":" + storageQuote(projectId)
+        + ",\"generation\":" + to_string(generation)
+        + ",\"project\":" + storageQuote(projectJson) + "}");
+};
+
+defn encodeProjectEnvelope(projectId: String, generation: Int, project: Project)
+    -> Result<String, List<Diagnostic>>
+{
+    when !validStorageId(projectId) {
+        term Err([storageDiagnostic("invalid-project-id", "Storage project id is not valid.")]);
+    };
+    when generation < 1 {
+        term Err([storageDiagnostic("invalid-generation", "Storage generation must be positive.")]);
+    };
+    let encoded: Result<String, List<Diagnostic>> = encode(project);
+    let projectJson: String = match encoded {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    term encodeProjectEnvelopeJson(projectId, generation, projectJson);
+};
+
+defn decodeProjectEnvelope(text: String, projectId: String, generation: Int)
+    -> Result<Project, List<Diagnostic>>
+{
+    when !validStorageId(projectId) {
+        term Err([storageDiagnostic("invalid-project-id", "Storage project id is not valid.")]);
+    };
+    when generation < 1 {
+        term Err([storageDiagnostic("invalid-generation", "Storage generation must be positive.")]);
+    };
+    when text::Length == 0 {
+        term Err([storageDiagnostic("generation-missing", "The requested storage generation is empty.")]);
+    };
+    let parsed: Result<JsonValue, String> = json_parse(text);
+    let value: JsonValue = match parsed {
+        Ok(inner) => inner,
+        Err(_) => { term Err([storageDiagnostic("generation-truncated", "The stored generation is not valid JSON.")]); },
+    };
+    let shape: Result<List<(String, JsonValue)>, Diagnostic> =
+        checkStorageObject(value, ["schema", "projectId", "generation", "project"]);
+    let fields: List<(String, JsonValue)> = match shape {
+        Ok(inner) => inner,
+        Err(error) => { term Err([error]); },
+    };
+    let schema: Int = match requiredStorageInt(fields, "schema") {
+        Ok(inner) => inner,
+        Err(error) => { term Err([error]); },
+    };
+    let storedProjectId: String = match requiredStorageString(fields, "projectId") {
+        Ok(inner) => inner,
+        Err(error) => { term Err([error]); },
+    };
+    let storedGeneration: Int = match requiredStorageInt(fields, "generation") {
+        Ok(inner) => inner,
+        Err(error) => { term Err([error]); },
+    };
+    let projectJson: String = match requiredStorageString(fields, "project") {
+        Ok(inner) => inner,
+        Err(error) => { term Err([error]); },
+    };
+    when schema != STORAGE_SCHEMA {
+        term Err([storageDiagnostic("storage-envelope-version", "Stored generation schema is not supported.")]);
+    };
+    when storedProjectId != projectId {
+        term Err([storageDiagnostic("generation-project-mismatch", "Stored generation belongs to another project.")]);
+    };
+    when storedGeneration != generation {
+        term Err([storageDiagnostic("generation-number-mismatch", "Stored generation number does not match its key.")]);
+    };
+    let limits: ProjectLimits = defaultProjectLimits();
+    let decoded: Result<Project, List<Diagnostic>> = decode(projectJson, limits);
+    term match decoded {
+        Ok(project) => Ok(project),
+        Err(errors) => Err(errors),
+    };
+};
+
+// ── Save, conflict, recovery and fork operations ──────────────────────────
+
+defn saveFailure(code: String, generation: Int, previous: Int, state: StorageState) -> SaveOutcome {
+    term SaveOutcome {
+        ok: false,
+        conflict: false,
+        generation: generation,
+        previous: previous,
+        message: code,
+        state: state,
+    };
+};
+
+defn saveConflict(current: Int, previous: Int, state: StorageState) -> SaveOutcome {
+    term SaveOutcome {
+        ok: false,
+        conflict: true,
+        generation: current,
+        previous: previous,
+        message: "Storage advanced to generation " + to_string(current) + "; this copy is stale. Export it before reloading.",
+        state: state,
+    };
+};
+
+// save validates the project, stages a new immutable generation, reads it
+// back through the same decoder recovery uses, and only then updates the
+// index. A stale expectedGeneration returns conflict without writing anything.
+defn save(state: StorageState, projectId: String, project: Project, expectedGeneration: Int)
+    -> SaveOutcome
+{
+    when !validStorageId(projectId) {
+        term saveFailure("invalid-project-id", 0, 0, state);
+    };
+    when expectedGeneration < 0 {
+        term saveFailure("invalid-generation", 0, 0, state);
+    };
+    let encoded: Result<String, List<Diagnostic>> = encode(project);
+    let envelope: String = match encoded {
+        Ok(projectJson) => {
+            let inner: Result<String, List<Diagnostic>> = encodeProjectEnvelopeJson(
+                projectId, expectedGeneration + 1, projectJson
+            );
+            match inner {
+                Ok(text) => text,
+                Err(errors) => {
+                    when errors::Length > 0 { term saveFailure(errors[0].code, expectedGeneration, 0, state); };
+                    term saveFailure("project-encode-failed", expectedGeneration, 0, state);
+                },
+            }
+        },
+        Err(errors) => {
+            when errors::Length > 0 { term saveFailure(errors[0].code, expectedGeneration, 0, state); };
+            term saveFailure("project-encode-failed", expectedGeneration, 0, state);
+        },
+    };
+
+    let current: Int = 0;
+    let previous: Int = 0;
+    let rawIndex: String = storageGet(state, indexKey(projectId), "");
+    when rawIndex::Length > 0 {
+        let decodedIndex: Result<GenerationIndex, Diagnostic> = decodeIndex(rawIndex);
+        let index: GenerationIndex = match decodedIndex {
+            Ok(inner) => inner,
+            Err(error) => { term saveFailure(error.code, 0, 0, state); },
+        };
+        current = index.current;
+        previous = index.previous;
+    };
+    when expectedGeneration != current {
+        term saveConflict(current, previous, state);
+    };
+
+    let nextGeneration: Int = current + 1;
+    let nextKey: String = generationKey(projectId, nextGeneration);
+    let stagedResult: Result<StorageState, String> = storageSet(state, nextKey, envelope);
+    let staged: StorageState = match stagedResult {
+        Ok(inner) => inner,
+        Err(code) => { term saveFailure(code, current, previous, state); },
+    };
+    let readBack: String = storageGet(staged, nextKey, "");
+    let verified: Result<Project, List<Diagnostic>> = decodeProjectEnvelope(readBack, projectId, nextGeneration);
+    let unreadable: Bool = false;
+    match verified {
+        Ok(_) => {},
+        Err(_) => { unreadable = true; },
+    };
+    when unreadable {
+        term saveFailure("generation-verification-failed", current, previous, staged);
+    };
+    let indexText: String = encodeIndex(GenerationIndex { current: nextGeneration, previous: current });
+    let indexedResult: Result<StorageState, String> = storageSet(staged, indexKey(projectId), indexText);
+    let indexed: StorageState = match indexedResult {
+        Ok(inner) => inner,
+        Err(code) => { term saveFailure(code, current, previous, staged); },
+    };
+    term SaveOutcome {
+        ok: true,
+        conflict: false,
+        generation: nextGeneration,
+        previous: current,
+        message: "",
+        state: indexed,
+    };
+};
+
+defn forkProject(state: StorageState, sourceProjectId: String, targetProjectId: String, project: Project)
+    -> SaveOutcome
+{
+    when sourceProjectId == targetProjectId {
+        term saveFailure("fork-same-project", 0, 0, state);
+    };
+    term save(state, targetProjectId, project, 0);
+};
+
+defn emptyRecoveredProject() -> Project {
+    let instructions: List<Instruction> = [];
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "2", kind: "entry", name: "shipment", instructions: instructions };
+    let modules: List<ProjectModule> = [];
+    modules <- ProjectModule { id: "1", name: "main", bodies: bodies };
+    let definitions: List<Definition> = [];
+    let profiles: List<String> = [];
+    let fixtures: List<ProjectFixture> = [];
+    let assets: List<ProjectAsset> = [];
+    term Project {
+        schema: 1, nextId: "3", entry: "2", modules: modules,
+        definitions: definitions, profiles: profiles, fixtures: fixtures, assets: assets,
+    };
+};
+
+defn recoveryFailure(code: String, state: StorageState) -> RecoveryOutcome {
+    term RecoveryOutcome {
+        ok: false,
+        generation: 0,
+        recovered: false,
+        message: code,
+        project: emptyRecoveredProject(),
+        state: state,
+    };
+};
+
+defn recoverySuccess(project: Project, generation: Int, recovered: Bool, message: String, state: StorageState)
+    -> RecoveryOutcome
+{
+    term RecoveryOutcome {
+        ok: true,
+        generation: generation,
+        recovered: recovered,
+        message: message,
+        project: project,
+        state: state,
+    };
+};
+
+defn isDigitByte(value: Int) -> Bool {
+    term value >= 48 && value <= 57;
+};
+
+// Explicit byte-wise parse avoids the webstack String -> Int cast defect
+// (GAP-2026-12-17-07). Callers validate canonical digits before using it.
+defn parseDecimalInt(text: String) -> Int {
+    let value: Int = 0;
+    foreach i in 0..text::Length {
+        let c: Int = byte_at(text, i);
+        when c >= 48 && c <= 57 { value = value * 10 + c - 48; };
+    };
+    term value;
+};
+
+defn parseGenerationSuffix(text: String) -> Int {
+    when text::Length == 0 || text::Length > STORAGE_MAX_ID_DIGITS { term 0; };
+    when byte_at(text, 0) < 49 || byte_at(text, 0) > 57 { term 0; };
+    foreach i in 0..text::Length {
+        when !isDigitByte(byte_at(text, i)) { term 0; };
+    };
+    let value: Int = parseDecimalInt(text);
+    when value < 1 { term 0; };
+    term value;
+};
+
+defn startsWith(text: String, prefix: String) -> Bool {
+    when prefix::Length > text::Length { term false; };
+    term text[0:prefix::Length] == prefix;
+};
+
+// Scan all loaded records for the highest generation whose key, project id,
+// envelope generation and project payload all agree. This covers recovery when
+// the index itself is missing or damaged.
+defn bestVerifiedGeneration(state: StorageState, projectId: String) -> Int {
+    let prefix: String = "assemblock:v1:project:" + projectId + ":generation:";
+    let best: Int = 0;
+    foreach i in 0..state.entries::Length {
+        let entryKey: String = state.entries[i].key;
+        when startsWith(entryKey, prefix) {
+            let suffix: String = entryKey[prefix::Length:entryKey::Length];
+            let candidate: Int = parseGenerationSuffix(suffix);
+            when candidate > best {
+                let verified: Result<Project, List<Diagnostic>> =
+                    decodeProjectEnvelope(state.entries[i].value, projectId, candidate);
+                let valid: Bool = true;
+                match verified {
+                    Ok(_) => {},
+                    Err(_) => { valid = false; },
+                };
+                when valid { best = candidate; };
+            };
+        };
+    };
+    term best;
+};
+
+defn recoverFromGeneration(state: StorageState, projectId: String, generation: Int, fallback: Bool)
+    -> RecoveryOutcome
+{
+    let key: String = generationKey(projectId, generation);
+    let raw: String = storageGet(state, key, "");
+    let decoded: Result<Project, List<Diagnostic>> = decodeProjectEnvelope(raw, projectId, generation);
+    let result: RecoveryOutcome = recoveryFailure("generation-unreadable", state);
+    match decoded {
+        Ok(project) => {
+            let repaired: Result<StorageState, String> = storageSet(
+                state,
+                indexKey(projectId),
+                encodeIndex(GenerationIndex { current: generation, previous: 0 })
+            );
+            let nextState: StorageState = match repaired {
+                Ok(inner) => inner,
+                Err(_) => state,
+            };
+            let message: String = "";
+            when fallback {
+                message = "Recovered generation " + to_string(generation)
+                    + " after the current generation was unreadable. Export to keep a copy.";
+            };
+            result = recoverySuccess(project, generation, fallback, message, nextState);
+        },
+        Err(_) => {},
+    };
+    term result;
+};
+
+// recover returns the newest verified project. The current pointer is checked
+// first, then the previous pointer, then any loaded generation records when
+// the index is missing or damaged. A successful fallback repairs the index.
+defn recover(state: StorageState, projectId: String) -> RecoveryOutcome {
+    when !validStorageId(projectId) {
+        term recoveryFailure("invalid-project-id", state);
+    };
+    let result: RecoveryOutcome = recoveryFailure("no-verified-generation", state);
+    let handled: Bool = false;
+    let rawIndex: String = storageGet(state, indexKey(projectId), "");
+    when rawIndex::Length > 0 {
+        let indexResult: Result<GenerationIndex, Diagnostic> = decodeIndex(rawIndex);
+        match indexResult {
+            Ok(index) => {
+                let currentResult: Result<Project, List<Diagnostic>> =
+                    decodeProjectEnvelope(storageGet(state, generationKey(projectId, index.current), ""), projectId, index.current);
+                match currentResult {
+                    Ok(project) => {
+                        result = recoverySuccess(project, index.current, false, "", state);
+                        handled = true;
+                    },
+                    Err(_) => {},
+                };
+                when !handled && index.previous > 0 {
+                    result = recoverFromGeneration(state, projectId, index.previous, true);
+                    handled = true;
+                };
+                when !handled {
+                    let best: Int = bestVerifiedGeneration(state, projectId);
+                    when best > 0 {
+                        result = recoverFromGeneration(state, projectId, best, true);
+                    };
+                    when best == 0 {
+                        result = recoveryFailure("storage-index-corrupt", state);
+                    };
+                    handled = true;
+                };
+            },
+            Err(_) => {
+                let best: Int = bestVerifiedGeneration(state, projectId);
+                when best > 0 {
+                    result = recoverFromGeneration(state, projectId, best, true);
+                };
+                when best == 0 {
+                    result = recoveryFailure("storage-index-corrupt", state);
+                };
+                handled = true;
+            },
+        };
+    };
+    when !handled {
+        let best: Int = bestVerifiedGeneration(state, projectId);
+        when best > 0 {
+            result = recoverFromGeneration(state, projectId, best, true);
+        };
+    };
+    term result;
+};
+
+// ── Document adapter with stable module identity ───────────────────────────
+
+// Keep the live adapter's module id and project high-water mark stable across
+// saves. Document.nextId may lag behind the project module id on first save;
+// the project nextId is raised past both, and projectToDocument restores it.
+defn projectFromDocumentStable(
+    document: Document,
+    moduleId: String,
+    moduleName: String,
+    profiles: List<String>,
+    fixtures: List<ProjectFixture>,
+    assets: List<ProjectAsset>
+) -> Result<Project, List<Diagnostic>>
+{
+    when moduleId::Length == 0 || moduleId::Length > STORAGE_MAX_ID_DIGITS {
+        term Err([storageDiagnostic("invalid-module-id", "The project module id is not valid.")]);
+    };
+    let moduleNumber: Int = parseDecimalInt(moduleId);
+    let nextNumber: Int = document.nextId;
+    when nextNumber <= moduleNumber { nextNumber = moduleNumber + 1; };
+    let modules: List<ProjectModule> = [];
+    modules <- ProjectModule { id: moduleId, name: moduleName, bodies: document.bodies };
+    let project: Project = Project {
+        schema: 1,
+        nextId: to_string(nextNumber),
+        entry: document.entryBodyId,
+        modules: modules,
+        definitions: document.definitions,
+        profiles: profiles,
+        fixtures: fixtures,
+        assets: assets,
+    };
+    let errors: List<Diagnostic> = validateProject(project, defaultProjectLimits());
+    when errors::Length > 0 { term Err(errors); };
+    term Ok(project);
+};
