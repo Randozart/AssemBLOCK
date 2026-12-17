@@ -64,6 +64,8 @@ async function exercise(page) {
     await click('step');
     await expectValue(12);
     assert.match(await page.innerText('.status'), /Delivered/);
+    assert.equal(await page.getAttribute('article.source', 'data-model-count'), '2');
+    assert.equal(await page.getAttribute('article.source small', 'data-model-error'), '');
     const source = await page.textContent('#source');
     assert.equal(source, 'section .text\nglobal shipment\nshipment:\n    mov r0, 6\n    add r0, r0, r0\n    ret');
     await click('dev');
@@ -170,6 +172,13 @@ function createLegacyCase(page) {
         const status = await page.innerText('.status');
         const statusMatch = status.match(/^Executed (\d+) \/ (\d+)/);
         assert.ok(statusMatch, 'Legacy status must expose Executed N / M, got ' + JSON.stringify(status));
+        const typedError = await page.getAttribute('article.source small', 'data-model-error');
+        assert.equal(typedError, '', 'Live typed model must decode every committed fixture');
+        assert.equal(
+            Number(await page.getAttribute('article.source', 'data-model-count')),
+            Number(statusMatch[2]),
+            'Live typed model must agree with the legacy instruction count'
+        );
         const draftVisible = await page.isVisible('#editNumber');
         return {
             sourceBytes,

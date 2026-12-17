@@ -11,12 +11,14 @@ import {
 } from "./src/program.bv";
 
 // The typed boundary is compiled with the app, but the legacy slot path stays
-// authoritative until EDIT-001. Calling the decoder inside reactive `edit`
-// currently trips a Briev wasm state bug (ISSUES.md GAP-2026-12-17-01).
+// authoritative until EDIT-001. `edit` refreshes the decoder after each commit
+// so the typed model is exercised (GAP-2026-12-17-01 closed).
 struct ModelStatus {
     instructionCount: Int;
     errorCode: String;
 };
+let modelCount: Int = 0;
+let modelError: String = "";
 // The selection is a draft. Only Apply writes to the program and undo buffer.
 let editing: Bool = false;
 let editKind: Int = 0;
@@ -669,6 +671,12 @@ txn edit(command: Int) [true][count >= 0 && count <= 4] {
         bit1 = 0;
         bit0 = 0;
         hex = "00";
+        // Run the typed decoder on the state that was just committed. This is
+        // the live boundary CORE-002 introduced; the legacy slot writes above
+        // remain authoritative until EDIT-001/SRC-001 migrate them.
+        let model: ModelStatus = currentModelStatus();
+        modelCount = model.instructionCount;
+        modelError = model.errorCode;
     };
     term;
 }
@@ -894,7 +902,7 @@ hold true { reside; };
 <div class="status" role="status">Executed <span b-text="pc"></span> / <span b-text="count"></span>
 <span b-show="mode == 0"><span b-show="finished"><span b-show="pc > 0"><b b-show="value == 12"> · Delivered ✓</b><span b-show="value != 12"> · Target 12</span></span></span></span></div>
 </article>
-<article class="source"><div class="label"><h2><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 6L1 12L7 18M17 6L23 12L17 18M14 3L10 21"/></svg> Source</h2><small>shipment.bad</small></div>
+<article class="source" b-attr="data-model-count: modelCount"><div class="label"><h2><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 6L1 12L7 18M17 6L23 12L17 18M14 3L10 21"/></svg> Source</h2><small b-attr="data-model-error: modelError">shipment.bad</small></div>
 <a id="download" download="shipment.bad" b-attr="href: fileUrl">↓ Download .bad</a>
 <pre id="source" b-text="source"></pre>
 </article>
