@@ -193,3 +193,34 @@ Checks — final review-tree `make test` passed 26 Briev tests (9 CORE-002 + 8 I
 Evidence — portable label `run-001-ordered-execution`; complete logs remain private outside the checkout. Compiler issue filed at https://github.com/Randozart/briev-lang/issues/300 with the RUN-001 addendum.
 Blockers — none in AssemBLOCK; RBV/WASM struct-handle workarounds are recorded in GAP-2026-12-17-02.
 Next — SRC-001 (`packages/foundation.md#src-001`), *Emit ordered programs with source spans*.
+
+
+## SRC-001 · active · 2026-12-17T18:23:17+01:00 · codex
+
+Baseline and plan — `bbec3ce` (RUN-001 complete); clean tracked tree; Briev release compiler `b68306ffa`; plan [src-001-ordered-source-emission](../plans/2026-12-17-182317-src-001-ordered-source-emission.md).
+Scope — add `src/emit.bv` with deterministic portable bytes, byte spans, target profiles and diagnostics; route `index.rbv` source/previews/download through it; add `tests/emit.bv` and a fifth-instruction target compile check.
+Checks — CORE-002, ISA-001, EDIT-001, RUN-001, 20 legacy fixtures and 38 QEMU runs are the baseline; implementation and new tests pending.
+Evidence — portable label `src-001-ordered-source-emission`; private logs remain outside the checkout.
+Blockers — none.
+Next — implement the emitter, integrate the UI, and run the focused and full suites.
+
+
+## SRC-001 · review · 2026-12-17T18:24:00+01:00 · codex
+
+Baseline and plan — `bbec3ce`; plan [src-001-ordered-source-emission](../plans/2026-12-17-182317-src-001-ordered-source-emission.md).
+Changed files — `src/emit.bv`, `index.rbv`, `tests/emit.bv`, `Makefile`, `smoke.cjs`, `docs/architecture/source-generation.md` and queue/handoff records.
+Behavior — `emit(document, profiles)` produces deterministic portable UTF-8 bytes, byte length, half-open instruction/call-path/target spans, typed AArch64/RV64 profile sources with their own spans, and diagnostics. Grouped ADD-double sites expose both target alternatives as bytes and spans; inline calls expand into target profile sources with call-path provenance so repeated calls have distinct ranges; unresolved calls reject emission; unsupported profiles are diagnosed without dropping portable bytes. `index.rbv` now uses the emitter for source/download bytes, row text and previews, and no longer assembles source in edit handlers.
+Checks — `tests/emit.bv` passed 4/4 (CORE-001 golden bytes, both target alternatives, symbolic authored bytes, inline calls with repeated distinct sites, fifth-instruction spans, unresolved-call rejection, unsupported profile). Full `make test` passed 30 Briev tests, 20 legacy fixtures with 38 QEMU AArch64/RV64 target runs, five-instruction AArch64/RV64 real-target compilation checks, portrait/editor, editModel and executionView checks.
+Evidence — portable label `src-001-ordered-source-emission`; final validation pending on the recorded review tree.
+Blockers — none; compiler workaround note is GAP-2026-12-17-02 / GitHub #300.
+Next — freeze the review state, rerun the full suite and checks, then record done and select the next eligible package.
+
+## SRC-001 · done · 2026-12-17T18:24:56+01:00 · codex
+
+Baseline and plan — `bbec3ce` (RUN-001 complete); Briev release compiler `b68306ffa`; plan [src-001-ordered-source-emission](../plans/2026-12-17-182317-src-001-ordered-source-emission.md).
+Changed files — `src/emit.bv`, `index.rbv`, `tests/emit.bv`, `Makefile`, `smoke.cjs`, `docs/architecture/source-generation.md`, `docs/implementation/DEPENDENCIES.md`, `docs/implementation/PROGRESS.md` and the SRC-001 plan.
+Behavior — `emit(document, profiles)` produces deterministic portable UTF-8 source bytes, byte length, half-open instruction/call-path/target spans, typed AArch64/RV64 profile sources with their own spans, and diagnostics. Grouped ADD-double sites expose both target alternatives as bytes and spans; inline calls expand into target profile sources with call-path provenance so repeated calls have distinct ranges; unresolved calls reject emission; unsupported profiles are diagnosed without dropping portable bytes. `index.rbv` uses the emitter for the source pane/download, row text and target previews, removes duplicated source assembly helpers, and surfaces emitter diagnostics through `modelError`.
+Checks — final review-tree `make test` passed 30 Briev tests (9 CORE-002 + 8 ISA-001 + 6 EDIT-001 + 3 RUN-001 + 4 SRC-001), 20 legacy fixtures with 38 QEMU AArch64/RV64 target runs, the five-instruction AArch64/RV64 real-target checks, the portrait/editor check and the `editModel` and `executionView` browser checks. `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `git diff --check`, `praetor validate --warn --target src` and root Praetor validation passed.
+Evidence — portable label `src-001-ordered-source-emission`; complete logs remain private outside the checkout. Compiler issue is tracked at https://github.com/Randozart/briev-lang/issues/300 and in `ISSUES.md` GAP-2026-12-17-02.
+Blockers — none; RBV/WASM struct-handle workarounds remain recorded in GAP-2026-12-17-02.
+Next — UI-001 (`packages/foundation.md#ui-001`), *Remove the four-block ceiling*.

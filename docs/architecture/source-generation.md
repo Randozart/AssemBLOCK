@@ -31,6 +31,25 @@ Hiding a track preserves its authored alternative. Removing an alternative keeps
 
 Map instruction ID plus expansion path to zero or more half-open UTF-8 byte ranges. Attach generated target ranges only where the actual compiler or assembler provides evidence. Record eliminated, fused, expanded, ambiguous and unknown mappings explicitly. A range can belong to several IDs. A cursor on SEXTH may illuminate two RV64 instructions. Never infer a one-to-one mapping by line count. Keep target preview rules separate from compiler observations.
 
+## Current implementation (SRC-001, 2026-12-17)
+
+`src/emit.bv` implements `emit(document, profiles) -> EmitResult`. The result
+carries deterministic portable UTF-8 source bytes, `byteLength`, half-open
+`SourceSpan` ranges (`instructionId`, `callPath`, `start`, `end`, `target`,
+`kind`), one `ProfileSource` per requested target (`aarch64`, `riscv64`) with
+its own expanded source and spans, and diagnostics. Portable rendering includes
+the fixed header, authored symbolic text, call names, grouped ADD-double site
+regions with both target alternatives, the fixed `ret`, and referenced inline
+definition sections. Calls are rejected with `unresolved-call` before any
+source is published. Target-profile rendering expands inline calls into their
+body instructions with the call ID as provenance, so repeated calls map to
+distinct byte ranges. Unknown profile names produce `unsupported-profile`
+diagnostics while portable bytes remain available.
+
+`index.rbv` uses `emit` for the source pane and download bytes, `instructionLine`
+for row text and `renderPreview` for target previews. Edit handlers no longer
+assemble source themselves.
+
 ## Source-first decision gate
 
 Initially the structured project is authoritative and source is a deterministic export. A lossless import experiment stores original bytes, trivia, unknown constructs and ownership of changed ranges. Test exact no-edit output, one isolated patch, rename, comments, macros, raw text, alternative syntax, CRLF and external edits. Unknown or invalid text remains editable as opaque source, with simulation disabled across unknown effects. Reject ambiguous merges without overwriting either side. Require a rebuild without the layout companion and a dated migration decision before adopting source-first storage. See [project format](project-format.md).

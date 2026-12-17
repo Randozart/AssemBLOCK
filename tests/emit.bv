@@ -1,0 +1,270 @@
+// SRC-001: deterministic source bytes, byte spans, target alternatives and
+// unresolved-call rejection. Golden bytes come from the reviewed CORE-001
+// fixtures; the fifth-instruction and repeated-call cases extend them.
+import {
+    Body,
+    Definition,
+    Diagnostic,
+    Document,
+    Instruction
+} from "../src/program.bv";
+import {
+    EmitResult,
+    ProfileSource,
+    SourceSpan,
+    emit,
+    instructionLine,
+    renderPreview
+} from "../src/emit.bv";
+
+defn movIns(id: String, dst: Int, literal: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: 1, dst: dst, lhs: 0, rhs: 0, literal: literal,
+        overrideMask: 0, callTargetId: "", authored: "",
+    };
+};
+
+defn addIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: 2, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+        overrideMask: 0, callTargetId: "", authored: "",
+    };
+};
+
+defn subIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: 3, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+        overrideMask: 0, callTargetId: "", authored: "",
+    };
+};
+
+defn sexthIns(id: String, dst: Int, lhs: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: 7, dst: dst, lhs: lhs, rhs: 0, literal: 0,
+        overrideMask: 0, callTargetId: "", authored: "",
+    };
+};
+
+defn callIns(id: String, target: String) -> Instruction {
+    term Instruction {
+        id: id, kind: 10, dst: 0, lhs: 0, rhs: 0, literal: 0,
+        overrideMask: 0, callTargetId: target, authored: "",
+    };
+};
+
+defn overrideAddIns(id: String, mask: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: 8, dst: 0, lhs: 0, rhs: 0, literal: 0,
+        overrideMask: mask, callTargetId: "", authored: "",
+    };
+};
+
+defn entryDocument(instructions: List<Instruction>) -> Document {
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "1", kind: "entry", name: "shipment", instructions: instructions };
+    let definitions: List<Definition> = [];
+    term Document {
+        revision: 1, nextId: 20, entryBodyId: "1", bodies: bodies, definitions: definitions,
+    };
+};
+
+defn inlineDocument() -> Document {
+    let entry: List<Instruction> = [];
+    entry <- movIns("2", 0, 6);
+    entry <- callIns("3", "5");
+    entry <- callIns("4", "5");
+    let inline: List<Instruction> = [];
+    inline <- addIns("7", 0, 0, 0);
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "1", kind: "entry", name: "shipment", instructions: entry };
+    bodies <- Body { id: "6", kind: "inline", name: "BlockTwice", instructions: inline };
+    let definitions: List<Definition> = [];
+    definitions <- Definition { id: "5", name: "BlockTwice", bodyId: "6" };
+    term Document {
+        revision: 1, nextId: 20, entryBodyId: "1", bodies: bodies, definitions: definitions,
+    };
+};
+
+defn profileNamed(result: EmitResult, name: String) -> ProfileSource {
+    foreach profile in result.profiles {
+        when profile.profile == name { term profile; };
+    };
+    let emptySpans: List<SourceSpan> = [];
+    term ProfileSource { profile: "", source: "", spans: emptySpans };
+};
+
+defn spanCount(spans: List<SourceSpan>, instructionId: String, target: String) -> Int {
+    let total: Int = 0;
+    foreach span in spans {
+        when span.instructionId == instructionId && span.target == target { total += 1; };
+    };
+    term total;
+};
+
+defn findSpan(spans: List<SourceSpan>, instructionId: String, target: String) -> SourceSpan {
+    foreach span in spans {
+        when span.instructionId == instructionId && span.target == target { term span; };
+    };
+    term SourceSpan {
+        instructionId: "", callPath: "", start: 0 - 1, end: 0 - 1, target: "", kind: "",
+    };
+};
+
+defn spanText(source: String, span: SourceSpan) -> String {
+    when span.start < 0 || span.end < span.start || span.end > source::Length { term ""; };
+    term source[span.start:span.end];
+};
+
+defn spansWithin(source: String, spans: List<SourceSpan>) -> Bool {
+    foreach span in spans {
+        when span.start < 0 || span.end < span.start || span.end > source::Length { term false; };
+    };
+    term true;
+};
+
+test golden_bytes_and_target_alternatives {
+    let profiles: List<String> = [];
+    profiles <- "aarch64";
+    profiles <- "riscv64";
+
+    // Existing mov+add fixture.
+    let movAddIns: List<Instruction> = [];
+    movAddIns <- movIns("2", 0, 6);
+    movAddIns <- addIns("3", 0, 0, 0);
+    let movAdd: EmitResult = emit(entryDocument(movAddIns), profiles);
+    expect movAdd.diagnostics::Length == 0;
+    expect movAdd.source == "section .text\nglobal shipment\nshipment:\n    mov r0, 6\n    add r0, r0, r0\n    ret";
+    expect movAdd.byteLength == movAdd.source::Length;
+    expect movAdd.spans::Length == 2;
+    expect spansWithin(movAdd.source, movAdd.spans);
+    expect spanText(movAdd.source, findSpan(movAdd.spans, "2", "portable")) == "    mov r0, 6\n";
+    expect spanText(movAdd.source, findSpan(movAdd.spans, "3", "portable")) == "    add r0, r0, r0\n";
+    expect findSpan(movAdd.spans, "2", "portable").start < findSpan(movAdd.spans, "3", "portable").start;
+    let aarch64: ProfileSource = profileNamed(movAdd, "aarch64");
+    let riscv64: ProfileSource = profileNamed(movAdd, "riscv64");
+    expect aarch64.source == "section .text\nglobal shipment\nshipment:\n    ldr x0, =6\n    add x0, x0, x0\n    ret";
+    expect riscv64.source == "section .text\nglobal shipment\nshipment:\n    li a0, 6\n    add a0, a0, a0\n    ret";
+
+    // Both target alternatives must survive as bytes and as spans.
+    let overrideIns: List<Instruction> = [];
+    overrideIns <- movIns("2", 0, 6);
+    overrideIns <- overrideAddIns("3", 3);
+    let both: EmitResult = emit(entryDocument(overrideIns), profiles);
+    expect both.source == "section .text\nglobal shipment\nshipment:\n    mov r0, 6\n    site\n    add r0, r0, r0\n    aarch64 => lsl r0, r0, #1\n    riscv64 => slli r0, r0, 1\n    end site\n    ret";
+    expect spansWithin(both.source, both.spans);
+    expect spanCount(both.spans, "3", "aarch64") == 1;
+    expect spanCount(both.spans, "3", "riscv64") == 1;
+    expect spanCount(both.spans, "3", "site") == 1;
+    expect spanText(both.source, findSpan(both.spans, "3", "aarch64")) == "    aarch64 => lsl r0, r0, #1\n";
+    expect spanText(both.source, findSpan(both.spans, "3", "riscv64")) == "    riscv64 => slli r0, r0, 1\n";
+    let bothArm: ProfileSource = profileNamed(both, "aarch64");
+    let bothRv: ProfileSource = profileNamed(both, "riscv64");
+    expect bothArm.source == "section .text\nglobal shipment\nshipment:\n    ldr x0, =6\n    lsl x0, x0, #1\n    ret";
+    expect bothRv.source == "section .text\nglobal shipment\nshipment:\n    li a0, 6\n    slli a0, a0, 1\n    ret";
+
+    // Authored symbolic text stays in the portable bytes; target profiles use
+    // the underlying operation spellings.
+    let symbolicIns: List<Instruction> = [];
+    let cargoStart: Instruction = Instruction {
+        id: "2", kind: 1, dst: 1, lhs: 0, rhs: 0, literal: 6,
+        overrideMask: 0, callTargetId: "", authored: "let cargo = 6",
+    };
+    let cargoAdd: Instruction = Instruction {
+        id: "3", kind: 2, dst: 1, lhs: 1, rhs: 1, literal: 0,
+        overrideMask: 0, callTargetId: "", authored: "cargo += cargo",
+    };
+    let cargoMove: Instruction = Instruction {
+        id: "4", kind: 9, dst: 0, lhs: 1, rhs: 0, literal: 0,
+        overrideMask: 0, callTargetId: "", authored: "r0 = cargo",
+    };
+    symbolicIns <- cargoStart;
+    symbolicIns <- cargoAdd;
+    symbolicIns <- cargoMove;
+    let symbolic: EmitResult = emit(entryDocument(symbolicIns), profiles);
+    expect symbolic.source == "section .text\nglobal shipment\nshipment:\n    let cargo = 6\n    cargo += cargo\n    r0 = cargo\n    ret";
+    expect profileNamed(symbolic, "aarch64").source == "section .text\nglobal shipment\nshipment:\n    ldr x1, =6\n    add x1, x1, x1\n    mov x0, x1\n    ret";
+    expect profileNamed(symbolic, "riscv64").source == "section .text\nglobal shipment\nshipment:\n    li a1, 6\n    add a1, a1, a1\n    mv a0, a1\n    ret";
+};
+
+test inline_definition_and_repeated_call_sites {
+    let profiles: List<String> = [];
+    profiles <- "aarch64";
+    profiles <- "riscv64";
+    let result: EmitResult = emit(inlineDocument(), profiles);
+    expect result.diagnostics::Length == 0;
+    expect result.source == "section .text\nglobal shipment\nshipment:\n    mov r0, 6\n    BlockTwice\n    BlockTwice\n    ret\n\ndefn BlockTwice\n    add r0, r0, r0\n";
+    expect spansWithin(result.source, result.spans);
+
+    let arm: ProfileSource = profileNamed(result, "aarch64");
+    let rv: ProfileSource = profileNamed(result, "riscv64");
+    expect arm.source == "section .text\nglobal shipment\nshipment:\n    ldr x0, =6\n    add x0, x0, x0\n    add x0, x0, x0\n    ret";
+    expect rv.source == "section .text\nglobal shipment\nshipment:\n    li a0, 6\n    add a0, a0, a0\n    add a0, a0, a0\n    ret";
+    expect spansWithin(arm.source, arm.spans);
+    expect spansWithin(rv.source, rv.spans);
+
+    // The same inline instruction identity appears at two distinct call sites.
+    expect spanCount(arm.spans, "7", "aarch64") == 2;
+    expect spanCount(rv.spans, "7", "riscv64") == 2;
+    let firstInner: SourceSpan = findSpan(arm.spans, "7", "aarch64");
+    let secondInner: SourceSpan = SourceSpan {
+        instructionId: "", callPath: "", start: 0 - 1, end: 0 - 1, target: "", kind: "",
+    };
+    foreach span in arm.spans {
+        when span.instructionId == "7" && span.callPath != firstInner.callPath { secondInner = span; };
+    };
+    expect secondInner.start > firstInner.start;
+    expect secondInner.callPath::Length > 0;
+    expect spanText(arm.source, firstInner) == "    add x0, x0, x0\n";
+    expect spanText(arm.source, secondInner) == "    add x0, x0, x0\n";
+    expect spanCount(arm.spans, "3", "aarch64") == 1;
+    expect spanCount(arm.spans, "4", "aarch64") == 1;
+
+    expect instructionLine(inlineDocument(), callIns("3", "5")) == "BlockTwice";
+    expect renderPreview(inlineDocument(), callIns("3", "5"), 1) == "add x0, x0, x0";
+    expect renderPreview(inlineDocument(), callIns("3", "5"), 2) == "add a0, a0, a0";
+};
+
+test fifth_instruction_and_span_order {
+    let profiles: List<String> = [];
+    profiles <- "aarch64";
+    profiles <- "riscv64";
+    let instructions: List<Instruction> = [];
+    instructions <- movIns("2", 0, 6);
+    instructions <- addIns("3", 0, 0, 0);
+    instructions <- movIns("4", 1, 9);
+    instructions <- subIns("5", 0, 0, 1);
+    instructions <- sexthIns("6", 0, 0);
+    let result: EmitResult = emit(entryDocument(instructions), profiles);
+    expect result.diagnostics::Length == 0;
+    expect result.source == "section .text\nglobal shipment\nshipment:\n    mov r0, 6\n    add r0, r0, r0\n    mov r1, 9\n    sub r0, r0, r1\n    sexth r0, r0\n    ret";
+    expect result.spans::Length == 5;
+    expect spansWithin(result.source, result.spans);
+    expect findSpan(result.spans, "2", "portable").start < findSpan(result.spans, "6", "portable").start;
+    expect spanText(result.source, findSpan(result.spans, "5", "portable")) == "    sub r0, r0, r1\n";
+    expect spanText(result.source, findSpan(result.spans, "6", "portable")) == "    sexth r0, r0\n";
+
+    expect profileNamed(result, "aarch64").source == "section .text\nglobal shipment\nshipment:\n    ldr x0, =6\n    add x0, x0, x0\n    ldr x1, =9\n    sub x0, x0, x1\n    sxth x0, w0\n    ret";
+    expect profileNamed(result, "riscv64").source == "section .text\nglobal shipment\nshipment:\n    li a0, 6\n    add a0, a0, a0\n    li a1, 9\n    sub a0, a0, a1\n    slli a0, a0, 48\n    srai a0, a0, 48\n    ret";
+};
+
+test unresolved_calls_and_profiles {
+    let missing: List<Instruction> = [];
+    missing <- callIns("2", "missing");
+    let rejected: EmitResult = emit(entryDocument(missing), []);
+    expect rejected.diagnostics::Length > 0;
+    expect rejected.diagnostics[0].code == "unresolved-call";
+    expect rejected.source == "";
+    expect rejected.byteLength == 0;
+    expect rejected.spans::Length == 0;
+    expect rejected.profiles::Length == 0;
+
+    let okIns: List<Instruction> = [];
+    okIns <- movIns("2", 0, 6);
+    let badProfile: List<String> = [];
+    badProfile <- "x86_64";
+    let unsupported: EmitResult = emit(entryDocument(okIns), badProfile);
+    expect unsupported.source::Length > 0;
+    expect unsupported.profiles::Length == 0;
+    expect unsupported.diagnostics::Length == 1;
+    expect unsupported.diagnostics[0].code == "unsupported-profile";
+};

@@ -42,6 +42,22 @@ ecall`;
     assert.equal(run.status, 0, String(run.error || run.stderr));
 }
 
+// SRC-001: the five-instruction golden program must match the real AArch64
+// and RV64 compiler outputs, not only the preview catalogue.
+function verifyFiveInstructionTargets() {
+    const source = 'section .text\nglobal shipment\nshipment:\n    mov r0, 6\n    add r0, r0, r0\n    mov r1, 9\n    sub r0, r0, r1\n    sexth r0, r0\n    ret';
+    const expected = {
+        aarch64: ['ldr x0, =6', 'add x0, x0, x0', 'ldr x1, =9', 'sub x0, x0, x1', 'sxth x0, w0', 'ret'],
+        riscv64: ['li a0, 6', 'add a0, a0, a0', 'li a1, 9', 'sub a0, a0, a1', 'slli a0, a0, 48', 'srai a0, a0, 48', 'ret'],
+    };
+    for (const arch of ['aarch64', 'riscv64']) {
+        checkTarget(source, arch, 3);
+        const actual = readFileSync('build/' + arch + '.s', 'utf8').trim().split('shipment:\n')[1];
+        assert.equal(actual, expected[arch].join('\n'));
+    }
+    console.log('Passed five-instruction AArch64/RV64 target checks');
+}
+
 async function exercise(page) {
     const click = id => page.click('#' + id);
     const expectValue = async n => {
@@ -648,6 +664,7 @@ async function main() {
         assert.deepEqual(errors, []);
         checkTarget(source, 'aarch64', 12);
         checkTarget(source, 'riscv64', 12);
+        verifyFiveInstructionTargets();
         console.log('Passed portrait editor and shipment.bad on AArch64 and RV64');
     } finally {
         await browser.close();

@@ -1,0 +1,367 @@
+// SRC-001: deterministic source emission from the ordered Document. The
+// portable bytes are the download source; every instruction ID maps to
+// half-open UTF-8 byte spans, including grouped target alternatives, and
+// requested target profiles are emitted as typed alternatives with their own
+// spans. Unresolved calls reject the emission instead of silently falling back.
+import {
+    Body,
+    Definition,
+    Diagnostic,
+    Document,
+    Instruction,
+    encodeInstruction,
+    findBodyIndex
+} from "./program.bv";
+import {
+    listingEncoded,
+    overrideMask,
+    registerName
+} from "./instructions.bv";
+
+struct SourceSpan {
+    instructionId: String;
+    callPath: String;
+    start: Int;
+    end: Int;
+    target: String;
+    kind: String;
+};
+
+struct ProfileSource {
+    profile: String;
+    source: String;
+    spans: List<SourceSpan>;
+};
+
+struct EmitResult {
+    source: String;
+    byteLength: Int;
+    spans: List<SourceSpan>;
+    profiles: List<ProfileSource>;
+    diagnostics: List<Diagnostic>;
+};
+
+struct EmitFragment {
+    text: String;
+    spans: List<SourceSpan>;
+};
+
+defn emitError(code: String, message: String, subject: String) -> Diagnostic {
+    term Diagnostic { code: code, message: message, subject: subject };
+};
+
+defn findDefinitionIndex(definitions: List<Definition>, definitionId: String) -> Int {
+    foreach i in 0..definitions::Length {
+        when definitions[i].id == definitionId { term i; };
+    };
+    term 0 - 1;
+};
+
+defn findDefinition(definitions: List<Definition>, definitionId: String) -> Definition {
+    let index: Int = findDefinitionIndex(definitions, definitionId);
+    when index < 0 { term Definition { id: "", name: "", bodyId: "" }; };
+    term definitions[index];
+};
+
+defn findBody(document: Document, bodyId: String) -> Body {
+    let index: Int = findBodyIndex(document.bodies, bodyId);
+    when index < 0 {
+        let empty: List<Instruction> = [];
+        term Body { id: "", kind: "", name: "", instructions: empty };
+    };
+    term document.bodies[index];
+};
+
+defn callName(document: Document, definitionId: String) -> String {
+    let definition: Definition = findDefinition(document.definitions, definitionId);
+    term definition.name;
+};
+
+defn maybeText(condition: Bool, value: String) -> String {
+    when condition { term value; };
+    term "";
+};
+
+defn profileName(target: Int) -> String {
+    when target == 1 { term "aarch64"; };
+    when target == 2 { term "riscv64"; };
+    term "portable";
+};
+
+// Indent every line of a target fragment; some catalogue alternatives expand
+// to more than one physical instruction (for example RV64 SEXTH).
+defn indentBlock(text: String) -> String {
+    let indented: String = "";
+    let start: Int = 0;
+    foreach i in 0..text::Length {
+        when byte_at(text, i) == 10 {
+            indented = indented + "    " + text[start:i] + "\n";
+            start = i + 1;
+        };
+    };
+    term indented + "    " + text[start:text::Length] + "\n";
+};
+
+// Display line for the four-row editor view (authored text and call names
+// remain visible; everything else uses the portable catalogue spelling).
+defn instructionLine(document: Document, instruction: Instruction) -> String {
+    when instruction.authored::Length > 0 { term instruction.authored; };
+    when instruction.kind == 10 { term callName(document, instruction.callTargetId); };
+    term listingEncoded(encodeInstruction(instruction), 0);
+};
+
+defn previewText(document: Document, instruction: Instruction, target: Int, depth: Int) -> String {
+    when instruction.kind != 10 {
+        term listingEncoded(encodeInstruction(instruction), target);
+    };
+    when depth >= 8 { term ""; };
+    let definition: Definition = findDefinition(document.definitions, instruction.callTargetId);
+    when definition.id::Length == 0 { term ""; };
+    let inline: Body = findBody(document, definition.bodyId);
+    let text: String = "";
+    foreach inner in inline.instructions {
+        let part: String = previewText(document, inner, target, depth + 1);
+        when part::Length > 0 {
+            when text::Length > 0 { text = text + "\n"; };
+            text = text + part;
+        };
+    };
+    term text;
+};
+
+defn renderPreview(document: Document, instruction: Instruction, target: Int) -> String {
+    term previewText(document, instruction, target, 0);
+};
+
+defn unresolvedCallDiagnostics(document: Document) -> List<Diagnostic> {
+    let errors: List<Diagnostic> = [];
+    foreach body in document.bodies {
+        foreach instruction in body.instructions {
+            when instruction.kind == 10 {
+                let definition: Definition = findDefinition(document.definitions, instruction.callTargetId);
+                when definition.id::Length == 0 {
+                    errors <- emitError(
+                        "unresolved-call",
+                        "A call instruction references a missing definition.",
+                        instruction.id
+                    );
+                };
+                when definition.id::Length > 0 && findBodyIndex(document.bodies, definition.bodyId) < 0 {
+                    errors <- emitError(
+                        "unresolved-call",
+                        "A call definition references a missing body.",
+                        instruction.id
+                    );
+                };
+            };
+        };
+    };
+    term errors;
+};
+
+defn portableFragment(document: Document, instruction: Instruction, callPath: String, offset: Int) -> EmitFragment {
+    let spans: List<SourceSpan> = [];
+    when instruction.authored::Length > 0 {
+        let text: String = "    " + instruction.authored + "\n";
+        spans <- SourceSpan {
+            instructionId: instruction.id,
+            callPath: callPath,
+            start: offset,
+            end: offset + text::Length,
+            target: "portable",
+            kind: "authored",
+        };
+        term EmitFragment { text: text, spans: spans };
+    };
+    when instruction.kind == 10 {
+        let text: String = "    " + callName(document, instruction.callTargetId) + "\n";
+        spans <- SourceSpan {
+            instructionId: instruction.id,
+            callPath: callPath,
+            start: offset,
+            end: offset + text::Length,
+            target: "portable",
+            kind: "call",
+        };
+        term EmitFragment { text: text, spans: spans };
+    };
+    let encoded: Int = encodeInstruction(instruction);
+    let mask: Int = overrideMask(encoded);
+    when instruction.kind == 8 && mask != 0 {
+        let line: String = listingEncoded(encoded, 0);
+        let dst: String = registerName(0, encoded / 10 % 10);
+        let lhs: String = registerName(0, encoded / 100 % 10);
+        let args: String = dst + ", " + lhs;
+        let siteLead: String = "    site\n";
+        let head: String = siteLead + "    " + line + "\n";
+        let altA: String = maybeText(mask >= 2, "    aarch64 => lsl " + args + ", #1\n");
+        let altR: String = maybeText(mask % 2 == 1, "    riscv64 => slli " + args + ", 1\n");
+        let tail: String = "    end site\n";
+        let text: String = head + altA + altR + tail;
+        let instrStart: Int = offset + siteLead::Length;
+        let afterInstr: Int = offset + head::Length;
+        let altAStart: Int = afterInstr;
+        let altAEnd: Int = altAStart + altA::Length;
+        let altRStart: Int = altAEnd;
+        let altREnd: Int = altRStart + altR::Length;
+        spans <- SourceSpan {
+            instructionId: instruction.id, callPath: callPath,
+            start: instrStart, end: afterInstr,
+            target: "portable", kind: "instruction",
+        };
+        when mask >= 2 {
+            spans <- SourceSpan {
+                instructionId: instruction.id, callPath: callPath,
+                start: altAStart, end: altAEnd,
+                target: "aarch64", kind: "alternative",
+            };
+        };
+        when mask % 2 == 1 {
+            spans <- SourceSpan {
+                instructionId: instruction.id, callPath: callPath,
+                start: altRStart, end: altREnd,
+                target: "riscv64", kind: "alternative",
+            };
+        };
+        spans <- SourceSpan {
+            instructionId: instruction.id, callPath: callPath,
+            start: offset, end: offset + text::Length,
+            target: "site", kind: "grouped",
+        };
+        term EmitFragment { text: text, spans: spans };
+    };
+    let line: String = listingEncoded(encoded, 0);
+    let text: String = "    " + line + "\n";
+    spans <- SourceSpan {
+        instructionId: instruction.id, callPath: callPath,
+        start: offset, end: offset + text::Length,
+        target: "portable", kind: "instruction",
+    };
+    term EmitFragment { text: text, spans: spans };
+};
+
+// Target-profile fragment. Calls expand their inline body instead of emitting
+// a call name; each expanded inner instruction carries the call path as its
+// provenance, and the call itself maps to the whole expansion range.
+defn profileFragment(document: Document, instruction: Instruction, callPath: String, offset: Int, target: Int) -> EmitFragment {
+    let spans: List<SourceSpan> = [];
+    when instruction.kind == 10 {
+        let definition: Definition = findDefinition(document.definitions, instruction.callTargetId);
+        when definition.id::Length == 0 { term EmitFragment { text: "", spans: spans }; };
+        let inline: Body = findBody(document, definition.bodyId);
+        when inline.id::Length == 0 { term EmitFragment { text: "", spans: spans }; };
+        let childPath: String = match callPath::Length {
+            0 => instruction.id,
+            _ => callPath + "/" + instruction.id,
+        };
+        let text: String = "";
+        let cursor: Int = offset;
+        foreach inner in inline.instructions {
+            let fragment: EmitFragment = profileFragment(document, inner, childPath, cursor, target);
+            text = text + fragment.text;
+            foreach span in fragment.spans { spans <- span; };
+            cursor += fragment.text::Length;
+        };
+        when text::Length > 0 {
+            spans <- SourceSpan {
+                instructionId: instruction.id, callPath: callPath,
+                start: offset, end: cursor,
+                target: profileName(target), kind: "call",
+            };
+        };
+        term EmitFragment { text: text, spans: spans };
+    };
+    let line: String = listingEncoded(encodeInstruction(instruction), target);
+    let text: String = indentBlock(line);
+    spans <- SourceSpan {
+        instructionId: instruction.id, callPath: callPath,
+        start: offset, end: offset + text::Length,
+        target: profileName(target), kind: "instruction",
+    };
+    term EmitFragment { text: text, spans: spans };
+};
+
+defn buildProfileSource(document: Document, entry: Body, name: String, target: Int) -> ProfileSource {
+    let source: String = "section .text\nglobal shipment\nshipment:\n";
+    let offset: Int = source::Length;
+    let spans: List<SourceSpan> = [];
+    foreach instruction in entry.instructions {
+        let fragment: EmitFragment = profileFragment(document, instruction, "", offset, target);
+        source = source + fragment.text;
+        foreach span in fragment.spans { spans <- span; };
+        offset += fragment.text::Length;
+    };
+    let retText: String = "    ret";
+    source = source + retText;
+    term ProfileSource { profile: name, source: source, spans: spans };
+};
+
+defn emit(document: Document, profiles: List<String>) -> EmitResult {
+    let errors: List<Diagnostic> = unresolvedCallDiagnostics(document);
+    let noSource: String = "";
+    let noSpans: List<SourceSpan> = [];
+    let noProfiles: List<ProfileSource> = [];
+    let errorFlag: Bool = errors::Length > 0;
+    let entryIndex: Int = findBodyIndex(document.bodies, document.entryBodyId);
+    when !errorFlag && entryIndex < 0 {
+        errors <- emitError("missing-entry-body", "The document entry body is missing.", document.entryBodyId);
+        errorFlag = true;
+    };
+    when errorFlag {
+        term EmitResult {
+            source: noSource, byteLength: 0, spans: noSpans,
+            profiles: noProfiles, diagnostics: errors,
+        };
+    };
+    let entry: Body = document.bodies[entryIndex];
+    let source: String = "section .text\nglobal shipment\nshipment:\n";
+    let offset: Int = source::Length;
+    let spans: List<SourceSpan> = [];
+    let hasCall: Bool = false;
+    foreach instruction in entry.instructions {
+        let fragment: EmitFragment = portableFragment(document, instruction, "", offset);
+        source = source + fragment.text;
+        foreach span in fragment.spans { spans <- span; };
+        offset += fragment.text::Length;
+        when instruction.kind == 10 { hasCall = true; };
+    };
+    let retText: String = "    ret";
+    source = source + retText;
+    offset += retText::Length;
+    when hasCall {
+        foreach definition in document.definitions {
+            let bodyIndex: Int = findBodyIndex(document.bodies, definition.bodyId);
+            when bodyIndex >= 0 {
+                let header: String = "\n\ndefn " + definition.name + "\n";
+                source = source + header;
+                offset += header::Length;
+                let inline: Body = document.bodies[bodyIndex];
+                foreach inner in inline.instructions {
+                    let fragment: EmitFragment = portableFragment(document, inner, definition.id, offset);
+                    source = source + fragment.text;
+                    foreach span in fragment.spans { spans <- span; };
+                    offset += fragment.text::Length;
+                };
+            };
+        };
+    };
+    let profileSources: List<ProfileSource> = [];
+    foreach profile in profiles {
+        when profile == "aarch64" {
+            profileSources <- buildProfileSource(document, entry, "aarch64", 1);
+        };
+        when profile == "riscv64" {
+            profileSources <- buildProfileSource(document, entry, "riscv64", 2);
+        };
+        when profile != "aarch64" && profile != "riscv64" {
+            errors <- emitError("unsupported-profile", "The requested target profile is not supported.", profile);
+        };
+    };
+    term EmitResult {
+        source: source,
+        byteLength: source::Length,
+        spans: spans,
+        profiles: profileSources,
+        diagnostics: errors,
+    };
+};

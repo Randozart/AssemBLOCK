@@ -44,8 +44,6 @@ import {
 import {
     OpArgs,
     OpSpec,
-    emitEncoded,
-    listingEncoded,
     lookupByKind,
     mnemonicForKind,
     overrideMask,
@@ -59,6 +57,12 @@ import {
     starterFixture,
     starterLimits
 } from "./src/execution.bv";
+import {
+    EmitResult,
+    emit,
+    instructionLine,
+    renderPreview
+} from "./src/emit.bv";
 
 // EDIT-001: the typed Document is authoritative. The visible four slots are a
 // derived view adapter; every mutation goes through src/edits.bv commands.
@@ -269,30 +273,9 @@ defn bodyById(document: Document, bodyId: String) -> Body {
     term document.bodies[index];
 };
 
-defn definitionById(document: Document, definitionId: String) -> Definition {
-    foreach definition in document.definitions {
-        when definition.id == definitionId { term definition; };
-    };
-    term Definition { id: "", name: "", bodyId: "" };
-};
-
-defn definitionBodyById(document: Document, definitionId: String) -> Body {
-    let definition: Definition = definitionById(document, definitionId);
-    when definition.bodyId::Length == 0 {
-        let empty: List<Instruction> = [];
-        term Body { id: "", kind: "", name: "", instructions: empty };
-    };
-    term bodyById(document, definition.bodyId);
-};
-
 defn firstDefinitionId(document: Document) -> String {
     when document.definitions::Length == 0 { term ""; };
     term document.definitions[0].id;
-};
-
-defn callName(document: Document, definitionId: String) -> String {
-    let definition: Definition = definitionById(document, definitionId);
-    term definition.name;
 };
 
 defn instructionFromOp(op: Int, callTarget: String) -> Instruction {
@@ -343,50 +326,6 @@ defn moveAnchorFor(document: Document, fromLine: Int, requested: Int, insert: Bo
     term remaining[adjusted - 1].id;
 };
 
-defn displayLineOf(document: Document, instruction: Instruction) -> String {
-    when instruction.authored::Length > 0 { term instruction.authored; };
-    when instruction.kind == 10 { term callName(document, instruction.callTargetId); };
-    term listingEncoded(encodeInstruction(instruction), 0);
-};
-
-defn previewOfInstruction(document: Document, instruction: Instruction, target: Int) -> String {
-    when instruction.kind != 10 { term listingEncoded(encodeInstruction(instruction), target); };
-    let inline: Body = definitionBodyById(document, instruction.callTargetId);
-    let text: String = "";
-    foreach i in 0..inline.instructions::Length {
-        when i > 0 { text = text + "\n"; };
-        text = text + listingEncoded(encodeInstruction(inline.instructions[i]), target);
-    };
-    term text;
-};
-
-defn sourceLineOf(document: Document, instruction: Instruction) -> String {
-    when instruction.authored::Length > 0 { term "    " + instruction.authored + "\n"; };
-    when instruction.kind == 10 { term "    " + callName(document, instruction.callTargetId) + "\n"; };
-    term emitEncoded(encodeInstruction(instruction), "");
-};
-
-defn sourceOf(document: Document) -> String {
-    let body: Body = entryBodyOf(document);
-    let text: String = "section .text\nglobal shipment\nshipment:\n";
-    let hasCall: Bool = false;
-    foreach instruction in body.instructions {
-        text = text + sourceLineOf(document, instruction);
-        when instruction.kind == 10 { hasCall = true; };
-    };
-    text = text + "    ret";
-    when hasCall {
-        foreach definition in document.definitions {
-            let inline: Body = bodyById(document, definition.bodyId);
-            text = text + "\n\ndefn " + definition.name + "\n";
-            foreach inner in inline.instructions {
-                text = text + emitEncoded(encodeInstruction(inner), "");
-            };
-        };
-    };
-    term text;
-};
-
 struct DerivedView {
     count: Int;
     a: Int;
@@ -418,6 +357,7 @@ struct DerivedView {
     customName: String;
     symbolic: Bool;
     revision: Int;
+    sourceError: String;
 };
 
 defn deriveView(document: Document) -> DerivedView {
@@ -448,30 +388,30 @@ defn deriveView(document: Document) -> DerivedView {
     when count > 0 {
         a = encodeInstruction(instructions[0]);
         id1 = instructions[0].id;
-        line1 = displayLineOf(document, instructions[0]);
-        arm1 = previewOfInstruction(document, instructions[0], 1);
-        rv1 = previewOfInstruction(document, instructions[0], 2);
+        line1 = instructionLine(document, instructions[0]);
+        arm1 = renderPreview(document, instructions[0], 1);
+        rv1 = renderPreview(document, instructions[0], 2);
     };
     when count > 1 {
         b = encodeInstruction(instructions[1]);
         id2 = instructions[1].id;
-        line2 = displayLineOf(document, instructions[1]);
-        arm2 = previewOfInstruction(document, instructions[1], 1);
-        rv2 = previewOfInstruction(document, instructions[1], 2);
+        line2 = instructionLine(document, instructions[1]);
+        arm2 = renderPreview(document, instructions[1], 1);
+        rv2 = renderPreview(document, instructions[1], 2);
     };
     when count > 2 {
         c = encodeInstruction(instructions[2]);
         id3 = instructions[2].id;
-        line3 = displayLineOf(document, instructions[2]);
-        arm3 = previewOfInstruction(document, instructions[2], 1);
-        rv3 = previewOfInstruction(document, instructions[2], 2);
+        line3 = instructionLine(document, instructions[2]);
+        arm3 = renderPreview(document, instructions[2], 1);
+        rv3 = renderPreview(document, instructions[2], 2);
     };
     when count > 3 {
         d = encodeInstruction(instructions[3]);
         id4 = instructions[3].id;
-        line4 = displayLineOf(document, instructions[3]);
-        arm4 = previewOfInstruction(document, instructions[3], 1);
-        rv4 = previewOfInstruction(document, instructions[3], 2);
+        line4 = instructionLine(document, instructions[3]);
+        arm4 = renderPreview(document, instructions[3], 1);
+        rv4 = renderPreview(document, instructions[3], 2);
     };
     let bodySize: Int = 0;
     let bodyA: Int = 0;
@@ -493,6 +433,11 @@ defn deriveView(document: Document) -> DerivedView {
     foreach instruction in instructions {
         when instruction.authored::Length > 0 { symbolic = true; };
     };
+    let emitted: EmitResult = emit(document, ["aarch64", "riscv64"]);
+    let sourceError: String = match emitted.diagnostics::Length {
+        0 => "",
+        _ => emitted.diagnostics[0].code,
+    };
     term DerivedView {
         count: count,
         a: a, b: b, c: c, d: d,
@@ -500,12 +445,13 @@ defn deriveView(document: Document) -> DerivedView {
         line1: line1, line2: line2, line3: line3, line4: line4,
         arm1: arm1, arm2: arm2, arm3: arm3, arm4: arm4,
         rv1: rv1, rv2: rv2, rv3: rv3, rv4: rv4,
-        source: sourceOf(document),
+        source: emitted.source,
         bodySize: bodySize,
         bodyA: bodyA, bodyB: bodyB, bodyC: bodyC, bodyD: bodyD,
         customName: customName,
         symbolic: symbolic,
         revision: document.revision,
+        sourceError: sourceError,
     };
 };
 
@@ -613,23 +559,6 @@ defn overrides(op: Int) -> Int {
 }
 defn mnemonic(kind: Int) -> String {
     term mnemonicForKind(kind);
-}
-// Preview the assembler text for the supported compiler profiles only.
-defn listing(op: Int, target: Int) -> String {
-    term listingEncoded(op, target);
-}
-defn preview(op: Int, target: Int) -> String {
-    when op != 10 { term listing(op, target); };
-    let text: String = "";
-    foreach j in 0..bodySize {
-        let inner: Int = match j { 0 => bodyA, 1 => bodyB, 2 => bodyC, _ => bodyD, };
-        when j > 0 { text = text + "\n"; };
-        text = text + listing(inner, target);
-    };
-    term text;
-}
-defn emit(op: Int, name: String) -> String {
-    term emitEncoded(op, name);
 }
 // Reject invalid text before conversion, including empty and fractional inputs.
 defn parse_literal(text: String) -> Int {
@@ -1060,6 +989,7 @@ txn edit(command: Int) [true][count >= 0 && count <= 4] {
         let model: ModelStatus = currentModelStatus();
         modelCount = model.instructionCount;
         modelError = model.errorCode;
+        when view.sourceError::Length > 0 { modelError = view.sourceError; };
     };
     term;
 }
