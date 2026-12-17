@@ -1,0 +1,197 @@
+// UI-001: bounded viewport calculation over stable instruction identities and
+// pure gesture-to-command dispatch. The canvas renders only this window; the
+// caller owns scroll state, selection and drafts.
+import {
+    Document,
+    Instruction,
+    findBodyIndex
+} from "./program.bv";
+import {
+    Delete,
+    DeleteCommand,
+    EditCommand,
+    Insert,
+    InsertCommand,
+    Move,
+    MoveCommand,
+    Patch,
+    PatchCommand,
+    Replace,
+    ReplaceCommand
+} from "./edits.bv";
+
+struct WindowViewport {
+    scrollTop: Int;
+    height: Int;
+    rowHeight: Int;
+    overscan: Int;
+};
+
+struct EditorWindow {
+    start: Int;
+    end: Int;
+    ids: List<String>;
+    topOffset: Int;
+    bottomOffset: Int;
+    scrollTop: Int;
+};
+
+struct InsertGesture {
+    bodyId: String;
+    beforeId: String;
+    instruction: Instruction;
+};
+
+struct ReplaceGesture {
+    bodyId: String;
+    instructionId: String;
+    instruction: Instruction;
+};
+
+struct MoveGesture {
+    bodyId: String;
+    instructionId: String;
+    beforeId: String;
+};
+
+struct DeleteGesture {
+    bodyId: String;
+    instructionId: String;
+};
+
+struct PatchGesture {
+    bodyId: String;
+    instructionId: String;
+    instruction: Instruction;
+};
+
+enum EditorGesture {
+    InsertAt(InsertGesture),
+    ReplaceAt(ReplaceGesture),
+    MoveBefore(MoveGesture),
+    DeleteAt(DeleteGesture),
+    PatchAt(PatchGesture),
+};
+
+defn maxInstructions() -> Int {
+    term 512;
+};
+
+defn rowHeight() -> Int {
+    term 72;
+};
+
+defn overscanRows() -> Int {
+    term 3;
+};
+
+defn defaultViewportHeight() -> Int {
+    term 640;
+};
+
+defn withinInstructionLimit(count: Int, adding: Int) -> Bool {
+    when count < 0 || adding < 0 { term false; };
+    term count + adding <= maxInstructions();
+};
+
+defn clamp(value: Int, low: Int, high: Int) -> Int {
+    let upper: Int = high;
+    when upper < low { upper = low; };
+    let result: Int = value;
+    when result < low { result = low; };
+    when result > upper { result = upper; };
+    term result;
+};
+
+defn orderIds(document: Document) -> List<String> {
+    let ids: List<String> = [];
+    let bodyIndex: Int = findBodyIndex(document.bodies, document.entryBodyId);
+    when bodyIndex < 0 { term ids; };
+    let instructions: List<Instruction> = document.bodies[bodyIndex].instructions;
+    foreach i in 0..instructions::Length {
+        ids <- instructions[i].id;
+    };
+    term ids;
+};
+
+// Return a bounded set of stable IDs plus the offsets needed by a virtual
+// scroller. When anchorId is supplied and outside the current viewport, the
+// returned scrollTop reveals it; otherwise scrollTop is clamped unchanged.
+defn window(order: List<String>, anchorId: String, viewport: WindowViewport) -> EditorWindow {
+    let rowH: Int = viewport.rowHeight;
+    when rowH < 1 { rowH = 1; };
+    let height: Int = viewport.height;
+    when height < rowH { height = rowH; };
+    let overscan: Int = viewport.overscan;
+    when overscan < 0 { overscan = 0; };
+    let total: Int = order::Length;
+    let bodyRows: Int = height / rowH;
+    when bodyRows < 1 { bodyRows = 1; };
+    let maxScroll: Int = total * rowH - height;
+    when maxScroll < 0 { maxScroll = 0; };
+    let adjusted: Int = clamp(viewport.scrollTop, 0, maxScroll);
+    let anchorIndex: Int = 0 - 1;
+    foreach i in 0..total {
+        when order[i] == anchorId && anchorId::Length > 0 { anchorIndex = i; };
+    };
+    when anchorIndex >= 0 {
+        let topRow: Int = adjusted / rowH;
+        let bottomRow: Int = topRow + bodyRows;
+        when anchorIndex < topRow { adjusted = anchorIndex * rowH; };
+        when anchorIndex >= bottomRow {
+            adjusted = (anchorIndex - bodyRows + 1) * rowH;
+            when adjusted < 0 { adjusted = 0; };
+        };
+        adjusted = clamp(adjusted, 0, maxScroll);
+    };
+    let span: Int = bodyRows + overscan * 2;
+    let maxStart: Int = total - span;
+    when maxStart < 0 { maxStart = 0; };
+    let start: Int = adjusted / rowH - overscan;
+    when start < 0 { start = 0; };
+    when start > maxStart { start = maxStart; };
+    let end: Int = start + span;
+    when end > total { end = total; };
+    let ids: List<String> = [];
+    foreach i in 0..total {
+        when i >= start && i < end { ids <- order[i]; };
+    };
+    term EditorWindow {
+        start: start,
+        end: end,
+        ids: ids,
+        topOffset: start * rowH,
+        bottomOffset: end * rowH,
+        scrollTop: adjusted,
+    };
+};
+
+defn dispatch(gesture: EditorGesture) -> EditCommand {
+    term match gesture {
+        InsertAt(g) => Insert(InsertCommand {
+            bodyId: g.bodyId,
+            beforeId: g.beforeId,
+            instruction: g.instruction,
+            preferredId: "",
+        }),
+        ReplaceAt(g) => Replace(ReplaceCommand {
+            bodyId: g.bodyId,
+            instructionId: g.instructionId,
+            instruction: g.instruction,
+        }),
+        MoveBefore(g) => Move(MoveCommand {
+            bodyId: g.bodyId,
+            instructionId: g.instructionId,
+            beforeId: g.beforeId,
+        }),
+        DeleteAt(g) => Delete(DeleteCommand {
+            bodyId: g.bodyId,
+            instructionId: g.instructionId,
+        }),
+        PatchAt(g) => Patch(PatchCommand {
+            bodyId: g.bodyId,
+            instructionId: g.instructionId,
+            instruction: g.instruction,
+        }),
+    };
+};

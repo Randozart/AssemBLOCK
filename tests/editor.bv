@@ -1,0 +1,226 @@
+// UI-001: deterministic visible windows, anchor reveal, explicit limits and
+// gesture-to-Command dispatch. Commands are applied through src/edits.bv so
+// the test checks the shared boundary rather than a parallel implementation.
+import { to_string } from "std/string";
+import {
+    Body,
+    Definition,
+    Diagnostic,
+    Document,
+    Instruction,
+    emptyDocument
+} from "../src/program.bv";
+import {
+    EditResult,
+    Restore,
+    RestoreCommand,
+    apply
+} from "../src/edits.bv";
+import {
+    DeleteAt,
+    DeleteGesture,
+    EditorGesture,
+    InsertAt,
+    InsertGesture,
+    MoveBefore,
+    MoveGesture,
+    PatchAt,
+    PatchGesture,
+    ReplaceAt,
+    ReplaceGesture,
+    WindowViewport,
+    EditorWindow,
+    dispatch,
+    maxInstructions,
+    orderIds,
+    overscanRows,
+    rowHeight,
+    window,
+    withinInstructionLimit
+} from "../src/editor.bv";
+
+defn stringIds(count: Int) -> List<String> {
+    let ids: List<String> = [];
+    foreach i in 0..count {
+        ids <- "id" + to_string(i + 1);
+    };
+    term ids;
+};
+
+defn movIns(id: String, dst: Int, literal: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: 1, dst: dst, lhs: 0, rhs: 0, literal: literal,
+        overrideMask: 0, callTargetId: "", authored: "",
+    };
+};
+
+defn documentWith(count: Int) -> Document {
+    let instructions: List<Instruction> = [];
+    foreach i in 0..count {
+        instructions <- movIns(to_string(i + 2), 0, i + 1);
+    };
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "1", kind: "entry", name: "shipment", instructions: instructions };
+    let definitions: List<Definition> = [];
+    term Document {
+        revision: 0,
+        nextId: count + 2,
+        entryBodyId: "1",
+        bodies: bodies,
+        definitions: definitions,
+    };
+};
+
+defn applied(result: Result<EditResult, List<Diagnostic>>) -> EditResult {
+    term match result {
+        Ok(value) => value,
+        Err(_) => EditResult {
+            document: emptyDocument(),
+            inverse: Restore(RestoreCommand { bodyId: "", instructions: [] }),
+            changedIds: [],
+            invalidatedIds: [],
+            focusId: "",
+            changed: false,
+        },
+    };
+};
+
+defn viewport(scrollTop: Int, height: Int, row: Int, margin: Int) -> WindowViewport {
+    term WindowViewport { scrollTop: scrollTop, height: height, rowHeight: row, overscan: margin };
+};
+
+test window_is_bounded_and_clamps_to_program {
+    let order: List<String> = stringIds(100);
+    let top: EditorWindow = window(order, "", viewport(0, 480, 80, 2));
+    expect top.start == 0;
+    expect top.end == 10;
+    expect top.ids::Length == 10;
+    expect top.ids[0] == "id1";
+    expect top.ids[9] == "id10";
+    expect top.topOffset == 0;
+    expect top.bottomOffset == 800;
+    expect top.scrollTop == 0;
+
+    let middle: EditorWindow = window(order, "", viewport(2400, 480, 80, 2));
+    expect middle.start == 28;
+    expect middle.end == 38;
+    expect middle.ids[0] == "id29";
+    expect middle.ids[9] == "id38";
+    expect middle.topOffset == 2240;
+    expect middle.bottomOffset == 3040;
+    expect middle.scrollTop == 2400;
+
+    // The requested scroll is beyond the last row: show the final bounded
+    // window and report the maximum valid scroll offset.
+    let bottom: EditorWindow = window(order, "", viewport(99999, 480, 80, 2));
+    expect bottom.start == 90;
+    expect bottom.end == 100;
+    expect bottom.ids[0] == "id91";
+    expect bottom.ids[9] == "id100";
+    expect bottom.scrollTop == 7520;
+
+    let empty: EditorWindow = window([], "", viewport(400, 480, 80, 2));
+    expect empty.start == 0;
+    expect empty.end == 0;
+    expect empty.ids::Length == 0;
+    expect empty.scrollTop == 0;
+
+    let tiny: EditorWindow = window(order, "", viewport(0 - 50, 0, 0, 0 - 3));
+    expect tiny.start == 0;
+    expect tiny.end == 1;
+    expect tiny.ids::Length == 1;
+    expect tiny.scrollTop == 0;
+};
+
+test anchor_reveals_offscreen_identity_without_losing_bounds {
+    let order: List<String> = stringIds(100);
+    let below: EditorWindow = window(order, "id50", viewport(0, 480, 80, 2));
+    expect below.scrollTop == 3520;
+    expect below.start == 42;
+    expect below.end == 52;
+    expect below.ids::Length == 10;
+    expect below.ids[0] == "id43";
+    expect below.ids[7] == "id50";
+
+    let above: EditorWindow = window(order, "id10", viewport(4000, 480, 80, 2));
+    expect above.scrollTop == 720;
+    expect above.start == 7;
+    expect above.end == 17;
+    expect above.ids[2] == "id10";
+
+    let visible: EditorWindow = window(order, "id5", viewport(0, 480, 80, 2));
+    expect visible.scrollTop == 0;
+    expect visible.start == 0;
+    expect visible.end == 10;
+
+    let missing: EditorWindow = window(order, "missing", viewport(2400, 480, 80, 2));
+    expect missing.scrollTop == 2400;
+    expect missing.start == 28;
+    expect missing.end == 38;
+};
+
+test instruction_limit_is_explicit_and_stable {
+    expect maxInstructions() == 512;
+    expect rowHeight() == 72;
+    expect overscanRows() == 3;
+    expect withinInstructionLimit(511, 1);
+    expect !withinInstructionLimit(512, 1);
+    expect withinInstructionLimit(512, 0);
+    expect !withinInstructionLimit(0, 513);
+    expect !withinInstructionLimit(0 - 1, 0);
+};
+
+test gesture_dispatch_round_trips_through_the_shared_edit_boundary {
+    let doc: Document = documentWith(3);
+    let initialIds: List<String> = orderIds(doc);
+    expect initialIds::Length == 3;
+    expect initialIds[0] == "2";
+    expect initialIds[1] == "3";
+    expect initialIds[2] == "4";
+
+    let insertGesture: EditorGesture = InsertAt(InsertGesture {
+        bodyId: "1", beforeId: "4", instruction: movIns("", 0, 7),
+    });
+    let inserted: EditResult = applied(apply(doc, 0, dispatch(insertGesture)));
+    expect inserted.changed;
+    expect orderIds(inserted.document)[0] == "2";
+    expect orderIds(inserted.document)[1] == "3";
+    expect orderIds(inserted.document)[3] == "4";
+    expect inserted.document.bodies[0].instructions[2].literal == 7;
+
+    let replaceGesture: EditorGesture = ReplaceAt(ReplaceGesture {
+        bodyId: "1", instructionId: "3", instruction: movIns("ignored", 0, 20),
+    });
+    let replaced: EditResult = applied(apply(doc, 0, dispatch(replaceGesture)));
+    expect replaced.changed;
+    expect replaced.document.bodies[0].instructions[1].id == "3";
+    expect replaced.document.bodies[0].instructions[1].literal == 20;
+
+    let moveGesture: EditorGesture = MoveBefore(MoveGesture {
+        bodyId: "1", instructionId: "4", beforeId: "2",
+    });
+    let moved: EditResult = applied(apply(doc, 0, dispatch(moveGesture)));
+    expect moved.changed;
+    expect orderIds(moved.document)[0] == "4";
+    expect orderIds(moved.document)[1] == "2";
+    expect orderIds(moved.document)[2] == "3";
+
+    let patchGesture: EditorGesture = PatchAt(PatchGesture {
+        bodyId: "1", instructionId: "2", instruction: movIns("ignored", 1, 9),
+    });
+    let patched: EditResult = applied(apply(doc, 0, dispatch(patchGesture)));
+    expect patched.changed;
+    expect patched.document.bodies[0].instructions[0].id == "2";
+    expect patched.document.bodies[0].instructions[0].dst == 1;
+    expect patched.document.bodies[0].instructions[0].literal == 9;
+
+    let deleteGesture: EditorGesture = DeleteAt(DeleteGesture {
+        bodyId: "1", instructionId: "3",
+    });
+    let deleted: EditResult = applied(apply(doc, 0, dispatch(deleteGesture)));
+    expect deleted.changed;
+    let remaining: List<String> = orderIds(deleted.document);
+    expect remaining::Length == 2;
+    expect remaining[0] == "2";
+    expect remaining[1] == "4";
+};

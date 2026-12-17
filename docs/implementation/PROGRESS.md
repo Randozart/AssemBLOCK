@@ -224,3 +224,32 @@ Checks — final review-tree `make test` passed 30 Briev tests (9 CORE-002 + 8 I
 Evidence — portable label `src-001-ordered-source-emission`; complete logs remain private outside the checkout. Compiler issue is tracked at https://github.com/Randozart/briev-lang/issues/300 and in `ISSUES.md` GAP-2026-12-17-02.
 Blockers — none; RBV/WASM struct-handle workarounds remain recorded in GAP-2026-12-17-02.
 Next — UI-001 (`packages/foundation.md#ui-001`), *Remove the four-block ceiling*.
+
+## UI-001 · active · 2026-12-17T19:11:58+01:00 · codex
+
+Baseline and plan — `ed06f05` (SRC-001 complete); plan [ui-001-scrollable-program-window](../plans/2026-12-17-191158-ui-001-scrollable-program-window.md). Briev source `ebfa36c74` has unrelated external edits (including `benchmarks/RUNS.md`); they are preserved. Pinned compiler binary SHA-256 `3df3ececf927858526662f8cdfca9a30fee1c97b100db20cabe7056692b275e0` is used without rebuilding Briev.
+Scope — add `src/editor.bv` window/gesture boundary and `tests/editor.bv`; replace the four fixed slots in `index.rbv` with a virtualized object-row canvas over stable IDs; add browser coverage in `smoke.cjs`; update docs and queue records.
+Checks — baseline `make test` passed at `ed06f05`; implementation and focused checks pending. Compiler freshness is unavailable because Briev's unrelated dirty sources are newer than the pinned binary.
+Evidence — portable label `ui-001-scrollable-program-window`; private logs remain outside the checkout.
+Blockers — none in AssemBLOCK; do not rebuild or modify the concurrently dirty Briev checkout.
+Next — implement the editor boundary and virtualized canvas, then run focused and full verification.
+
+## UI-001 · review · 2026-12-17T19:49:27+01:00 · codex
+
+Baseline and plan — `ed06f05` (SRC-001 complete); plan [ui-001-scrollable-program-window](../plans/2026-12-17-191158-ui-001-scrollable-program-window.md). Briev source `ebfa36c74` with unrelated external edits preserved; pinned release binary SHA-256 `3df3ececf927858526662f8cdfca9a30fee1c97b100db20cabe7056692b275e0`.
+Changed files — `src/editor.bv`, `tests/editor.bv`, `index.rbv`, `Makefile`, `smoke.cjs`, `README.md`, `docs/AGENT_GUIDE.md`, `docs/architecture/program-model.md`, `ISSUES.md` and implementation/plan records.
+Behavior — `src/editor.bv` computes bounded visible windows with anchor reveal and dispatches insert/replace/move/delete/patch gestures. `index.rbv` renders a virtualized object-row canvas over stable IDs, keeps selection/drafts/profiles/readouts across native scroll, exposes 512-instruction limit diagnostics, routes gestures through ordered commands and removes the four-slot adapter.
+Checks — `brievc test tests/editor.bv` passed 4/4. Full `make test` passed 34 Briev tests, 20 legacy fixtures with 38 QEMU AArch64/RV64 target runs, five-instruction real-target checks, portrait/editor, `editModel`, `executionView` and UI-001 browser checks (fifth insert, 100-row window, hidden profiles, move hundredth to start, offscreen patch/run, draft across scroll, outside drop, 512 limit and portrait/desktop geometry). Compiler findings are recorded in `ISSUES.md` GAP-2026-12-17-03.
+Evidence — portable label `ui-001-scrollable-program-window`; private logs remain outside the checkout.
+Blockers — none; Briev checkout remains externally dirty, so its release binary is pinned and `brievc freshness` is unavailable.
+Next — freeze the final recorded tree, commit UI-001 and rerun the final checks.
+
+## UI-001 · done · 2026-12-17T19:49:44+01:00 · codex
+
+Baseline and plan — `ed06f05` (SRC-001 complete); plan [ui-001-scrollable-program-window](../plans/2026-12-17-191158-ui-001-scrollable-program-window.md). Briev source `ebfa36c74` with unrelated external edits preserved; pinned release binary SHA-256 `3df3ececf927858526662f8cdfca9a30fee1c97b100db20cabe7056692b275e0`.
+Changed files — `src/editor.bv`, `tests/editor.bv`, `index.rbv`, `Makefile`, `smoke.cjs`, `README.md`, `docs/AGENT_GUIDE.md`, `docs/architecture/program-model.md`, `ISSUES.md`, `docs/implementation/DEPENDENCIES.md`, `docs/implementation/PROGRESS.md` and the UI-001 plan.
+Behavior — `src/editor.bv` exposes the bounded `window(order, anchorId, viewport) -> EditorWindow` contract and `dispatch(gesture) -> EditCommand`. `index.rbv` renders a virtualized object-row canvas over stable instruction IDs, keeps selection, drafts, hidden target profiles and execution readouts across native scroll, routes palette/drag/move/delete/replace/patch/override gestures through ordered commands, retires the four-slot adapter and enforces an explicit 512-instruction UI limit with a visible rejection notice. Definitions retain the full portable stack.
+Checks — full review-tree `make test` passed 34 Briev tests (9 CORE-002 + 8 ISA-001 + 6 EDIT-001 + 3 RUN-001 + 4 SRC-001 + 4 UI-001), 20 legacy fixtures with 38 QEMU AArch64/RV64 target runs, five-instruction real-target checks, the portrait/editor, `editModel`, `executionView` and UI-001 browser checks (fifth insert, 100-row bounded window, hidden profiles across scroll, move hundredth to start with identity, offscreen patch/run, draft cancellation during scroll, outside-canvas drop, 512/513 limit and portrait/desktop geometry). `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `git diff --check`, `praetor validate --warn --target src` and root Praetor validation passed.
+Evidence — portable label `ui-001-scrollable-program-window`; complete logs remain private outside the checkout. Compiler/ABI workarounds are recorded in `ISSUES.md` GAP-2026-12-17-03.
+Blockers — none; Briev checkout remains externally dirty and is not rebuilt by this package.
+Next — ISA-002 (`packages/foundation.md#isa-002`), *Width-aware calculator*.

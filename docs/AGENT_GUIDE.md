@@ -23,12 +23,13 @@ Start here from a fresh checkout. The default assignment is **one verified packa
 
 | Today | First places to inspect |
 |---|---|
-| Application | [index.rbv](../index.rbv) owns the view, styles, state and behavior. Search for symbols instead of line numbers. |
-| Edits | `pick`, `focus_line`, `choose_operand`, `edit` and `toggle_shift` handle selection, drag, patch, override and undo. |
-| Program | `block`, `overrides`, `mnemonic`, `usage` and `listing` decode an integer shared by four slots. |
-| Output | `preview`, `emit`, `download_url` and the source assembly in `edit`. |
-| Execution | `execute` and `advance` replay the short program. Reverse step is prefix replay. |
-| Verification | [Makefile](../Makefile) builds bundled HTML. [smoke.cjs](../smoke.cjs) exercises Chromium and checks selected programs with brievc, GNU cross-tools and QEMU. |
+| Application | [index.rbv](../index.rbv) owns the view, styles and RBV state. Search for symbols instead of line numbers. |
+| Editor window | `src/editor.bv` computes bounded visible windows and dispatches gestures to commands; `buildEditorRows`, `sync_view` and the `b-each` row template bind it to the canvas. |
+| Edits | `src/edits.bv` applies typed commands with revision checks, inverses and undo/redo. `index.rbv` builds gestures and commits them through `dispatch`. |
+| Program | `src/program.bv` owns typed documents, stable identities and the legacy decoder. The UI displays only the entry body; the model has no fixed slot count. |
+| Output | `src/emit.bv` produces portable and target-profile source, byte spans and diagnostics; `index.rbv` renders the visible target previews per row. |
+| Execution | `src/execution.bv` replays ordered instruction IDs with inline expansion and resumable budgets; `advance` exposes prefix controls. |
+| Verification | [Makefile](../Makefile) builds bundled HTML and runs the Briev suites. [smoke.cjs](../smoke.cjs) exercises Chromium (including virtual scrolling) and checks selected programs with brievc, GNU cross-tools and QEMU. |
 | Future modules | Paths under src/ and tests/ on cards are proposed boundaries. Confirm Briev import, build and test support before creating a module. Keep equivalent code in index.rbv temporarily if packaging is the demonstrated blocker. |
 
 ## Guardrails

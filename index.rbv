@@ -1,45 +1,35 @@
 <head>
 <title>AssemBLOCK · Register lab</title>
 </head>
-import { to_lower_str } from "std/string.bv";
+import { to_lower_str, to_string } from "std/string.bv";
 import {
     Body,
     Definition,
     Diagnostic,
     Document,
     Instruction,
-    LegacyDefinition,
     LegacySlot,
-    decodeLegacy,
     decodeSlot,
     emptyDocument,
     encodeInstruction,
-    findBodyIndex
+    findBodyIndex,
+    findInstructionIndex
 } from "./src/program.bv";
 import {
-    Delete,
-    DeleteCommand,
     EditCommand,
     EditResult,
     Extract,
     ExtractCommand,
     History,
     HistoryResult,
-    Insert,
-    InsertCommand,
-    Move,
-    MoveCommand,
-    Patch,
-    PatchCommand,
-    Replace,
-    ReplaceCommand,
     Restore,
     RestoreCommand,
     apply,
     historyNew,
     historyRecord,
     historyRedo,
-    historyUndo
+    historyUndo,
+    validateDocument
 } from "./src/edits.bv";
 import {
     OpArgs,
@@ -63,13 +53,48 @@ import {
     instructionLine,
     renderPreview
 } from "./src/emit.bv";
+import {
+    DeleteAt,
+    DeleteGesture,
+    EditorGesture,
+    EditorWindow,
+    InsertAt,
+    InsertGesture,
+    MoveBefore,
+    MoveGesture,
+    PatchAt,
+    PatchGesture,
+    ReplaceAt,
+    ReplaceGesture,
+    WindowViewport,
+    defaultViewportHeight,
+    dispatch,
+    maxInstructions,
+    orderIds,
+    overscanRows,
+    rowHeight,
+    window,
+    withinInstructionLimit
+} from "./src/editor.bv";
 
-// EDIT-001: the typed Document is authoritative. The visible four slots are a
-// derived view adapter; every mutation goes through src/edits.bv commands.
-struct ModelStatus {
-    instructionCount: Int;
-    errorCode: String;
+// UI-001: the typed Document is authoritative. The visible rows are a bounded
+// window over stable instruction IDs; no fixed-slot adapter remains.
+obj EditorRow {
+    id: String;
+    n: Int;
+    line: String;
+    arm: String;
+    rv: String;
+    color: Int;
+    nextRow: Bool;
+    selected: Bool;
+    showArm: Bool;
+    showRv: Bool;
+    canShift: Bool;
+    lslOn: Bool;
+    slliOn: Bool;
 };
+
 let modelCount: Int = 0;
 let modelError: String = "";
 let documents: List<Document> = [emptyDocument()];
@@ -77,10 +102,6 @@ let runRevision: Int = 0;
 let history: History = historyNew();
 let selectedId: String = "";
 let revision: Int = 0;
-let id1: String = "";
-let id2: String = "";
-let id3: String = "";
-let id4: String = "";
 // The selection is a draft. Only Apply writes to the program and undo buffer.
 let editing: Bool = false;
 let editKind: Int = 0;
@@ -98,20 +119,18 @@ let otherHex: String = "00";
 let otherBits: String = "00000000";
 let lastWrite: Int = -1;
 let finished: Bool = false;
-// Four straight-line instructions. Empty slots always follow the program.
+// Program and execution view state. `slot` is the active 1-based anchor in
+// the full ordered program, not a fixed visual slot.
 let mode: Int = 0;
 let hand: Int = 0;
+let dragOp: Int = 0;
+let dragId: String = "";
+let dragRow: Int = 0;
 let count: Int = 0;
+let limitCount: Int = maxInstructions();
 let pc: Int = 0;
 let value: Int = 0;
-let a: Int = 0;
-let b: Int = 0;
-let c: Int = 0;
-let d: Int = 0;
-let line1: String = "";
-let line2: String = "";
-let line3: String = "";
-let line4: String = "";
+let other: Int = 0;
 let source: String = "section .text\nglobal shipment\nshipment:\n    ret";
 let bit7: Int = 0;
 let bit6: Int = 0;
@@ -123,8 +142,15 @@ let bit1: Int = 0;
 let bit0: Int = 0;
 let hex: String = "00";
 
+// Virtual window state. The native scroll offset is mirrored into Briev so
+// only the visible IDs plus a bounded overscan are rendered.
+let visible_rows: List<EditorRow> = [];
+let scrollOffset: Int = 0;
+let viewportHeight: Int = defaultViewportHeight();
+let rowOffset: String = "0px";
+let endOffset: String = "0px";
+let spacerHeight: String = "72px";
 
-let other: Int = 0;
 let query: String = "";
 let showMove: Bool = true;
 let showAdd: Bool = true;
@@ -141,40 +167,16 @@ let destination: Int = 0;
 let left: Int = 0;
 let right: Int = 0;
 let literal: String = "6";
-let color1: Int = 0;
-let color2: Int = 0;
-let color3: Int = 0;
-let color4: Int = 0;
 let slot: Int = 0;
 let notice: String = "";
-let arm1: String = "";
-let arm2: String = "";
-let arm3: String = "";
-let arm4: String = "";
-let rv1: String = "";
-let rv2: String = "";
-let rv3: String = "";
-let rv4: String = "";
-let lsl1: Bool = false;
-let lsl2: Bool = false;
-let lsl3: Bool = false;
-let lsl4: Bool = false;
-let shift1: Bool = false;
-let shift2: Bool = false;
-let shift3: Bool = false;
-let shift4: Bool = false;
 let armVisible: Bool = false;
 let rvVisible: Bool = false;
 let targetMenu: Bool = false;
 let inserting: Bool = false;
 // One nonrecursive inline definition, stored independently of the caller.
-// Encoded instruction 10 invokes it. Bodies contain only portable operations.
+// Encoded instruction 10 invokes it. Bodies contain portable operations.
 let customName: String = "";
 let draft: String = "Double";
-let bodyA: Int = 0;
-let bodyB: Int = 0;
-let bodyC: Int = 0;
-let bodyD: Int = 0;
 let bodySize: Int = 0;
 let fileUrl: String = "data:text/plain;charset=utf-8,section .text%0Aglobal shipment%0Ashipment:%0A    ret";
 let symbolic: Bool = false;
@@ -195,66 +197,7 @@ defn download_url(text: String) -> String {
     };
     term url + text[start:text::Length];
 }
-// Translate the derived view back into the CORE-002 legacy input boundary so
-// the live decoder regression still exercises a real round-trip. The typed
-// Document in `documents[0]` remains the authoritative program.
-defn legacySlots() -> List<LegacySlot> {
-    let authored1: String = "";
-    let authored2: String = "";
-    let authored3: String = "";
-    let authored4: String = "";
-    when symbolic {
-        authored1 = line1;
-        authored2 = line2;
-        authored3 = line3;
-        authored4 = line4;
-    };
-    let slotA: Int = 0;
-    let slotB: Int = 0;
-    let slotC: Int = 0;
-    let slotD: Int = 0;
-    when count > 0 { slotA = a; };
-    when count > 1 { slotB = b; };
-    when count > 2 { slotC = c; };
-    when count > 3 { slotD = d; };
-    let slots: List<LegacySlot> = [];
-    slots <- LegacySlot { encoded: slotA, authored: authored1 };
-    slots <- LegacySlot { encoded: slotB, authored: authored2 };
-    slots <- LegacySlot { encoded: slotC, authored: authored3 };
-    slots <- LegacySlot { encoded: slotD, authored: authored4 };
-    term slots;
-};
-
-defn legacyDefinitions() -> List<LegacyDefinition> {
-    let definitions: List<LegacyDefinition> = [];
-    when bodySize > 0 {
-        let body: List<LegacySlot> = [];
-        when bodySize > 0 { body <- LegacySlot { encoded: bodyA, authored: "" }; };
-        when bodySize > 1 { body <- LegacySlot { encoded: bodyB, authored: "" }; };
-        when bodySize > 2 { body <- LegacySlot { encoded: bodyC, authored: "" }; };
-        when bodySize > 3 { body <- LegacySlot { encoded: bodyD, authored: "" }; };
-        definitions <- LegacyDefinition { name: customName, body: body };
-    };
-    term definitions;
-};
-
-defn currentModelStatus() -> ModelStatus {
-    let decoded: Result<Document, List<Diagnostic>> = decodeLegacy(legacySlots(), legacyDefinitions());
-    term match decoded {
-        Ok(document) => ModelStatus {
-            instructionCount: document.bodies[0].instructions::Length,
-            errorCode: ""
-        },
-        Err(errors) => ModelStatus {
-            instructionCount: 0 - 1,
-            errorCode: errors[0].code
-        },
-    };
-};
-
-// ── Derived view adapter (EDIT-001) ────────────────────────────────────────
-// The ordered Document is authoritative; these helpers compute the temporary
-// four-slot view, source text, previews and inline-definition display.
+// ── Derived view and virtual rows (UI-001) ────────────────────────────────
 defn entryBodyOf(document: Document) -> Body {
     let index: Int = findBodyIndex(document.bodies, document.entryBodyId);
     when index < 0 {
@@ -302,162 +245,220 @@ defn instructionIdAt(document: Document, oneBased: Int) -> String {
     term instructionAtPosition(document, oneBased).id;
 };
 
-defn slotOfId(document: Document, instructionId: String) -> Int {
+defn instructionById(document: Document, instructionId: String) -> Instruction {
     let body: Body = entryBodyOf(document);
-    let found: Int = 0;
-    foreach i in 0..body.instructions::Length {
-        when body.instructions[i].id == instructionId { found = i + 1; };
+    let index: Int = findInstructionIndex(body.instructions, instructionId);
+    when index < 0 {
+        term Instruction {
+            id: "", kind: 0, dst: 0, lhs: 0, rhs: 0, literal: 0,
+            overrideMask: 0, callTargetId: "", authored: "",
+        };
     };
-    term found;
+    term body.instructions[index];
 };
 
-// Translate the legacy block-on-block / seam insertion index into an anchor in
-// the list after the moved instruction has been removed.
-defn moveAnchorFor(document: Document, fromLine: Int, requested: Int, insert: Bool) -> String {
-    let adjusted: Int = requested;
-    when insert && fromLine < adjusted { adjusted -= 1; };
-    let sourceIndex: Int = fromLine - 1;
+// Primitive snapshots of an instruction keep RBV transactions on scalar values;
+// this avoids the backend's struct-return field access defect in txn lowering.
+defn instructionOpAt(document: Document, oneBased: Int) -> Int {
+    term encodeInstruction(instructionAtPosition(document, oneBased));
+};
+defn instructionKindAt(document: Document, oneBased: Int) -> Int {
+    term instructionAtPosition(document, oneBased).kind;
+};
+defn instructionDstAt(document: Document, oneBased: Int) -> Int {
+    term instructionAtPosition(document, oneBased).dst;
+};
+defn instructionLhsAt(document: Document, oneBased: Int) -> Int {
+    term instructionAtPosition(document, oneBased).lhs;
+};
+defn instructionRhsAt(document: Document, oneBased: Int) -> Int {
+    term instructionAtPosition(document, oneBased).rhs;
+};
+defn instructionLiteralAt(document: Document, oneBased: Int) -> Int {
+    term instructionAtPosition(document, oneBased).literal;
+};
+defn instructionCallTargetAt(document: Document, oneBased: Int) -> String {
+    term instructionAtPosition(document, oneBased).callTargetId;
+};
+
+defn slotOfId(document: Document, instructionId: String) -> Int {
     let body: Body = entryBodyOf(document);
-    let remaining: List<Instruction> = [];
-    foreach i in 0..body.instructions::Length {
-        when i != sourceIndex { remaining <- body.instructions[i]; };
+    let index: Int = findInstructionIndex(body.instructions, instructionId);
+    when index < 0 { term 0; };
+    term index + 1;
+};
+
+defn callTargetForOp(document: Document, op: Int) -> String {
+    when op == 10 { term firstDefinitionId(document); };
+    term "";
+};
+
+defn colorForInstruction(instruction: Instruction) -> Int {
+    term match instruction.kind {
+        1 => 1,
+        2 => 2,
+        3 => 2,
+        8 => 2,
+        _ => 0,
     };
-    when adjusted < 1 || adjusted > remaining::Length { term ""; };
-    term remaining[adjusted - 1].id;
+};
+
+defn canShiftInstruction(instruction: Instruction) -> Bool {
+    term (instruction.kind == 2 || instruction.kind == 8) && instruction.lhs == instruction.rhs;
+};
+
+defn stackIsPortable(document: Document) -> Bool {
+    let body: Body = entryBodyOf(document);
+    let instructions: List<Instruction> = body.instructions;
+    when instructions::Length == 0 { term false; };
+    let portable: Bool = true;
+    foreach i in 0..instructions::Length {
+        let instruction: Instruction = instructions[i];
+        when instruction.kind < 1 || instruction.kind > 9 { portable = false; };
+        when instruction.kind == 8 || instruction.kind == 10 { portable = false; };
+    };
+    term portable;
+};
+
+defn currentWindow(document: Document, scrollTop: Int, height: Int) -> EditorWindow {
+    term window(orderIds(document), "", WindowViewport {
+        scrollTop: scrollTop,
+        height: height,
+        rowHeight: rowHeight(),
+        overscan: overscanRows(),
+    });
+};
+
+defn buildEditorRows(
+    document: Document,
+    win: EditorWindow,
+    selected: String,
+    activeSlot: Int,
+    programCounter: Int,
+    showAArch64: Bool,
+    showRV64: Bool
+) -> List<EditorRow> {
+    let rows: List<EditorRow> = [];
+    let body: Body = entryBodyOf(document);
+    foreach i in 0..win.ids::Length {
+        let instruction: Instruction = instructionById(document, win.ids[i]);
+        let ordinal: Int = win.start + i + 1;
+        when instruction.id::Length > 0 {
+            let mask: Int = instruction.overrideMask;
+            rows <- EditorRow {
+                id: instruction.id,
+                n: ordinal,
+                line: instructionLine(document, instruction),
+                arm: renderPreview(document, instruction, 1),
+                rv: renderPreview(document, instruction, 2),
+                color: colorForInstruction(instruction),
+                nextRow: programCounter == ordinal - 1,
+                selected: activeSlot == ordinal && selected == instruction.id,
+                showArm: showAArch64,
+                showRv: showRV64,
+                canShift: canShiftInstruction(instruction),
+                lslOn: mask >= 2,
+                slliOn: mask % 2 == 1,
+            };
+        };
+    };
+    term rows;
 };
 
 struct DerivedView {
     count: Int;
-    a: Int;
-    b: Int;
-    c: Int;
-    d: Int;
-    id1: String;
-    id2: String;
-    id3: String;
-    id4: String;
-    line1: String;
-    line2: String;
-    line3: String;
-    line4: String;
-    arm1: String;
-    arm2: String;
-    arm3: String;
-    arm4: String;
-    rv1: String;
-    rv2: String;
-    rv3: String;
-    rv4: String;
     source: String;
     bodySize: Int;
-    bodyA: Int;
-    bodyB: Int;
-    bodyC: Int;
-    bodyD: Int;
     customName: String;
     symbolic: Bool;
     revision: Int;
-    sourceError: String;
+    modelError: String;
 };
 
 defn deriveView(document: Document) -> DerivedView {
     let body: Body = entryBodyOf(document);
     let instructions: List<Instruction> = body.instructions;
-    let count: Int = instructions::Length;
-    when count > 4 { count = 4; };
-    let a: Int = 0;
-    let b: Int = 0;
-    let c: Int = 0;
-    let d: Int = 0;
-    let id1: String = "";
-    let id2: String = "";
-    let id3: String = "";
-    let id4: String = "";
-    let line1: String = "";
-    let line2: String = "";
-    let line3: String = "";
-    let line4: String = "";
-    let arm1: String = "";
-    let arm2: String = "";
-    let arm3: String = "";
-    let arm4: String = "";
-    let rv1: String = "";
-    let rv2: String = "";
-    let rv3: String = "";
-    let rv4: String = "";
-    when count > 0 {
-        a = encodeInstruction(instructions[0]);
-        id1 = instructions[0].id;
-        line1 = instructionLine(document, instructions[0]);
-        arm1 = renderPreview(document, instructions[0], 1);
-        rv1 = renderPreview(document, instructions[0], 2);
-    };
-    when count > 1 {
-        b = encodeInstruction(instructions[1]);
-        id2 = instructions[1].id;
-        line2 = instructionLine(document, instructions[1]);
-        arm2 = renderPreview(document, instructions[1], 1);
-        rv2 = renderPreview(document, instructions[1], 2);
-    };
-    when count > 2 {
-        c = encodeInstruction(instructions[2]);
-        id3 = instructions[2].id;
-        line3 = instructionLine(document, instructions[2]);
-        arm3 = renderPreview(document, instructions[2], 1);
-        rv3 = renderPreview(document, instructions[2], 2);
-    };
-    when count > 3 {
-        d = encodeInstruction(instructions[3]);
-        id4 = instructions[3].id;
-        line4 = instructionLine(document, instructions[3]);
-        arm4 = renderPreview(document, instructions[3], 1);
-        rv4 = renderPreview(document, instructions[3], 2);
-    };
-    let bodySize: Int = 0;
-    let bodyA: Int = 0;
-    let bodyB: Int = 0;
-    let bodyC: Int = 0;
-    let bodyD: Int = 0;
-    let customName: String = "";
+    let instructionCount: Int = instructions::Length;
+    let definitionBodySize: Int = 0;
+    let definitionName: String = "";
     when document.definitions::Length > 0 {
         let definition: Definition = document.definitions[0];
-        customName = definition.name;
-        let inline: Body = bodyById(document, definition.bodyId);
-        bodySize = inline.instructions::Length;
-        when bodySize > 0 { bodyA = encodeInstruction(inline.instructions[0]); };
-        when bodySize > 1 { bodyB = encodeInstruction(inline.instructions[1]); };
-        when bodySize > 2 { bodyC = encodeInstruction(inline.instructions[2]); };
-        when bodySize > 3 { bodyD = encodeInstruction(inline.instructions[3]); };
+        definitionName = definition.name;
+        definitionBodySize = bodyById(document, definition.bodyId).instructions::Length;
     };
-    let symbolic: Bool = false;
-    foreach instruction in instructions {
-        when instruction.authored::Length > 0 { symbolic = true; };
+    let hasAuthored: Bool = false;
+    foreach i in 0..instructions::Length {
+        when instructions[i].authored::Length > 0 { hasAuthored = true; };
     };
-    let emitted: EmitResult = emit(document, ["aarch64", "riscv64"]);
-    let sourceError: String = match emitted.diagnostics::Length {
-        0 => "",
-        _ => emitted.diagnostics[0].code,
-    };
+    // The source pane and download need portable bytes only; target cells are
+    // rendered per visible row. Avoiding full target profiles keeps each edit
+    // within the browser heap budget at the 512-instruction limit.
+    let emitted: EmitResult = emit(document, []);
+    let errors: List<Diagnostic> = validateDocument(document);
+    let code: String = "";
+    when errors::Length > 0 { code = errors[0].code; };
+    when code::Length == 0 && emitted.diagnostics::Length > 0 { code = emitted.diagnostics[0].code; };
     term DerivedView {
-        count: count,
-        a: a, b: b, c: c, d: d,
-        id1: id1, id2: id2, id3: id3, id4: id4,
-        line1: line1, line2: line2, line3: line3, line4: line4,
-        arm1: arm1, arm2: arm2, arm3: arm3, arm4: arm4,
-        rv1: rv1, rv2: rv2, rv3: rv3, rv4: rv4,
+        count: instructionCount,
         source: emitted.source,
-        bodySize: bodySize,
-        bodyA: bodyA, bodyB: bodyB, bodyC: bodyC, bodyD: bodyD,
-        customName: customName,
-        symbolic: symbolic,
+        bodySize: definitionBodySize,
+        customName: definitionName,
+        symbolic: hasAuthored,
         revision: document.revision,
-        sourceError: sourceError,
+        modelError: code,
     };
 };
 
 // Read a Document field outside the txn list-index lowering path.
 defn documentRevision() -> Int {
     term documents[0].revision;
+};
+
+// Recompute the document-facing view and/or the bounded visible ID window.
+// fullDocument=1 derives source, validation and definition metadata; 0 only
+// re-windows the current document after scroll, selection, track or pc changes.
+txn sync_view(fullDocument: Int) [true][count >= 0] {
+    when fullDocument == 1 {
+        let view: DerivedView = deriveView(documents[0]);
+        count = view.count;
+        source = view.source;
+        bodySize = view.bodySize;
+        customName = view.customName;
+        symbolic = view.symbolic;
+        revision = view.revision;
+        modelCount = view.count;
+        modelError = view.modelError;
+        fileUrl = download_url(source);
+        limitCount = maxInstructions();
+    };
+    let win: EditorWindow = currentWindow(documents[0], scrollOffset, viewportHeight);
+    visible_rows = buildEditorRows(documents[0], win, selectedId, slot, pc, armVisible, rvVisible);
+    rowOffset = to_string(win.topOffset) + "px";
+    endOffset = to_string(count * rowHeight()) + "px";
+    spacerHeight = to_string((count + 1) * rowHeight()) + "px";
+    term;
+};
+
+// A program edit invalidates execution history without changing view choices.
+txn reset_execution [true][pc >= 0] {
+    pc = 0;
+    value = 0;
+    other = 0;
+    lastWrite = 0 - 1;
+    finished = false;
+    bit7 = 0;
+    bit6 = 0;
+    bit5 = 0;
+    bit4 = 0;
+    bit3 = 0;
+    bit2 = 0;
+    bit1 = 0;
+    bit0 = 0;
+    hex = "00";
+    otherHex = "00";
+    otherBits = "00000000";
+    runRevision = documentRevision();
+    term;
 };
 
 txn name_block(text: String) [true][draft == text] { draft = text; term; }
@@ -479,6 +480,7 @@ txn track(n: Int) [true][targetMenu == false] {
     when n == 2 { rvVisible = !rvVisible; };
     targetMenu = false;
     noResults = !(showMove || showAdd || showSub || showAnd || showOr || showXor || showSign || (showArm && armVisible) || (showShift && rvVisible) || showSymbol);
+    sync_view(0);
     term;
 }
 txn search(text: String) [true][query == text] {
@@ -521,28 +523,52 @@ txn choose_operand(field: Int) [editing][editDst >= 0 && editDst <= 1] {
     term;
 }
 // A selected block is the patch destination. A seam inserts before it.
-// Selection is remembered by instruction ID; the row index is only a view.
-txn focus_line(n: Int) [true][slot >= 0 && slot <= 4] {
-    slot = n % 10;
-    inserting = n > 10;
-    let chosen: Instruction = instructionAtPosition(documents[0], slot);
-    let selected: Int = encodeInstruction(chosen);
-    selectedId = chosen.id;
-    editing = mode == 1 && !inserting && !symbolic && chosen.id::Length > 0 && chosen.kind != 10;
-    editError = "";
-    typed = false;
-    when editing {
-        editKind = selected % 10;
-        editLabel = mnemonic(editKind);
-        editDst = selected / 10 % 10;
-        editA = selected / 100 % 10;
-        editB = selected / 1000 % 10;
-        editInitial = (selected / 100) as String;
-        role0 = usage(editKind, editDst, editA, editB, 0);
-        role1 = usage(editKind, editDst, editA, editB, 1);
+// Selection is remembered by instruction ID; the row ordinal is only a view.
+txn choose_position(n: Int, seam: Int) [true][slot >= 0] {
+    let valid: Int = 0;
+    when n > 0 && n <= count { valid = 1; };
+    when valid == 0 {
+        slot = 0;
+        selectedId = "";
+        inserting = false;
+        editing = false;
+        editError = "";
+        typed = false;
     };
+    when valid == 1 {
+        slot = n;
+        selectedId = instructionIdAt(documents[0], n);
+        inserting = seam == 1;
+        editing = mode == 1 && seam != 1 && !symbolic;
+        editError = "";
+        typed = false;
+        when editing {
+            editKind = instructionKindAt(documents[0], n);
+            editLabel = mnemonic(editKind);
+            editDst = instructionDstAt(documents[0], n);
+            editA = instructionLhsAt(documents[0], n);
+            editB = instructionRhsAt(documents[0], n);
+            editInitial = match editKind { 1 => to_string(instructionLiteralAt(documents[0], n)), _ => "0" };
+            role0 = usage(editKind, editDst, editA, editB, 0);
+            role1 = usage(editKind, editDst, editA, editB, 1);
+        };
+    };
+    sync_view(0);
     term;
-}
+};
+
+txn focus_line(n: Int) [true][slot >= 0] {
+    choose_position(n, 0);
+    term;
+};
+txn select_row(n: Int) [true][slot >= 0] {
+    choose_position(n, 0);
+    term;
+};
+txn select_seam(n: Int) [true][slot >= 0] {
+    choose_position(n, 1);
+    term;
+};
 
 // Low decimal digit selects the operation. Tens encode destination, then
 // the two source registers. MOV uses the upper digits for its literal.
@@ -584,21 +610,19 @@ txn open_lab(n: Int) [true][mode == n] {
     mode = n;
     editing = false;
     slot = 0;
+    selectedId = "";
     inserting = false;
     targetMenu = false;
-    term;
-}
-txn pick(op: Int) [true][hand == op] {
-    hand = op;
-    term;
-}
-txn cancel_drag [true][hand == 0] {
     hand = 0;
+    dragOp = 0;
+    dragId = "";
+    dragRow = 0;
+    sync_view(0);
     term;
 }
-// Commands 4/5 clear or undo the last edit. 11..19 and 28 select library entries.
-// Commands 20..23 and 24..27 toggle one target on an existing double.
-// Return zero for unsupported edits so the original program stays intact.
+// UI-001 command bridge. The legacy numeric entry points remain only for the
+// visible tray/palette buttons; every semantic edit flows through the editor
+// Command boundary and src/edits.bv.
 defn toggle_shift(old: Int, flag: Int) -> Int {
     when old % 10 != 2 && old % 10 != 8 { term 0; };
     let lhs: Int = old / 100 % 10;
@@ -607,115 +631,427 @@ defn toggle_shift(old: Int, flag: Int) -> Int {
     let dst: Int = old / 10 % 10;
     when mask == 0 { term block(2, dst, lhs, lhs, 0); };
     term block(8, dst, lhs, lhs, 0) + mask * 10000;
-}
-txn edit(command: Int) [true][count >= 0 && count <= 4] {
-    let cmd: Int = command;
-    let index: Int = count + 1;
-    let insert: Bool = false;
-    let fromLine: Int = 0;
-    let op: Int = 0;
-    let changed: Bool = false;
+};
+
+// Convert a palette/tray command to a validated operation encoding using the
+// current operand strip. Return 0 when the operands are invalid or a call has
+// no definition yet; drag/drop uses this snapshot, click runs the same check.
+defn paletteOp(command: Int) -> Int {
     let imm: Int = parse_literal(literal);
-    let pending: EditCommand = Restore(RestoreCommand { bodyId: "", instructions: [] });
-    let hasPending: Bool = false;
-    let consumed: Bool = false;
-    let undoRequested: Bool = false;
-    let redoRequested: Bool = false;
-    let commitNotice: String = "";
-    // Pointer releases bubble through the stack. Only the first consumes hand.
-    when command == 0 || command >= 60 { cmd = hand; };
-
-    hand = 0;
-    when cmd != 0 { notice = ""; };
-    when symbolic && cmd != 4 && cmd != 5 && cmd != 6 && cmd != 0 {
-        cmd = 0;
-        notice = "Clear to leave the symbolic example.";
-    };
-    when cmd >= 31 && cmd <= 34 { fromLine = cmd - 30; };
-    when cmd == 41 || cmd == 42 || cmd == 43 {
-        fromLine = slot;
-        index = slot - 1;
-        when cmd == 42 { index = slot + 1; };
-    };
-    when command >= 61 && command <= 74 {
-        index = command % 10;
-        insert = command > 70;
-    };
-    when command == 0 && fromLine > 0 { index = count; };
-
-    // Move/delete gestures resolve to ordered commands. Dropping a block on
-    // itself or on its existing seam is a no-op and keeps the revision.
-    when fromLine > 0 && fromLine <= count {
-        when cmd == 43 {
-            let target: Instruction = instructionAtPosition(documents[0], fromLine);
-            pending = Delete(DeleteCommand { bodyId: documents[0].entryBodyId, instructionId: target.id });
-            hasPending = true;
-            consumed = true;
+    let op: Int = 0;
+    when command == 1 { op = block(1, 0, 0, 0, 6); };
+    when command == 2 { op = 2; };
+    when command == 3 { op = block(1, 0, 0, 0, 9); };
+    when (command >= 11 && command <= 18) || command == 28 {
+        let kind: Int = command - 10;
+        let profile: Int = 0;
+        when command == 18 { kind = 8; profile = 2; };
+        when command == 28 { kind = 8; profile = 1; };
+        op = block(kind, destination, left, right, imm);
+        when command == 18 { op = block(8, destination, left, left, 0) + 10000; };
+        when command == 28 { op = block(8, destination, left, left, 0) + 20000; };
+        let literalValue: Int = 0;
+        when command == 11 { literalValue = imm; };
+        let rhsValue: Int = right;
+        when command == 18 || command == 28 { rhsValue = left; };
+        let opSpec: OpSpec = lookupByKind(kind, profile);
+        let args: OpArgs = OpArgs {
+            dst: destination, lhs: left, rhs: rhsValue, literal: literalValue,
+            overrideMask: overrides(op), supplied: opSpec.arity, profile: profile,
         };
-        when cmd != 43 {
-            let requested: Int = index;
-            when insert && fromLine < requested { requested -= 1; };
-            when requested != fromLine && requested > 0 && requested <= count {
-                let sourceIns: Instruction = instructionAtPosition(documents[0], fromLine);
-                let anchor: String = moveAnchorFor(documents[0], fromLine, requested, false);
-                pending = Move(MoveCommand {
-                    bodyId: documents[0].entryBodyId, instructionId: sourceIns.id, beforeId: anchor,
-                });
-                hasPending = true;
-                consumed = true;
+        let errors: List<Diagnostic> = validate(opSpec, args);
+        when errors::Length > 0 { op = 0; };
+    };
+    when command == 45 && bodySize > 0 { op = 10; };
+    term op;
+};
+
+txn pick(command: Int) [true][hand == command] {
+    hand = command;
+    dragOp = paletteOp(command);
+    dragId = "";
+    dragRow = 0;
+    when dragOp > 0 { notice = ""; };
+    term;
+};
+
+txn cancel_drag [true][hand == 0] {
+    hand = 0;
+    dragOp = 0;
+    dragId = "";
+    dragRow = 0;
+    term;
+};
+
+txn drag_row(n: Int) [true][hand >= 0] {
+    when n > 0 && n <= count {
+        dragId = instructionIdAt(documents[0], n);
+        dragRow = n;
+        dragOp = 0;
+        hand = 31;
+        notice = "";
+    };
+    term;
+};
+
+// Apply one ordered command and publish the resulting document/history/view.
+// focusMode 1 keeps the command's focus ID selected (used by moves); 0 keeps
+// the historic post-edit unselected canvas so repeated palette clicks append.
+txn commit_change(command: EditCommand, commitNotice: String, focusMode: Int) [true][count >= 0] {
+    let prior: String = selectedId;
+    let outcome: Result<EditResult, List<Diagnostic>> = apply(documents[0], documents[0].revision, command);
+    match outcome {
+        Ok(result) => {
+            when result.changed {
+                documents = [result.document];
+                history = historyRecord(history, result.inverse);
+                when commitNotice::Length > 0 { notice = commitNotice; };
+                editing = false;
+                inserting = false;
+                hand = 0;
+                dragOp = 0;
+                dragId = "";
+                dragRow = 0;
+                slot = 0;
+                when prior::Length > 0 && slotOfId(documents[0], prior) == 0 { selectedId = ""; };
+                when selectedId::Length == 0 && result.focusId::Length > 0 { selectedId = result.focusId; };
+                when focusMode == 1 && result.focusId::Length > 0 {
+                    selectedId = result.focusId;
+                    slot = slotOfId(documents[0], selectedId);
+                };
+                reset_execution();
+                sync_view(1);
+            };
+        },
+        Err(errors) => {
+            when errors::Length > 0 { notice = errors[0].message; };
+        },
+    };
+    term;
+};
+
+txn drop_on_row(n: Int) [true][hand == 0] {
+    let validTarget: Int = 0;
+    when n > 0 && n <= count { validTarget = 1; };
+    let targetId: String = "";
+    when validTarget == 1 { targetId = instructionIdAt(documents[0], n); };
+    let movingId: String = dragId;
+    let movingRow: Int = dragRow;
+    let commandHand: Int = hand;
+    let op: Int = dragOp;
+    hand = 0;
+    dragOp = 0;
+    dragId = "";
+    dragRow = 0;
+    let handled: Int = 0;
+    when movingRow > 0 {
+        when validTarget == 1 && movingRow < n {
+            // Dropping downward onto a row places the block after that row,
+            // preserving the legacy slot-on-slot gesture.
+            let afterId: String = "";
+            when n < count { afterId = instructionIdAt(documents[0], n + 1); };
+            let command: EditCommand = dispatch(MoveBefore(MoveGesture {
+                bodyId: documents[0].entryBodyId,
+                instructionId: movingId,
+                beforeId: afterId,
+            }));
+            commit_change(command, "", 1);
+        };
+        when validTarget == 1 && movingRow > n {
+            let command: EditCommand = dispatch(MoveBefore(MoveGesture {
+                bodyId: documents[0].entryBodyId,
+                instructionId: movingId,
+                beforeId: targetId,
+            }));
+            commit_change(command, "", 1);
+        };
+        handled = 1;
+    };
+    when handled == 0 && commandHand > 0 && commandHand < 31 && op > 0 && validTarget == 1 {
+        let replacement: Instruction = instructionFromOp(op, callTargetForOp(documents[0], op));
+        let command: EditCommand = dispatch(ReplaceAt(ReplaceGesture {
+            bodyId: documents[0].entryBodyId,
+            instructionId: targetId,
+            instruction: replacement,
+        }));
+        commit_change(command, "", 0);
+        handled = 1;
+    };
+    when handled == 0 && commandHand > 0 && commandHand < 31 {
+        notice = "Check the operands before adding this instruction.";
+    };
+    term;
+};
+
+txn drop_before(n: Int) [true][hand == 0] {
+    let validTarget: Int = 0;
+    when n > 0 && n <= count { validTarget = 1; };
+    let targetId: String = "";
+    when validTarget == 1 { targetId = instructionIdAt(documents[0], n); };
+    let movingId: String = dragId;
+    let movingRow: Int = dragRow;
+    let commandHand: Int = hand;
+    let op: Int = dragOp;
+    hand = 0;
+    dragOp = 0;
+    dragId = "";
+    dragRow = 0;
+    let handled: Int = 0;
+    when movingRow > 0 {
+        when validTarget == 1 && movingRow != n {
+            let command: EditCommand = dispatch(MoveBefore(MoveGesture {
+                bodyId: documents[0].entryBodyId,
+                instructionId: movingId,
+                beforeId: targetId,
+            }));
+            commit_change(command, "", 1);
+        };
+        handled = 1;
+    };
+    when handled == 0 && commandHand > 0 && commandHand < 31 && op > 0 && validTarget == 1 {
+        when withinInstructionLimit(count, 1) {
+            let inserted: Instruction = instructionFromOp(op, callTargetForOp(documents[0], op));
+            let command: EditCommand = dispatch(InsertAt(InsertGesture {
+                bodyId: documents[0].entryBodyId,
+                beforeId: targetId,
+                instruction: inserted,
+            }));
+            commit_change(command, "", 0);
+        };
+        when !withinInstructionLimit(count, 1) {
+            notice = "Instruction limit reached · 512 maximum.";
+        };
+        handled = 1;
+    };
+    when handled == 0 && commandHand > 0 && commandHand < 31 {
+        notice = "Check the operands before adding this instruction.";
+    };
+    term;
+};
+
+txn drop_canvas [true][hand == 0] {
+    let movingId: String = dragId;
+    let movingRow: Int = dragRow;
+    let commandHand: Int = hand;
+    let op: Int = dragOp;
+    hand = 0;
+    dragOp = 0;
+    dragId = "";
+    dragRow = 0;
+    let handled: Int = 0;
+    when movingRow > 0 {
+        when movingRow != count {
+            let command: EditCommand = dispatch(MoveBefore(MoveGesture {
+                bodyId: documents[0].entryBodyId,
+                instructionId: movingId,
+                beforeId: "",
+            }));
+            commit_change(command, "Block moved to the end.", 1);
+        };
+        handled = 1;
+    };
+    when handled == 0 && commandHand > 0 && commandHand < 31 && op > 0 {
+        when withinInstructionLimit(count, 1) {
+            let inserted: Instruction = instructionFromOp(op, callTargetForOp(documents[0], op));
+            let command: EditCommand = dispatch(InsertAt(InsertGesture {
+                bodyId: documents[0].entryBodyId,
+                beforeId: "",
+                instruction: inserted,
+            }));
+            commit_change(command, "", 0);
+        };
+        when !withinInstructionLimit(count, 1) {
+            notice = "Instruction limit reached · 512 maximum.";
+        };
+        handled = 1;
+    };
+    when handled == 0 && commandHand > 0 && commandHand < 31 {
+        notice = "Check the operands before adding this instruction.";
+    };
+    term;
+};
+
+txn viewport_scroll(y: Int, height: Int) [true][scrollOffset >= 0] {
+    scrollOffset = y;
+    when scrollOffset < 0 { scrollOffset = 0; };
+    when height > 0 { viewportHeight = height; };
+    sync_view(0);
+    term;
+};
+
+txn viewport_resize(height: Int) [true][viewportHeight >= 0] {
+    when height > 0 { viewportHeight = height; };
+    sync_view(0);
+    term;
+};
+
+txn move_selected(direction: Int) [true][slot >= 0] {
+    let valid: Int = 0;
+    when slot > 0 && selectedId::Length > 0 { valid = 1; };
+    let countNow: Int = count;
+    let beforeId: String = "";
+    let canMove: Int = 0;
+    when valid == 1 {
+        when direction == 0 && slot > 1 {
+            beforeId = instructionIdAt(documents[0], slot - 1);
+            canMove = 1;
+        };
+        when direction == 1 && slot < countNow {
+            when slot + 1 < countNow { beforeId = instructionIdAt(documents[0], slot + 2); };
+            canMove = 1;
+        };
+        when direction == 2 && slot > 1 {
+            beforeId = instructionIdAt(documents[0], 1);
+            canMove = 1;
+        };
+        when direction == 3 && slot < countNow {
+            beforeId = "";
+            canMove = 1;
+        };
+    };
+    when valid == 0 { notice = "Select a block first."; };
+    when valid == 1 && canMove == 0 {
+        notice = match direction {
+            0 => "Already first.",
+            1 => "Already last.",
+            2 => "Already first.",
+            _ => "Already last.",
+        };
+    };
+    when valid == 1 && canMove == 1 {
+        let command: EditCommand = dispatch(MoveBefore(MoveGesture {
+            bodyId: documents[0].entryBodyId,
+            instructionId: selectedId,
+            beforeId: beforeId,
+        }));
+        commit_change(command, "", 1);
+    };
+    term;
+};
+
+txn delete_selected [true][slot >= 0] {
+    when slot > 0 && selectedId::Length > 0 {
+        let command: EditCommand = dispatch(DeleteAt(DeleteGesture {
+            bodyId: documents[0].entryBodyId,
+            instructionId: selectedId,
+        }));
+        commit_change(command, "", 0);
+    };
+    term;
+};
+
+txn toggle_arm(n: Int) [true][count >= 0] {
+    when n > 0 && n <= count {
+        let chosenId: String = instructionIdAt(documents[0], n);
+        let op: Int = toggle_shift(instructionOpAt(documents[0], n), 2);
+        notice = "Shift requires ADD with two matching inputs.";
+        when op > 0 {
+            let replacement: Instruction = instructionFromOp(op, "");
+            let command: EditCommand = dispatch(ReplaceAt(ReplaceGesture {
+                bodyId: documents[0].entryBodyId,
+                instructionId: chosenId,
+                instruction: replacement,
+            }));
+            commit_change(command, "Target implementation updated.", 0);
+        };
+    };
+    term;
+};
+
+txn toggle_rv(n: Int) [true][count >= 0] {
+    when n > 0 && n <= count {
+        let chosenId: String = instructionIdAt(documents[0], n);
+        let op: Int = toggle_shift(instructionOpAt(documents[0], n), 1);
+        notice = "Shift requires ADD with two matching inputs.";
+        when op > 0 {
+            let replacement: Instruction = instructionFromOp(op, "");
+            let command: EditCommand = dispatch(ReplaceAt(ReplaceGesture {
+                bodyId: documents[0].entryBodyId,
+                instructionId: chosenId,
+                instruction: replacement,
+            }));
+            commit_change(command, "Target implementation updated.", 0);
+        };
+    };
+    term;
+};
+
+txn edit(command: Int) [true][count >= 0] {
+    let cmd: Int = command;
+    let imm: Int = parse_literal(literal);
+    hand = 0;
+    dragOp = 0;
+    dragId = "";
+    dragRow = 0;
+    when cmd != 0 { notice = ""; };
+    let blockedSymbolic: Int = 0;
+    when symbolic && cmd != 4 && cmd != 5 && cmd != 6 && cmd != 0 { blockedSymbolic = 1; };
+    when blockedSymbolic == 1 { notice = "Clear to leave the symbolic example."; };
+    let handled: Int = 0;
+
+    // Apply the draft operand edit as a patch preserving the block identity.
+    when blockedSymbolic == 0 && handled == 0 && cmd == 46 && editing {
+        handled = 1;
+        let originalId: String = selectedId;
+        let activeIndex: Int = slotOfId(documents[0], originalId);
+        when activeIndex == 0 {
+            editing = false;
+            slot = 0;
+            selectedId = "";
+            notice = "The edited block is no longer in the program.";
+            sync_view(0);
+        };
+        when activeIndex > 0 {
+            let original: Int = instructionOpAt(documents[0], activeIndex);
+            let number: Int = original / 100;
+            when editKind == 1 && typed { number = parse_literal(editInput); };
+            let originalMask: Int = overrides(original);
+            let op: Int = block(editKind, editDst, editA, editB, number) + originalMask * 10000;
+            let opSpec: OpSpec = lookupByKind(editKind, 0);
+            let args: OpArgs = OpArgs {
+                dst: editDst, lhs: editA, rhs: editB, literal: number,
+                overrideMask: originalMask, supplied: opSpec.arity, profile: 0,
+            };
+            let errors: List<Diagnostic> = validate(opSpec, args);
+            when errors::Length > 0 {
+                op = 0;
+                when errors[0].code == "literal-range" { editError = "Use a decimal integer from 0 to 65535."; };
+                when errors[0].code == "invalid-override-inputs" { editError = "Shift overrides need matching inputs. Match A and B or remove the overrides first."; };
+                when errors[0].code != "literal-range" && errors[0].code != "invalid-override-inputs" { editError = errors[0].message; };
+            };
+            when op == original {
+                editing = false;
+                slot = 0;
+                selectedId = "";
+                sync_view(0);
+            };
+            when op > 0 && op != original {
+                editing = false;
+                let replacement: Instruction = instructionFromOp(op, instructionCallTargetAt(documents[0], activeIndex));
+                let command: EditCommand = dispatch(PatchAt(PatchGesture {
+                    bodyId: documents[0].entryBodyId,
+                    instructionId: originalId,
+                    instruction: replacement,
+                }));
+                commit_change(command, "", 0);
             };
         };
     };
 
-    // Apply the draft operand edit as a patch preserving the block identity.
-    when cmd == 46 && editing {
-        let originalIns: Instruction = instructionAtPosition(documents[0], slot);
-        let original: Int = encodeInstruction(originalIns);
-        let number: Int = original / 100;
-        when editKind == 1 && typed { number = parse_literal(editInput); };
-        let originalMask: Int = overrides(original);
-        op = block(editKind, editDst, editA, editB, number) + originalMask * 10000;
-        let opSpec: OpSpec = lookupByKind(editKind, 0);
-        let args: OpArgs = OpArgs {
-            dst: editDst, lhs: editA, rhs: editB, literal: number,
-            overrideMask: originalMask, supplied: opSpec.arity, profile: 0,
-        };
-        let errors: List<Diagnostic> = validate(opSpec, args);
-        when errors::Length > 0 {
-            op = 0;
-            when errors[0].code == "literal-range" { editError = "Use a decimal integer from 0 to 65535."; };
-            when errors[0].code == "invalid-override-inputs" { editError = "Shift overrides need matching inputs. Match A and B or remove the overrides first."; };
-            when errors[0].code != "literal-range" && errors[0].code != "invalid-override-inputs" { editError = errors[0].message; };
-        };
-        when op == original {
-            op = 0;
-            editing = false;
-            slot = 0;
-            selectedId = "";
-            consumed = true;
-        };
-        when op > 0 && op != original {
-            let newIns: Instruction = instructionFromOp(op, originalIns.callTargetId);
-            pending = Patch(PatchCommand {
-                bodyId: documents[0].entryBodyId, instructionId: originalIns.id, instruction: newIns,
-            });
-            hasPending = true;
-            consumed = true;
-            editError = "";
-        };
-        when op == 0 { consumed = true; };
-    };
-
     // Make stack a definition: atomically replace the contiguous entry body
     // with a call and append the extracted inline body + definition.
-    when cmd == 44 && !consumed {
-        let flags: Int = overrides(a) + overrides(b) + overrides(c) + overrides(d);
-        notice = "Use 1–20 letters or digits and a nonempty portable stack without overrides or calls.";
-        when count > 0 && flags == 0 && a != 10 && b != 10 && c != 10 && d != 10 && valid_name(draft) {
+    when blockedSymbolic == 0 && handled == 0 && cmd == 44 {
+        handled = 1;
+        let valid: Int = 0;
+        when stackIsPortable(documents[0]) && valid_name(draft) { valid = 1; };
+        when valid == 0 {
+            notice = "Use 1–20 letters or digits and a nonempty portable stack without overrides or calls.";
+        };
+        when valid == 1 {
             let entry: Body = entryBodyOf(documents[0]);
             let startId: String = entry.instructions[0].id;
             let endId: String = entry.instructions[entry.instructions::Length - 1].id;
-            pending = Extract(ExtractCommand {
+            let command: EditCommand = Extract(ExtractCommand {
                 bodyId: documents[0].entryBodyId,
                 startId: startId,
                 endId: endId,
@@ -724,171 +1060,48 @@ txn edit(command: Int) [true][count >= 0 && count <= 4] {
                 inlineBodyId: "",
                 callId: "",
             });
-            hasPending = true;
-            commitNotice = "Saved in the library. Clear keeps the definition.";
-        };
-        consumed = true;
-    };
-
-    // Target override toggles replace the operation form while keeping its ID.
-    when cmd >= 20 && cmd <= 27 {
-        index = (cmd - 20) % 4 + 1;
-        let oldIns: Instruction = instructionAtPosition(documents[0], index);
-        let old: Int = encodeInstruction(oldIns);
-        let flag: Int = 1;
-        when cmd >= 24 { flag = 2; };
-        op = toggle_shift(old, flag);
-        notice = "Shift requires ADD with two matching inputs.";
-        when op > 0 {
-            let newIns: Instruction = instructionFromOp(op, "");
-            pending = Replace(ReplaceCommand {
-                bodyId: documents[0].entryBodyId, instructionId: oldIns.id, instruction: newIns,
-            });
-            hasPending = true;
-            commitNotice = "Target implementation updated.";
-        };
-        consumed = true;
-    };
-
-    // Palette and tray operation candidates.
-    when cmd == 1 { op = block(1, 0, 0, 0, 6); };
-    when cmd == 2 { op = 2; };
-    when cmd == 3 { op = block(1, 0, 0, 0, 9); };
-    when (cmd >= 11 && cmd <= 18) || cmd == 28 {
-        let kind: Int = cmd - 10;
-        let profile: Int = 0;
-        when cmd == 18 { kind = 8; profile = 2; };
-        when cmd == 28 { kind = 8; profile = 1; };
-        op = block(kind, destination, left, right, imm);
-        when cmd == 18 { op = block(8, destination, left, left, 0) + 10000; };
-        when cmd == 28 { op = block(8, destination, left, left, 0) + 20000; };
-        let literalValue: Int = 0;
-        when cmd == 11 { literalValue = imm; };
-        let rhsValue: Int = right;
-        when cmd == 18 || cmd == 28 { rhsValue = left; };
-        let opSpec: OpSpec = lookupByKind(kind, profile);
-        let args: OpArgs = OpArgs {
-            dst: destination, lhs: left, rhs: rhsValue, literal: literalValue,
-            overrideMask: overrides(op), supplied: opSpec.arity, profile: profile,
-        };
-        let errors: List<Diagnostic> = validate(opSpec, args);
-        when errors::Length > 0 {
-            op = 0;
-            when errors[0].code == "literal-range" { notice = "MOV needs a whole number from 0 to 65535."; };
-            when errors[0].code != "literal-range" { notice = errors[0].message; };
-        };
-    };
-    when cmd == 45 && bodySize > 0 { op = 10; };
-
-    // A selected block is the replacement/insertion anchor for palette clicks.
-    when !consumed && slot > 0 && mode == 1 && command > 0 && command < 60 && (cmd < 20 || cmd == 28 || cmd == 45) {
-        index = slot;
-        insert = inserting;
-    };
-
-    when !consumed && op > 0 {
-        when insert && index <= count && count == 4 {
-            op = 0;
-            notice = "Full · replace a block or delete one first.";
-        };
-        when op > 0 && index > 4 {
-            op = 0;
-            notice = "Full · select a block to replace it.";
-        };
-        when op > 0 && index > count + 1 && index <= 4 {
-            op = 0;
-            notice = "Fill the earlier lines first.";
-        };
-        when op > 0 {
-            let replacing: Bool = !insert && index <= count;
-            let anchor: String = match insert {
-                true => instructionIdAt(documents[0], index),
-                false => "",
-            };
-            let callTarget: String = match op {
-                10 => firstDefinitionId(documents[0]),
-                _ => "",
-            };
-            let newIns: Instruction = instructionFromOp(op, callTarget);
-            when replacing {
-                let target: Instruction = instructionAtPosition(documents[0], index);
-                pending = Replace(ReplaceCommand {
-                    bodyId: documents[0].entryBodyId, instructionId: target.id, instruction: newIns,
-                });
-                hasPending = true;
-            };
-            when !replacing {
-                pending = Insert(InsertCommand {
-                    bodyId: documents[0].entryBodyId, beforeId: anchor, instruction: newIns, preferredId: "",
-                });
-                hasPending = true;
-            };
+            commit_change(command, "Saved in the library. Clear keeps the definition.", 0);
         };
     };
 
     // Clear replaces the entry body with an empty list, keeping definitions.
-    when cmd == 4 && count > 0 && !hasPending {
-        let empty: List<Instruction> = [];
-        pending = Restore(RestoreCommand { bodyId: documents[0].entryBodyId, instructions: empty });
-        hasPending = true;
-        consumed = true;
+    when blockedSymbolic == 0 && handled == 0 && cmd == 4 {
+        handled = 1;
+        when count > 0 {
+            let empty: List<Instruction> = [];
+            let command: EditCommand = Restore(RestoreCommand {
+                bodyId: documents[0].entryBodyId,
+                instructions: empty,
+            });
+            commit_change(command, "", 0);
+        };
     };
 
     // Symbolic cargo sample is a single restore command with authored text.
-    when cmd == 19 && !consumed {
+    when blockedSymbolic == 0 && handled == 0 && cmd == 19 {
+        handled = 1;
         when count > 0 { notice = "Clear first to load the symbolic example."; };
         when count == 0 && imm < 0 { notice = "Use an integer from 0 to 65535."; };
         when count == 0 && imm >= 0 {
             let items: List<Instruction> = [];
-            items <- instructionWithAuthored(block(1, 1, 0, 0, imm), "let cargo = " + (imm as String));
+            items <- instructionWithAuthored(block(1, 1, 0, 0, imm), "let cargo = " + to_string(imm));
             items <- instructionWithAuthored(block(2, 1, 1, 1, 0), "cargo += cargo");
             items <- instructionWithAuthored(block(9, 0, 1, 0, 0), "r0 = cargo");
-            pending = Restore(RestoreCommand { bodyId: documents[0].entryBodyId, instructions: items });
-            hasPending = true;
-            commitNotice = "Compiler allocates cargo. Clear to leave this sample.";
-        };
-        consumed = true;
-    };
-
-    // Undo/redo are revision-checked history operations.
-    when cmd == 5 {
-        undoRequested = true;
-        consumed = true;
-    };
-    when cmd == 6 {
-        redoRequested = true;
-        consumed = true;
-    };
-
-    when hasPending {
-        let outcome: Result<EditResult, List<Diagnostic>> = apply(documents[0], documents[0].revision, pending);
-        match outcome {
-            Ok(result) => {
-                when result.changed {
-                    documents = [result.document];
-                    changed = true;
-                    history = historyRecord(history, result.inverse);
-                    when commitNotice::Length > 0 { notice = commitNotice; };
-                    slot = 0;
-                    editing = false;
-                    inserting = false;
-                    when selectedId::Length > 0 && slotOfId(documents[0], selectedId) == 0 { selectedId = ""; };
-                    when selectedId::Length == 0 && result.focusId::Length > 0 { selectedId = result.focusId; };
-                };
-            },
-            Err(errors) => {
-                when errors::Length > 0 { notice = errors[0].message; };
-            },
+            let command: EditCommand = Restore(RestoreCommand {
+                bodyId: documents[0].entryBodyId,
+                instructions: items,
+            });
+            commit_change(command, "Compiler allocates cargo. Clear to leave this sample.", 0);
         };
     };
 
-    when undoRequested {
+    when blockedSymbolic == 0 && handled == 0 && cmd == 5 {
+        handled = 1;
         let outcome: Result<HistoryResult, List<Diagnostic>> = historyUndo(documents[0], documents[0].revision, history);
         match outcome {
             Ok(undoResult) => {
                 documents = [undoResult.result.document];
                 history = undoResult.history;
-                changed = true;
                 when slotOfId(documents[0], selectedId) == 0 && undoResult.result.focusId::Length > 0 {
                     selectedId = undoResult.result.focusId;
                 };
@@ -896,6 +1109,8 @@ txn edit(command: Int) [true][count >= 0 && count <= 4] {
                 when slot == 0 { selectedId = ""; };
                 editing = false;
                 inserting = false;
+                reset_execution();
+                sync_view(1);
             },
             Err(errors) => {
                 when errors::Length > 0 { notice = errors[0].message; };
@@ -903,13 +1118,13 @@ txn edit(command: Int) [true][count >= 0 && count <= 4] {
         };
     };
 
-    when redoRequested {
+    when blockedSymbolic == 0 && handled == 0 && cmd == 6 {
+        handled = 1;
         let outcome: Result<HistoryResult, List<Diagnostic>> = historyRedo(documents[0], documents[0].revision, history);
         match outcome {
             Ok(redoResult) => {
                 documents = [redoResult.result.document];
                 history = redoResult.history;
-                changed = true;
                 when slotOfId(documents[0], selectedId) == 0 && redoResult.result.focusId::Length > 0 {
                     selectedId = redoResult.result.focusId;
                 };
@@ -917,6 +1132,8 @@ txn edit(command: Int) [true][count >= 0 && count <= 4] {
                 when slot == 0 { selectedId = ""; };
                 editing = false;
                 inserting = false;
+                reset_execution();
+                sync_view(1);
             },
             Err(errors) => {
                 when errors::Length > 0 { notice = errors[0].message; };
@@ -924,76 +1141,54 @@ txn edit(command: Int) [true][count >= 0 && count <= 4] {
         };
     };
 
-    when changed {
-        let view: DerivedView = deriveView(documents[0]);
-        count = view.count;
-        a = view.a;
-        b = view.b;
-        c = view.c;
-        d = view.d;
-        id1 = view.id1;
-        id2 = view.id2;
-        id3 = view.id3;
-        id4 = view.id4;
-        line1 = view.line1;
-        line2 = view.line2;
-        line3 = view.line3;
-        line4 = view.line4;
-        arm1 = view.arm1;
-        arm2 = view.arm2;
-        arm3 = view.arm3;
-        arm4 = view.arm4;
-        rv1 = view.rv1;
-        rv2 = view.rv2;
-        rv3 = view.rv3;
-        rv4 = view.rv4;
-        source = view.source;
-        bodySize = view.bodySize;
-        bodyA = view.bodyA;
-        bodyB = view.bodyB;
-        bodyC = view.bodyC;
-        bodyD = view.bodyD;
-        customName = view.customName;
-        symbolic = view.symbolic;
-        revision = view.revision;
-        color1 = match a % 10 { 1 => 1, 2 => 2, 3 => 2, 8 => 2, 0 => 3, _ => 0, };
-        color2 = match b % 10 { 1 => 1, 2 => 2, 3 => 2, 8 => 2, 0 => 3, _ => 0, };
-        color3 = match c % 10 { 1 => 1, 2 => 2, 3 => 2, 8 => 2, 0 => 3, _ => 0, };
-        color4 = match d % 10 { 1 => 1, 2 => 2, 3 => 2, 8 => 2, 0 => 3, _ => 0, };
-        shift1 = overrides(a) % 2 == 1;
-        lsl1 = overrides(a) >= 2;
-        shift2 = overrides(b) % 2 == 1;
-        lsl2 = overrides(b) >= 2;
-        shift3 = overrides(c) % 2 == 1;
-        lsl3 = overrides(c) >= 2;
-        shift4 = overrides(d) % 2 == 1;
-        lsl4 = overrides(d) >= 2;
-        fileUrl = download_url(source);
-        lastWrite = -1;
-        otherHex = "00";
-        otherBits = "00000000";
-        other = 0;
-        pc = 0;
-        value = 0;
-        finished = false;
-        bit7 = 0;
-        bit6 = 0;
-        bit5 = 0;
-        bit4 = 0;
-        bit3 = 0;
-        bit2 = 0;
-        bit1 = 0;
-        bit0 = 0;
-        hex = "00";
-        runRevision = documentRevision();
-        let model: ModelStatus = currentModelStatus();
-        modelCount = model.instructionCount;
-        modelError = model.errorCode;
-        when view.sourceError::Length > 0 { modelError = view.sourceError; };
+    let isPalette: Int = 0;
+    when cmd == 1 || cmd == 2 || cmd == 3
+        || (cmd >= 11 && cmd <= 18) || cmd == 28 || cmd == 45 { isPalette = 1; };
+    when blockedSymbolic == 0 && handled == 0 && isPalette == 1 {
+        handled = 1;
+        let op: Int = paletteOp(cmd);
+        when op == 0 {
+            when cmd == 11 { notice = "MOV needs a whole number from 0 to 65535."; };
+            when cmd == 45 { notice = "Define a block first."; };
+            when cmd != 11 && cmd != 45 { notice = "Check the operands before adding this instruction."; };
+        };
+        when op > 0 {
+            let active: Int = 0;
+            when mode == 1 && slot > 0 && selectedId::Length > 0 { active = 1; };
+            let targetId: String = selectedId;
+            let replacing: Int = 0;
+            when active == 1 && !inserting && slotOfId(documents[0], targetId) > 0 { replacing = 1; };
+            let beforeId: String = "";
+            when active == 1 && inserting { beforeId = selectedId; };
+            when replacing == 1 {
+                let replacement: Instruction = instructionFromOp(op, "");
+                let command: EditCommand = dispatch(ReplaceAt(ReplaceGesture {
+                    bodyId: documents[0].entryBodyId,
+                    instructionId: targetId,
+                    instruction: replacement,
+                }));
+                commit_change(command, "", 0);
+            };
+            when replacing == 0 {
+                when withinInstructionLimit(count, 1) {
+                    let inserted: Instruction = instructionFromOp(op, callTargetForOp(documents[0], op));
+                    let command: EditCommand = dispatch(InsertAt(InsertGesture {
+                        bodyId: documents[0].entryBodyId,
+                        beforeId: beforeId,
+                        instruction: inserted,
+                    }));
+                    commit_change(command, "", 0);
+                };
+                when !withinInstructionLimit(count, 1) {
+                    notice = "Instruction limit reached · 512 maximum.";
+                };
+            };
+        };
     };
+
     term;
-}
-// Replay the short pure prefix to step backward without retaining snapshots.
+};
+
 txn advance(action: Int) [true][pc >= 0] {
     // View changes never touch pc/runRevision. Program edits reset them in
     // `edit`; a stale revision is also caught here and rewound.
@@ -1034,6 +1229,7 @@ txn advance(action: Int) [true][pc >= 0] {
     bit1 = byte / 2 % 2;
     bit0 = byte / 1 % 2;
     hex = digit(byte / 16) + digit(byte % 16);
+    sync_view(0);
     term;
 }
 hold true { reside; };
@@ -1128,15 +1324,17 @@ hold true { reside; };
 <button id="nine" b-on:pointerdown="pick(3)" b-on:click="edit(3)">MOV <span>r0, 9</span></button>
 <button id="add" b-on:pointerdown="pick(2)" b-on:click="edit(2)">ADD <span>r0, r0, r0</span></button>
 </div>
-<div class="label"><h2><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6H21M8 12H21M8 18H21M3 6H4M3 12H4M3 18H4"/></svg> Program <small><span b-text="count"></span>/4</small></h2>
+<div class="label"><h2><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6H21M8 12H21M8 18H21M3 6H4M3 12H4M3 18H4"/></svg> Program <small><span b-text="count"></span>/<span b-text="limitCount"></span></small></h2>
 <div class="tools"><button id="undo" b-on:click="edit(5)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5L3 11L9 17M3 11H15Q21 11 21 19"/></svg> Undo</button><button id="redo" aria-label="Redo" b-on:click="edit(6)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5L21 11L15 17M21 11H9Q3 11 3 19"/></svg></button><button id="clear" b-on:click="edit(4)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6H21M9 6V3H15V6M5 6L6 21H18L19 6M10 10V17M14 10V17"/></svg> Clear</button></div></div>
 <div class="actions" b-show="mode == 1">
 <div b-show="slot == 0">Select a block to edit it · Use + to insert</div>
 <div b-show="slot > 0"><div class="tools">
 <strong><span b-show="inserting">Insert before</span><span b-hide="inserting">Block</span> #<span b-text="slot"></span></strong>
-<button id="up" aria-label="Move up" b-on:click="edit(41)">↑</button>
-<button id="down" aria-label="Move down" b-on:click="edit(42)">↓</button>
-<button id="delete" b-on:click="edit(43)">Delete</button>
+<a id="first" class="moveLink" href="#dropTop" aria-label="Move to start" b-on:click="move_selected(2)">⤒</a>
+<button id="up" aria-label="Move up" b-on:click="move_selected(0)">↑</button>
+<button id="down" aria-label="Move down" b-on:click="move_selected(1)">↓</button>
+<a id="last" class="moveLink" href="#dropEnd" aria-label="Move to end" b-on:click="move_selected(3)">⤓</a>
+<button id="delete" b-on:click="delete_selected">Delete</button>
 <button id="cancel" b-on:click="focus_line(0)">Cancel</button>
 </div></div></div>
 <div class="operandPanel" b-show="editing">
@@ -1150,45 +1348,34 @@ hold true { reside; };
 </div>
 <div role="alert" b-text="editError"></div>
 </div>
-<section id="drop" b-on:pointerup="edit(0)" b-class="{ 'ready': hand > 0 }">
-<div class="stack">
-<div class="tracks" b-show="mode == 1"><strong>Portable</strong><strong b-show="armVisible">AArch64</strong><strong b-show="rvVisible">RV64</strong></div>
-<div class="entry" b-show="mode == 1">◆ &nbsp; shipment</div>
-<div class="slot" b-class="{ 'selected': slot == 1 }"><small>01</small>
-<div b-show="count > 0">
-<button class="seam" aria-label="Insert before line 1" b-on:pointerup="edit(71)" b-on:click="focus_line(11)">+</button>
-<div class="row" b-class="{ 'next': pc == 0 }">
-<button type="reset" form="numberForm" class="piece" id="block1" b-class="{ 'moveBlock': color1 == 1, 'mathBlock': color1 == 2, 'userBlock': color1 == 3 }" b-attr="data-instruction-id: id1" b-on:pointerdown="pick(31)" b-on:pointerup="edit(61)" b-on:click="focus_line(1)"><code b-text="line1"></code></button>
-<code class="native" b-show="armVisible" b-text="arm1"></code><code class="native" b-show="rvVisible" b-text="rv1"></code>
-</div></div><span class="empty" b-show="count == 0">＋ &nbsp; Drop a block here</span></div>
-<div class="slot" b-class="{ 'selected': slot == 2 }"><small>02</small>
-<div b-show="count > 1">
-<button class="seam" aria-label="Insert before line 2" b-on:pointerup="edit(72)" b-on:click="focus_line(12)">+</button>
-<div class="row" b-class="{ 'next': pc == 1 }">
-<button type="reset" form="numberForm" class="piece" id="block2" b-class="{ 'moveBlock': color2 == 1, 'mathBlock': color2 == 2, 'userBlock': color2 == 3 }" b-attr="data-instruction-id: id2" b-on:pointerdown="pick(32)" b-on:pointerup="edit(62)" b-on:click="focus_line(2)"><code b-text="line2"></code></button>
-<code class="native" b-show="armVisible" b-text="arm2"></code><code class="native" b-show="rvVisible" b-text="rv2"></code>
-</div></div><span class="empty" b-show="count == 1">＋ &nbsp; Add block</span></div>
-<div class="slot" b-class="{ 'selected': slot == 3 }"><small>03</small>
-<div b-show="count > 2">
-<button class="seam" aria-label="Insert before line 3" b-on:pointerup="edit(73)" b-on:click="focus_line(13)">+</button>
-<div class="row" b-class="{ 'next': pc == 2 }">
-<button type="reset" form="numberForm" class="piece" id="block3" b-class="{ 'moveBlock': color3 == 1, 'mathBlock': color3 == 2, 'userBlock': color3 == 3 }" b-attr="data-instruction-id: id3" b-on:pointerdown="pick(33)" b-on:pointerup="edit(63)" b-on:click="focus_line(3)"><code b-text="line3"></code></button>
-<code class="native" b-show="armVisible" b-text="arm3"></code><code class="native" b-show="rvVisible" b-text="rv3"></code>
-</div></div><span class="empty" b-show="count == 2">＋ &nbsp; Add block</span></div>
-<div class="slot" b-class="{ 'selected': slot == 4 }"><small>04</small>
-<div b-show="count > 3">
-<button class="seam" aria-label="Insert before line 4" b-on:pointerup="edit(74)" b-on:click="focus_line(14)">+</button>
-<div class="row" b-class="{ 'next': pc == 3 }">
-<button type="reset" form="numberForm" class="piece" id="block4" b-class="{ 'moveBlock': color4 == 1, 'mathBlock': color4 == 2, 'userBlock': color4 == 3 }" b-attr="data-instruction-id: id4" b-on:pointerdown="pick(34)" b-on:pointerup="edit(64)" b-on:click="focus_line(4)"><code b-text="line4"></code></button>
-<code class="native" b-show="armVisible" b-text="arm4"></code><code class="native" b-show="rvVisible" b-text="rv4"></code>
-</div></div><span class="empty" b-show="count == 3">＋ &nbsp; Add block</span></div>
-<div class="exit"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5V15H4M9 10L4 15L9 20"/></svg> ret <small>Fixed exit</small></div>
-</div></section>
+<section id="drop" b-on:pointerup="drop_canvas" b-on:scroll="viewport_scroll(document.getElementById('drop').scrollTop, document.getElementById('drop').clientHeight)" b-class="{ 'ready': hand > 0 }">
+<span id="dropTop" class="scrollAnchor"></span>
+<div class="programHead" b-show="mode == 1">
+<div class="tracks"><strong>Portable</strong><strong b-show="armVisible">AArch64</strong><strong b-show="rvVisible">RV64</strong></div>
+<div class="entry">◆ &nbsp; shipment</div>
+</div>
+<div class="virtualSpace" b-style="height: spacerHeight">
+<div class="virtualRows" b-style="top: rowOffset">
+<div b-each:row="visible_rows" b-key="row.id">
+<div class="row" b-class="{ 'next': row.nextRow, 'selectedRow': row.selected }">
+<span class="rowId" hidden b-text="row.id"></span>
+<small class="rowNo" b-text="row.n"></small>
+<button class="seam" aria-label="Insert before block" b-on:pointerup="drop_before(row.n)" b-on:click="select_seam(row.n)">+</button>
+<button type="reset" form="numberForm" class="piece" b-class="{ 'moveBlock': row.color == 1, 'mathBlock': row.color == 2, 'userBlock': row.color == 3 }" b-on:pointerdown="drag_row(row.n)" b-on:pointerup="drop_on_row(row.n)" b-on:click="select_row(row.n)"><code b-text="row.line"></code></button>
+<button class="native targetCell armOverride" b-show="row.showArm" b-class="{ 'chosen': row.lslOn, 'canShift': row.canShift }" b-on:click="toggle_arm(row.n)" b-text="row.arm"></button>
+<button class="native targetCell rvOverride" b-show="row.showRv" b-class="{ 'chosen': row.slliOn, 'canShift': row.canShift }" b-on:click="toggle_rv(row.n)" b-text="row.rv"></button>
+</div>
+</div>
+<div class="empty dropEmpty" b-show="count == 0">＋ &nbsp; Drop a block here</div>
+</div>
+<div class="empty appendZone" b-show="count > 0" b-style="top: endOffset">＋ &nbsp; Drop here to append</div>
+<div id="dropEnd" class="scrollAnchor" b-style="top: endOffset"></div>
+</div>
+<div class="exit" b-show="mode == 1"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5V15H4M9 10L4 15L9 20"/></svg> ret <small>Fixed exit</small></div>
+</section>
 <div class="controls"><button id="back" b-on:click="advance(5)">← Back</button><button id="reset" b-on:click="advance(0)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10A8 8 0 1 1 5 17M4 4V10H10"/></svg> Reset</button><button id="step" b-on:click="advance(1)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5L15 12L5 19ZM19 5V19"/></svg> Step</button><button id="run" b-on:click="advance(4)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4L20 12L6 20Z"/></svg> Run</button></div>
 <section class="override" b-show="mode == 1">
-
-<div class="tools arm" b-show="armVisible"><small>AArch64 · LSL</small><button id="arm1" b-class="{ 'chosen': lsl1 }" b-on:click="edit(24)">01</button><button id="arm2" b-class="{ 'chosen': lsl2 }" b-on:click="edit(25)">02</button><button id="arm3" b-class="{ 'chosen': lsl3 }" b-on:click="edit(26)">03</button><button id="arm4" b-class="{ 'chosen': lsl4 }" b-on:click="edit(27)">04</button></div>
-<div class="tools" b-show="rvVisible"><small>RV64 · SLLI</small><button id="swap1" b-class="{ 'chosen': shift1 }" b-on:click="edit(20)">01</button><button id="swap2" b-class="{ 'chosen': shift2 }" b-on:click="edit(21)">02</button><button id="swap3" b-class="{ 'chosen': shift3 }" b-on:click="edit(22)">03</button><button id="swap4" b-class="{ 'chosen': shift4 }" b-on:click="edit(23)">04</button></div>
+<div class="overrideHint">Target cells toggle ADD-self overrides.</div>
 <div class="feedback" role="status" b-text="notice"></div>
 </section>
 
@@ -1220,6 +1407,7 @@ hold true { reside; };
 </article>
 </aside>
 </div>
+<button id="viewportResize" hidden b-window:resize="viewport_resize(document.getElementById('drop').clientHeight)"></button>
 </main>
 </view>
 <style>
@@ -1518,5 +1706,50 @@ summary{font-size:17px;font-weight:650;cursor:pointer}
 .operandPanel{padding:8px}
 .fieldRow{gap:4px}
 .fieldRow button{padding:6px;font-size:12px;gap:4px}
+}
+/* UI-001 virtualized program window */
+#drop{position:relative;display:block;overflow:auto;padding:0;min-height:260px;max-height:380px;border:1px solid #353842;background:radial-gradient(#292b33 .85px,transparent 1px) 0 0/14px 14px,#121419;border-radius:11px}
+.scrollAnchor{position:absolute;left:0;top:0;width:1px;height:1px;pointer-events:none}
+.programHead{position:sticky;top:0;z-index:4;background:#101217;padding:18px 26px 0 58px;border-bottom:1px solid #222630}
+.programHead .tracks{margin-bottom:12px}
+.virtualSpace{position:relative;margin:0 26px 0 58px}
+.virtualRows{position:absolute;left:0;right:0;top:0}
+.rowNo{position:absolute;left:-44px;top:24px;color:#858d9f;font:12px var(--mono);z-index:1}
+.dropEmpty{height:72px;display:flex;align-items:center;padding-left:6px;border:1px dashed #566071;border-radius:6px;box-sizing:border-box}
+.appendZone{position:absolute;left:0;right:0;height:72px;display:flex;align-items:center;padding-left:6px;border:1px dashed #485466;border-radius:6px;box-sizing:border-box;color:#8f9db4}
+#drop>.exit{margin:14px 16px 16px 24px}
+.actions .moveLink{display:inline-flex;align-items:center;justify-content:center;min-width:32px;min-height:32px;padding:4px 10px;border-radius:8px;background:#2c303a;color:white;text-decoration:none;font:600 14px system-ui}
+.actions .moveLink:hover{filter:brightness(1.2)}
+.actions .moveLink:focus-visible{outline:2px solid white;outline-offset:2px}
+.overrideHint{font:12px system-ui;color:#9aa4b5;padding-top:8px}
+.studio #drop{flex:1;height:auto;min-height:0;max-height:none;border:0;border-radius:0;padding:0;background:radial-gradient(#30343e 1px,transparent 1.1px) 0 0/19px 19px,#101217}
+.studio .programHead{padding:24px 26px 0 58px;background:#101217}
+.studio .programHead .tracks{gap:12px}
+.studio .programHead .tracks strong{flex:1 1 0;max-width:none}
+.studio .virtualSpace{margin:14px 26px 0 58px}
+.studio .row{height:72px;min-height:72px;display:flex;align-items:stretch;gap:12px;padding:0;background:transparent;border-radius:0;box-shadow:none;position:relative}
+.studio .row>*{max-width:none;min-width:0}
+.studio .row>.piece,.studio .row>.native{flex:1 1 0;width:auto;height:72px;min-height:72px;padding:10px 12px;overflow:hidden;align-items:center;justify-content:flex-start;text-align:left;font:600 13px/1.25 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere}
+.studio .row>.native{font-weight:400;color:#b9daef}
+.studio .row>.piece code{min-width:0;overflow-wrap:anywhere}
+.studio .targetCell{cursor:pointer}
+.studio .targetCell:not(.canShift){opacity:.72}
+.studio .targetCell.chosen{background:#31456e;color:#fff;border-color:#9fb8ff;box-shadow:inset 0 0 0 1px #c5d4ff;opacity:1}
+.studio .row.selectedRow>.piece{outline:2px solid #ff985d;outline-offset:-2px}
+.studio .row.next>.piece{box-shadow:inset 4px 0 var(--accent)}
+.studio .row.next:after{left:-28px;top:26px}
+.studio .dropEmpty{width:auto;margin:0;background:#121419}
+.studio #drop>.exit{margin:18px 26px 28px 58px}
+@media(max-width:740px){
+#drop{min-height:260px;max-height:60dvh}
+.studio #drop{min-height:310px;max-height:60dvh}
+.studio .programHead{padding:14px 12px 0 28px}
+.studio .virtualSpace{margin:10px 12px 0 28px}
+.studio .tracks,.studio .row{gap:5px}
+.studio .row>.piece,.studio .row>.native{flex:1 1 0;height:72px;min-height:72px;padding:8px 5px;font-size:11px}
+.studio .rowNo{left:-26px;top:26px;font-size:10px}
+.studio .seam{left:-18px;width:calc(100% + 18px)}
+.studio .row.next:after{left:-18px;top:26px}
+.studio #drop>.exit{margin:12px 12px 20px 28px}
 }
 </style>

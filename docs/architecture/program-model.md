@@ -38,17 +38,27 @@ and resolved call targets before publication.
 
 In `index.rbv` the authoritative `Document` lives in a one-element
 `documents: List<Document>` cell because the current RBV/WASM backend
-miscompiles an imported struct root state passed as an argument; the visible
-`a/b/c/d`, `count`, source, preview and inline-definition fields are derived
-from the Document. Selection is remembered as `selectedId` and resolved back
-to a row only for display. Definition deletion never removes a referenced
+miscompiles an imported struct root state passed as an argument. Selection is
+remembered as `selectedId`; the active row position is only a view locator.
+
+`src/editor.bv` now owns the bounded editor window and gesture dispatch.
+`window(order, anchorId, viewport) -> EditorWindow` returns the visible stable
+IDs, start/end indices, top/bottom offsets and an adjusted scroll position.
+`dispatch(gesture) -> EditCommand` maps insert, replace, move, delete and patch
+gestures onto `src/edits.bv`. The Developer canvas renders only visible rows
+plus a bounded overscan as object rows inside a fixed-height virtual spacer;
+native scroll position updates the window without replacing the scroll
+container, so selection, an open operand draft, enabled target profiles and
+execution readouts survive scrolling. The UI accepts at most 512 entry
+instructions and rejects further insertions with a visible notice; the model
+itself is not truncated. Definition deletion never removes a referenced
 definition; labels and branch retargeting belong to FLOW-001.
 
 ## Control flow and scale
 
 Derive basic blocks from entry, label targets and instructions following terminators. Conditional branches have named taken and fallthrough successors. Calls carry continuation and effect information. Returns have no local successor. Report unresolved or ambiguous targets. Graph editing translates back into ordered commands with a fallthrough diff. Handle loops by visiting identities, never by recursively expanding the graph.
 
-Keep source order authoritative and make listing and graph projections reversible by ID. Render only visible rows plus a bounded margin, with focus and breakpoints recoverable offscreen. Test editing the fifth and hundredth instructions before scaling to the large fixture. Deeper milestone tests live in the [capstone](../plans/2026-12-17-125140-theme-park-capstone.md).
+Keep source order authoritative and make listing and graph projections reversible by ID. Render only visible rows plus a bounded margin; UI-001 implements this window and keeps focus/selection recoverable offscreen. Breakpoint recovery follows DBG-001. The fifth-instruction and hundredth-to-start browser checks live in `smoke.cjs`; deeper milestone tests live in the [capstone](../plans/2026-12-17-125140-theme-park-capstone.md).
 
 ## Migration fixture
 

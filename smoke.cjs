@@ -10,6 +10,17 @@ const LEGACY_ROOT = resolve('tests/legacy');
 const LEGACY_MANIFEST = JSON.parse(readFileSync(resolve(LEGACY_ROOT, 'manifest.json'), 'utf8'));
 const PAGE_URL = pathToFileURL(resolve('build/index.html')).href;
 
+// UI-001: rows are virtualized and stable IDs live in a hidden .rowId span.
+const rowAt = (page, n) => page.locator('.row:visible').nth(n - 1);
+const pieceAt = (page, n) => rowAt(page, n).locator('.piece');
+const armAt = (page, n) => rowAt(page, n).locator('.armOverride');
+const rvAt = (page, n) => rowAt(page, n).locator('.rvOverride');
+const ensureLibraryOpen = async page => {
+    if (!(await page.evaluate(() => document.querySelector('details')?.open))) {
+        await page.locator('summary').first().click();
+    }
+};
+
 // Compare all 64 bits before reducing the outcome to a Linux exit code.
 function checkTarget(source, arch, expected) {
     const harness = arch === 'aarch64'
@@ -97,7 +108,8 @@ async function exercise(page) {
     await click('run');
     await expectValue(72);
     await click('mov');
-    await expectValue(72);
+    await expectValue(0);
+    assert.equal(await page.locator('.row:visible').count(), 5);
     await click('academy');
     await page.getByText('Double the shipment').waitFor();
     assert.doesNotMatch(await page.innerText('.status'), /Delivered/);
@@ -105,7 +117,7 @@ async function exercise(page) {
     await expectValue(0);
     await click('clear');
     await click('undo');
-    assert.equal(await page.locator('.row:visible').count(), 4);
+    assert.equal(await page.locator('.row:visible').count(), 5);
     await click('clear');
     await click('run');
     assert.equal(await page.locator('.row:visible').count(), 0);
@@ -118,8 +130,8 @@ async function compareTracks(page, expected, profiles = ['aarch64', 'riscv64']) 
     await page.waitForFunction(x => document.querySelector('#value').textContent === String(x), expected);
     const source = await page.textContent('#source');
     for (const arch of profiles) {
-        const track = arch === 'aarch64' ? 'arm' : 'rv';
-        const lines = await page.locator('.row:visible [b-text^="' + track + '"]:visible').allTextContents();
+        const selector = arch === 'aarch64' ? '.armOverride' : '.rvOverride';
+        const lines = await page.locator('.row:visible ' + selector).allTextContents();
         checkTarget(source, arch, expected);
         const actual = readFileSync('build/' + arch + '.s', 'utf8').trim().split('shipment:\n')[1];
         assert.equal(lines.join('\n') + '\nret', actual);
@@ -127,29 +139,36 @@ async function compareTracks(page, expected, profiles = ['aarch64', 'riscv64']) 
 }
 
 // Dispatches the reviewed legacy manifest's actions through the shipped UI.
-function legacySelector(id) {
-    return id.startsWith('#') ? id : '#' + id;
+function legacyLocator(page, id) {
+    const block = /^block(\d+)$/.exec(id);
+    if (block) return pieceAt(page, Number(block[1]));
+    const arm = /^arm(\d+)$/.exec(id);
+    if (arm) return armAt(page, Number(arm[1]));
+    const rv = /^swap(\d+)$/.exec(id);
+    if (rv) return rvAt(page, Number(rv[1]));
+    return page.locator(id.startsWith('#') ? id : '#' + id);
 }
 
 async function dispatchLegacyAction(page, action) {
+    const locator = legacyLocator(page, action.id || action.from);
     switch (action.op) {
         case 'click':
-            await page.click(legacySelector(action.id));
+            await locator.click();
             return;
         case 'drag':
-            await page.dragAndDrop(legacySelector(action.from), legacySelector(action.to));
+            await locator.dragTo(legacyLocator(page, action.to));
             return;
         case 'press':
-            await page.press(legacySelector(action.id), action.key);
+            await locator.press(action.key);
             return;
         case 'fill':
-            await page.fill(legacySelector(action.id), String(action.value));
+            await locator.fill(String(action.value));
             return;
         case 'select':
-            await page.selectOption(legacySelector(action.id), String(action.value));
+            await locator.selectOption(String(action.value));
             return;
         case 'tap':
-            await page.tap(legacySelector(action.id));
+            await locator.tap();
             return;
         default:
             throw new Error('Unknown legacy action: ' + action.op);
@@ -171,8 +190,8 @@ function createLegacyCase(page) {
         const sourceBytes = Buffer.from(await page.textContent('#source'), 'utf8');
         const visibleRows = await page.locator('.row:visible').count();
         const tracks = {};
-        for (const [profile, prefix] of [['aarch64', 'arm'], ['riscv64', 'rv']]) {
-            const visibleLines = await page.locator('.row:visible [b-text^="' + prefix + '"]:visible').count();
+        for (const [profile, selector] of [['aarch64', '.armOverride'], ['riscv64', '.rvOverride']]) {
+            const visibleLines = await page.locator('.row:visible ' + selector + ':visible').count();
             if (visibleRows > 0) {
                 assert.equal(visibleLines > 0, profiles.includes(profile),
                     profile + ' track visibility must match the requested legacy profiles');
@@ -182,8 +201,8 @@ function createLegacyCase(page) {
             if (profile !== 'aarch64' && profile !== 'riscv64') {
                 throw new Error('Unsupported legacy profile: ' + profile);
             }
-            const prefix = profile === 'aarch64' ? 'arm' : 'rv';
-            tracks[profile] = await page.locator('.row:visible [b-text^="' + prefix + '"]:visible').allTextContents();
+            const selector = profile === 'aarch64' ? '.armOverride' : '.rvOverride';
+            tracks[profile] = await page.locator('.row:visible ' + selector + ':visible').allTextContents();
         }
         const status = await page.innerText('.status');
         const statusMatch = status.match(/^Executed (\d+) \/ (\d+)/);
@@ -284,7 +303,7 @@ async function inspectOperands(page) {
     await click('dev');
     await click('mov');
     await click('add');
-    await click('block1');
+    await pieceAt(page, 1).click();
     assert.equal(await page.inputValue('#editNumber'), '6');
     assert.equal(await page.isVisible('.armBank'), false);
     assert.equal(await page.isVisible('.rvBank'), false);
@@ -293,7 +312,7 @@ async function inspectOperands(page) {
     await click('editDst');
     await click('cancel');
     assert.equal(await source(), before);
-    await click('block1');
+    await pieceAt(page, 1).click();
     assert.equal(await page.inputValue('#editNumber'), '6');
     await page.fill('#editNumber', '65536');
     await click('applyEdit');
@@ -305,7 +324,7 @@ async function inspectOperands(page) {
     assert.match(await source(), /mov r1, 17/);
     await click('undo');
     assert.equal(await source(), before);
-    await click('block1');
+    await pieceAt(page, 1).click();
     await page.fill('#editNumber', '17');
     await click('editDst');
     await click('applyEdit');
@@ -315,10 +334,10 @@ async function inspectOperands(page) {
     }
     assert.deepEqual(await page.locator('.armBank b').allTextContents(), ['x0','x1']);
     assert.deepEqual(await page.locator('.rvBank small').allTextContents(), ['RV64','x10','x11']);
-    await click('arm2');
-    await click('swap2');
+    await armAt(page, 2).click();
+    await rvAt(page, 2).click();
     const original = await source();
-    await click('block2');
+    await pieceAt(page, 2).click();
     await click('editA');
     await click('applyEdit');
     assert.equal(await source(), original);
@@ -351,16 +370,16 @@ async function canvas(page) {
     await click('mov');
     await click('add');
     await downloadSource(page);
-    await page.dragAndDrop('#block2', '#block1');
+    await pieceAt(page, 2).dragTo(pieceAt(page, 1));
     assert.deepEqual(await lines(), ['add r0, r0, r0', 'mov r0, 6']);
-    await page.dragAndDrop('#nine', '#block1');
+    await page.locator('#nine').dragTo(pieceAt(page, 1));
     assert.deepEqual(await lines(), ['mov r0, 9', 'mov r0, 6']);
-    await page.dragAndDrop('#add', '[aria-label="Insert before line 2"]');
+    await page.locator('#add').dragTo(rowAt(page, 2).locator('.seam'));
     assert.deepEqual(await lines(), ['mov r0, 9', 'add r0, r0, r0', 'mov r0, 6']);
-    await page.press('#block2', 'Enter');
+    await pieceAt(page, 2).press('Enter');
     await click('down');
     assert.deepEqual(await lines(), ['mov r0, 9', 'mov r0, 6', 'add r0, r0, r0']);
-    await page.tap('#block1');
+    await pieceAt(page, 1).tap();
     await click('delete');
     assert.deepEqual(await lines(), ['mov r0, 6', 'add r0, r0, r0']);
     await click('undo');
@@ -373,6 +392,7 @@ async function canvas(page) {
     await click('targets');
     await click('rvToggle');
     await click('add');
+    await ensureLibraryOpen(page);
     await page.fill('#name', 'bad name');
     await click('define');
     assert.equal(await page.isVisible('#call'), false);
@@ -386,12 +406,13 @@ async function canvas(page) {
     await downloadSource(page);
     await compareTracks(page, 24);
     await click('add');
-    await page.dragAndDrop('#block1', '#block4');
+    await pieceAt(page, 1).dragTo(pieceAt(page, 4));
     assert.deepEqual(await lines(), ['BlockTwice', 'BlockTwice', 'add r0, r0, r0', 'mov r0, 6']);
     await click('undo');
     await compareTracks(page, 48);
     await click('clear');
     await click('mov');
+    await ensureLibraryOpen(page);
     await page.fill('#name', 'New');
     await click('define');
     await click('undo');
@@ -425,41 +446,41 @@ async function developer(page) {
     await click('back');
     assert.equal(await page.textContent('#value'), '0');
     assert.equal(await page.textContent('.other span'), '32769');
-    await click('block2');
+    await pieceAt(page, 2).click();
     await click('op12');
-    await click('swap2');
+    await rvAt(page, 2).click();
     assert.match(await page.innerText('.override .feedback'), /matching inputs/);
-    await click('block2');
+    await pieceAt(page, 2).click();
     await select('rhs', 1);
     await click('op12');
-    await click('swap2');
+    await rvAt(page, 2).click();
     assert.match(await page.textContent('#source'), /riscv64 => slli r0, r1, 1/);
     await compareTracks(page, 65538);
-    await click('arm2');
+    await armAt(page, 2).click();
     assert.match(await page.textContent('#source'), /aarch64 => lsl r0, r1, #1/);
     await compareTracks(page, 65538);
     await downloadSource(page);
-    await page.dragAndDrop('#block2', '#block1');
-    assert.equal(await page.locator('#arm1.chosen').count(), 1);
-    assert.equal(await page.locator('#swap1.chosen').count(), 1);
+    await pieceAt(page, 2).dragTo(pieceAt(page, 1));
+    assert.equal(await armAt(page, 1).evaluate(el => el.classList.contains('chosen')), true);
+    assert.equal(await rvAt(page, 1).evaluate(el => el.classList.contains('chosen')), true);
     await click('undo');
     const withOverrides = await page.textContent('#source');
     await click('targets');
     await click('rvToggle');
-    assert.equal(await page.isVisible('#swap2'), false);
+    assert.equal(await rvAt(page, 2).isVisible(), false);
     assert.equal(await page.locator('.native:visible').count(), 2);
     assert.equal(await page.textContent('#source'), withOverrides);
     await click('targets');
     await click('rvToggle');
-    await click('swap2');
+    await rvAt(page, 2).click();
     assert.doesNotMatch(await page.textContent('#source'), /riscv64/);
     await compareTracks(page, 65538);
-    await click('arm2');
+    await armAt(page, 2).click();
     assert.doesNotMatch(await page.textContent('#source'), /site/);
     await compareTracks(page, 65538);
     await select('rhs', 0);
     for (const [id, expected] of [['op13',32769], ['op14',0], ['op15',32769], ['op16',32769]]) {
-        await click('block2');
+        await pieceAt(page, 2).click();
         await click(id);
         await compareTracks(page, expected);
     }
@@ -489,7 +510,7 @@ async function editModel(page) {
         { timeout: 5000 }
     );
     const revision = async () => Number(await page.getAttribute('#modelRevision', 'data-model-revision'));
-    const blockId = async id => page.getAttribute('#block' + id, 'data-instruction-id');
+    const blockId = async id => rowAt(page, id).locator('.rowId').textContent();
 
     await page.goto(PAGE_URL, { waitUntil: 'domcontentloaded', timeout: 15000 });
     await page.waitForFunction(
@@ -514,22 +535,24 @@ async function editModel(page) {
     assert.notEqual(idA, idC);
 
     // Override B on both targets while keeping its identity.
-    await click('block2');
+    await pieceAt(page, 2).click();
     await click('targets');
     await click('armToggle');
     await click('targets');
     await click('rvToggle');
-    await click('arm2');
+    await armAt(page, 2).click();
     await waitSource('aarch64 => lsl r0, r0, #1');
-    await click('swap2');
+    await rvAt(page, 2).click();
     await waitSource('riscv64 => slli r0, r0, 1');
     assert.equal(await blockId(2), idB);
 
     // A,C,B identity fixture: move C (block 3) before B (block 2).
-    await page.dragAndDrop('#block3', '#block2');
+    await pieceAt(page, 3).dragTo(pieceAt(page, 2));
     await page.waitForFunction(
-        ([c, b]) => document.querySelector('#block2')?.getAttribute('data-instruction-id') === c
-            && document.querySelector('#block3')?.getAttribute('data-instruction-id') === b,
+        ([c, b]) => {
+            const ids = Array.from(document.querySelectorAll('.row .rowId')).map(el => el.textContent);
+            return ids[1] === c && ids[2] === b;
+        },
         [idC, idB],
         { timeout: 5000 }
     );
@@ -542,7 +565,7 @@ async function editModel(page) {
     // Replace A with MOV 17 (preserving its ID), undo, then redo. Redo must
     // restore both B's overrides and the selection anchored to A's identity.
     const beforeReplace = await revision();
-    await click('block1');
+    await pieceAt(page, 1).click();
     await page.fill('#imm', '17');
     await click('op11');
     await waitSource('mov r0, 17');
@@ -556,7 +579,7 @@ async function editModel(page) {
     sourceText = await page.textContent('#source');
     assert.match(sourceText, /aarch64 => lsl r0, r0, #1/);
     assert.match(sourceText, /riscv64 => slli r0, r0, 1/);
-    assert.equal(await page.locator('.slot.selected #block1').count(), 1);
+    assert.equal(await rowAt(page, 1).evaluate(el => el.classList.contains('selectedRow')), true);
     assert.equal(await blockId(1), idA);
 
     await click('redo');
@@ -564,7 +587,7 @@ async function editModel(page) {
     sourceText = await page.textContent('#source');
     assert.match(sourceText, /aarch64 => lsl r0, r0, #1/);
     assert.match(sourceText, /riscv64 => slli r0, r0, 1/);
-    assert.equal(await page.locator('.slot.selected #block1').count(), 1);
+    assert.equal(await rowAt(page, 1).evaluate(el => el.classList.contains('selectedRow')), true);
     assert.equal(await blockId(1), idA);
     assert.equal(await blockId(2), idC);
     assert.equal(await blockId(3), idB);
@@ -574,7 +597,7 @@ async function editModel(page) {
     // Undo, make a new edit, then try redo: the obsolete branch is discarded.
     await click('undo');
     await waitSource('mov r0, 6');
-    await click('block1');
+    await pieceAt(page, 1).click();
     await page.fill('#imm', '5');
     await click('op11');
     await waitSource('mov r0, 5');
@@ -632,7 +655,7 @@ async function executionView(page) {
 
     // A program edit invalidates execution history and advances revision once.
     await page.fill('#search', '');
-    await page.click('#block1');
+    await pieceAt(page, 1).click();
     await page.fill('#imm', '7');
     await page.click('#op11');
     await waitValue(0);
@@ -641,6 +664,195 @@ async function executionView(page) {
     await page.click('#run');
     await waitValue(14);
     assert.match(await page.innerText('.status'), /Executed 2 \/ 2/);
+}
+
+// UI-001: bounded virtual rows, positive growth, offscreen patching, a stable
+// identity moved a hundred places, outside-canvas cancellation and the explicit
+// 512-instruction display limit.
+async function uiWindow(page) {
+    const click = id => page.click('#' + id);
+    const source = () => page.textContent('#source');
+    const count = () => page.getAttribute('article.source', 'data-model-count');
+    const rowCount = () => page.locator('.row:visible').count();
+    const scrollDrop = where => page.evaluate(target => {
+        const drop = document.getElementById('drop');
+        drop.scrollTop = target === 'bottom' ? drop.scrollHeight : 0;
+    }, where);
+    const waitRowNumber = n => page.waitForFunction(
+        value => Array.from(document.querySelectorAll('.row .rowNo')).some(el => el.textContent === String(value)),
+        n,
+        { timeout: 10000 }
+    );
+
+    await page.goto(PAGE_URL, { waitUntil: 'domcontentloaded', timeout: 15000 });
+    await page.waitForFunction(
+        () => document.querySelector('#value')?.textContent === '0',
+        undefined,
+        { timeout: 15000 }
+    );
+    await click('dev');
+
+    // A fifth insertion is accepted through the UI; the old four-block
+    // rejection is gone.
+    for (let i = 0; i < 5; i++) await click('mov');
+    await page.waitForFunction(
+        () => document.querySelector('article.source')?.getAttribute('data-model-count') === '5',
+        undefined,
+        { timeout: 10000 }
+    );
+    assert.equal(await rowCount(), 5);
+    assert.equal(((await source()).match(/    mov r0, 6/g) || []).length, 5);
+    assert.doesNotMatch(await page.innerText('.override .feedback'), /Full/);
+
+    // Dropping outside the canvas cancels without inserting or changing bytes.
+    await click('clear');
+    await click('mov');
+    await click('add');
+    await page.waitForFunction(
+        () => document.querySelector('article.source')?.getAttribute('data-model-count') === '2'
+    );
+    const beforeOutside = await source();
+    await page.locator('#add').dragTo(page.locator('header'));
+    await page.waitForTimeout(150);
+    assert.equal(await count(), '2');
+    assert.equal(await source(), beforeOutside);
+
+    // Build a hundred instructions through the real palette button, then
+    // confirm only a bounded window is rendered.
+    await click('clear');
+    await page.evaluate(() => {
+        const mov = document.querySelector('#mov');
+        for (let i = 0; i < 99; i++) mov.click();
+    });
+    await click('nine');
+    await page.waitForFunction(
+        () => document.querySelector('article.source')?.getAttribute('data-model-count') === '100',
+        undefined,
+        { timeout: 30000 }
+    );
+    const windowed = await rowCount();
+    assert(windowed < 100 && windowed >= 4, 'virtual window must be bounded: ' + windowed);
+
+    // Hidden target profiles survive a virtual scroll; enabling both then
+    // scrolling again exposes target cells without altering authored source.
+    const beforeTracks = await source();
+    await scrollDrop('bottom');
+    await waitRowNumber(100);
+    assert.equal(await page.locator('.armOverride:visible').count(), 0);
+    assert.equal(await page.locator('.rvOverride:visible').count(), 0);
+    assert.equal(await source(), beforeTracks);
+    for (const id of ['armToggle', 'rvToggle']) {
+        await click('targets');
+        await click(id);
+    }
+    await scrollDrop('bottom');
+    await waitRowNumber(100);
+    assert((await page.locator('.armOverride:visible').count()) > 0);
+    assert((await page.locator('.rvOverride:visible').count()) > 0);
+    assert.equal(await source(), beforeTracks);
+
+    // The hundredth instruction (MOV 9) moves to the start, keeps its stable
+    // ID, and the anchor link scrolls the native viewport to the top.
+    await scrollDrop('bottom');
+    await waitRowNumber(100);
+    const lastRow = page.locator('.row:visible').last();
+    assert.equal(await lastRow.locator('.piece').innerText(), 'mov r0, 9');
+    const movedId = await lastRow.locator('.rowId').textContent();
+    await lastRow.locator('.piece').click();
+    await click('first');
+    await page.waitForFunction(
+        id => document.querySelector('.row .rowId')?.textContent === id,
+        movedId,
+        { timeout: 10000 }
+    );
+    assert.equal(await page.locator('.row:visible').first().locator('.piece').innerText(), 'mov r0, 9');
+    assert.equal(await page.locator('.row:visible').first().locator('.rowId').textContent(), movedId);
+    assert.match(await source(), /shipment:\n    mov r0, 9/);
+    assert.equal(await page.evaluate(() => document.getElementById('drop').scrollTop), 0);
+
+    // Patch the hundredth instruction while it is at the far end of the
+    // virtual window, then run all one hundred instructions to 12.
+    await scrollDrop('bottom');
+    await waitRowNumber(100);
+    const endRow = page.locator('.row:visible').last();
+    const endId = await endRow.locator('.rowId').textContent();
+    await endRow.locator('.piece').click();
+    await page.fill('#editNumber', '12');
+    await click('applyEdit');
+    await page.waitForFunction(
+        () => document.querySelector('#source')?.textContent.includes('    mov r0, 12\n    ret'),
+        undefined,
+        { timeout: 10000 }
+    );
+    assert.equal(await page.locator('.row:visible').last().locator('.rowId').textContent(), endId);
+    await click('run');
+    await page.waitForFunction(
+        () => document.querySelector('#value')?.textContent === '12',
+        undefined,
+        { timeout: 10000 }
+    );
+    assert.match(await page.innerText('.status'), /Executed 100 \/ 100/);
+
+    // Scrolling is a view change: execution readouts do not reset.
+    await scrollDrop('top');
+    await page.waitForTimeout(150);
+    assert.equal(await page.textContent('#value'), '12');
+    assert.match(await page.innerText('.status'), /Executed 100 \/ 100/);
+
+    // A draft survives scrolling away and can be cancelled without touching
+    // the document.
+    await scrollDrop('top');
+    await waitRowNumber(1);
+    const firstRow = page.locator('.row:visible').first();
+    await firstRow.locator('.piece').click();
+    await page.fill('#editNumber', '7');
+    const beforeCancel = await source();
+    await scrollDrop('bottom');
+    await waitRowNumber(100);
+    assert.equal(await page.inputValue('#editNumber'), '7');
+    assert.equal(await source(), beforeCancel);
+    await click('cancel');
+    await page.waitForFunction(() => !document.querySelector('.operandPanel')?.offsetParent);
+    assert.equal(await source(), beforeCancel);
+    assert.equal(await page.locator('.row.selectedRow').count(), 0);
+
+    // Explicit resource limit: the UI accepts exactly 512 and rejects the next
+    // insertion with a visible diagnostic instead of silently truncating.
+    await click('clear');
+    await page.evaluate(() => {
+        const mov = document.querySelector('#mov');
+        for (let i = 0; i < 512; i++) mov.click();
+    });
+    await page.waitForFunction(
+        () => document.querySelector('article.source')?.getAttribute('data-model-count') === '512',
+        undefined,
+        { timeout: 30000 }
+    );
+    const fullSource = await source();
+    await click('mov');
+    await page.waitForFunction(
+        () => document.querySelector('.override .feedback')?.textContent.includes('512 maximum'),
+        undefined,
+        { timeout: 10000 }
+    );
+    assert.equal(await count(), '512');
+    assert.equal(await source(), fullSource);
+
+    // Portrait and desktop both keep rows inside the canvas without document
+    // overflow.
+    for (const [width, height] of [[390, 844], [1280, 900]]) {
+        await page.setViewportSize({ width, height });
+        await page.waitForTimeout(250);
+        assert(await page.evaluate(() => {
+            const drop = document.getElementById('drop');
+            const row = document.querySelector('.row');
+            if (!drop || !row) return true;
+            const db = drop.getBoundingClientRect();
+            const rb = row.getBoundingClientRect();
+            return document.documentElement.scrollWidth <= innerWidth
+                && rb.left >= db.left - 1 && rb.right <= db.right + 1;
+        }), 'layout overflow at ' + width + 'x' + height);
+    }
 }
 
 async function main() {
@@ -656,6 +868,7 @@ async function main() {
         await developer(page);
         await editModel(page);
         await executionView(page);
+        await uiWindow(page);
         await legacyBoundary(page, source);
         for (const width of [320, 390, 768, 801, 1024, 1152, 1366]) {
             await page.setViewportSize({ width, height: 800 });
