@@ -38,3 +38,7 @@ The [RBV app](index.rbv) simulates portable operations and previews assembler te
 Run `make test` with Node, Playwright installed in the Briev checkout, Playwright Chromium, GNU cross-binutils for aarch64-linux-gnu and riscv64-linux-gnu, and QEMU user emulators on PATH. The external test drives Chromium, compares example tracks with brievc assembly and checks the full return register inside each emulated process. No test code ships in the app.
 
 See the [master plan](docs/plans/2026-12-17-111426-assemblock-academy-and-developer-environment.md) for separate projects, persistence, full native traces and bootloader milestones.
+
+[Theme park capstone](docs/plans/2026-12-17-125140-theme-park-capstone.md) · Planned Academy projects and IDE acceptance tests, from the first guest transaction to profiling a large simulation.
+
+[Implementation handbook](docs/AGENT_GUIDE.md) · Start here to select, verify and hand off the next package.

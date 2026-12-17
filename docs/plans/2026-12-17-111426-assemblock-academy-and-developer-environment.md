@@ -6,7 +6,7 @@ status: "planned"
 baseline_commit: null
 supersedes: []
 superseded_by: []
-related: ["../../../briev-lang/docs/plans/2026-12-16-121033-bad-portable-selection.md"]
+related: ["../../../briev-lang/docs/plans/2026-12-16-121033-bad-portable-selection.md", "docs/plans/2026-12-17-125140-theme-park-capstone.md"]
 ---
 
 # AssemBLOCK · Academy and developer environment
@@ -24,6 +24,10 @@ Two entry points share a Briev editor, project model, .bad exporter and executio
 ## Scope and documentation
 
 AssemBLOCK Academy and the standalone developer environment, from first block to executable artifact.
+
+## Two graduation goals
+
+From MOV, a learner can work toward a bootloader or a substantial original theme park simulator. The bootloader tests machine control and handoff. The [theme park capstone](2026-12-17-125140-theme-park-capstone.md) tests large programs, memory layouts, reusable blocks, live graphics, audio, persistent worlds and measured native optimization. Its eleven phases add project-based Academy milestones to the delivery gates below. Both paths use the same Developer workspace.
 
 ## Two front doors
 
@@ -209,3 +213,5 @@ Record actual outcomes, affected contracts/docs, commits and evidence links as w
 - 2026-12-17T11:18:20+01:00 — User-confirmed guiding goal — “The ambition is that someone could start by learning what MOV does and eventually build a bootloader without ever leaving AssemBLOCK.” Make MOV the first playable action before Double the shipment. Test the entire path from a blank learner profile through Academy into Developer. The learner must be able to build a bootloader, load a second stage, transfer control and see that stage produce a recognizable result in the emulator, all from within AssemBLOCK. A boot screen alone does not demonstrate the handoff. After toolchain setup, no external editor, terminal command or manual project conversion should be required.
 
 - 2026-12-17T11:43:06+01:00 — User-confirmed IDE direction. Extend the developer workbench design in this plan with parallel editable target tracks, operand selection, a full instruction catalogue and a path from guided lessons to systems projects. Preserve the existing staged delivery. Investigate lossless .bad editing before changing project storage. Check against compiler examples, local links and Git diff. Evidence belongs under ~/.cache/assemblock/ide-plan.
+
+- 2026-12-17T12:53:29+01:00 — User approved the original theme park simulation as a second graduation goal. The linked capstone plan adds engineering and productivity tests while retaining the bootloader path.
