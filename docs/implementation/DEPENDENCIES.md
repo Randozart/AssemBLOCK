@@ -6,8 +6,8 @@ Allowed states are queued, active, review, blocked and done. Transition from que
 
 | Package | Phase | Requires | State | Assignment |
 |---|---|---|---|---|
-| CORE-001 | I | - | queued | [Capture the legacy program boundary](packages/foundation.md#core-001) |
-| CORE-002 | I | CORE-001 | queued | [Introduce typed program identities](packages/foundation.md#core-002) |
+| CORE-001 | I | - | done | [Capture the legacy program boundary](packages/foundation.md#core-001) |
+| CORE-002 | I | CORE-001 | done | [Introduce typed program identities](packages/foundation.md#core-002) |
 | ISA-001 | I | CORE-002 | queued | [Centralize the instruction catalogue](packages/foundation.md#isa-001) |
 | EDIT-001 | I | CORE-002 ISA-001 | queued | [Replace slot mutations with ordered commands](packages/foundation.md#edit-001) |
 | RUN-001 | I | EDIT-001 | queued | [Execute arbitrary straight-line sequences](packages/foundation.md#run-001) |

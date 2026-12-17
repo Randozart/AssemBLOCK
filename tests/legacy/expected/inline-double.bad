@@ -1,0 +1,10 @@
+section .text
+global shipment
+shipment:
+    mov r0, 6
+    BlockTwice
+    BlockTwice
+    ret
+
+defn BlockTwice
+    add r0, r0, r0

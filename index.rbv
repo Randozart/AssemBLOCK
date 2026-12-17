@@ -2,6 +2,21 @@
 <title>AssemBLOCK · Register lab</title>
 </head>
 import { contains, to_lower_str } from "std/string.bv";
+import {
+    Diagnostic,
+    Document,
+    LegacyDefinition,
+    LegacySlot,
+    decodeLegacy
+} from "./src/program.bv";
+
+// The typed boundary is compiled with the app, but the legacy slot path stays
+// authoritative until EDIT-001. Calling the decoder inside reactive `edit`
+// currently trips a Briev wasm state bug (ISSUES.md GAP-2026-12-17-01).
+struct ModelStatus {
+    instructionCount: Int;
+    errorCode: String;
+};
 // The selection is a draft. Only Apply writes to the program and undo buffer.
 let editing: Bool = false;
 let editKind: Int = 0;
@@ -132,6 +147,62 @@ defn download_url(text: String) -> String {
     };
     term url + text[start:text::Length];
 }
+// Translate the live legacy state into the CORE-002 input boundary. The
+// legacy UI remains authoritative until EDIT-001 replaces slot mutations.
+defn legacySlots() -> List<LegacySlot> {
+    let authored1: String = "";
+    let authored2: String = "";
+    let authored3: String = "";
+    let authored4: String = "";
+    when symbolic {
+        authored1 = line1;
+        authored2 = line2;
+        authored3 = line3;
+        authored4 = line4;
+    };
+    let slotA: Int = 0;
+    let slotB: Int = 0;
+    let slotC: Int = 0;
+    let slotD: Int = 0;
+    when count > 0 { slotA = a; };
+    when count > 1 { slotB = b; };
+    when count > 2 { slotC = c; };
+    when count > 3 { slotD = d; };
+    let slots: List<LegacySlot> = [];
+    slots <- LegacySlot { encoded: slotA, authored: authored1 };
+    slots <- LegacySlot { encoded: slotB, authored: authored2 };
+    slots <- LegacySlot { encoded: slotC, authored: authored3 };
+    slots <- LegacySlot { encoded: slotD, authored: authored4 };
+    term slots;
+};
+
+defn legacyDefinitions() -> List<LegacyDefinition> {
+    let definitions: List<LegacyDefinition> = [];
+    when bodySize > 0 {
+        let body: List<LegacySlot> = [];
+        when bodySize > 0 { body <- LegacySlot { encoded: bodyA, authored: "" }; };
+        when bodySize > 1 { body <- LegacySlot { encoded: bodyB, authored: "" }; };
+        when bodySize > 2 { body <- LegacySlot { encoded: bodyC, authored: "" }; };
+        when bodySize > 3 { body <- LegacySlot { encoded: bodyD, authored: "" }; };
+        definitions <- LegacyDefinition { name: customName, body: body };
+    };
+    term definitions;
+};
+
+defn currentModelStatus() -> ModelStatus {
+    let decoded: Result<Document, List<Diagnostic>> = decodeLegacy(legacySlots(), legacyDefinitions());
+    term match decoded {
+        Ok(document) => ModelStatus {
+            instructionCount: document.bodies[0].instructions::Length,
+            errorCode: ""
+        },
+        Err(errors) => ModelStatus {
+            instructionCount: 0 - 1,
+            errorCode: errors[0].code
+        },
+    };
+};
+
 txn name_block(text: String) [true][draft == text] { draft = text; term; }
 defn valid_name(text: String) -> Bool {
     when text::Length == 0 || text::Length > 20 { term false; };

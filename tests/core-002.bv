@@ -1,0 +1,314 @@
+// CORE-002: typed program identities, legacy decode/encode round trips and
+// revision-checked moves. Expected encodings come from the reviewed legacy
+// contract, not from index.rbv's old implementation.
+import {
+    Body,
+    Definition,
+    Diagnostic,
+    Document,
+    Instruction,
+    LegacyDefinition,
+    LegacySlot,
+    decodeLegacy,
+    emptyDocument,
+    encodeBodyById,
+    encodeLegacy,
+    moveInstruction
+} from "../src/program.bv";
+
+defn raw(encoded: Int) -> LegacySlot {
+    term LegacySlot { encoded: encoded, authored: "" };
+};
+
+defn authored(encoded: Int, text: String) -> LegacySlot {
+    term LegacySlot { encoded: encoded, authored: text };
+};
+
+defn slotList3(a: Int, b: Int, c: Int) -> List<LegacySlot> {
+    let slots: List<LegacySlot> = [];
+    slots <- raw(a);
+    slots <- raw(b);
+    slots <- raw(c);
+    term slots;
+};
+
+defn slotList4(a: Int, b: Int, c: Int, d: Int) -> List<LegacySlot> {
+    let slots: List<LegacySlot> = [];
+    slots <- raw(a);
+    slots <- raw(b);
+    slots <- raw(c);
+    slots <- raw(d);
+    term slots;
+};
+
+defn emptyDefinitions() -> List<LegacyDefinition> {
+    let definitions: List<LegacyDefinition> = [];
+    term definitions;
+};
+
+defn emptyInts() -> List<Int> {
+    let values: List<Int> = [];
+    term values;
+};
+
+defn encodedOrEmpty(document: Document) -> List<Int> {
+    term match encodeLegacy(document) {
+        Ok(values) => values,
+        Err(_) => emptyInts(),
+    };
+};
+
+defn encodedBodyOrEmpty(document: Document, bodyId: String) -> List<Int> {
+    term match encodeBodyById(document, bodyId) {
+        Ok(values) => values,
+        Err(_) => emptyInts(),
+    };
+};
+
+defn errorCodeOfResult(result: Result<Document, List<Diagnostic>>) -> String {
+    term match result {
+        Ok(_) => "",
+        Err(errors) => errors[0].code,
+    };
+};
+
+test empty_legacy_round_trip {
+    let emptySlots: List<LegacySlot> = [];
+    let result = decodeLegacy(emptySlots, emptyDefinitions());
+    let ok: Bool = match result { Ok(_) => true, Err(_) => false };
+    expect ok;
+    let document: Document = match result { Ok(value) => value, Err(_) => emptyDocument() };
+    expect document.revision == 0;
+    expect document.entryBodyId == "1";
+    expect document.nextId == 2;
+    expect document.bodies::Length == 1;
+    expect document.bodies[0].id == "1";
+    expect document.bodies[0].instructions::Length == 0;
+    expect encodedOrEmpty(document)::Length == 0;
+};
+
+test mov_65535_has_no_target_mask {
+    let slots: List<LegacySlot> = [];
+    slots <- raw(6553501);
+    let result = decodeLegacy(slots, emptyDefinitions());
+    let ok: Bool = match result { Ok(_) => true, Err(_) => false };
+    expect ok;
+    let document: Document = match result { Ok(value) => value, Err(_) => emptyDocument() };
+    let instruction: Instruction = document.bodies[0].instructions[0];
+    expect instruction.kind == 1;
+    expect instruction.dst == 0;
+    expect instruction.literal == 65535;
+    expect instruction.overrideMask == 0;
+    expect instruction.lhs == 0;
+    expect instruction.rhs == 0;
+    let values: List<Int> = encodedOrEmpty(document);
+    expect values::Length == 1;
+    expect values[0] == 6553501;
+};
+
+test all_reachable_kinds_round_trip {
+    let first = slotList4(601, 2, 1003, 1004);
+    let firstDoc: Document = match decodeLegacy(first, emptyDefinitions()) {
+        Ok(value) => value,
+        Err(_) => emptyDocument(),
+    };
+    let firstIns: List<Instruction> = firstDoc.bodies[0].instructions;
+    expect firstIns::Length == 4;
+    expect firstIns[0].kind == 1;
+    expect firstIns[0].literal == 6;
+    expect firstIns[1].kind == 2;
+    expect firstIns[2].kind == 3;
+    expect firstIns[2].rhs == 1;
+    expect firstIns[3].kind == 4;
+    let firstEncoded: List<Int> = encodedOrEmpty(firstDoc);
+    expect firstEncoded::Length == 4;
+    expect firstEncoded[0] == 601;
+    expect firstEncoded[1] == 2;
+    expect firstEncoded[2] == 1003;
+    expect firstEncoded[3] == 1004;
+
+    let second = slotList4(1005, 1006, 7, 30008);
+    let secondDoc: Document = match decodeLegacy(second, emptyDefinitions()) {
+        Ok(value) => value,
+        Err(_) => emptyDocument(),
+    };
+    let secondIns: List<Instruction> = secondDoc.bodies[0].instructions;
+    expect secondIns::Length == 4;
+    expect secondIns[0].kind == 5;
+    expect secondIns[1].kind == 6;
+    expect secondIns[2].kind == 7;
+    expect secondIns[2].rhs == 0;
+    expect secondIns[3].kind == 8;
+    expect secondIns[3].overrideMask == 3;
+    let secondEncoded: List<Int> = encodedOrEmpty(secondDoc);
+    expect secondEncoded::Length == 4;
+    expect secondEncoded[0] == 1005;
+    expect secondEncoded[1] == 1006;
+    expect secondEncoded[2] == 7;
+    expect secondEncoded[3] == 30008;
+};
+
+test override_bits_and_symbolic_authored_text {
+    let slots: List<LegacySlot> = [];
+    slots <- authored(611, "let cargo = 6");
+    slots <- authored(1112, "cargo += cargo");
+    slots <- authored(109, "r0 = cargo");
+    slots <- raw(10008);
+    let result = decodeLegacy(slots, emptyDefinitions());
+    let ok: Bool = match result { Ok(_) => true, Err(_) => false };
+    expect ok;
+    let document: Document = match result { Ok(value) => value, Err(_) => emptyDocument() };
+    let ins: List<Instruction> = document.bodies[0].instructions;
+    expect ins::Length == 4;
+    expect ins[0].id == "2";
+    expect ins[1].id == "3";
+    expect ins[2].id == "4";
+    expect ins[3].id == "5";
+    expect ins[0].authored == "let cargo = 6";
+    expect ins[1].authored == "cargo += cargo";
+    expect ins[2].authored == "r0 = cargo";
+    expect ins[2].kind == 9;
+    expect ins[2].dst == 0;
+    expect ins[2].lhs == 1;
+    expect ins[3].kind == 8;
+    expect ins[3].overrideMask == 1;
+    let values: List<Int> = encodedOrEmpty(document);
+    expect values::Length == 4;
+    expect values[0] == 611;
+    expect values[1] == 1112;
+    expect values[2] == 109;
+    expect values[3] == 10008;
+    expect document.nextId == 6;
+};
+
+test custom_call_binds_definition_and_round_trips {
+    let slots = slotList3(601, 10, 10);
+    let body: List<LegacySlot> = [];
+    body <- raw(2);
+    let definitions: List<LegacyDefinition> = [];
+    definitions <- LegacyDefinition { name: "Twice", body: body };
+    let result = decodeLegacy(slots, definitions);
+    let ok: Bool = match result { Ok(_) => true, Err(_) => false };
+    expect ok;
+    let document: Document = match result { Ok(value) => value, Err(_) => emptyDocument() };
+    expect document.definitions::Length == 1;
+    let definition: Definition = document.definitions[0];
+    expect definition.id == "5";
+    expect definition.name == "Twice";
+    expect definition.bodyId == "6";
+    let ins: List<Instruction> = document.bodies[0].instructions;
+    expect ins::Length == 3;
+    expect ins[0].kind == 1;
+    expect ins[1].kind == 10;
+    expect ins[1].callTargetId == "5";
+    expect ins[2].kind == 10;
+    expect ins[2].callTargetId == "5";
+    let encoded: List<Int> = encodedOrEmpty(document);
+    expect encoded::Length == 3;
+    expect encoded[0] == 601;
+    expect encoded[1] == 10;
+    expect encoded[2] == 10;
+    let inlineValues: List<Int> = encodedBodyOrEmpty(document, definition.bodyId);
+    expect inlineValues::Length == 1;
+    expect inlineValues[0] == 2;
+    expect document.nextId == 8;
+};
+
+test unbound_and_invalid_definitions_are_rejected {
+    let slots: List<LegacySlot> = [];
+    slots <- raw(10);
+    let missing = decodeLegacy(slots, emptyDefinitions());
+    expect errorCodeOfResult(missing) == "unbound-definition";
+
+    let badBody: List<LegacySlot> = [];
+    badBody <- raw(2);
+    let emptyName: List<LegacyDefinition> = [];
+    emptyName <- LegacyDefinition { name: "", body: badBody };
+    expect errorCodeOfResult(decodeLegacy(slots, emptyName)) == "invalid-definition";
+};
+
+test invalid_encodings_are_rejected {
+    let badMask: List<LegacySlot> = [];
+    badMask <- raw(40008);
+    expect errorCodeOfResult(decodeLegacy(badMask, emptyDefinitions())) == "invalid-override-mask";
+
+    let mismatched: List<LegacySlot> = [];
+    mismatched <- raw(11008);
+    expect errorCodeOfResult(decodeLegacy(mismatched, emptyDefinitions())) == "invalid-override-inputs";
+
+    let tooMany = slotList4(1, 2, 3, 4);
+    tooMany <- raw(5);
+    expect errorCodeOfResult(decodeLegacy(tooMany, emptyDefinitions())) == "slot-limit";
+};
+
+test move_preserves_instruction_identity_and_rejects_stale_revision {
+    let slots = slotList3(601, 30008, 901);
+    let decoded = decodeLegacy(slots, emptyDefinitions());
+    let ok: Bool = match decoded { Ok(_) => true, Err(_) => false };
+    expect ok;
+    let document: Document = match decoded { Ok(value) => value, Err(_) => emptyDocument() };
+    let original: List<Instruction> = document.bodies[0].instructions;
+    expect original::Length == 3;
+    expect original[0].id == "2";
+    expect original[1].id == "3";
+    expect original[2].id == "4";
+    expect original[1].overrideMask == 3;
+
+    let stale = moveInstruction(document, 99, "1", "4", "3");
+    expect errorCodeOfResult(stale) == "stale-revision";
+
+    let movedResult = moveInstruction(document, 0, "1", "4", "3");
+    let movedOk: Bool = match movedResult { Ok(_) => true, Err(_) => false };
+    expect movedOk;
+    let moved: Document = match movedResult { Ok(value) => value, Err(_) => emptyDocument() };
+    expect moved.revision == 1;
+    expect moved.nextId == document.nextId;
+    let reordered: List<Instruction> = moved.bodies[0].instructions;
+    expect reordered::Length == 3;
+    expect reordered[0].id == "2";
+    expect reordered[1].id == "4";
+    expect reordered[2].id == "3";
+    expect reordered[1].kind == 1;
+    expect reordered[1].literal == 9;
+    expect reordered[2].kind == 8;
+    expect reordered[2].overrideMask == 3;
+    let values: List<Int> = encodedOrEmpty(moved);
+    expect values[0] == 601;
+    expect values[1] == 901;
+    expect values[2] == 30008;
+
+    let selfDrop = moveInstruction(moved, 1, "1", "2", "2");
+    let selfOk: Bool = match selfDrop { Ok(_) => true, Err(_) => false };
+    expect selfOk;
+    let unchanged: Document = match selfDrop { Ok(value) => value, Err(_) => emptyDocument() };
+    expect unchanged.revision == 1;
+
+    let beforeNext = moveInstruction(moved, 1, "1", "2", "4");
+    let noOp: Bool = match beforeNext { Ok(_) => true, Err(_) => false };
+    expect noOp;
+    let same: Document = match beforeNext { Ok(value) => value, Err(_) => emptyDocument() };
+    expect same.revision == 1;
+    expect same.bodies[0].instructions[0].id == "2";
+    expect same.bodies[0].instructions[1].id == "4";
+};
+
+test override_mask_bits_and_empty_slots {
+    let slots = slotList4(0, 10008, 20008, 30008);
+    let result = decodeLegacy(slots, emptyDefinitions());
+    let ok: Bool = match result { Ok(_) => true, Err(_) => false };
+    expect ok;
+    let document: Document = match result { Ok(value) => value, Err(_) => emptyDocument() };
+    let ins: List<Instruction> = document.bodies[0].instructions;
+    expect ins::Length == 3;
+    expect ins[0].id == "2";
+    expect ins[0].overrideMask == 1;
+    expect ins[1].id == "3";
+    expect ins[1].overrideMask == 2;
+    expect ins[2].id == "4";
+    expect ins[2].overrideMask == 3;
+    let values: List<Int> = encodedOrEmpty(document);
+    expect values::Length == 3;
+    expect values[0] == 10008;
+    expect values[1] == 20008;
+    expect values[2] == 30008;
+};

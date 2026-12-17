@@ -7,4 +7,5 @@ build:
 	$(BRIEVC) build $(CURDIR)/index.rbv --out $(CURDIR)/build
 
 test: build
+	$(BRIEVC) test $(CURDIR)/tests/core-002.bv
 	NODE_PATH=$(abspath $(BRIEV_ROOT))/node_modules BRIEVC=$(BRIEVC) node smoke.cjs

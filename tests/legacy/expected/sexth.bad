@@ -1,0 +1,6 @@
+section .text
+global shipment
+shipment:
+    mov r0, 32769
+    sexth r0, r0
+    ret

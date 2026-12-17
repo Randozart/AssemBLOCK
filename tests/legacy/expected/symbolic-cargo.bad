@@ -1,0 +1,7 @@
+section .text
+global shipment
+shipment:
+    let cargo = 6
+    cargo += cargo
+    r0 = cargo
+    ret

@@ -20,3 +20,80 @@ Evidence — portable label and relevant tool revisions
 Blockers — gap ID, reproduction or none
 Next — exact command or test to resume
 ```
+
+
+## CORE-001 · active · 2026-12-17T13:11:27+01:00 · codex
+
+Baseline and plan — `161bd5f36f7124408b7998bd40fbbec424d4db27`; clean tracked tree; Briev compiler `28adb130c1aed35877f1f66ab4106fc5eddfde38632a765a7405b33f8c820593`; baseline `make test` passed. Plan: [core-001-legacy-boundary](../plans/2026-12-17-131117-core-001-legacy-boundary.md).
+Scope — `smoke.cjs`, `tests/legacy/`, queue and handoff records. Freeze current UI behavior through `legacyCase(actions, profiles)`; leave `index.rbv` unchanged.
+Checks — baseline `node docs/implementation/check.cjs --test`, `make test` and `praetor validate --warn` passed. Focused legacy fixture checks pending.
+Evidence — portable label `core-001-legacy-boundary`; private logs remain outside the checkout.
+Blockers — none.
+Next — capture reviewed legacy fixtures and wire the external UI harness into `make test`.
+
+
+## CORE-001 · review · 2026-12-17T13:23:48+01:00 · codex
+
+Baseline and plan — `161bd5f36f7124408b7998bd40fbbec424d4db27`; plan [core-001-legacy-boundary](../plans/2026-12-17-131117-core-001-legacy-boundary.md). No production file changed; `index.rbv` remains byte-identical.
+Scope — `smoke.cjs` adds the external `legacyCase(actions, profiles)` harness and switches `compareTracks` to inspect only visible target cells for selected profiles. `tests/legacy/` holds a static manifest, 15 exact `.bad` sources and a parity/assumptions README covering 20 cases.
+Checks — `make test` passed: 20 legacy fixtures, 38 QEMU AArch64/RV64 target runs and the existing portrait editor + shipment check; `node --check smoke.cjs` passed. Source fixtures, downloads, track lines, return bits/values/hex, visible PC, notices, alerts, cancelled draft and pointer/keyboard equivalence are compared against reviewed static expectations rather than generated from `index.rbv`.
+Evidence — portable label `core-001-legacy-boundary`; final validation logs will be kept outside the checkout.
+Blockers — none.
+Next — freeze this review state, run the full required gates and verified-development final validation, then record the done handoff and re-verify the final recorded tree.
+
+
+## CORE-001 · active · 2026-12-17T14:06:33+01:00 · codex
+
+Reopened after a final-gate failure — the first frozen review run of `make test` hit `page.goto` 3 s timeout inside `legacyCase` after repeated reloads. The navigation and Briev-ready waits now have explicit 15 s limits in the external harness; no assertion or production behavior was weakened. The earlier review evidence is stale.
+Checks — post-fix `make test` passed: 20 legacy fixtures, 38 QEMU target runs, plus the existing portrait/editor shipment check.
+Next — freeze the repaired review state, rerun the full project gates and verified-development validation, then record done and verify the final tree.
+
+
+## CORE-001 · review · 2026-12-17T14:06:44+01:00 · codex
+
+Repaired state for final validation — baseline `161bd5f36f7124408b7998bd40fbbec424d4db27` plus the CORE-001 test/fixture work and the 15 s legacy navigation/readiness waits; `index.rbv` unchanged. Plan [core-001-legacy-boundary](../plans/2026-12-17-131117-core-001-legacy-boundary.md).
+Checks — post-fix `make test` passed (20 fixtures, 38 QEMU target runs, existing portrait/editor check); full project gates and verified-development evidence are being rerun from this frozen state.
+Next — when the rerun passes, set done, amend the plan and rerun the final checks against the final recorded tree.
+
+
+## CORE-001 · done · 2026-12-17T14:08:05+01:00 · codex
+
+Baseline and plan — `161bd5f36f7124408b7998bd40fbbec424d4db27`; clean baseline; Briev compiler `28adb130c1aed35877f1f66ab4106fc5eddfde38632a765a7405b33f8c820593`; plan [core-001-legacy-boundary](../plans/2026-12-17-131117-core-001-legacy-boundary.md).
+Changed files — `smoke.cjs`, `tests/legacy/manifest.json`, `tests/legacy/README.md`, `tests/legacy/expected/*.bad`, and the CORE-001 queue/handoff/plan records. `index.rbv` is unchanged.
+Behavior — external `legacyCase(actions, profiles)` freezes 20 cases across 15 byte-exact source fixtures: empty, MOV, ADD, SUB, AND, OR, XOR, SEXTH, one/two/both/hidden target overrides, symbolic cargo, inline double, trailing-newline behavior, pointer/keyboard parity, Cancel draft caching, invalid literal rejection, conflicting override edit and rejected non-matching override toggle. The README's parity table records full-program returns, captured value/bits/hex, visible PC and visible tracks; unsupported prototype assumptions are listed there.
+Checks — review-state `make test` passed (20 legacy fixtures, 38 QEMU AArch64/RV64 target runs, existing portrait/editor + shipment check); `make build`, `node docs/implementation/check.cjs --test`, `praetor validate --warn`, compiler freshness, `git diff --check` and `git diff --cached --check` passed. Verified-development review run under portable label `core-001-legacy-boundary/review2` passed conflict-markers, behavior-and-contracts, secrets and documentation-links. A first review run exposed a 3 s `page.goto` timeout after repeated reloads; the harness now waits up to 15 s only for navigation/readiness and the full suite passed again.
+Evidence — review evidence label `core-001-legacy-boundary/review2`; final validation on this recorded tree is stored under `core-001-legacy-boundary/final`; logs remain private and outside the checkout.
+Blockers — none.
+Next — CORE-002 (`packages/foundation.md#core-002`), *Introduce typed program identities*.
+
+
+## CORE-002 · active · 2026-12-17T14:27:46+01:00 · codex
+
+Baseline and plan — baseline `161bd5f36f7124408b7998bd40fbbec424d4db27` with CORE-001 changes retained uncommitted; Briev compiler `28adb130c1aed35877f1f66ab4106fc5eddfde38632a765a7405b33f8c820593`; plan [core-002-typed-program-identities](../plans/2026-12-17-142746-core-002-typed-program-identities.md).
+Scope — add `src/program.bv` value records, `decodeLegacy`, stable ID allocation, round-trip helpers and revision-checked move; wire the module into `index.rbv` without replacing the legacy slot mutations or changing the visible UI; add focused Briev tests to the normal `make test` path.
+Checks — baseline `make test` and CORE-001 final evidence passed before this claim; CORE-002 focused checks pending.
+Evidence — portable label `core-002-typed-program-identities`; private logs will remain outside the checkout.
+Blockers — none.
+Next — implement the typed model and focused tests, then integrate and verify.
+
+
+## CORE-002 · review · 2026-12-17T14:45:40+01:00 · codex
+
+Baseline and plan — `161bd5f36f7124408b7998bd40fbbec424d4db27` plus uncommitted CORE-001 work; plan [core-002-typed-program-identities](../plans/2026-12-17-142746-core-002-typed-program-identities.md).
+Changed files — `src/program.bv`, `tests/core-002.bv`, `Makefile`, `.gitignore`, `index.rbv` (compiled typed boundary; legacy mutation path retained), `ISSUES.md` (`GAP-2026-12-17-01`) and queue/handoff records.
+Behavior — `decodeLegacy(slots, definitions)` returns `Result<Document, List<Diagnostic>>`; allocates decimal-string IDs for entry body, instructions, definitions, inline bodies and body instructions from a monotonic high-water mark; normalizes unused operands; preserves symbolic authored text; binds inline calls or rejects unbound/ambiguous definitions; validates masks, registers and literals; `MOV 65535` decodes to literal 65535 with `overrideMask == 0`; `moveInstruction` preserves IDs and overrides, treats self/next-anchor moves as no-ops and rejects stale revisions. The legacy slot path remains the CORE-001 oracle and UI behavior is unchanged.
+Checks — `brievc check src/program.bv` and `brievc check index.rbv` pass; `brievc test tests/core-002.bv` passes 9/9; full `make test` passed 9 Briev tests, 20 legacy fixtures, 38 QEMU target runs and the existing portrait/editor shipment check after adding explicit 15 s browser navigation waits. Briev decoder live-wiring is deferred under `GAP-2026-12-17-01`; no silent fallback was added to `edit`.
+Evidence — portable label `core-002-typed-program-identities`; final validation pending.
+Blockers — `GAP-2026-12-17-01` affects only live txn integration, not the CORE-002 decoder/identity acceptance criteria.
+Next — freeze this review state, run full project gates and verified-development validation, then record done and re-verify the final tree.
+
+
+## CORE-002 · done · 2026-12-17T14:48:17+01:00 · codex
+
+Baseline and plan — `161bd5f36f7124408b7998bd40fbbec424d4db27` plus the retained CORE-001 work; plan [core-002-typed-program-identities](../plans/2026-12-17-142746-core-002-typed-program-identities.md).
+Changed files — `src/program.bv`, `tests/core-002.bv`, `Makefile`, `.gitignore`, `index.rbv` (typed boundary compiled; legacy mutation/emission/execution path retained), `smoke.cjs` (15 s navigation/readiness waits), `ISSUES.md` (`GAP-2026-12-17-01`) and queue/handoff records.
+Behavior — `decodeLegacy(slots, definitions) -> Result<Document, List<Diagnostic>>` decodes every legacy kind into ordered records, allocates fresh decimal-string IDs for entry/inline bodies, instructions and definitions from a monotonic high-water mark, preserves symbolic authored text, binds or rejects inline calls, normalizes spare operands, validates masks/registers/literals, and decodes MOV 65535 as literal 65535 with zero override mask. `encodeLegacy`/`encodeBodyById` provide round-trip checks. `moveInstruction` preserves IDs and overrides, treats self/next-anchor moves as no-ops and rejects stale revisions.
+Checks — `brievc check src/program.bv` and `index.rbv` passed; `brievc test tests/core-002.bv` passed 9/9; full `make test` passed the Briev suite, 20 CORE-001 legacy fixtures, 38 QEMU AArch64/RV64 target runs and the existing portrait/editor shipment check; queue self-tests, compiler freshness, Praetor and diff checks passed. Verified-development review run under `core-002-typed-program-identities/review-run` passed conflict-markers, behavior-and-contracts, secrets and documentation-links. A full-suite run exposed a 3 s initial `page.goto` timeout in `exercise` under load; explicit 15 s navigation/readiness waits were added without changing assertions and the suite passed again.
+Evidence — review evidence label `core-002-typed-program-identities/review-run`; final validation on this recorded tree is stored under `core-002-typed-program-identities/final`; logs remain private outside the checkout.
+Blockers — `GAP-2026-12-17-01`: calling the state-derived decoder from inside a reactive RBV txn currently rolls back legacy writes in this Briev backend. It is recorded in `ISSUES.md` and does not affect the CORE-002 decoder/identity criteria; the legacy path remains the live oracle.
+Next — ISA-001 (`packages/foundation.md#isa-001`), *Centralize the instruction catalogue*.

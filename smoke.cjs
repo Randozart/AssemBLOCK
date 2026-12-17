@@ -6,6 +6,10 @@ const { writeFileSync, readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 const { pathToFileURL } = require('node:url');
 
+const LEGACY_ROOT = resolve('tests/legacy');
+const LEGACY_MANIFEST = JSON.parse(readFileSync(resolve(LEGACY_ROOT, 'manifest.json'), 'utf8'));
+const PAGE_URL = pathToFileURL(resolve('build/index.html')).href;
+
 // Compare all 64 bits before reducing the outcome to a Linux exit code.
 function checkTarget(source, arch, expected) {
     const harness = arch === 'aarch64'
@@ -46,7 +50,12 @@ async function exercise(page) {
         assert.equal(await page.locator("#bits .on").count(), n.toString(2).split("1").length - 1);
         assert.equal(await page.textContent('.read span'), '0x' + n.toString(16).toUpperCase().padStart(2, '0'));
     };
-    await page.goto(pathToFileURL(resolve('build/index.html')).href);
+    await page.goto(PAGE_URL, { waitUntil: 'domcontentloaded', timeout: 15000 });
+    await page.waitForFunction(
+        () => document.querySelector('#value')?.textContent === '0',
+        undefined,
+        { timeout: 15000 }
+    );
     await expectValue(0);
     await page.dragAndDrop('#mov', '#drop');
     await page.press('#add', 'Enter');
@@ -86,16 +95,154 @@ async function exercise(page) {
     return source;
 }
 
-async function compareTracks(page, expected) {
+async function compareTracks(page, expected, profiles = ['aarch64', 'riscv64']) {
     await page.click('#run');
     await page.waitForFunction(x => document.querySelector('#value').textContent === String(x), expected);
     const source = await page.textContent('#source');
-    for (const [arch, track] of [['aarch64', 'arm'], ['riscv64', 'rv']]) {
-        const lines = await page.locator('.row:visible [b-text^="' + track + '"]').allTextContents();
+    for (const arch of profiles) {
+        const track = arch === 'aarch64' ? 'arm' : 'rv';
+        const lines = await page.locator('.row:visible [b-text^="' + track + '"]:visible').allTextContents();
         checkTarget(source, arch, expected);
         const actual = readFileSync('build/' + arch + '.s', 'utf8').trim().split('shipment:\n')[1];
         assert.equal(lines.join('\n') + '\nret', actual);
     }
+}
+
+// Dispatches the reviewed legacy manifest's actions through the shipped UI.
+function legacySelector(id) {
+    return id.startsWith('#') ? id : '#' + id;
+}
+
+async function dispatchLegacyAction(page, action) {
+    switch (action.op) {
+        case 'click':
+            await page.click(legacySelector(action.id));
+            return;
+        case 'drag':
+            await page.dragAndDrop(legacySelector(action.from), legacySelector(action.to));
+            return;
+        case 'press':
+            await page.press(legacySelector(action.id), action.key);
+            return;
+        case 'fill':
+            await page.fill(legacySelector(action.id), String(action.value));
+            return;
+        case 'select':
+            await page.selectOption(legacySelector(action.id), String(action.value));
+            return;
+        case 'tap':
+            await page.tap(legacySelector(action.id));
+            return;
+        default:
+            throw new Error('Unknown legacy action: ' + action.op);
+    }
+}
+
+// legacyCase(actions, profiles) -> source bytes, visible track lines, return bits, visible PC.
+function createLegacyCase(page) {
+    return async function legacyCase(actions, profiles = []) {
+        await page.goto(PAGE_URL, { waitUntil: 'domcontentloaded', timeout: 15000 });
+        await page.waitForFunction(
+            () => document.querySelector('#source')?.textContent.includes('shipment:'),
+            undefined,
+            { timeout: 15000 }
+        );
+        await page.click('#dev');
+        for (const action of actions) await dispatchLegacyAction(page, action);
+
+        const sourceBytes = Buffer.from(await page.textContent('#source'), 'utf8');
+        const visibleRows = await page.locator('.row:visible').count();
+        const tracks = {};
+        for (const [profile, prefix] of [['aarch64', 'arm'], ['riscv64', 'rv']]) {
+            const visibleLines = await page.locator('.row:visible [b-text^="' + prefix + '"]:visible').count();
+            if (visibleRows > 0) {
+                assert.equal(visibleLines > 0, profiles.includes(profile),
+                    profile + ' track visibility must match the requested legacy profiles');
+            }
+        }
+        for (const profile of profiles) {
+            if (profile !== 'aarch64' && profile !== 'riscv64') {
+                throw new Error('Unsupported legacy profile: ' + profile);
+            }
+            const prefix = profile === 'aarch64' ? 'arm' : 'rv';
+            tracks[profile] = await page.locator('.row:visible [b-text^="' + prefix + '"]:visible').allTextContents();
+        }
+        const status = await page.innerText('.status');
+        const statusMatch = status.match(/^Executed (\d+) \/ (\d+)/);
+        assert.ok(statusMatch, 'Legacy status must expose Executed N / M, got ' + JSON.stringify(status));
+        const draftVisible = await page.isVisible('#editNumber');
+        return {
+            sourceBytes,
+            tracks,
+            returnBits: await page.textContent('#bits'),
+            returnValue: await page.textContent('#value'),
+            returnHex: (await page.textContent('.read span')).replace(/^0x/, ''),
+            visiblePc: Number(statusMatch[1]),
+            visibleTotal: Number(statusMatch[2]),
+            notice: await page.textContent('.override .feedback'),
+            alert: await page.textContent('[role=alert]'),
+            draftLiteral: draftVisible ? await page.inputValue('#editNumber') : null,
+        };
+    };
+}
+
+async function downloadLegacyBytes(page) {
+    const pending = page.waitForEvent('download');
+    await page.click('#download');
+    const file = await pending;
+    assert.equal(file.suggestedFilename(), 'shipment.bad');
+    return readFileSync(await file.path());
+}
+
+function assertLegacyObservation(fixture, result, expectedBytes) {
+    if (!result.sourceBytes.equals(expectedBytes)) {
+        assert.fail('Legacy fixture ' + fixture.id + ' source bytes differ\nactual: ' +
+            JSON.stringify(result.sourceBytes.toString('utf8')) + '\nexpected: ' +
+            JSON.stringify(expectedBytes.toString('utf8')));
+    }
+    const expected = fixture.expected;
+    assert.deepEqual(result.tracks, expected.tracks, fixture.id + ': visible track lines');
+    assert.equal(result.returnBits, expected.returnBits, fixture.id + ': return bits');
+    assert.equal(result.returnValue, expected.returnValue, fixture.id + ': displayed return value');
+    assert.equal(result.returnHex, expected.returnHex, fixture.id + ': low-byte hex');
+    assert.equal(result.visiblePc, expected.visiblePc, fixture.id + ': visible PC');
+    assert.equal(result.visibleTotal, expected.visibleTotal, fixture.id + ': visible instruction count');
+    if (expected.notice !== undefined) assert.equal(result.notice, expected.notice, fixture.id + ': notice');
+    if (expected.alert !== undefined) assert.equal(result.alert, expected.alert, fixture.id + ': alert');
+    if (expected.draftLiteral !== undefined) assert.equal(result.draftLiteral, expected.draftLiteral, fixture.id + ': reopened draft');
+}
+
+async function legacyBoundary(page, reviewedSource) {
+    const legacyCase = createLegacyCase(page);
+    const observed = new Map();
+    let qemuRuns = 0;
+    for (const fixture of LEGACY_MANIFEST.cases) {
+        const result = await legacyCase(fixture.actions, fixture.profiles);
+        const expectedBytes = readFileSync(resolve(LEGACY_ROOT, fixture.expected.source));
+        assertLegacyObservation(fixture, result, expectedBytes);
+        const downloadedBytes = await downloadLegacyBytes(page);
+        if (!downloadedBytes.equals(expectedBytes)) {
+            assert.fail('Legacy fixture ' + fixture.id + ' download differs from reviewed bytes');
+        }
+        for (const arch of fixture.expected.compileProfiles) {
+            checkTarget(expectedBytes.toString('utf8'), arch, fixture.expected.programReturn);
+            qemuRuns += 1;
+        }
+        if (fixture.profiles.length > 0) {
+            await compareTracks(page, fixture.expected.programReturn, fixture.profiles);
+        }
+        observed.set(fixture.id, result);
+    }
+    const pointer = observed.get('mov_add_pointer');
+    const keyboard = observed.get('mov_add_keyboard');
+    assert.deepEqual(pointer.sourceBytes, keyboard.sourceBytes);
+    assert.deepEqual(pointer.tracks, keyboard.tracks);
+    assert.equal(pointer.returnBits, keyboard.returnBits);
+    assert.equal(pointer.visiblePc, keyboard.visiblePc);
+    const reviewedShipment = readFileSync(resolve(LEGACY_ROOT, 'expected/mov-add.bad'));
+    assert.deepEqual(Buffer.from(reviewedSource, 'utf8'), reviewedShipment);
+    console.log('Passed ' + LEGACY_MANIFEST.cases.length + ' legacy fixtures with ' + qemuRuns + ' QEMU target runs');
+    return observed;
 }
 
 async function downloadSource(page) {
@@ -318,6 +465,7 @@ async function main() {
         await inspectOperands(page);
         await canvas(page);
         await developer(page);
+        await legacyBoundary(page, source);
         for (const width of [320, 390, 768, 801, 1024, 1152, 1366]) {
             await page.setViewportSize({ width, height: 800 });
             assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));

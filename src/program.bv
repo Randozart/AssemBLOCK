@@ -1,0 +1,449 @@
+// Typed program records and the one-way decoder from the legacy four-slot
+// representation. Legacy encodings are temporary input fixtures, never IDs.
+import { is_ok } from "std/result";
+
+struct Diagnostic {
+    code: String;
+    message: String;
+    subject: String;
+};
+
+// A legacy slot carries its encoded integer and, for the symbolic cargo
+// sample, the authored line that must survive separately from the simulated
+// instruction operands.
+struct LegacySlot {
+    encoded: Int;
+    authored: String;
+};
+
+struct LegacyDefinition {
+    name: String;
+    body: List<LegacySlot>;
+};
+
+struct Instruction {
+    id: String;
+    kind: Int;
+    dst: Int;
+    lhs: Int;
+    rhs: Int;
+    literal: Int;
+    overrideMask: Int;
+    callTargetId: String;
+    authored: String;
+};
+
+struct Body {
+    id: String;
+    kind: String;
+    name: String;
+    instructions: List<Instruction>;
+};
+
+struct Definition {
+    id: String;
+    name: String;
+    bodyId: String;
+};
+
+struct Document {
+    revision: Int;
+    nextId: Int;
+    entryBodyId: String;
+    bodies: List<Body>;
+    definitions: List<Definition>;
+};
+
+struct DecodedBody {
+    body: Body;
+    nextId: Int;
+};
+
+defn emptyDiagnostic() -> Diagnostic {
+    term Diagnostic { code: "", message: "", subject: "" };
+};
+
+defn makeDiagnostic(code: String, message: String, subject: String) -> Diagnostic {
+    term Diagnostic { code: code, message: message, subject: subject };
+};
+
+defn emptyBody(id: String, kind: String, name: String) -> Body {
+    let instructions: List<Instruction> = [];
+    term Body { id: id, kind: kind, name: name, instructions: instructions };
+};
+
+defn emptyDocument() -> Document {
+    let bodies: List<Body> = [];
+    bodies <- emptyBody("1", "entry", "shipment");
+    let definitions: List<Definition> = [];
+    term Document {
+        revision: 0,
+        nextId: 2,
+        entryBodyId: "1",
+        bodies: bodies,
+        definitions: definitions,
+    };
+};
+
+defn countNonzero(slots: List<LegacySlot>) -> Int {
+    let total: Int = 0;
+    foreach slot in slots {
+        when slot.encoded != 0 { total += 1; };
+    };
+    term total;
+};
+
+defn hasCall(slots: List<LegacySlot>) -> Bool {
+    foreach slot in slots {
+        when slot.encoded == 10 { term true; };
+    };
+    term false;
+};
+
+// Validate one nonzero legacy slot without deriving expected values from the
+// application's old helpers. MOV uses the whole quotient as its literal; only
+// kind 8 may interpret high digits as target override bits.
+defn slotProblem(entrySlot: LegacySlot, callTarget: String, subject: String) -> Diagnostic {
+    let encoded: Int = entrySlot.encoded;
+    when encoded < 0 {
+        term makeDiagnostic("invalid-slot", "A legacy slot cannot be negative.", subject);
+    };
+    // 10 is the legacy inline-call sentinel, not kind 0.
+    when encoded == 10 {
+        when callTarget::Length == 0 {
+            term makeDiagnostic("unbound-definition", "The legacy call has no inline definition to bind.", subject);
+        };
+        term emptyDiagnostic();
+    };
+    let kind: Int = encoded % 10;
+    when kind < 1 || kind > 9 {
+        term makeDiagnostic("unknown-kind", "The legacy operation kind is not recognised.", subject);
+    };
+    when kind == 1 {
+        let dst: Int = encoded / 10 % 10;
+        let literalValue: Int = encoded / 100;
+        when dst != 0 && dst != 1 {
+            term makeDiagnostic("invalid-register", "MOV destination must be r0 or r1.", subject);
+        };
+        when literalValue > 65535 {
+            term makeDiagnostic("literal-range", "MOV literal must be between 0 and 65535.", subject);
+        };
+        term emptyDiagnostic();
+    };
+    when kind == 8 {
+        let dst: Int = encoded / 10 % 10;
+        let lhs: Int = encoded / 100 % 10;
+        let rhs: Int = encoded / 1000 % 10;
+        let mask: Int = encoded / 10000;
+        when dst > 1 || lhs > 1 || rhs > 1 {
+            term makeDiagnostic("invalid-register", "A target override must use r0 or r1.", subject);
+        };
+        when mask < 0 || mask > 3 {
+            term makeDiagnostic("invalid-override-mask", "Target override bits must fit in two bits.", subject);
+        };
+        when mask > 0 && lhs != rhs {
+            term makeDiagnostic("invalid-override-inputs", "Target overrides require matching ADD inputs.", subject);
+        };
+        term emptyDiagnostic();
+    };
+    when kind >= 2 && kind <= 6 {
+        let dst: Int = encoded / 10 % 10;
+        let lhs: Int = encoded / 100 % 10;
+        let rhs: Int = encoded / 1000 % 10;
+        when encoded / 10000 != 0 {
+            term makeDiagnostic("invalid-encoding", "Only kind 8 operations may carry override bits.", subject);
+        };
+        when dst > 1 || lhs > 1 || rhs > 1 {
+            term makeDiagnostic("invalid-register", "Binary operations must use r0 or r1.", subject);
+        };
+        term emptyDiagnostic();
+    };
+    when kind == 7 || kind == 9 {
+        let dst: Int = encoded / 10 % 10;
+        let lhs: Int = encoded / 100 % 10;
+        when encoded / 10000 != 0 {
+            term makeDiagnostic("invalid-encoding", "Only kind 8 operations may carry override bits.", subject);
+        };
+        when dst > 1 || lhs > 1 {
+            term makeDiagnostic("invalid-register", "Unary operations must use r0 or r1.", subject);
+        };
+        term emptyDiagnostic();
+    };
+    term emptyDiagnostic();
+};
+
+defn decodeSlot(entrySlot: LegacySlot, id: String, callTarget: String) -> Instruction {
+    let encoded: Int = entrySlot.encoded;
+    let kind: Int = encoded % 10;
+    when encoded == 10 { kind = 10; };
+    let dst: Int = 0;
+    let lhs: Int = 0;
+    let rhs: Int = 0;
+    let literalValue: Int = 0;
+    let mask: Int = 0;
+    let target: String = "";
+    when kind == 1 {
+        dst = encoded / 10 % 10;
+        literalValue = encoded / 100;
+    };
+    when kind >= 2 && kind <= 6 {
+        dst = encoded / 10 % 10;
+        lhs = encoded / 100 % 10;
+        rhs = encoded / 1000 % 10;
+    };
+    when kind == 7 || kind == 9 {
+        dst = encoded / 10 % 10;
+        lhs = encoded / 100 % 10;
+    };
+    when kind == 8 {
+        dst = encoded / 10 % 10;
+        lhs = encoded / 100 % 10;
+        rhs = encoded / 1000 % 10;
+        mask = encoded / 10000;
+    };
+    when encoded == 10 {
+        target = callTarget;
+    };
+    term Instruction {
+        id: id,
+        kind: kind,
+        dst: dst,
+        lhs: lhs,
+        rhs: rhs,
+        literal: literalValue,
+        overrideMask: mask,
+        callTargetId: target,
+        authored: entrySlot.authored,
+    };
+};
+
+defn decodeBodySlots(
+    slots: List<LegacySlot>,
+    bodyId: String,
+    bodyKind: String,
+    name: String,
+    startId: Int,
+    callTarget: String
+) -> Result<DecodedBody, List<Diagnostic>> {
+    let instructions: List<Instruction> = [];
+    let nextId: Int = startId;
+    let failure: Diagnostic = emptyDiagnostic();
+    foreach rawSlot in slots {
+        when rawSlot.encoded != 0 && failure.code == "" {
+            let instructionId: String = nextId as String;
+            let problem: Diagnostic = slotProblem(rawSlot, callTarget, instructionId);
+            when problem.code != "" { failure = problem; };
+            when problem.code == "" {
+                instructions <- decodeSlot(rawSlot, instructionId, callTarget);
+                nextId += 1;
+            };
+        };
+    };
+    when failure.code != "" {
+        let errors: List<Diagnostic> = [];
+        errors <- failure;
+        term Err(errors);
+    };
+    term Ok(DecodedBody {
+        body: Body { id: bodyId, kind: bodyKind, name: name, instructions: instructions },
+        nextId: nextId,
+    });
+};
+
+// Decode four legacy slots and optional inline definitions into a typed
+// document. IDs are allocated from a monotonic counter: entry body first,
+// then its instructions, then each definition ID, body ID and body
+// instructions. No ID is derived from a slot position or legacy integer.
+defn decodeLegacy(slots: List<LegacySlot>, definitions: List<LegacyDefinition>)
+    -> Result<Document, List<Diagnostic>>
+{
+    when slots::Length > 4 {
+        let errors: List<Diagnostic> = [];
+        errors <- makeDiagnostic("slot-limit", "The legacy representation holds at most four slots.", "");
+        term Err(errors);
+    };
+    let calls: Bool = hasCall(slots);
+    when calls && definitions::Length == 0 {
+        let errors: List<Diagnostic> = [];
+        errors <- makeDiagnostic("unbound-definition", "A call slot has no bound inline definition.", "");
+        term Err(errors);
+    };
+    when calls && definitions::Length > 1 {
+        let errors: List<Diagnostic> = [];
+        errors <- makeDiagnostic("ambiguous-definition", "A legacy call cannot choose between several definitions.", "");
+        term Err(errors);
+    };
+    foreach rawDefinition in definitions {
+        when rawDefinition.name::Length == 0 {
+            let errors: List<Diagnostic> = [];
+            errors <- makeDiagnostic("invalid-definition", "An inline definition needs a name.", "");
+            term Err(errors);
+        };
+    };
+    let callTarget: String = "";
+    when calls {
+        callTarget = (2 + countNonzero(slots)) as String;
+    };
+    let entry: DecodedBody = match decodeBodySlots(slots, "1", "entry", "shipment", 2, callTarget) {
+        Ok(value) => value,
+        Err(errors) => { term Err(errors); },
+    };
+    let bodies: List<Body> = [];
+    bodies <- entry.body;
+    let resolved: List<Definition> = [];
+    let nextId: Int = entry.nextId;
+    foreach rawDefinition in definitions {
+        let definitionId: String = nextId as String;
+        nextId += 1;
+        let bodyId: String = nextId as String;
+        nextId += 1;
+        let decoded: DecodedBody = match decodeBodySlots(
+            rawDefinition.body,
+            bodyId,
+            "inline",
+            rawDefinition.name,
+            nextId,
+            ""
+        ) {
+            Ok(value) => value,
+            Err(errors) => { term Err(errors); },
+        };
+        nextId = decoded.nextId;
+        bodies <- decoded.body;
+        resolved <- Definition { id: definitionId, name: rawDefinition.name, bodyId: bodyId };
+    };
+    term Ok(Document {
+        revision: 0,
+        nextId: nextId,
+        entryBodyId: "1",
+        bodies: bodies,
+        definitions: resolved,
+    });
+};
+
+defn encodeInstruction(instruction: Instruction) -> Int {
+    when instruction.kind == 1 {
+        term 1 + instruction.dst * 10 + instruction.literal * 100;
+    };
+    when instruction.kind == 8 {
+        term 8 + instruction.dst * 10 + instruction.lhs * 100 + instruction.rhs * 1000
+            + instruction.overrideMask * 10000;
+    };
+    when instruction.kind == 10 { term 10; };
+    term instruction.kind + instruction.dst * 10 + instruction.lhs * 100 + instruction.rhs * 1000;
+};
+
+defn encodeBody(body: Body) -> List<Int> {
+    let encoded: List<Int> = [];
+    foreach instruction in body.instructions {
+        encoded <- encodeInstruction(instruction);
+    };
+    term encoded;
+};
+
+defn encodeBodyById(document: Document, bodyId: String)
+    -> Result<List<Int>, List<Diagnostic>>
+{
+    foreach body in document.bodies {
+        when body.id == bodyId { term Ok(encodeBody(body)); };
+    };
+    let errors: List<Diagnostic> = [];
+    errors <- makeDiagnostic("missing-body", "No body has the requested id.", bodyId);
+    term Err(errors);
+};
+
+defn encodeLegacy(document: Document) -> Result<List<Int>, List<Diagnostic>> {
+    term encodeBodyById(document, document.entryBodyId);
+};
+
+defn findBodyIndex(bodies: List<Body>, bodyId: String) -> Int {
+    foreach i in 0..bodies::Length {
+        when bodies[i].id == bodyId { term i; };
+    };
+    term 0 - 1;
+};
+
+defn findInstructionIndex(instructions: List<Instruction>, instructionId: String) -> Int {
+    foreach i in 0..instructions::Length {
+        when instructions[i].id == instructionId { term i; };
+    };
+    term 0 - 1;
+};
+
+defn moveInstruction(
+    document: Document,
+    expectedRevision: Int,
+    bodyId: String,
+    instructionId: String,
+    beforeId: String
+) -> Result<Document, List<Diagnostic>> {
+    when expectedRevision != document.revision {
+        let errors: List<Diagnostic> = [];
+        errors <- makeDiagnostic("stale-revision", "The document revision is stale.", bodyId);
+        term Err(errors);
+    };
+    let bodyIndex: Int = findBodyIndex(document.bodies, bodyId);
+    when bodyIndex < 0 {
+        let errors: List<Diagnostic> = [];
+        errors <- makeDiagnostic("missing-body", "No body has the requested id.", bodyId);
+        term Err(errors);
+    };
+    let body: Body = document.bodies[bodyIndex];
+    let sourceIndex: Int = findInstructionIndex(body.instructions, instructionId);
+    when sourceIndex < 0 {
+        let errors: List<Diagnostic> = [];
+        errors <- makeDiagnostic("missing-instruction", "No instruction has the requested id.", instructionId);
+        term Err(errors);
+    };
+    when beforeId == instructionId {
+        term Ok(document);
+    };
+    let destinationIndex: Int = body.instructions::Length;
+    when beforeId::Length != 0 {
+        destinationIndex = findInstructionIndex(body.instructions, beforeId);
+        when destinationIndex < 0 {
+            let errors: List<Diagnostic> = [];
+            errors <- makeDiagnostic("missing-destination", "The insertion anchor is not in this body.", beforeId);
+            term Err(errors);
+        };
+    };
+    // Removing then reinserting before the next surviving instruction is a
+    // no-op, as is dropping an instruction on itself.
+    when destinationIndex == sourceIndex || destinationIndex == sourceIndex + 1 {
+        term Ok(document);
+    };
+    let moved: Instruction = body.instructions[sourceIndex];
+    let reordered: List<Instruction> = [];
+    when destinationIndex == body.instructions::Length {
+        foreach i in 0..body.instructions::Length {
+            when i != sourceIndex { reordered <- body.instructions[i]; };
+        };
+        reordered <- moved;
+    };
+    when destinationIndex < body.instructions::Length {
+        foreach i in 0..body.instructions::Length {
+            when i == destinationIndex { reordered <- moved; };
+            when i != sourceIndex { reordered <- body.instructions[i]; };
+        };
+    };
+    let nextBodies: List<Body> = [];
+    foreach i in 0..document.bodies::Length {
+        let current: Body = document.bodies[i];
+        when current.id == bodyId {
+            nextBodies <- Body {
+                id: current.id,
+                kind: current.kind,
+                name: current.name,
+                instructions: reordered,
+            };
+        };
+        when current.id != bodyId { nextBodies <- current; };
+    };
+    term Ok(Document {
+        revision: document.revision + 1,
+        nextId: document.nextId,
+        entryBodyId: document.entryBodyId,
+        bodies: nextBodies,
+        definitions: document.definitions,
+    });
+};

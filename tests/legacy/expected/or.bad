@@ -1,0 +1,7 @@
+section .text
+global shipment
+shipment:
+    mov r0, 12
+    mov r1, 10
+    or r0, r0, r1
+    ret

@@ -1,0 +1,9 @@
+section .text
+global shipment
+shipment:
+    mov r0, 6
+    site
+    add r0, r0, r0
+    aarch64 => lsl r0, r0, #1
+    end site
+    ret
