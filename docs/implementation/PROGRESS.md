@@ -129,3 +129,35 @@ Checks — final review-tree `make test` passed 17 Briev tests (9 CORE-002 + 8 I
 Evidence — portable label `isa-001-instruction-catalogue`; complete logs remain private outside the checkout.
 Blockers — none.
 Next — EDIT-001 (`packages/foundation.md#edit-001`), *Replace slot mutations with ordered commands*.
+
+
+## EDIT-001 · active · 2026-12-17T17:35:18+01:00 · codex
+
+Baseline and plan — `6316a06` (ISA-001 complete); clean tracked tree; Briev release compiler `b68306ffa`; plan [edit-001-ordered-commands](../plans/2026-12-17-173518-edit-001-ordered-commands.md).
+Scope — make the typed `Document` authoritative; add `src/edits.bv` commands, inverses, revision checks and undo/redo; derive the four-slot view and route palette, move, delete, clear, override, extraction, apply-edit and symbolic gestures through commands; add model and browser coverage.
+Checks — CORE-002, ISA-001, 20 legacy fixtures and 38 QEMU runs are the baseline; implementation and new tests pending.
+Evidence — portable label `edit-001-ordered-commands`; private logs remain outside the checkout.
+Blockers — none.
+Next — implement the command model, integrate `index.rbv`, and run the focused and full suites.
+
+
+## EDIT-001 · review · 2026-12-17T17:36:00+01:00 · codex
+
+Baseline and plan — `6316a06`; plan [edit-001-ordered-commands](../plans/2026-12-17-173518-edit-001-ordered-commands.md).
+Changed files — `src/program.bv`, `src/edits.bv`, `index.rbv`, `tests/edits.bv`, `Makefile`, `smoke.cjs`, `docs/architecture/program-model.md`, `ISSUES.md` and queue/handoff records.
+Behavior — `apply(document, expectedRevision, command)` handles insert, patch, move, replace, delete, extraction/unextraction, definition deletion/restoration and full-body restore with revision checks, unique-ID validation and dangling-call rejection. Accepted edits return inverses, changed/invalidated IDs and a focus ID; no-ops and rejections keep the revision unchanged. `History`/`historyUndo`/`historyRedo` implement multi-step undo/redo and discard the redo branch after a new edit. `index.rbv` now keeps the typed Document authoritative, derives the four-slot UI/source/previews, records selection by `selectedId`, exposes `data-instruction-id`/`data-model-revision`, and dispatches every existing edit gesture through commands. The palette has a redo control; extraction uses an atomic call replacement; clear keeps definitions.
+Checks — `tests/edits.bv` passed 6/6 (A,C,B identity fixture, patch undo/no-op, stale edits, insert/replace/delete inverses, extract/unextract and dangling references, history redo-branch discard); `tests/core-002.bv` 9/9 and `tests/instructions.bv` 8/8. Full `make test` passed 23 Briev tests, 20 legacy fixtures with 38 QEMU AArch64/RV64 target runs, the portrait/editor check and the new `editModel` browser test (replacement undo/redo, overrides retained, selection by ID, redo-branch discard, no overflow).
+Evidence — portable label `edit-001-ordered-commands`; final validation pending on the recorded review tree. Compiler workarounds are recorded in `ISSUES.md` as GAP-2026-12-17-02.
+Blockers — none; label-specific dangling checks await FLOW-001 because the model has no labels yet (call/definition references are enforced).
+Next — freeze the review state, rerun the full suite and checks, then record done and select RUN-001.
+
+
+## EDIT-001 · done · 2026-12-17T17:36:23+01:00 · codex
+
+Baseline and plan — `6316a06`; plan [edit-001-ordered-commands](../plans/2026-12-17-173518-edit-001-ordered-commands.md).
+Changed files — `src/program.bv`, `src/edits.bv`, `index.rbv`, `tests/edits.bv`, `Makefile`, `smoke.cjs`, `docs/architecture/program-model.md`, `ISSUES.md`, `docs/implementation/DEPENDENCIES.md`, `docs/implementation/PROGRESS.md` and the EDIT-001 plan.
+Behavior — the typed Document in `documents[0]` is authoritative; `src/edits.bv` publishes `apply`, `historyUndo`, `historyRedo`, `historyRecord` and typed commands for insert, patch, move, replace, delete, extraction/unextraction, definition deletion/restoration and full-body restore. Every accepted edit advances the revision once, returns an inverse, changed/invalidated IDs and a focus ID, and validates unique identities and call/definition references atomically. No-ops and stale edits change nothing; a new edit clears the redo branch. The four visible slots, source, target previews and inline definition are derived from the Document. Selection is remembered by `selectedId`, redo restores the selected identity, and existing pointer/keyboard gestures dispatch the same commands. Extraction is an atomic contiguous replacement by a call; clear keeps definitions.
+Checks — final review-tree `make test` passed 23 Briev tests (9 CORE-002 + 8 ISA-001 + 6 EDIT-001), 20 legacy fixtures with 38 QEMU AArch64/RV64 target runs, the portrait/editor check and the `editModel` browser test (A,C,B identities, replacement undo/redo, retained overrides, selection by ID, redo-branch discard, no overflow). `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `git diff --check`, `praetor validate --warn --target src` and root Praetor validation passed.
+Evidence — portable label `edit-001-ordered-commands`; complete logs remain private outside the checkout.
+Blockers — none. Label-specific dangling checks remain for FLOW-001 because labels are not yet in the program model; call/definition references are validated now. Briev WASM struct/string workarounds are recorded as GAP-2026-12-17-02.
+Next — RUN-001 (`packages/foundation.md#run-001`), *Execute arbitrary straight-line sequences*.

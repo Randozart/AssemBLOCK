@@ -9,4 +9,5 @@ build:
 test: build
 	$(BRIEVC) test $(CURDIR)/tests/core-002.bv
 	$(BRIEVC) test $(CURDIR)/tests/instructions.bv
+	$(BRIEVC) test $(CURDIR)/tests/edits.bv
 	NODE_PATH=$(abspath $(BRIEV_ROOT))/node_modules BRIEVC=$(BRIEVC) node smoke.cjs

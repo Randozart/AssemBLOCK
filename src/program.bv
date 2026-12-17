@@ -1,6 +1,7 @@
 // Typed program records and the one-way decoder from the legacy four-slot
 // representation. Legacy encodings are temporary input fixtures, never IDs.
 import { is_ok } from "std/result";
+import { to_string } from "std/string";
 
 struct Diagnostic {
     code: String;
@@ -230,7 +231,7 @@ defn decodeBodySlots(
     let failure: Diagnostic = emptyDiagnostic();
     foreach rawSlot in slots {
         when rawSlot.encoded != 0 && failure.code == "" {
-            let instructionId: String = nextId as String;
+            let instructionId: String = to_string(nextId);
             let problem: Diagnostic = slotProblem(rawSlot, callTarget, instructionId);
             when problem.code != "" { failure = problem; };
             when problem.code == "" {
@@ -282,7 +283,7 @@ defn decodeLegacy(slots: List<LegacySlot>, definitions: List<LegacyDefinition>)
     };
     let callTarget: String = "";
     when calls {
-        callTarget = (2 + countNonzero(slots)) as String;
+        callTarget = to_string(2 + countNonzero(slots));
     };
     let entry: DecodedBody = match decodeBodySlots(slots, "1", "entry", "shipment", 2, callTarget) {
         Ok(value) => value,
@@ -293,9 +294,9 @@ defn decodeLegacy(slots: List<LegacySlot>, definitions: List<LegacyDefinition>)
     let resolved: List<Definition> = [];
     let nextId: Int = entry.nextId;
     foreach rawDefinition in definitions {
-        let definitionId: String = nextId as String;
+        let definitionId: String = to_string(nextId);
         nextId += 1;
-        let bodyId: String = nextId as String;
+        let bodyId: String = to_string(nextId);
         nextId += 1;
         let decoded: DecodedBody = match decodeBodySlots(
             rawDefinition.body,

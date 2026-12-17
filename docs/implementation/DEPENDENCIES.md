@@ -9,7 +9,7 @@ Allowed states are queued, active, review, blocked and done. Transition from que
 | CORE-001 | I | - | done | [Capture the legacy program boundary](packages/foundation.md#core-001) |
 | CORE-002 | I | CORE-001 | done | [Introduce typed program identities](packages/foundation.md#core-002) |
 | ISA-001 | I | CORE-002 | done | [Centralize the instruction catalogue](packages/foundation.md#isa-001) |
-| EDIT-001 | I | CORE-002 ISA-001 | queued | [Replace slot mutations with ordered commands](packages/foundation.md#edit-001) |
+| EDIT-001 | I | CORE-002 ISA-001 | done | [Replace slot mutations with ordered commands](packages/foundation.md#edit-001) |
 | RUN-001 | I | EDIT-001 | queued | [Execute arbitrary straight-line sequences](packages/foundation.md#run-001) |
 | SRC-001 | I | EDIT-001 | queued | [Emit ordered programs with source spans](packages/foundation.md#src-001) |
 | UI-001 | I | RUN-001 SRC-001 | queued | [Remove the four-block ceiling](packages/foundation.md#ui-001) |

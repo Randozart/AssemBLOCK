@@ -463,6 +463,112 @@ async function developer(page) {
     assert.equal(await page.isVisible('#search'), false);
 }
 
+// EDIT-001: ordered identities across UI gestures, replacement undo/redo,
+// override retention, selection by ID and redo-branch discard.
+async function editModel(page) {
+    const click = id => page.click('#' + id);
+    const waitSource = text => page.waitForFunction(
+        value => document.querySelector('#source')?.textContent.includes(value),
+        text,
+        { timeout: 5000 }
+    );
+    const revision = async () => Number(await page.getAttribute('#modelRevision', 'data-model-revision'));
+    const blockId = async id => page.getAttribute('#block' + id, 'data-instruction-id');
+
+    await page.goto(PAGE_URL, { waitUntil: 'domcontentloaded', timeout: 15000 });
+    await page.waitForFunction(
+        () => document.querySelector('#source')?.textContent.includes('shipment:'),
+        undefined,
+        { timeout: 15000 }
+    );
+    await click('dev');
+
+    // A = MOV 6, B = ADD self, C = MOV 9.
+    await click('mov');
+    await waitSource('mov r0, 6');
+    const idA = await blockId(1);
+    await click('add');
+    await waitSource('add r0, r0, r0');
+    const idB = await blockId(2);
+    await click('nine');
+    await waitSource('mov r0, 9');
+    const idC = await blockId(3);
+    assert.notEqual(idA, idB);
+    assert.notEqual(idB, idC);
+    assert.notEqual(idA, idC);
+
+    // Override B on both targets while keeping its identity.
+    await click('block2');
+    await click('targets');
+    await click('armToggle');
+    await click('targets');
+    await click('rvToggle');
+    await click('arm2');
+    await waitSource('aarch64 => lsl r0, r0, #1');
+    await click('swap2');
+    await waitSource('riscv64 => slli r0, r0, 1');
+    assert.equal(await blockId(2), idB);
+
+    // A,C,B identity fixture: move C (block 3) before B (block 2).
+    await page.dragAndDrop('#block3', '#block2');
+    await page.waitForFunction(
+        ([c, b]) => document.querySelector('#block2')?.getAttribute('data-instruction-id') === c
+            && document.querySelector('#block3')?.getAttribute('data-instruction-id') === b,
+        [idC, idB],
+        { timeout: 5000 }
+    );
+    assert.equal(await blockId(1), idA);
+    let sourceText = await page.textContent('#source');
+    assert.ok(sourceText.indexOf('mov r0, 9') < sourceText.indexOf('add r0, r0, r0'));
+    assert.match(sourceText, /aarch64 => lsl r0, r0, #1/);
+    assert.match(sourceText, /riscv64 => slli r0, r0, 1/);
+
+    // Replace A with MOV 17 (preserving its ID), undo, then redo. Redo must
+    // restore both B's overrides and the selection anchored to A's identity.
+    const beforeReplace = await revision();
+    await click('block1');
+    await page.fill('#imm', '17');
+    await click('op11');
+    await waitSource('mov r0, 17');
+    assert.equal(await revision(), beforeReplace + 1);
+    assert.equal(await blockId(1), idA);
+    assert.equal(await blockId(2), idC);
+    assert.equal(await blockId(3), idB);
+
+    await click('undo');
+    await waitSource('mov r0, 6');
+    sourceText = await page.textContent('#source');
+    assert.match(sourceText, /aarch64 => lsl r0, r0, #1/);
+    assert.match(sourceText, /riscv64 => slli r0, r0, 1/);
+    assert.equal(await page.locator('.slot.selected #block1').count(), 1);
+    assert.equal(await blockId(1), idA);
+
+    await click('redo');
+    await waitSource('mov r0, 17');
+    sourceText = await page.textContent('#source');
+    assert.match(sourceText, /aarch64 => lsl r0, r0, #1/);
+    assert.match(sourceText, /riscv64 => slli r0, r0, 1/);
+    assert.equal(await page.locator('.slot.selected #block1').count(), 1);
+    assert.equal(await blockId(1), idA);
+    assert.equal(await blockId(2), idC);
+    assert.equal(await blockId(3), idB);
+    assert.equal(await page.getAttribute('article.source', 'data-model-count'), '3');
+    assert.equal(await page.getAttribute('article.source small', 'data-model-error'), '');
+
+    // Undo, make a new edit, then try redo: the obsolete branch is discarded.
+    await click('undo');
+    await waitSource('mov r0, 6');
+    await click('block1');
+    await page.fill('#imm', '5');
+    await click('op11');
+    await waitSource('mov r0, 5');
+    await click('redo');
+    await page.waitForTimeout(100);
+    assert.match(await page.textContent('#source'), /mov r0, 5/);
+    assert.doesNotMatch(await page.textContent('#source'), /mov r0, 17/);
+    assert.match(await page.innerText('.override .feedback'), /No later edit/);
+}
+
 async function main() {
     const browser = await chromium.launch();
     try {
@@ -474,6 +580,7 @@ async function main() {
         await inspectOperands(page);
         await canvas(page);
         await developer(page);
+        await editModel(page);
         await legacyBoundary(page, source);
         for (const width of [320, 390, 768, 801, 1024, 1152, 1366]) {
             await page.setViewportSize({ width, height: 800 });

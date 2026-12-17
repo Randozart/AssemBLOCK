@@ -1,0 +1,368 @@
+// EDIT-001: ordered commands, identity preservation, inverses, stale edits,
+// dangling references and undo/redo history. The A,C,B fixture comes from
+// docs/architecture/program-model.md and is decoded from the CORE-002 oracle.
+import { Ok, Err } from "std/result";
+import {
+    Document,
+    Instruction,
+    LegacyDefinition,
+    LegacySlot,
+    decodeLegacy,
+    emptyDocument
+} from "../src/program.bv";
+import {
+    Delete,
+    DeleteCommand,
+    DeleteDefinition,
+    DeleteDefinitionCommand,
+    EditCommand,
+    EditResult,
+    Extract,
+    ExtractCommand,
+    History,
+    HistoryResult,
+    Insert,
+    InsertCommand,
+    Move,
+    MoveCommand,
+    Patch,
+    PatchCommand,
+    Replace,
+    ReplaceCommand,
+    Restore,
+    RestoreCommand,
+    apply,
+    historyCanRedo,
+    historyCanUndo,
+    historyNew,
+    historyRecord,
+    historyRedo,
+    historyUndo,
+    validateDocument
+} from "../src/edits.bv";
+
+defn raw(encoded: Int) -> LegacySlot {
+    term LegacySlot { encoded: encoded, authored: "" };
+};
+
+defn slots3(first: Int, second: Int, third: Int) -> List<LegacySlot> {
+    let items: List<LegacySlot> = [];
+    items <- raw(first);
+    items <- raw(second);
+    items <- raw(third);
+    term items;
+};
+
+defn noDefinitions() -> List<LegacyDefinition> {
+    let items: List<LegacyDefinition> = [];
+    term items;
+};
+
+defn document3(first: Int, second: Int, third: Int) -> Document {
+    let decoded: Result<Document, List<Diagnostic>> = decodeLegacy(slots3(first, second, third), noDefinitions());
+    term match decoded { Ok(value) => value, Err(_) => emptyDocument() };
+};
+
+defn entry(doc: Document) -> List<Instruction> {
+    term doc.bodies[0].instructions;
+};
+
+defn idsOf(instructions: List<Instruction>) -> List<String> {
+    let ids: List<String> = [];
+    foreach instruction in instructions { ids <- instruction.id; };
+    term ids;
+};
+
+defn movIns(id: String, dst: Int, literal: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: 1, dst: dst, lhs: 0, rhs: 0, literal: literal,
+        overrideMask: 0, callTargetId: "", authored: "",
+    };
+};
+
+defn binaryIns(id: String, kind: Int, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: kind, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+        overrideMask: 0, callTargetId: "", authored: "",
+    };
+};
+
+defn callIns(id: String, target: String) -> Instruction {
+    term Instruction {
+        id: id, kind: 10, dst: 0, lhs: 0, rhs: 0, literal: 0,
+        overrideMask: 0, callTargetId: target, authored: "",
+    };
+};
+
+defn applied(result: Result<EditResult, List<Diagnostic>>) -> EditResult {
+    term match result {
+        Ok(value) => value,
+        Err(_) => EditResult {
+            document: emptyDocument(),
+            inverse: Restore(RestoreCommand { bodyId: "", instructions: [] }),
+            changedIds: [],
+            invalidatedIds: [],
+            focusId: "",
+            changed: false,
+        },
+    };
+};
+
+defn errorCode(result: Result<EditResult, List<Diagnostic>>) -> String {
+    term match result {
+        Ok(_) => "",
+        Err(errors) => {
+            when errors::Length == 0 { term ""; };
+            term errors[0].code;
+        },
+    };
+};
+
+defn historyOutcome(result: Result<HistoryResult, List<Diagnostic>>) -> HistoryResult {
+    let emptyHistory: History = historyNew();
+    let emptyResult: EditResult = EditResult {
+        document: emptyDocument(),
+        inverse: Restore(RestoreCommand { bodyId: "", instructions: [] }),
+        changedIds: [],
+        invalidatedIds: [],
+        focusId: "",
+        changed: false,
+    };
+    term match result {
+        Ok(value) => value,
+        Err(_) => HistoryResult { history: emptyHistory, result: emptyResult },
+    };
+};
+
+// A = MOV 6, B = ADD self with both target overrides (30008), C = MOV 9.
+// C before B => A,C,B with B's identities and overrides intact.
+test acb_identity_fixture_and_move_inverse {
+    let doc: Document = document3(601, 30008, 901);
+    expect idsOf(entry(doc))[0] == "2";
+    expect idsOf(entry(doc))[1] == "3";
+    expect idsOf(entry(doc))[2] == "4";
+    expect entry(doc)[1].overrideMask == 3;
+
+    let move: EditCommand = Move(MoveCommand { bodyId: "1", instructionId: "4", beforeId: "3" });
+    let result: EditResult = applied(apply(doc, 0, move));
+    expect result.changed;
+    expect result.document.revision == 1;
+    expect idsOf(entry(result.document))[0] == "2";
+    expect idsOf(entry(result.document))[1] == "4";
+    expect idsOf(entry(result.document))[2] == "3";
+    expect entry(result.document)[2].overrideMask == 3;
+    expect result.focusId == "4";
+
+    let undone: EditResult = applied(apply(result.document, 1, result.inverse));
+    expect undone.changed;
+    expect undone.document.revision == 2;
+    expect idsOf(entry(undone.document))[0] == "2";
+    expect idsOf(entry(undone.document))[1] == "3";
+    expect idsOf(entry(undone.document))[2] == "4";
+    expect entry(undone.document)[1].overrideMask == 3;
+
+    let redone: EditResult = applied(apply(undone.document, 2, undone.inverse));
+    expect redone.document.revision == 3;
+    expect idsOf(entry(redone.document))[1] == "4";
+    expect idsOf(entry(redone.document))[2] == "3";
+    expect entry(redone.document)[2].overrideMask == 3;
+};
+
+// Patching A's literal preserves its identity and every override on B; the
+// inverse restores the previous value without changing the liveness order.
+test patch_undo_and_noop {
+    let doc: Document = document3(601, 30008, 901);
+    let moved: EditResult = applied(apply(doc, 0, Move(MoveCommand {
+        bodyId: "1", instructionId: "4", beforeId: "3",
+    })));
+    let patch: EditCommand = Patch(PatchCommand {
+        bodyId: "1", instructionId: "2", instruction: movIns("ignored", 0, 17),
+    });
+    let patched: EditResult = applied(apply(moved.document, 1, patch));
+    expect patched.changed;
+    expect patched.document.revision == 2;
+    expect entry(patched.document)[0].id == "2";
+    expect entry(patched.document)[0].literal == 17;
+    expect entry(patched.document)[2].id == "3";
+    expect entry(patched.document)[2].overrideMask == 3;
+
+    let undone: EditResult = applied(apply(patched.document, 2, patched.inverse));
+    expect entry(undone.document)[0].literal == 6;
+    expect entry(undone.document)[2].overrideMask == 3;
+
+    let again: EditResult = applied(apply(undone.document, 3, undone.inverse));
+    expect entry(again.document)[0].literal == 17;
+
+    let same: EditResult = applied(apply(again.document, 4, Patch(PatchCommand {
+        bodyId: "1", instructionId: "2", instruction: movIns("ignored", 0, 17),
+    })));
+    expect same.changed == false;
+    expect same.document.revision == 4;
+};
+
+test noop_move_and_stale_edit {
+    let doc: Document = document3(601, 30008, 901);
+    let selfMove: EditResult = applied(apply(doc, 0, Move(MoveCommand {
+        bodyId: "1", instructionId: "3", beforeId: "3",
+    })));
+    expect selfMove.changed == false;
+    expect selfMove.document.revision == 0;
+    expect idsOf(entry(selfMove.document))[1] == "3";
+
+    // A is already immediately before B; moving it before B is a no-op.
+    let adjacent: EditResult = applied(apply(doc, 0, Move(MoveCommand {
+        bodyId: "1", instructionId: "2", beforeId: "3",
+    })));
+    expect adjacent.changed == false;
+
+    expect errorCode(apply(doc, 99, Move(MoveCommand {
+        bodyId: "1", instructionId: "4", beforeId: "3",
+    }))) == "stale-revision";
+
+    // Two edits based on the same revision: only the first may commit.
+    let first = apply(doc, 0, Move(MoveCommand { bodyId: "1", instructionId: "4", beforeId: "3" }));
+    expect errorCode(first) == "";
+    let committed: EditResult = applied(first);
+    let second = apply(committed.document, 0, Move(MoveCommand {
+        bodyId: "1", instructionId: "2", beforeId: "4",
+    }));
+    expect errorCode(second) == "stale-revision";
+};
+
+test insert_replace_delete_inverses {
+    let doc: Document = document3(601, 30008, 901);
+    let insert: EditCommand = Insert(InsertCommand {
+        bodyId: "1", beforeId: "3", instruction: movIns("", 0, 42), preferredId: "",
+    });
+    let inserted: EditResult = applied(apply(doc, 0, insert));
+    expect inserted.changed;
+    expect inserted.document.revision == 1;
+    expect entry(inserted.document)::Length == 4;
+    expect entry(inserted.document)[1].id == "5";
+    expect entry(inserted.document)[1].literal == 42;
+    expect inserted.document.nextId == 6;
+
+    let removed: EditResult = applied(apply(inserted.document, 1, inserted.inverse));
+    expect entry(removed.document)::Length == 3;
+    expect removed.document.nextId == 6;
+    expect idsOf(entry(removed.document))[0] == "2";
+
+    let restored: EditResult = applied(apply(removed.document, 2, removed.inverse));
+    expect entry(restored.document)[1].id == "5";
+    expect restored.document.nextId == 6;
+
+    let replace: EditCommand = Replace(ReplaceCommand {
+        bodyId: "1", instructionId: "3", instruction: binaryIns("ignored", 8, 0, 0, 0),
+    });
+    let replaced: EditResult = applied(apply(restored.document, 3, replace));
+    expect entry(replaced.document)[2].id == "3";
+    expect entry(replaced.document)[2].kind == 8;
+    let unreplaced: EditResult = applied(apply(replaced.document, 4, replaced.inverse));
+    expect entry(unreplaced.document)[2].id == "3";
+    expect entry(unreplaced.document)[2].kind == 8;
+    expect entry(unreplaced.document)[2].overrideMask == 3;
+
+    let delete: EditResult = applied(apply(unreplaced.document, 5, Delete(DeleteCommand {
+        bodyId: "1", instructionId: "3",
+    })));
+    expect entry(delete.document)::Length == 3;
+    let undeleted: EditResult = applied(apply(delete.document, 6, delete.inverse));
+    expect entry(undeleted.document)::Length == 4;
+    expect entry(undeleted.document)[2].id == "3";
+    expect entry(undeleted.document)[2].overrideMask == 3;
+};
+
+test extract_unextract_and_dangling_references {
+    let doc: Document = document3(601, 30008, 901);
+    let extract: EditCommand = Extract(ExtractCommand {
+        bodyId: "1", startId: "2", endId: "3", definitionName: "Pair",
+        definitionId: "", inlineBodyId: "", callId: "",
+    });
+    let extracted: EditResult = applied(apply(doc, 0, extract));
+    expect extracted.changed;
+    expect entry(extracted.document)::Length == 2;
+    expect entry(extracted.document)[0].kind == 10;
+    expect entry(extracted.document)[0].callTargetId == "5";
+    expect extracted.document.definitions::Length == 1;
+    expect extracted.document.definitions[0].name == "Pair";
+    expect extracted.document.bodies::Length == 2;
+    expect extracted.document.bodies[1].instructions::Length == 2;
+    expect extracted.document.bodies[1].instructions[0].id == "2";
+    expect extracted.document.bodies[1].instructions[1].overrideMask == 3;
+    expect extracted.document.nextId == 8;
+    expect validateDocument(extracted.document)::Length == 0;
+
+    let restored: EditResult = applied(apply(extracted.document, 1, extracted.inverse));
+    expect restored.document.bodies::Length == 1;
+    expect restored.document.definitions::Length == 0;
+    expect idsOf(entry(restored.document))[0] == "2";
+    expect idsOf(entry(restored.document))[1] == "3";
+    expect idsOf(entry(restored.document))[2] == "4";
+    expect restored.document.nextId == 8;
+
+    let redone: EditResult = applied(apply(restored.document, 2, restored.inverse));
+    expect redone.document.bodies::Length == 2;
+    expect redone.document.definitions[0].id == "5";
+    expect redone.document.bodies[1].id == "6";
+    expect entry(redone.document)[0].id == "7";
+    expect entry(redone.document)[0].callTargetId == "5";
+    expect redone.document.nextId == 8;
+
+    // A call with no definition is dangling and must be rejected atomically.
+    let danglingCall: EditCommand = Insert(InsertCommand {
+        bodyId: "1", beforeId: "", instruction: callIns("", "missing"), preferredId: "",
+    });
+    expect errorCode(apply(doc, 0, danglingCall)) == "dangling-call";
+
+    // Deleting a referenced definition is rejected; an unreferenced one can
+    // be removed and restored with its identity and body.
+    let referenced: EditCommand = DeleteDefinition(DeleteDefinitionCommand { definitionId: "5" });
+    expect errorCode(apply(redone.document, 3, referenced)) == "referenced-definition";
+
+    // Extract the last instruction, delete its call so the definition is
+    // unreferenced, then delete and restore the definition.
+    let unrefExtract: EditResult = applied(apply(restored.document, 2, Extract(ExtractCommand {
+        bodyId: "1", startId: "4", endId: "4", definitionName: "OnlyLast",
+        definitionId: "", inlineBodyId: "", callId: "",
+    })));
+    let defId: String = unrefExtract.document.definitions[0].id;
+    let callId: String = entry(unrefExtract.document)[2].id;
+    let withoutCall: EditResult = applied(apply(unrefExtract.document, 3, Delete(DeleteCommand {
+        bodyId: "1", instructionId: callId,
+    })));
+    let deleted: EditResult = applied(apply(withoutCall.document, 4, DeleteDefinition(DeleteDefinitionCommand {
+        definitionId: defId,
+    })));
+    expect deleted.changed;
+    expect deleted.document.definitions::Length == 0;
+    let restoredDef: EditResult = applied(apply(deleted.document, 5, deleted.inverse));
+    expect restoredDef.document.definitions::Length == 1;
+    expect restoredDef.document.definitions[0].id == defId;
+};
+
+test history_undo_redo_discards_redo_branch {
+    let doc: Document = document3(601, 30008, 901);
+    let patched: EditResult = applied(apply(doc, 0, Patch(PatchCommand {
+        bodyId: "1", instructionId: "2", instruction: movIns("ignored", 0, 17),
+    })));
+    let history: History = historyRecord(historyNew(), patched.inverse);
+    expect historyCanUndo(history);
+    expect historyCanRedo(history) == false;
+
+    let undone: HistoryResult = historyOutcome(historyUndo(patched.document, 1, history));
+    expect entry(undone.result.document)[0].literal == 6;
+    expect historyCanUndo(undone.history) == false;
+    expect historyCanRedo(undone.history);
+
+    let redone: HistoryResult = historyOutcome(historyRedo(undone.result.document, 2, undone.history));
+    expect entry(redone.result.document)[0].literal == 17;
+    expect entry(redone.result.document)[1].overrideMask == 3;
+
+    // A new edit after undo discards the obsolete redo branch.
+    let replaced: EditResult = applied(apply(redone.result.document, 3, Replace(ReplaceCommand {
+        bodyId: "1", instructionId: "3", instruction: binaryIns("ignored", 8, 0, 0, 0),
+    })));
+    let branched: History = historyRecord(redone.history, replaced.inverse);
+    expect historyCanRedo(branched) == false;
+    expect historyCanUndo(branched);
+};

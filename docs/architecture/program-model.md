@@ -24,6 +24,26 @@ Persist stable, project-unique IDs. Start with a monotonically increasing counte
 
 Keep a draft tied to its ID and base revision. A stale selection never edits the instruction now occupying its old row. Touch, pointer and keyboard gestures dispatch identical commands. Consume a pointer release once. Provide a textual or keyboard route to every drag action.
 
+## Current implementation (EDIT-001, 2026-12-17)
+
+`src/edits.bv` implements the edit boundary as typed commands: `Insert`, `Patch`,
+`Move`, `Replace`, `Delete`, `Extract`, `Unextract`, `DeleteDefinition`,
+`Restore` and `RestoreDefinition`. `apply(document, expectedRevision, command)`
+returns `EditResult { document, inverse, changedIds, invalidatedIds, focusId,
+changed }` or a diagnostic list. Accepted semantic edits advance the revision
+once; no-ops and rejections leave it unchanged. `History` plus `historyUndo` /
+`historyRedo` drive undo/redo, and `historyRecord` clears the redo branch on a
+new edit. Every candidate is checked for project-unique IDs, resolved bodies
+and resolved call targets before publication.
+
+In `index.rbv` the authoritative `Document` lives in a one-element
+`documents: List<Document>` cell because the current RBV/WASM backend
+miscompiles an imported struct root state passed as an argument; the visible
+`a/b/c/d`, `count`, source, preview and inline-definition fields are derived
+from the Document. Selection is remembered as `selectedId` and resolved back
+to a row only for display. Definition deletion never removes a referenced
+definition; labels and branch retargeting belong to FLOW-001.
+
 ## Control flow and scale
 
 Derive basic blocks from entry, label targets and instructions following terminators. Conditional branches have named taken and fallthrough successors. Calls carry continuation and effect information. Returns have no local successor. Report unresolved or ambiguous targets. Graph editing translates back into ordered commands with a fallthrough diff. Handle loops by visiting identities, never by recursively expanding the graph.
