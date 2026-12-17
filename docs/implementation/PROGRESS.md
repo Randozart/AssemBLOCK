@@ -97,3 +97,35 @@ Checks — `brievc check src/program.bv` and `index.rbv` passed; `brievc test te
 Evidence — review evidence label `core-002-typed-program-identities/review-run`; final validation on this recorded tree is stored under `core-002-typed-program-identities/final`; logs remain private outside the checkout.
 Blockers — `GAP-2026-12-17-01`: calling the state-derived decoder from inside a reactive RBV txn currently rolls back legacy writes in this Briev backend. It is recorded in `ISSUES.md` and does not affect the CORE-002 decoder/identity criteria; the legacy path remains the live oracle.
 Next — ISA-001 (`packages/foundation.md#isa-001`), *Centralize the instruction catalogue*.
+
+
+## ISA-001 · active · 2026-12-17T16:57:13+01:00 · codex
+
+Baseline and plan — `60340a5` (GAP-2026-12-17-01 closed); clean tracked tree; Briev release compiler `b68306ffa`; plan [isa-001-instruction-catalogue](../plans/2026-12-17-165713-isa-001-instruction-catalogue.md).
+Scope — add `src/instructions.bv` with `OpSpec`, `OpArgs` and `EffectSet`; route palette search availability, draft roles, edit validation, simulation and emission through stable operation keys; add `tests/instructions.bv` and wire it into `make test`.
+Checks — CORE-002 and CORE-001 baselines green; catalogue implementation and focused checks pending.
+Evidence — portable label `isa-001-instruction-catalogue`; private logs remain outside the checkout.
+Blockers — none.
+Next — implement the catalogue, route `index.rbv`, and run the focused and full suites.
+
+
+## ISA-001 · review · 2026-12-17T16:58:20+01:00 · codex
+
+Baseline and plan — `60340a5`; plan [isa-001-instruction-catalogue](../plans/2026-12-17-165713-isa-001-instruction-catalogue.md).
+Changed files — `src/instructions.bv`, `index.rbv`, `tests/instructions.bv`, `Makefile`, `docs/architecture/instruction-model.md` and queue/handoff records.
+Behavior — `lookup(key, profile) -> OpSpec` catalogues every existing legacy kind plus AArch64/RV64 double alternatives, the defined-call sentinel and the symbolic sample, with per-profile availability and recorded provenance. `validate(spec, args)` returns diagnostics for unknown keys, unavailable profiles, wrong arity, bad register classes, out-of-range literals and invalid override masks/inputs. `effects(spec, args)` preserves duplicate reads when operands alias the destination; unknown effects stay unknown. Draft roles, interpretation (`executeSpec`/`executeEncoded`), search, listing and emission now resolve through operation keys while preserving CORE-001 source spellings. `edit` validates palette and applied candidates through the catalogue.
+Checks — `brievc test tests/instructions.bv` passed 8/8 and `tests/core-002.bv` passed 9/9; full `make test` passed 17 Briev tests, 20 legacy fixtures with 38 QEMU AArch64/RV64 target runs, and the portrait/editor shipment check. `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `git diff --check` and Praetor validation on `src` and root passed.
+Evidence — portable label `isa-001-instruction-catalogue`; final validation pending on the recorded review tree.
+Blockers — none.
+Next — freeze this review state, rerun the required checks, then record done and select EDIT-001.
+
+
+## ISA-001 · done · 2026-12-17T16:59:38+01:00 · codex
+
+Baseline and plan — `60340a5`; plan [isa-001-instruction-catalogue](../plans/2026-12-17-165713-isa-001-instruction-catalogue.md).
+Changed files — `src/instructions.bv`, `index.rbv`, `tests/instructions.bv`, `Makefile`, `docs/architecture/instruction-model.md`, `docs/implementation/DEPENDENCIES.md`, `docs/implementation/PROGRESS.md` and the ISA-001 plan.
+Behavior — the shared catalogue now owns operation keys, search terms, CORE-001-compatible encodings, usability and arity rules, read/write effects (including duplicate reads for aliased ADD inputs), draft roles, interpretation and target-specific listing/emission. Unknown keys, wrong arity, bad register classes, out-of-range literals, unavailable profiles and invalid override masks/inputs are rejected through `validate`; unknown effects remain unknown. Compiler provenance is recorded in `catalogueProvenance()` and the instruction-model contract.
+Checks — final review-tree `make test` passed 17 Briev tests (9 CORE-002 + 8 ISA-001), 20 legacy fixtures with 38 QEMU AArch64/RV64 target runs, and the portrait/editor shipment check; `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `git diff --check` and Praetor validation on `src` and root passed. Final build is from the merged Briev release compiler `b68306ffa`.
+Evidence — portable label `isa-001-instruction-catalogue`; complete logs remain private outside the checkout.
+Blockers — none.
+Next — EDIT-001 (`packages/foundation.md#edit-001`), *Replace slot mutations with ordered commands*.

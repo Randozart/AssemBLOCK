@@ -1,0 +1,381 @@
+// ISA-001: one reviewed instruction catalogue for palette search, draft roles,
+// validation, simulation and source emission. Every existing prototype form
+// keeps its CORE-001 legacy encoding (kind digit) while the stable operation
+// key is the interface used by new code.
+import { contains } from "std/string";
+import { Diagnostic } from "./program.bv";
+
+struct OpSpec {
+    key: String;
+    kind: Int;
+    mnemonic: String;
+    aarch64: String;
+    riscv64: String;
+    category: String;
+    search: String;
+    arity: Int;
+    usesLiteral: Bool;
+    readsLhs: Bool;
+    readsRhs: Bool;
+    writesDst: Bool;
+    profileMask: Int;
+    effectKnown: Bool;
+    provenance: String;
+    known: Bool;
+    available: Bool;
+};
+
+// One call site's operand values. `supplied` is how many operands the caller
+// actually provided; it is compared with the catalogue arity.
+struct OpArgs {
+    dst: Int;
+    lhs: Int;
+    rhs: Int;
+    literal: Int;
+    overrideMask: Int;
+    supplied: Int;
+    profile: Int;
+};
+
+struct EffectSet {
+    reads: List<Int>;
+    writes: List<Int>;
+    flags: String;
+    memory: String;
+    known: Bool;
+};
+
+// Provenance for the reviewed supplementary semantics: CORE-001's legacy
+// encodings plus Briev's .bad core ISA/register files. The compiler's machine
+// readable config has no version field; the bad-dialect plan date is recorded
+// in the files and the artifact hashes live in the ISA-001 plan evidence.
+defn catalogueProvenance() -> String {
+    term "core-001-legacy+briev-bad-isa-2026-09-21+briev-b68306ffa";
+};
+
+defn catalogue() -> List<OpSpec> {
+    let p: String = catalogueProvenance();
+    let ops: List<OpSpec> = [];
+    ops <- OpSpec {
+        key: "mov.imm", kind: 1, mnemonic: "mov", aarch64: "ldr", riscv64: "li",
+        category: "move", search: "mov load literal li ldr", arity: 1,
+        usesLiteral: true, readsLhs: false, readsRhs: false, writesDst: true,
+        profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
+    };
+    ops <- OpSpec {
+        key: "add", kind: 2, mnemonic: "add", aarch64: "add", riscv64: "add",
+        category: "arithmetic", search: "add sum double arithmetic", arity: 3,
+        usesLiteral: false, readsLhs: true, readsRhs: true, writesDst: true,
+        profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
+    };
+    ops <- OpSpec {
+        key: "sub", kind: 3, mnemonic: "sub", aarch64: "sub", riscv64: "sub",
+        category: "arithmetic", search: "sub subtract difference arithmetic", arity: 3,
+        usesLiteral: false, readsLhs: true, readsRhs: true, writesDst: true,
+        profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
+    };
+    ops <- OpSpec {
+        key: "and", kind: 4, mnemonic: "and", aarch64: "and", riscv64: "and",
+        category: "bitwise", search: "and mask bitwise", arity: 3,
+        usesLiteral: false, readsLhs: true, readsRhs: true, writesDst: true,
+        profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
+    };
+    ops <- OpSpec {
+        key: "or", kind: 5, mnemonic: "or", aarch64: "orr", riscv64: "or",
+        category: "bitwise", search: "or orr union bitwise", arity: 3,
+        usesLiteral: false, readsLhs: true, readsRhs: true, writesDst: true,
+        profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
+    };
+    ops <- OpSpec {
+        key: "xor", kind: 6, mnemonic: "xor", aarch64: "eor", riscv64: "xor",
+        category: "bitwise", search: "xor eor toggle bitwise", arity: 3,
+        usesLiteral: false, readsLhs: true, readsRhs: true, writesDst: true,
+        profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
+    };
+    ops <- OpSpec {
+        key: "sexth", kind: 7, mnemonic: "sexth", aarch64: "sxth", riscv64: "slli",
+        category: "conversion", search: "sexth sxth sign extend halfword", arity: 2,
+        usesLiteral: false, readsLhs: true, readsRhs: false, writesDst: true,
+        profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
+    };
+    ops <- OpSpec {
+        key: "add.double", kind: 8, mnemonic: "add", aarch64: "add", riscv64: "add",
+        category: "arithmetic", search: "add sum double arithmetic", arity: 3,
+        usesLiteral: false, readsLhs: true, readsRhs: true, writesDst: true,
+        profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
+    };
+    ops <- OpSpec {
+        key: "add.double.aarch64", kind: 8, mnemonic: "add", aarch64: "lsl", riscv64: "",
+        category: "shift", search: "aarch64 lsl shift double override", arity: 3,
+        usesLiteral: false, readsLhs: true, readsRhs: false, writesDst: true,
+        profileMask: 1, effectKnown: true, provenance: p, known: true, available: true,
+    };
+    ops <- OpSpec {
+        key: "add.double.riscv64", kind: 8, mnemonic: "add", aarch64: "", riscv64: "slli",
+        category: "shift", search: "rv64 slli shift double override", arity: 3,
+        usesLiteral: false, readsLhs: true, readsRhs: false, writesDst: true,
+        profileMask: 2, effectKnown: true, provenance: p, known: true, available: true,
+    };
+    ops <- OpSpec {
+        key: "mov.reg", kind: 9, mnemonic: "mov", aarch64: "mov", riscv64: "mv",
+        category: "move", search: "mov register copy", arity: 2,
+        usesLiteral: false, readsLhs: true, readsRhs: false, writesDst: true,
+        profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
+    };
+    ops <- OpSpec {
+        key: "call.defined", kind: 10, mnemonic: "call", aarch64: "bl", riscv64: "call",
+        category: "control", search: "call definition inline custom", arity: 0,
+        usesLiteral: false, readsLhs: false, readsRhs: false, writesDst: false,
+        profileMask: 3, effectKnown: false, provenance: p, known: true, available: true,
+    };
+    ops <- OpSpec {
+        key: "sample.symbolic-cargo", kind: 0, mnemonic: "", aarch64: "", riscv64: "",
+        category: "sample", search: "symbolic cargo double", arity: 0,
+        usesLiteral: false, readsLhs: false, readsRhs: false, writesDst: false,
+        profileMask: 3, effectKnown: false, provenance: p, known: true, available: true,
+    };
+    term ops;
+};
+
+// Profile 0 is the portable view; 1 is AArch64 and 2 is RV64. Bit 1 of
+// profileMask means AArch64, bit 2 means RV64; portable requires both.
+defn profileSupports(mask: Int, profile: Int) -> Bool {
+    when profile == 0 { term mask == 3; };
+    when profile == 1 { term mask % 2 == 1; };
+    when profile == 2 { term (mask / 2) % 2 == 1; };
+    term false;
+};
+
+defn lookup(key: String, profile: Int) -> OpSpec {
+    let all: List<OpSpec> = catalogue();
+    foreach opSpec in all {
+        when opSpec.key == key {
+            let available: Bool = profileSupports(opSpec.profileMask, profile);
+            term OpSpec {
+                key: opSpec.key, kind: opSpec.kind, mnemonic: opSpec.mnemonic,
+                aarch64: opSpec.aarch64, riscv64: opSpec.riscv64, category: opSpec.category,
+                search: opSpec.search, arity: opSpec.arity, usesLiteral: opSpec.usesLiteral,
+                readsLhs: opSpec.readsLhs, readsRhs: opSpec.readsRhs, writesDst: opSpec.writesDst,
+                profileMask: opSpec.profileMask, effectKnown: opSpec.effectKnown,
+                provenance: opSpec.provenance, known: true, available: available,
+            };
+        };
+    };
+    term OpSpec {
+        key: key, kind: 0, mnemonic: "", aarch64: "", riscv64: "",
+        category: "unknown", search: "", arity: 0, usesLiteral: false,
+        readsLhs: false, readsRhs: false, writesDst: false, profileMask: 0,
+        effectKnown: false, provenance: catalogueProvenance(), known: false, available: false,
+    };
+};
+
+defn keyForKind(kind: Int) -> String {
+    term match kind {
+        1 => "mov.imm", 2 => "add", 3 => "sub", 4 => "and", 5 => "or",
+        6 => "xor", 7 => "sexth", 8 => "add.double", 9 => "mov.reg",
+        10 => "call.defined", _ => "unknown",
+    };
+};
+
+defn lookupByKind(kind: Int, profile: Int) -> OpSpec {
+    term lookup(keyForKind(kind), profile);
+};
+
+defn mnemonicForKind(kind: Int) -> String {
+    let opSpec: OpSpec = lookupByKind(kind, 0);
+    when !opSpec.known { term ""; };
+    term opSpec.mnemonic;
+};
+
+defn instructionError(code: String, message: String, subject: String) -> Diagnostic {
+    term Diagnostic { code: code, message: message, subject: subject };
+};
+
+defn validate(opSpec: OpSpec, args: OpArgs) -> List<Diagnostic> {
+    let errors: List<Diagnostic> = [];
+    when !opSpec.known {
+        errors <- instructionError("unknown-operation", "Unknown instruction key: " + opSpec.key, opSpec.key);
+        term errors;
+    };
+    when !opSpec.available {
+        errors <- instructionError("unavailable-profile", "Instruction " + opSpec.key + " is unavailable for this profile.", opSpec.key);
+        term errors;
+    };
+    when args.supplied != opSpec.arity {
+        errors <- instructionError("wrong-arity", "Instruction " + opSpec.key + " expects " + (opSpec.arity as String) + " operands.", opSpec.key);
+    };
+    when opSpec.writesDst && (args.dst < 0 || args.dst > 1) {
+        errors <- instructionError("bad-register-class", "Destination register must be r0 or r1.", opSpec.key);
+    };
+    when opSpec.readsLhs && (args.lhs < 0 || args.lhs > 1) {
+        errors <- instructionError("bad-register-class", "Source A register must be r0 or r1.", opSpec.key);
+    };
+    when opSpec.readsRhs && (args.rhs < 0 || args.rhs > 1) {
+        errors <- instructionError("bad-register-class", "Source B register must be r0 or r1.", opSpec.key);
+    };
+    when opSpec.usesLiteral && (args.literal < 0 || args.literal > 65535) {
+        errors <- instructionError("literal-range", "Literal must be a decimal integer from 0 to 65535.", opSpec.key);
+    };
+    when opSpec.key == "add.double" && args.overrideMask != 0 {
+        when args.overrideMask < 0 || args.overrideMask > 3 {
+            errors <- instructionError("invalid-override-mask", "Target override bits must fit in two bits.", opSpec.key);
+        };
+        when args.lhs != args.rhs {
+            errors <- instructionError("invalid-override-inputs", "Shift overrides need matching inputs.", opSpec.key);
+        };
+        when args.profile == 1 && (args.overrideMask / 2) % 2 == 0 {
+            errors <- instructionError("unavailable-profile", "No AArch64 override exists for this double.", opSpec.key);
+        };
+        when args.profile == 2 && args.overrideMask % 2 == 0 {
+            errors <- instructionError("unavailable-profile", "No RV64 override exists for this double.", opSpec.key);
+        };
+    };
+    term errors;
+};
+
+defn hasRegister(registers: List<Int>, id: Int) -> Bool {
+    foreach r in registers {
+        when r == id { term true; };
+    };
+    term false;
+};
+
+// Reads intentionally repeat when two inputs alias (for example ADD r0,r0,r0):
+// both operands are read before the single destination write.
+defn effects(opSpec: OpSpec, args: OpArgs) -> EffectSet {
+    let reads: List<Int> = [];
+    let writes: List<Int> = [];
+    when !opSpec.known || !opSpec.effectKnown {
+        term EffectSet { reads: reads, writes: writes, flags: "unknown", memory: "unknown", known: false };
+    };
+    when opSpec.readsLhs { reads <- args.lhs; };
+    when opSpec.readsRhs { reads <- args.rhs; };
+    when opSpec.writesDst { writes <- args.dst; };
+    term EffectSet { reads: reads, writes: writes, flags: "none", memory: "none", known: true };
+};
+
+defn roleForEffects(effect: EffectSet, id: Int) -> String {
+    when !effect.known { term "Unknown"; };
+    let reads: Bool = hasRegister(effect.reads, id);
+    let writes: Bool = hasRegister(effect.writes, id);
+    when reads && writes { term "Read + write"; };
+    when reads { term "Read"; };
+    when writes { term "Write"; };
+    term "Unused";
+};
+
+defn roleForKind(kind: Int, dst: Int, lhs: Int, rhs: Int, id: Int) -> String {
+    let opSpec: OpSpec = lookupByKind(kind, 0);
+    let args: OpArgs = OpArgs {
+        dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+        overrideMask: 0, supplied: opSpec.arity, profile: 0,
+    };
+    term roleForEffects(effects(opSpec, args), id);
+};
+
+defn overrideMask(op: Int) -> Int {
+    let opSpec: OpSpec = lookupByKind(op % 10, 0);
+    when opSpec.key == "add.double" { term op / 10000; };
+    term 0;
+};
+
+defn executeSpec(opSpec: OpSpec, fallback: Int, lhs: Int, rhs: Int, literal: Int) -> Int {
+    when !opSpec.known || !opSpec.effectKnown { term fallback; };
+    when opSpec.key == "mov.imm" { term literal; };
+    when opSpec.key == "add" { term lhs + rhs; };
+    when opSpec.key == "add.double" { term lhs + lhs; };
+    when opSpec.key == "sub" { term lhs - rhs; };
+    when opSpec.key == "and" { term lhs & rhs; };
+    when opSpec.key == "or" { term lhs | rhs; };
+    when opSpec.key == "xor" { term lhs ^ rhs; };
+    when opSpec.key == "sexth" {
+        let low: Int = lhs & 65535;
+        when low >= 32768 { term low - 65536; };
+        term low;
+    };
+    when opSpec.key == "mov.reg" { term lhs; };
+    term fallback;
+};
+
+defn executeEncoded(op: Int, x: Int, y: Int) -> Int {
+    when op == 0 || op == 10 { term x; };
+    let opSpec: OpSpec = lookupByKind(op % 10, 0);
+    let lhs: Int = x;
+    let rhs: Int = x;
+    when op / 100 % 10 == 1 { lhs = y; };
+    when op / 1000 % 10 == 1 { rhs = y; };
+    term executeSpec(opSpec, x, lhs, rhs, op / 100);
+};
+
+defn registerName(target: Int, id: Int) -> String {
+    let prefix: String = match target { 1 => "x", 2 => "a", _ => "r", };
+    term prefix + (id as String);
+};
+
+defn targetMnemonic(opSpec: OpSpec, target: Int) -> String {
+    when target == 1 && opSpec.aarch64::Length > 0 { term opSpec.aarch64; };
+    when target == 2 && opSpec.riscv64::Length > 0 { term opSpec.riscv64; };
+    term opSpec.mnemonic;
+};
+
+// Target-specific rendering lives here rather than in the UI. The existing
+// CORE-001 spellings are preserved: ldr/li for MOV, sxth/slli+srai for SEXTH,
+// orr/eor on AArch64, and lsl/slli for the ADD-double alternatives.
+defn renderListing(opSpec: OpSpec, args: OpArgs) -> String {
+    when !opSpec.known { term ""; };
+    let dst: String = registerName(args.profile, args.dst);
+    let lhs: String = registerName(args.profile, args.lhs);
+    let rhs: String = registerName(args.profile, args.rhs);
+    when opSpec.key == "mov.imm" {
+        let n: String = args.literal as String;
+        when args.profile == 1 { term "ldr " + dst + ", =" + n; };
+        when args.profile == 2 { term "li " + dst + ", " + n; };
+        term "mov " + dst + ", " + n;
+    };
+    when opSpec.key == "sexth" {
+        when args.profile == 1 { term "sxth " + dst + ", w" + (args.lhs as String); };
+        when args.profile == 2 { term "slli " + dst + ", " + lhs + ", 48\nsrai " + dst + ", " + dst + ", 48"; };
+        term "sexth " + dst + ", " + lhs;
+    };
+    when opSpec.key == "add.double" {
+        when args.profile == 1 && args.overrideMask >= 2 { term "lsl " + dst + ", " + lhs + ", #1"; };
+        when args.profile == 2 && args.overrideMask % 2 == 1 { term "slli " + dst + ", " + lhs + ", 1"; };
+    };
+    when opSpec.key == "mov.reg" {
+        term targetMnemonic(opSpec, args.profile) + " " + dst + ", " + lhs;
+    };
+    term targetMnemonic(opSpec, args.profile) + " " + dst + ", " + lhs + ", " + rhs;
+};
+
+defn listingEncoded(op: Int, target: Int) -> String {
+    when op == 0 { term ""; };
+    let opSpec: OpSpec = lookupByKind(op % 10, target);
+    let args: OpArgs = OpArgs {
+        dst: op / 10 % 10, lhs: op / 100 % 10, rhs: op / 1000 % 10,
+        literal: op / 100, overrideMask: overrideMask(op),
+        supplied: opSpec.arity, profile: target,
+    };
+    term renderListing(opSpec, args);
+};
+
+defn emitEncoded(op: Int, name: String) -> String {
+    when op == 10 { term "    " + name + "\n"; };
+    when op == 0 { term ""; };
+    let line: String = listingEncoded(op, 0);
+    let opSpec: OpSpec = lookupByKind(op % 10, 0);
+    when opSpec.key == "add.double" {
+        let args: String = registerName(0, op / 10 % 10) + ", " + registerName(0, op / 100 % 10);
+        let mask: Int = overrideMask(op);
+        let rows: String = "";
+        when mask >= 2 { rows = "    aarch64 => lsl " + args + ", #1\n"; };
+        when mask % 2 == 1 { rows = rows + "    riscv64 => slli " + args + ", 1\n"; };
+        term "    site\n    " + line + "\n" + rows + "    end site\n";
+    };
+    term "    " + line + "\n";
+};
+
+defn searchMatches(key: String, query: String) -> Bool {
+    let opSpec: OpSpec = lookup(key, 0);
+    when !opSpec.known { term false; };
+    term contains(opSpec.search, query);
+};

@@ -9,6 +9,19 @@ import {
     LegacySlot,
     decodeLegacy
 } from "./src/program.bv";
+import {
+    OpArgs,
+    OpSpec,
+    emitEncoded,
+    executeEncoded,
+    listingEncoded,
+    lookupByKind,
+    mnemonicForKind,
+    overrideMask,
+    roleForKind,
+    searchMatches,
+    validate
+} from "./src/instructions.bv";
 
 // The typed boundary is compiled with the app, but the legacy slot path stays
 // authoritative until EDIT-001. `edit` refreshes the decoder after each commit
@@ -229,16 +242,16 @@ txn track(n: Int) [true][targetMenu == false] {
 txn search(text: String) [true][query == text] {
     query = text;
     let q: String = to_lower_str(text);
-    showMove = contains("mov load literal li ldr", q);
-    showAdd = contains("add sum double arithmetic", q);
-    showSub = contains("sub subtract difference arithmetic", q);
-    showAnd = contains("and mask bitwise", q);
-    showOr = contains("or orr union bitwise", q);
-    showXor = contains("xor eor toggle bitwise", q);
-    showSign = contains("sexth sxth sign extend halfword", q);
-    showArm = contains("aarch64 lsl shift double override", q);
-    showShift = contains("rv64 slli shift double override", q);
-    showSymbol = contains("symbolic cargo double", q);
+    showMove = searchMatches("mov.imm", q);
+    showAdd = searchMatches("add", q);
+    showSub = searchMatches("sub", q);
+    showAnd = searchMatches("and", q);
+    showOr = searchMatches("or", q);
+    showXor = searchMatches("xor", q);
+    showSign = searchMatches("sexth", q);
+    showArm = searchMatches("add.double.aarch64", q);
+    showShift = searchMatches("add.double.riscv64", q);
+    showSymbol = searchMatches("sample.symbolic-cargo", q);
     noResults = !(showMove || showAdd || showSub || showAnd || showOr || showXor || showSign || (showArm && armVisible) || (showShift && rvVisible) || showSymbol);
     term;
 }
@@ -254,11 +267,7 @@ txn type_number(text: String) [true][editInput == text] {
     term;
 }
 defn usage(kind: Int, dst: Int, lhs: Int, rhs: Int, id: Int) -> String {
-    let reads: Bool = kind != 1 && (lhs == id || (kind != 7 && rhs == id));
-    when reads && dst == id { term "Read + write"; };
-    when reads { term "Read"; };
-    when dst == id { term "Write"; };
-    term "Unused";
+    term roleForKind(kind, dst, lhs, rhs, id);
 }
 txn choose_operand(field: Int) [editing][editDst >= 0 && editDst <= 1] {
     when field == 1 { editDst = 1 - editDst; };
@@ -292,50 +301,23 @@ txn focus_line(n: Int) [true][slot >= 0 && slot <= 4] {
 
 // Low decimal digit selects the operation. Tens encode destination, then
 // the two source registers. MOV uses the upper digits for its literal.
+// The catalogue owns the MOV literal case and the rest of the operand shape.
 defn block(kind: Int, dst: Int, lhs: Int, rhs: Int, imm: Int) -> Int {
-    when kind == 1 { term 1 + dst * 10 + imm * 100; };
+    let opSpec: OpSpec = lookupByKind(kind, 0);
+    when opSpec.usesLiteral { term kind + dst * 10 + imm * 100; };
     term kind + dst * 10 + lhs * 100 + rhs * 1000;
 }
-// Only doubles carry flags above the register digits. Bit 0 selects
-// RV64 SLLI and bit 1 selects AArch64 LSL. MOV stores its literal there.
+// Only catalogue doubles carry target override bits. Bit 0 selects RV64 SLLI
+// and bit 1 selects AArch64 LSL.
 defn overrides(op: Int) -> Int {
-    when op % 10 == 8 { term op / 10000; };
-    term 0;
+    term overrideMask(op);
 }
 defn mnemonic(kind: Int) -> String {
-    term match kind {
-        1 => "mov", 2 => "add", 3 => "sub", 4 => "and", 5 => "or",
-        6 => "xor", 7 => "sexth", 8 => "add", _ => "",
-    };
-}
-defn register_name(target: Int, id: Int) -> String {
-    let prefix: String = match target { 1 => "x", 2 => "a", _ => "r", };
-    term prefix + (id as String);
+    term mnemonicForKind(kind);
 }
 // Preview the assembler text for the supported compiler profiles only.
 defn listing(op: Int, target: Int) -> String {
-    when op == 0 { term ""; };
-    let k: Int = op % 10;
-    let dst: String = register_name(target, op / 10 % 10);
-    let lhs: String = register_name(target, op / 100 % 10);
-    let rhs: String = register_name(target, op / 1000 % 10);
-    let name: String = mnemonic(k);
-    when k == 1 {
-        let n: String = (op / 100) as String;
-        when target == 1 { term "ldr " + dst + ", =" + n; };
-        when target == 2 { term "li " + dst + ", " + n; };
-        term "mov " + dst + ", " + n;
-    };
-    when k == 7 {
-        when target == 1 { term "sxth " + dst + ", w" + ((op / 100 % 10) as String); };
-        when target == 2 { term "slli " + dst + ", " + lhs + ", 48\nsrai " + dst + ", " + dst + ", 48"; };
-        term "sexth " + dst + ", " + lhs;
-    };
-    when target == 1 && overrides(op) >= 2 { term "lsl " + dst + ", " + lhs + ", #1"; };
-    when overrides(op) % 2 == 1 && target == 2 { term "slli " + dst + ", " + lhs + ", 1"; };
-    when target == 1 && k == 5 { name = "orr"; };
-    when target == 1 && k == 6 { name = "eor"; };
-    term name + " " + dst + ", " + lhs + ", " + rhs;
+    term listingEncoded(op, target);
 }
 defn preview(op: Int, target: Int) -> String {
     when op != 10 { term listing(op, target); };
@@ -348,30 +330,10 @@ defn preview(op: Int, target: Int) -> String {
     term text;
 }
 defn emit(op: Int, name: String) -> String {
-    when op == 10 { term "    " + name + "\n"; };
-    when op == 0 { term ""; };
-    let line: String = listing(op, 0);
-    when op % 10 == 8 {
-        let args: String = register_name(0, op / 10 % 10) + ", " + register_name(0, op / 100 % 10);
-        let rows: String = "";
-        when overrides(op) >= 2 { rows = "    aarch64 => lsl " + args + ", #1\n"; };
-        when overrides(op) % 2 == 1 { rows = rows + "    riscv64 => slli " + args + ", 1\n"; };
-        term "    site\n    " + line + "\n" + rows + "    end site\n";
-    };
-    term "    " + line + "\n";
+    term emitEncoded(op, name);
 }
 defn execute(op: Int, x: Int, y: Int) -> Int {
-    let lhs: Int = x;
-    let rhs: Int = x;
-    when op / 100 % 10 == 1 { lhs = y; };
-    when op / 1000 % 10 == 1 { rhs = y; };
-    let low: Int = lhs & 65535;
-    when low >= 32768 { low -= 65536; };
-    term match op % 10 {
-        1 => op / 100, 2 => lhs + rhs, 3 => lhs - rhs,
-        4 => lhs & rhs, 5 => lhs | rhs, 6 => lhs ^ rhs,
-        7 => low, 8 => lhs + lhs, 9 => lhs, _ => x,
-    };
+    term executeEncoded(op, x, y);
 }
 // Reject invalid text before conversion, including empty and fractional inputs.
 defn parse_literal(text: String) -> Int {
@@ -474,14 +436,19 @@ txn edit(command: Int) [true][count >= 0 && count <= 4] {
         let original: Int = match slot { 1 => a, 2 => b, 3 => c, _ => d, };
         let number: Int = original / 100;
         when editKind == 1 && typed { number = parse_literal(editInput); };
-        op = block(editKind, editDst, editA, editB, number) + overrides(original) * 10000;
-        when editKind == 1 && number < 0 {
-            op = 0;
-            editError = "Use a decimal integer from 0 to 65535.";
+        let originalMask: Int = overrides(original);
+        op = block(editKind, editDst, editA, editB, number) + originalMask * 10000;
+        let opSpec: OpSpec = lookupByKind(editKind, 0);
+        let args: OpArgs = OpArgs {
+            dst: editDst, lhs: editA, rhs: editB, literal: number,
+            overrideMask: originalMask, supplied: opSpec.arity, profile: 0,
         };
-        when editKind == 8 && editA != editB {
+        let errors: List<Diagnostic> = validate(opSpec, args);
+        when errors::Length > 0 {
             op = 0;
-            editError = "Shift overrides need matching inputs. Match A and B or remove the overrides first.";
+            when errors[0].code == "literal-range" { editError = "Use a decimal integer from 0 to 65535."; };
+            when errors[0].code == "invalid-override-inputs" { editError = "Shift overrides need matching inputs. Match A and B or remove the overrides first."; };
+            when errors[0].code != "literal-range" && errors[0].code != "invalid-override-inputs" { editError = errors[0].message; };
         };
         when op == original {
             op = 0;
@@ -518,13 +485,27 @@ txn edit(command: Int) [true][count >= 0 && count <= 4] {
     when cmd == 2 { op = 2; };
     when cmd == 3 { op = block(1, 0, 0, 0, 9); };
     when (cmd >= 11 && cmd <= 18) || cmd == 28 {
-
-        op = block(cmd - 10, destination, left, right, imm);
+        let kind: Int = cmd - 10;
+        let profile: Int = 0;
+        when cmd == 18 { kind = 8; profile = 2; };
+        when cmd == 28 { kind = 8; profile = 1; };
+        op = block(kind, destination, left, right, imm);
         when cmd == 18 { op = block(8, destination, left, left, 0) + 10000; };
         when cmd == 28 { op = block(8, destination, left, left, 0) + 20000; };
-        when cmd == 11 && imm < 0 {
+        let literalValue: Int = 0;
+        when cmd == 11 { literalValue = imm; };
+        let rhsValue: Int = right;
+        when cmd == 18 || cmd == 28 { rhsValue = left; };
+        let opSpec: OpSpec = lookupByKind(kind, profile);
+        let args: OpArgs = OpArgs {
+            dst: destination, lhs: left, rhs: rhsValue, literal: literalValue,
+            overrideMask: overrides(op), supplied: opSpec.arity, profile: profile,
+        };
+        let errors: List<Diagnostic> = validate(opSpec, args);
+        when errors::Length > 0 {
             op = 0;
-            notice = "MOV needs a whole number from 0 to 65535.";
+            when errors[0].code == "literal-range" { notice = "MOV needs a whole number from 0 to 65535."; };
+            when errors[0].code != "literal-range" { notice = errors[0].message; };
         };
     };
     when cmd >= 20 && cmd <= 27 {

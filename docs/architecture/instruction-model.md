@@ -6,6 +6,10 @@ Each operation has a stable key, aliases, category, searchable description, orde
 
 Use the Briev checkout's config/bad-isa.dbvl and config/bad-registers.dbvl and compiler fixtures as candidate inputs. Confirm their schema and version. Do not assume a complete machine-readable semantic API. Keep reviewed supplementary semantics in one BV catalogue, with provenance and drift tests. The palette, picker, inspector, Academy hints and simulator consume that catalogue. A target-specific rendering belongs in one adapter, never in the UI.
 
+## Current catalogue (ISA-001, 2026-12-17)
+
+`src/instructions.bv` is the reviewed supplementary catalogue. It preserves the CORE-001 legacy encodings while exposing stable operation keys (`mov.imm`, `add`, `add.double.aarch64`, `call.defined` ...), `lookup`, `validate`, `effects`, draft roles, simulation and target rendering. `catalogueProvenance()` records the review source: CORE-001's frozen fixtures, Briev's `.bad` core ISA and register configs (bad-dialect plan dated 2026-09-21), and compiler commit `b68306ffa`. For that review, the release compiler `brievc` SHA-256 was `3df3ececf927858526662f8cdfca9a30fee1c97b100db20cabe7056692b275e0`, `config/bad-isa.dbvl` was `ac047b04fc8551eb6d05f349ee062ed41b65f5d0b9c6802708a657355983da57`, and `config/bad-registers.dbvl` was `0322f922f880c362bfa1b255c1b83c4242b6e188ad34c9428bd4615907d60e9e`. `tests/instructions.bv` pins every starter form, availability state, draft role, alias effect and emission spelling; update the provenance and fixtures when these compiler inputs change.
+
 ## Decode today's values once
 
 The following are temporary input fixtures, never a project format.
