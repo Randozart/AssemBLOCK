@@ -46,8 +46,12 @@ let destination: Int = 0;
 let left: Int = 0;
 let right: Int = 0;
 let literal: String = "6";
+let color1: Int = 0;
+let color2: Int = 0;
+let color3: Int = 0;
+let color4: Int = 0;
 let slot: Int = 0;
-let notice: String = "Both input registers start at zero.";
+let notice: String = "";
 let arm1: String = "";
 let arm2: String = "";
 let arm3: String = "";
@@ -64,8 +68,75 @@ let shift1: Bool = false;
 let shift2: Bool = false;
 let shift3: Bool = false;
 let shift4: Bool = false;
+let armVisible: Bool = false;
+let rvVisible: Bool = false;
+let targetMenu: Bool = false;
+let inserting: Bool = false;
+let undoA: Int = 0;
+let undoB: Int = 0;
+let undoC: Int = 0;
+let undoD: Int = 0;
+let undoCount: Int = 0;
+let undoDefinition: Bool = false;
+let priorName: String = "";
+let priorDefinition: String = "";
+let priorSize: Int = 0;
+let priorA: Int = 0;
+let priorB: Int = 0;
+let priorC: Int = 0;
+let priorD: Int = 0;
+let undoSymbol: Bool = false;
+let canUndo: Bool = false;
+// One nonrecursive inline definition, stored independently of the caller.
+// Encoded instruction 10 invokes it. Bodies contain only portable operations.
+let customName: String = "";
+let draft: String = "Double";
+let bodyA: Int = 0;
+let bodyB: Int = 0;
+let bodyC: Int = 0;
+let bodyD: Int = 0;
+let bodySize: Int = 0;
+let definition: String = "";
+let fileUrl: String = "data:text/plain;charset=utf-8,section .text%0Aglobal shipment%0Ashipment:%0A    ret";
 let symbolic: Bool = false;
 
+// Source comes from fixed templates, decimal operands and alphanumeric names.
+// Encode every line break and assembler # before binding the download URL.
+defn download_url(text: String) -> String {
+    let url: String = "data:text/plain;charset=utf-8,";
+    let start: Int = 0;
+    foreach i in 0..text::Length {
+        let c: Int = byte_at(text, i);
+        when c == 10 || c == 35 {
+            url = url + text[start:i];
+            when c == 10 { url = url + "%0A"; };
+            when c == 35 { url = url + "%23"; };
+            start = i + 1;
+        };
+    };
+    term url + text[start:text::Length];
+}
+txn name_block(text: String) [true][draft == text] { draft = text; term; }
+defn valid_name(text: String) -> Bool {
+    when text::Length == 0 || text::Length > 20 { term false; };
+    foreach i in 0..text::Length {
+        let c: Int = byte_at(text, i);
+        let letter: Bool = (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
+        when !letter && (c < 48 || c > 57) { term false; };
+    };
+    term true;
+}
+txn menu(visible: Int) [true][targetMenu == (visible == 1)] {
+    targetMenu = visible == 1;
+    term;
+}
+txn track(n: Int) [true][targetMenu == false] {
+    when n == 1 { armVisible = !armVisible; };
+    when n == 2 { rvVisible = !rvVisible; };
+    targetMenu = false;
+    noResults = !(showMove || showAdd || showSub || showAnd || showOr || showXor || showSign || (showArm && armVisible) || (showShift && rvVisible) || showSymbol);
+    term;
+}
 txn search(text: String) [true][query == text] {
     query = text;
     let q: String = to_lower_str(text);
@@ -79,14 +150,19 @@ txn search(text: String) [true][query == text] {
     showArm = contains("aarch64 lsl shift double override", q);
     showShift = contains("rv64 slli shift double override", q);
     showSymbol = contains("symbolic cargo double", q);
-    noResults = !(showMove || showAdd || showSub || showAnd || showOr || showXor || showSign || showArm || showShift || showSymbol);
+    noResults = !(showMove || showAdd || showSub || showAnd || showOr || showXor || showSign || (showArm && armVisible) || (showShift && rvVisible) || showSymbol);
     term;
 }
 txn set_dest(n: Int) [true][destination == n] { destination = n; term; }
 txn set_left(n: Int) [true][left == n] { left = n; term; }
 txn set_right(n: Int) [true][right == n] { right = n; term; }
 txn set_literal(n: String) [true][literal == n] { literal = n; term; }
-txn set_slot(n: Int) [true][slot == n] { slot = n; term; }
+// A selected block is the patch destination. A seam inserts before it.
+txn focus_line(n: Int) [true][slot >= 0 && slot <= 4] {
+    slot = n % 10;
+    inserting = n > 10;
+    term;
+}
 
 // Low decimal digit selects the operation. Tens encode destination, then
 // the two source registers. MOV uses the upper digits for its literal.
@@ -135,7 +211,18 @@ defn listing(op: Int, target: Int) -> String {
     when target == 1 && k == 6 { name = "eor"; };
     term name + " " + dst + ", " + lhs + ", " + rhs;
 }
-defn emit(op: Int) -> String {
+defn preview(op: Int, target: Int) -> String {
+    when op != 10 { term listing(op, target); };
+    let text: String = "";
+    foreach j in 0..bodySize {
+        let inner: Int = match j { 0 => bodyA, 1 => bodyB, 2 => bodyC, _ => bodyD, };
+        when j > 0 { text = text + "\n"; };
+        text = text + listing(inner, target);
+    };
+    term text;
+}
+defn emit(op: Int, name: String) -> String {
+    when op == 10 { term "    " + name + "\n"; };
     when op == 0 { term ""; };
     let line: String = listing(op, 0);
     when op % 10 == 8 {
@@ -182,6 +269,9 @@ defn digit(n: Int) -> String {
 }
 txn open_lab(n: Int) [true][mode == n] {
     mode = n;
+    slot = 0;
+    inserting = false;
+    targetMenu = false;
     term;
 }
 txn pick(op: Int) [true][hand == op] {
@@ -192,7 +282,7 @@ txn cancel_drag [true][hand == 0] {
     hand = 0;
     term;
 }
-// Commands 4/5 clear or remove the tail. 11..19 and 28 select library entries.
+// Commands 4/5 clear or undo the last edit. 11..19 and 28 select library entries.
 // Commands 20..23 and 24..27 toggle one target on an existing double.
 // Return zero for unsupported edits so the original program stays intact.
 defn toggle_shift(old: Int, flag: Int) -> Int {
@@ -206,19 +296,81 @@ defn toggle_shift(old: Int, flag: Int) -> Int {
 }
 txn edit(command: Int) [true][count >= 0 && count <= 4] {
     let cmd: Int = command;
-    when cmd == 0 { cmd = hand; };
-    hand = 0;
     let index: Int = count + 1;
+    let insert: Bool = false;
+    let fromLine: Int = 0;
     let op: Int = 0;
     let changed: Bool = false;
     let imm: Int = parse_literal(literal);
-    notice = "Both input registers start at zero.";
-    when symbolic && cmd != 4 { cmd = 0; notice = "Clear to leave the symbolic example."; };
+    let oldA: Int = a;
+    let oldB: Int = b;
+    let oldC: Int = c;
+    let oldD: Int = d;
+    let oldCount: Int = count;
+    let oldSymbol: Bool = symbolic;
+    // Pointer releases bubble through the stack. Only the first consumes hand.
+    when command == 0 || command >= 60 { cmd = hand; };
+
+    hand = 0;
+    when cmd != 0 { notice = ""; };
+    when symbolic && cmd != 4 && cmd != 5 && cmd != 0 { cmd = 0; notice = "Clear to leave the symbolic example."; };
+    when cmd >= 31 && cmd <= 34 { fromLine = cmd - 30; };
+    when cmd == 41 || cmd == 42 || cmd == 43 {
+        fromLine = slot;
+        index = slot - 1;
+        when cmd == 42 { index = slot + 1; };
+    };
+    when command >= 61 && command <= 74 {
+        index = command % 10;
+        insert = command > 70;
+    };
+    when command == 0 && fromLine > 0 { index = count; };
+    // Moving is removal followed by insertion, including in a full program.
+    when fromLine > 0 && fromLine <= count {
+        when insert && fromLine < index { index -= 1; };
+        when cmd == 43 || (index != fromLine && index > 0 && index <= count) {
+            when cmd != 43 {
+                op = match fromLine { 1 => a, 2 => b, 3 => c, _ => d, };
+                insert = true;
+            };
+            when fromLine <= 1 { a = b; };
+            when fromLine <= 2 { b = c; };
+            when fromLine <= 3 { c = d; };
+            d = 0;
+            count -= 1;
+            changed = true;
+        };
+    };
+    when cmd == 45 && bodySize > 0 { op = 10; };
+    when cmd == 44 {
+        let flags: Int = overrides(a) + overrides(b) + overrides(c) + overrides(d);
+        notice = "Use 1–20 letters or digits and a nonempty portable stack without overrides or calls.";
+        when count > 0 && flags == 0 && a != 10 && b != 10 && c != 10 && d != 10 && valid_name(draft) {
+            priorName = customName;
+            priorSize = bodySize;
+            priorDefinition = definition;
+            priorA = bodyA;
+            priorB = bodyB;
+            priorC = bodyC;
+            priorD = bodyD;
+            customName = "Block" + draft;
+            bodySize = count;
+            bodyA = a;
+            bodyB = b;
+            bodyC = c;
+            bodyD = d;
+            definition = "\n\ndefn " + customName + "\n" + emit(a, "") + emit(b, "") + emit(c, "") + emit(d, "");
+            count = 1;
+            a = 10;
+            changed = true;
+            notice = "Saved in the library. Clear keeps the definition.";
+        };
+    };
     when cmd == 1 { op = block(1, 0, 0, 0, 6); };
     when cmd == 2 { op = 2; };
     when cmd == 3 { op = block(1, 0, 0, 0, 9); };
     when (cmd >= 11 && cmd <= 18) || cmd == 28 {
-        when slot > 0 { index = slot; };
+
         op = block(cmd - 10, destination, left, right, imm);
         when cmd == 18 { op = block(8, destination, left, left, 0) + 10000; };
         when cmd == 28 { op = block(8, destination, left, left, 0) + 20000; };
@@ -234,9 +386,22 @@ txn edit(command: Int) [true][count >= 0 && count <= 4] {
         when cmd >= 24 { flag = 2; };
         op = toggle_shift(old, flag);
         notice = "Shift requires ADD with two matching inputs.";
-        when op > 0 { notice = "Track updated. Highlighted lines use explicit shifts."; };
+        when op > 0 { notice = "Target implementation updated."; };
     };
-    when op > 0 && index > 4 { notice = "Full · select a line to replace it."; };
+    when slot > 0 && mode == 1 && command > 0 && command < 60 && (cmd < 20 || cmd == 28 || cmd == 45) {
+        index = slot;
+        insert = inserting;
+    };
+    when insert && op > 0 && index <= count {
+        when count == 4 { op = 0; notice = "Full · replace a block or delete one first."; };
+        when count < 4 {
+            when index <= 3 { d = c; };
+            when index <= 2 { c = b; };
+            when index <= 1 { b = a; };
+            count += 1;
+        };
+    };
+    when op > 0 && index > 4 { notice = "Full · select a block to replace it."; };
     when op > 0 && index > count + 1 && index <= 4 { notice = "Fill the earlier lines first."; };
     when op > 0 && index <= count + 1 && index <= 4 {
         when index == 1 { a = op; };
@@ -246,8 +411,26 @@ txn edit(command: Int) [true][count >= 0 && count <= 4] {
         when index > count { count += 1; };
         changed = true;
     };
-    when cmd == 4 { count = 0; changed = true; };
-    when cmd == 5 && count > 0 { count -= 1; changed = true; };
+    when cmd == 4 && count > 0 { count = 0; changed = true; };
+    when cmd == 5 && !canUndo { notice = "No earlier edit."; };
+    when cmd == 5 && canUndo {
+        when undoDefinition {
+            customName = priorName;
+            bodySize = priorSize;
+            definition = priorDefinition;
+            bodyA = priorA;
+            bodyB = priorB;
+            bodyC = priorC;
+            bodyD = priorD;
+        };
+        a = undoA;
+        b = undoB;
+        c = undoC;
+        d = undoD;
+        count = undoCount;
+        changed = true;
+        canUndo = false;
+    };
     when changed {
         when count < 4 { d = 0; };
         when count < 3 { c = 0; };
@@ -257,28 +440,36 @@ txn edit(command: Int) [true][count >= 0 && count <= 4] {
         shift1 = overrides(a) % 2 == 1;
         lsl1 = overrides(a) >= 2;
         line1 = listing(a, 0);
+        when a == 10 { line1 = customName; };
         shift2 = overrides(b) % 2 == 1;
         lsl2 = overrides(b) >= 2;
         line2 = listing(b, 0);
+        when b == 10 { line2 = customName; };
         shift3 = overrides(c) % 2 == 1;
         lsl3 = overrides(c) >= 2;
         line3 = listing(c, 0);
+        when c == 10 { line3 = customName; };
         shift4 = overrides(d) % 2 == 1;
         lsl4 = overrides(d) >= 2;
         line4 = listing(d, 0);
-        arm1 = listing(a, 1);
-        arm2 = listing(b, 1);
-        arm3 = listing(c, 1);
-        arm4 = listing(d, 1);
-        rv1 = listing(a, 2);
-        rv2 = listing(b, 2);
-        rv3 = listing(c, 2);
-        rv4 = listing(d, 2);
-        source = "section .text\nglobal shipment\nshipment:\n" + emit(a) + emit(b) + emit(c) + emit(d) + "    ret";
+        when d == 10 { line4 = customName; };
+        arm1 = preview(a, 1);
+        arm2 = preview(b, 1);
+        arm3 = preview(c, 1);
+        arm4 = preview(d, 1);
+        rv1 = preview(a, 2);
+        rv2 = preview(b, 2);
+        rv3 = preview(c, 2);
+        rv4 = preview(d, 2);
+        source = "section .text\nglobal shipment\nshipment:\n" + emit(a, customName) + emit(b, customName) + emit(c, customName) + emit(d, customName) + "    ret";
+        when a == 10 || b == 10 || c == 10 || d == 10 {
+            source = source + definition;
+        };
     };
     when cmd == 19 && count > 0 { notice = "Clear first to load the symbolic example."; };
     when cmd == 19 && count == 0 && imm < 0 { notice = "Use an integer from 0 to 65535."; };
-    when cmd == 19 && count == 0 && imm >= 0 {
+    when (cmd == 19 && count == 0 && imm >= 0) || (cmd == 5 && changed && undoSymbol) {
+        when cmd == 5 { imm = undoA / 100; };
         symbolic = true;
         changed = true;
         count = 3;
@@ -288,16 +479,33 @@ txn edit(command: Int) [true][count >= 0 && count <= 4] {
         line1 = "let cargo = " + (imm as String);
         line2 = "cargo += cargo";
         line3 = "r0 = cargo";
-        arm1 = listing(a, 1);
+        arm1 = preview(a, 1);
         arm2 = "add x1, x1, x1";
         arm3 = "mov x0, x1";
-        rv1 = listing(a, 2);
+        rv1 = preview(a, 2);
         rv2 = "add a1, a1, a1";
         rv3 = "mv a0, a1";
         source = "section .text\nglobal shipment\nshipment:\n    " + line1 + "\n    cargo += cargo\n    r0 = cargo\n    ret";
         notice = "Compiler allocates cargo. Clear to leave this sample.";
     };
     when changed {
+        when cmd != 5 {
+            undoDefinition = cmd == 44;
+            undoA = oldA;
+            undoB = oldB;
+            undoC = oldC;
+            undoD = oldD;
+            undoCount = oldCount;
+            undoSymbol = oldSymbol;
+            canUndo = true;
+        };
+        slot = 0;
+        inserting = false;
+        color1 = match a % 10 { 1 => 1, 2 => 2, 3 => 2, 8 => 2, 0 => 3, _ => 0, };
+        color2 = match b % 10 { 1 => 1, 2 => 2, 3 => 2, 8 => 2, 0 => 3, _ => 0, };
+        color3 = match c % 10 { 1 => 1, 2 => 2, 3 => 2, 8 => 2, 0 => 3, _ => 0, };
+        color4 = match d % 10 { 1 => 1, 2 => 2, 3 => 2, 8 => 2, 0 => 3, _ => 0, };
+        fileUrl = download_url(source);
         other = 0;
         pc = 0;
         value = 0;
@@ -325,9 +533,15 @@ txn advance(action: Int) [true][pc <= count] {
     other = 0;
     foreach i in 0..stop {
         let op: Int = match i { 0 => a, 1 => b, 2 => c, _ => d, };
-        let result: Int = execute(op, value, other);
-        when op / 10 % 10 == 0 { value = result; };
-        when op / 10 % 10 == 1 { other = result; };
+        let steps: Int = 1;
+        when op == 10 { steps = bodySize; };
+        foreach j in 0..steps {
+            let ins: Int = op;
+            when op == 10 { ins = match j { 0 => bodyA, 1 => bodyB, 2 => bodyC, _ => bodyD, }; };
+            let result: Int = execute(ins, value, other);
+            when ins / 10 % 10 == 0 { value = result; };
+            when ins / 10 % 10 == 1 { other = result; };
+        };
     };
     pc = stop;
     finished = pc == count;
@@ -359,11 +573,6 @@ hold true { reside; };
 <h1>Double the shipment</h1>
 <p>Load <b>6</b> into r0 with <b>MOV</b>. Use <em>ADD</em> to double it.<br/>Press <strong>Step</strong> twice to deliver <strong>12</strong> crates.</p>
 </div>
-<div b-show="mode == 1">
-<div class="eyebrow">Developer &nbsp; / &nbsp; shipment.bad</div>
-<h1>Register lab</h1>
-<p>Set operands and placement in the library. Quick blocks always append.</p>
-</div>
 <svg class="scene" aria-hidden="true" viewBox="0 0 360 112" shape-rendering="crispEdges">
 <defs>
 <pattern id="dots" width="5" height="5" patternUnits="userSpaceOnUse"><rect width="1" height="1" fill="#78503b"/></pattern>
@@ -390,15 +599,16 @@ hold true { reside; };
 <div class="compact" b-show="mode == 1"><b>r0</b> <span b-text="value"></span><b>r1</b> <span b-text="other"></span><small>Step <span b-text="pc"></span> / <span b-text="count"></span></small></div>
 <div class="grid">
 <article class="library" b-show="mode == 1">
-<details open><summary>Instruction library</summary>
+<details open><summary>Block library</summary>
 <input type="search" id="search" placeholder="Search · try double" aria-label="Filter instructions" b-bind:value="query" />
 <div class="operands">
-<label>Write <select id="dst" b-bind:value="destination"><option value="0">r0 · x0 · a0</option><option value="1">r1 · x1 · a1</option></select></label>
-<label>Read A <select id="lhs" b-bind:value="left"><option value="0">r0 · x0 · a0</option><option value="1">r1 · x1 · a1</option></select></label>
-<label>Read B <select id="rhs" b-bind:value="right"><option value="0">r0 · x0 · a0</option><option value="1">r1 · x1 · a1</option></select></label>
+<label>Write <select id="dst" b-bind:value="destination"><option value="0">r0</option><option value="1">r1</option></select></label>
+<label>Read A <select id="lhs" b-bind:value="left"><option value="0">r0</option><option value="1">r1</option></select></label>
+<label>Read B <select id="rhs" b-bind:value="right"><option value="0">r0</option><option value="1">r1</option></select></label>
 <label>Literal <input type="text" inputmode="numeric" value="6" maxlength="6" id="imm" b-bind:value="literal" /></label>
-<label>Place <select id="position" b-bind:value="slot"><option value="0">Append</option><option value="1">Line 1</option><option value="2">Line 2</option><option value="3">Line 3</option><option value="4">Line 4</option></select></label>
+
 </div>
+<div class="palette">
 <div b-show="showMove"><button id="op11" b-on:pointerdown="pick(11)" b-on:click="edit(11)">MOV<span>Load literal</span></button></div>
 <div b-show="showAdd"><button id="op12" b-on:pointerdown="pick(12)" b-on:click="edit(12)">ADD<span>A + B</span></button></div>
 <div b-show="showSub"><button id="op13" b-on:pointerdown="pick(13)" b-on:click="edit(13)">SUB<span>A − B</span></button></div>
@@ -406,14 +616,31 @@ hold true { reside; };
 <div b-show="showOr"><button id="op15" b-on:pointerdown="pick(15)" b-on:click="edit(15)">OR<span>A or B</span></button></div>
 <div b-show="showXor"><button id="op16" b-on:pointerdown="pick(16)" b-on:click="edit(16)">XOR<span>Toggle A with B</span></button></div>
 <div b-show="showSign"><button id="op17" b-on:pointerdown="pick(17)" b-on:click="edit(17)">SEXTH<span>Sign-extend A · 16 bits</span></button></div>
-<div b-show="showArm"><button id="op28" b-on:pointerdown="pick(28)" b-on:click="edit(28)">LSL<span>AArch64 · double A</span></button></div>
-<div b-show="showShift"><button id="op18" b-on:pointerdown="pick(18)" b-on:click="edit(18)">SLLI<span>RV64 · double A</span></button></div>
+<div b-show="armVisible"><div b-show="showArm"><button id="op28" b-on:pointerdown="pick(28)" b-on:click="edit(28)">LSL<span>AArch64 · double A</span></button></div></div>
+<div b-show="rvVisible"><div b-show="showShift"><button id="op18" b-on:pointerdown="pick(18)" b-on:click="edit(18)">SLLI<span>RV64 · double A</span></button></div></div>
 <div b-show="showSymbol"><button id="op19" b-on:pointerdown="pick(19)" b-on:click="edit(19)">cargo<span>Double literal</span></button></div>
+</div>
 <p b-show="noResults">No matching instructions</p>
+<div class="custom">
+<h2>My definition</h2>
+<div b-show="bodySize > 0"><button id="call" b-on:pointerdown="pick(45)" b-on:click="edit(45)" b-text="customName"></button></div>
+<label>Block<input aria-label="Definition suffix" id="name" value="Double" maxlength="20" b-bind:value="draft" /></label>
+<button id="define" b-on:click="edit(44)">Make stack a defn</button>
+<small>One reusable definition. Saving replaces the previous one.</small>
+</div>
 </details>
 </article>
 
 <article class="editor">
+<div class="bar" b-show="mode == 1">
+<h2>Register lab</h2>
+<div class="chooser">
+<button id="targets" b-on:click="menu(1)">＋ Architecture</button>
+<div class="options" b-show="targetMenu">
+<button id="armToggle" b-on:click="track(1)"><span b-show="armVisible">Remove</span><span b-hide="armVisible">Add</span> AArch64</button>
+<button id="rvToggle" b-on:click="track(2)"><span b-show="rvVisible">Remove</span><span b-hide="rvVisible">Add</span> RV64</button>
+<button b-on:click="menu(0)">Close</button>
+</div></div></div>
 <div class="label"><h2><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3H10V10H3ZM3 14H10V21H3ZM14 14H21V21H14ZM17 3V10M14 6H21"/></svg> Instructions</h2><small>Tap or drag to add</small></div>
 <div b-show="symbolic" class="feedback">Symbolic example · Clear to resume editing.</div>
 <div class="tray">
@@ -423,21 +650,54 @@ hold true { reside; };
 </div>
 <div class="label"><h2><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6H21M8 12H21M8 18H21M3 6H4M3 12H4M3 18H4"/></svg> Program <small><span b-text="count"></span>/4</small></h2>
 <div class="tools"><button id="undo" b-on:click="edit(5)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5L3 11L9 17M3 11H15Q21 11 21 19"/></svg> Undo</button><button id="clear" b-on:click="edit(4)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6H21M9 6V3H15V6M5 6L6 21H18L19 6M10 10V17M14 10V17"/></svg> Clear</button></div></div>
-<div class="tracks" b-show="mode == 1"><strong>Portable</strong><strong>AArch64</strong><strong>RV64</strong></div>
+<div class="actions" b-show="mode == 1">
+<div b-show="slot == 0">Select a block to replace it · Use + to insert</div>
+<div b-show="slot > 0"><div class="tools">
+<strong><span b-show="inserting">Insert before</span><span b-hide="inserting">Replace</span> #<span b-text="slot"></span></strong>
+<button id="up" aria-label="Move up" b-on:click="edit(41)">↑</button>
+<button id="down" aria-label="Move down" b-on:click="edit(42)">↓</button>
+<button id="delete" b-on:click="edit(43)">Delete</button>
+<button id="cancel" b-on:click="focus_line(0)">Cancel</button>
+</div></div></div>
 <section id="drop" b-on:pointerup="edit(0)" b-class="{ 'ready': hand > 0 }">
-<div class="slot"><small>01</small><div b-show="count > 0"><div class="row" b-class="{ 'next': pc == 0 }"><code b-text="line1"></code><code class="native" b-text="arm1"></code><code class="native" b-text="rv1"></code></div></div><span class="empty" b-show="count == 0">＋ &nbsp; Add your first block</span></div>
-<div class="slot"><small>02</small><div b-show="count > 1"><div class="row" b-class="{ 'next': pc == 1 }"><code b-text="line2"></code><code class="native" b-text="arm2"></code><code class="native" b-text="rv2"></code></div></div><span class="empty" b-show="count == 1">＋ &nbsp; Add block</span></div>
-<div class="slot"><small>03</small><div b-show="count > 2"><div class="row" b-class="{ 'next': pc == 2 }"><code b-text="line3"></code><code class="native" b-text="arm3"></code><code class="native" b-text="rv3"></code></div></div><span class="empty" b-show="count == 2">＋ &nbsp; Add block</span></div>
-<div class="slot"><small>04</small><div b-show="count > 3"><div class="row" b-class="{ 'next': pc == 3 }"><code b-text="line4"></code><code class="native" b-text="arm4"></code><code class="native" b-text="rv4"></code></div></div><span class="empty" b-show="count == 3">＋ &nbsp; Add block</span></div>
-
+<div class="stack">
+<div class="tracks" b-show="mode == 1"><strong>Portable</strong><strong b-show="armVisible">AArch64</strong><strong b-show="rvVisible">RV64</strong></div>
+<div class="entry" b-show="mode == 1">◆ &nbsp; shipment</div>
+<div class="slot" b-class="{ 'selected': slot == 1 }"><small>01</small>
+<div b-show="count > 0">
+<button class="seam" aria-label="Insert before line 1" b-on:pointerup="edit(71)" b-on:click="focus_line(11)">+</button>
+<div class="row" b-class="{ 'next': pc == 0 }">
+<button class="piece" id="block1" b-class="{ 'moveBlock': color1 == 1, 'mathBlock': color1 == 2, 'userBlock': color1 == 3 }" b-on:pointerdown="pick(31)" b-on:pointerup="edit(61)" b-on:click="focus_line(1)"><code b-text="line1"></code></button>
+<code class="native" b-show="armVisible" b-text="arm1"></code><code class="native" b-show="rvVisible" b-text="rv1"></code>
+</div></div><span class="empty" b-show="count == 0">＋ &nbsp; Drop a block here</span></div>
+<div class="slot" b-class="{ 'selected': slot == 2 }"><small>02</small>
+<div b-show="count > 1">
+<button class="seam" aria-label="Insert before line 2" b-on:pointerup="edit(72)" b-on:click="focus_line(12)">+</button>
+<div class="row" b-class="{ 'next': pc == 1 }">
+<button class="piece" id="block2" b-class="{ 'moveBlock': color2 == 1, 'mathBlock': color2 == 2, 'userBlock': color2 == 3 }" b-on:pointerdown="pick(32)" b-on:pointerup="edit(62)" b-on:click="focus_line(2)"><code b-text="line2"></code></button>
+<code class="native" b-show="armVisible" b-text="arm2"></code><code class="native" b-show="rvVisible" b-text="rv2"></code>
+</div></div><span class="empty" b-show="count == 1">＋ &nbsp; Add block</span></div>
+<div class="slot" b-class="{ 'selected': slot == 3 }"><small>03</small>
+<div b-show="count > 2">
+<button class="seam" aria-label="Insert before line 3" b-on:pointerup="edit(73)" b-on:click="focus_line(13)">+</button>
+<div class="row" b-class="{ 'next': pc == 2 }">
+<button class="piece" id="block3" b-class="{ 'moveBlock': color3 == 1, 'mathBlock': color3 == 2, 'userBlock': color3 == 3 }" b-on:pointerdown="pick(33)" b-on:pointerup="edit(63)" b-on:click="focus_line(3)"><code b-text="line3"></code></button>
+<code class="native" b-show="armVisible" b-text="arm3"></code><code class="native" b-show="rvVisible" b-text="rv3"></code>
+</div></div><span class="empty" b-show="count == 2">＋ &nbsp; Add block</span></div>
+<div class="slot" b-class="{ 'selected': slot == 4 }"><small>04</small>
+<div b-show="count > 3">
+<button class="seam" aria-label="Insert before line 4" b-on:pointerup="edit(74)" b-on:click="focus_line(14)">+</button>
+<div class="row" b-class="{ 'next': pc == 3 }">
+<button class="piece" id="block4" b-class="{ 'moveBlock': color4 == 1, 'mathBlock': color4 == 2, 'userBlock': color4 == 3 }" b-on:pointerdown="pick(34)" b-on:pointerup="edit(64)" b-on:click="focus_line(4)"><code b-text="line4"></code></button>
+<code class="native" b-show="armVisible" b-text="arm4"></code><code class="native" b-show="rvVisible" b-text="rv4"></code>
+</div></div><span class="empty" b-show="count == 3">＋ &nbsp; Add block</span></div>
 <div class="exit"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5V15H4M9 10L4 15L9 20"/></svg> ret <small>Fixed exit</small></div>
-</section>
+</div></section>
 <div class="controls"><button id="back" b-on:click="advance(5)">← Back</button><button id="reset" b-on:click="advance(0)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10A8 8 0 1 1 5 17M4 4V10H10"/></svg> Reset</button><button id="step" b-on:click="advance(1)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5L15 12L5 19ZM19 5V19"/></svg> Step</button><button id="run" b-on:click="advance(4)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4L20 12L6 20Z"/></svg> Run</button></div>
 <section class="override" b-show="mode == 1">
-<h2>Target overrides</h2>
-<p>Toggle a line to replace ADD with matching inputs by a shift. Tracks preview assembler text locally.</p>
-<div class="tools arm"><small>AArch64</small><button id="arm1" b-class="{ 'chosen': lsl1 }" b-on:click="edit(24)">01</button><button id="arm2" b-class="{ 'chosen': lsl2 }" b-on:click="edit(25)">02</button><button id="arm3" b-class="{ 'chosen': lsl3 }" b-on:click="edit(26)">03</button><button id="arm4" b-class="{ 'chosen': lsl4 }" b-on:click="edit(27)">04</button></div>
-<div class="tools"><small>RV64</small><button id="swap1" b-class="{ 'chosen': shift1 }" b-on:click="edit(20)">01</button><button id="swap2" b-class="{ 'chosen': shift2 }" b-on:click="edit(21)">02</button><button id="swap3" b-class="{ 'chosen': shift3 }" b-on:click="edit(22)">03</button><button id="swap4" b-class="{ 'chosen': shift4 }" b-on:click="edit(23)">04</button></div>
+
+<div class="tools arm" b-show="armVisible"><small>AArch64 · LSL</small><button id="arm1" b-class="{ 'chosen': lsl1 }" b-on:click="edit(24)">01</button><button id="arm2" b-class="{ 'chosen': lsl2 }" b-on:click="edit(25)">02</button><button id="arm3" b-class="{ 'chosen': lsl3 }" b-on:click="edit(26)">03</button><button id="arm4" b-class="{ 'chosen': lsl4 }" b-on:click="edit(27)">04</button></div>
+<div class="tools" b-show="rvVisible"><small>RV64 · SLLI</small><button id="swap1" b-class="{ 'chosen': shift1 }" b-on:click="edit(20)">01</button><button id="swap2" b-class="{ 'chosen': shift2 }" b-on:click="edit(21)">02</button><button id="swap3" b-class="{ 'chosen': shift3 }" b-on:click="edit(22)">03</button><button id="swap4" b-class="{ 'chosen': shift4 }" b-on:click="edit(23)">04</button></div>
 <div class="feedback" role="status" b-text="notice"></div>
 </section>
 
@@ -450,11 +710,12 @@ hold true { reside; };
 <div id="bits"><span b-text="bit7" b-class="{ 'on': bit7 == 1 }"></span><span b-text="bit6" b-class="{ 'on': bit6 == 1 }"></span><span b-text="bit5" b-class="{ 'on': bit5 == 1 }"></span><span b-text="bit4" b-class="{ 'on': bit4 == 1 }"></span><span b-text="bit3" b-class="{ 'on': bit3 == 1 }"></span><span b-text="bit2" b-class="{ 'on': bit2 == 1 }"></span><span b-text="bit1" b-class="{ 'on': bit1 == 1 }"></span><span b-text="bit0" b-class="{ 'on': bit0 == 1 }"></span></div>
 <div class="legend"><span>7</span>Low byte<span>0</span></div>
 </div>
-<div class="other"><b>r1</b> <span b-text="other"></span><small>x1 · a1</small></div>
+<div class="other"><b>r1</b> <span b-text="other"></span><small><span b-show="armVisible">x1 </span><span b-show="rvVisible">a1</span></small></div>
 <div class="status" role="status">Executed <span b-text="pc"></span> / <span b-text="count"></span>
 <span b-show="mode == 0"><span b-show="finished"><span b-show="pc > 0"><b b-show="value == 12"> · Delivered ✓</b><span b-show="value != 12"> · Target 12</span></span></span></span></div>
 </article>
 <article class="source"><div class="label"><h2><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 6L1 12L7 18M17 6L23 12L17 18M14 3L10 21"/></svg> Source</h2><small>shipment.bad</small></div>
+<a id="download" download="shipment.bad" b-attr="href: fileUrl">↓ Download .bad</a>
 <pre id="source" b-text="source"></pre>
 </article>
 </aside>
@@ -586,83 +847,142 @@ article{padding:16px}
 #drop{margin:6px 0 12px}
 }
 @media(prefers-reduced-motion:reduce){button{transition:none}}
-.native,.other,.studio .editor>.label:first-child,.studio .scene{display:none}
-.studio{width:min(1450px,96%)}
-.studio .brief{background:none;border:0;padding:0;margin:18px 0}
-.studio .eyebrow{display:none}
-.studio h1{font-size:24px}
-.studio .grid{grid-template-columns:255px minmax(0,1fr) minmax(285px,25%);gap:14px;align-items:start}
-.studio article{padding:16px}
-.library input,.library select,.override select{color:white;background:#101318;padding:8px;border:1px solid #444854;border-radius:6px;font:13px var(--mono);width:100%;min-width:0}
-#search{margin:14px 0}
-.operands{display:grid;gap:7px;border-bottom:1px solid var(--line);padding-bottom:14px;margin-bottom:8px}
-.operands label{display:grid;grid-template-columns:62px 1fr;align-items:center;color:#bbbfc9;font-size:13px}
-.library button{justify-content:space-between;width:100%;color:var(--mint);font:600 14px var(--mono);cursor:grab;user-select:none;padding:6px}
-.library button:hover{background:#292c35}
-.library button span{font:13px system-ui;color:#d4d7e0}
-#op18,#op19,#op28{color:#d8baff}
-.studio .native{display:block;color:#a6cde2}
-.studio .row,.tracks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
-.tracks{margin:14px 0 0;padding-left:52px;color:var(--muted);font:12px var(--mono)}
-.studio .row{background:#232630;font:13px var(--mono);position:relative;padding:13px 6px}
-.studio .row code{white-space:pre-wrap;overflow-wrap:anywhere}
-.studio .next:after{content:"";position:absolute}
-.studio #drop{padding:8px;display:block}
-.studio .slot{min-height:75px;gap:8px}
-.studio .slot>div{min-width:0}
-.studio .other{display:flex;gap:14px;align-items:center;font:17px var(--mono);padding:10px 0 16px}
-.other small{margin-left:auto}
-.other b{color:var(--mint)}
-.override{margin-top:14px;border-top:1px solid var(--line);padding-top:14px}
-.override p,.hint{font-size:13px;margin:6px 0;color:#b9becc}
-.override button{background:#353144;color:#e0c8ff;flex:1}
-.feedback{font:13px/1.5 var(--mono);color:var(--accent);margin-top:12px}
-.studio #bits{gap:3px}
-.studio .display{padding:10px}
-.studio .controls button{font-size:13px;gap:3px}
-.studio pre{padding:10px;font-size:12px}
-@media(max-width:1150px){
-.studio .grid{grid-template-columns:230px minmax(0,1fr)}
-.studio aside{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr}
-}
-@media(max-width:800px){
-.studio .grid{display:flex;flex-direction:column;align-items:stretch}
-.studio .library{padding:12px}
-.studio .library details>div:not(.operands){display:inline-block;width:49%}
-.studio .library button{gap:3px;flex-wrap:wrap}
-.studio .library button span{font-size:11px}
-.operands{grid-template-columns:1fr 1fr}
-.operands label{display:block}
-.studio aside{display:flex}
-.studio .row{font-size:11px;padding:8px 4px;gap:4px}
-.tracks{padding-left:34px;font-size:11px}
-.studio .controls svg,.controls svg{display:none}
-.controls button{font-size:13px;padding:0 3px}
-.studio article{padding:10px}
-}
-.studio .tray{padding-bottom:10px;margin:0 0 6px}
-.studio .tray button{flex-direction:row;align-items:center;font-size:13px;padding:8px;gap:6px}
-.studio .tray button:after{display:none}
+.native,.other,.compact,.seam,.studio .brief,.studio .editor>.label:first-of-type,.studio .editor>.label:nth-child(2){display:none}
+.piece{color:inherit;font:inherit;min-height:0;padding:0}
+main:not(.studio) .piece{pointer-events:none}
+main:not(.studio) .stack{display:contents}
+#download{font:13px var(--mono);align-self:flex-end;color:var(--mint);margin-top:12px;text-decoration:none}
+#download:hover{text-decoration:underline}
+.studio{width:100%;max-width:none;padding:0;height:100dvh;display:flex;flex-direction:column;--panel:#191b21}
+.studio header{flex:none;padding:0 24px;height:68px;background:#16181e}
+.studio .grid{flex:1;min-height:0;display:grid;grid-template-columns:clamp(245px,20vw,310px) minmax(0,1fr) clamp(280px,23vw,370px);gap:0}
+.studio article{border:0;border-radius:0;padding:20px;background:var(--panel);min-height:0}
+.studio .library,.studio aside{overflow:auto;scrollbar-width:thin;background:var(--panel)}
+.studio aside{gap:0;border-left:1px solid var(--line)}
+.studio aside article{min-height:max-content}
+.studio .library{border-right:1px solid var(--line)}
+.studio .source{border-top:1px solid var(--line)}
+summary{font-size:17px;font-weight:650;cursor:pointer}
+.library input,.library select{color:#f7f7fc;background:#101217;padding:9px;border:1px solid #393d49;border-radius:7px;font:14px var(--mono);width:100%;min-width:0}
+#search{margin:16px 0}
+.operands{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:18px}
+.library label,.custom small{color:#b4bdcb;font-size:12px}
+.operands label>*{margin-top:4px}
+.palette button,#call{width:100%;justify-content:space-between;font:700 14px var(--mono);border:1px solid var(--edge,#385385);color:var(--ink,#a3caff);background:var(--fill,#233657);padding:11px 12px;cursor:grab;user-select:none;position:relative;margin:0 0 10px}
+.palette button:after,.entry:after,.piece:after{content:"";position:absolute;background:inherit;width:26px;height:7px;bottom:-6px;left:22px;border-radius:0 0 5px 5px;border-bottom:1px solid var(--edge,#385385);z-index:1}
+.palette span{font:13px system-ui;color:#e8eaf0}
+#op11,.moveBlock{--fill:#154037;--ink:#70efd0;--edge:#267862}
+#op12,#op13,.mathBlock{--fill:#3a295c;--ink:#dac1ff;--edge:#7957a8}
+#op18,#op28,#op19,#call,.userBlock{--fill:#523922;--ink:#ffc487;--edge:#a56932}
+.custom{border-top:1px solid var(--line);margin-top:20px;padding-top:16px}
+.custom label{display:flex;align-items:center;gap:4px;font:14px var(--mono);margin:10px 0}
+.custom h2{font-size:14px;margin-bottom:10px}
+#call{justify-content:center;overflow-wrap:anywhere}
+#define{background:#333741;color:white;width:100%;margin-bottom:6px}
+.studio .editor{padding:0;position:relative;background:#14161b}
+.bar,.studio .editor>.label,.actions,.override,.studio .controls,.studio .tray{padding:0 20px}
+.bar,.actions,.studio .editor>.label{display:flex;align-items:center;justify-content:space-between;flex:none}
+.bar{height:64px}
+.chooser{position:relative;z-index:5}
+#targets,.options button{background:#252933;color:#e3e7ed;border:1px solid #393f4b;font-size:13px;padding:8px 12px}
+.options{position:absolute;right:0;top:44px;background:#20232b;box-shadow:0 14px 40px #0009;border:1px solid #424856;border-radius:10px;padding:6px;min-width:174px}
+.options button{border:0;width:100%;justify-content:start;background:none}
+.options button:hover{background:#363b45}
+.studio .tray{margin:0;border:0;gap:8px;justify-content:start}
+.studio .tray button{flex:0 1 auto;flex-direction:row;align-items:center;gap:6px;font-size:13px;padding:6px 12px;min-height:34px;box-shadow:none}
 .studio .tray span{font-size:12px}
-.studio .slot{min-height:60px}
-.studio .next{background:#382921}
-.studio .override .chosen{background:#73519c;color:white}
-.studio .override .chosen:after{content:" · SLLI";font-size:11px}
-@media(max-width:610px){
-.studio .tray button{flex-direction:column;gap:0;padding:4px}
-.studio .tray span{font-size:11px}
-.studio .override button{flex-direction:column;gap:0}
-.studio .override .chosen:after{content:"SLLI"}
+.studio .tray button:after{display:none}
+.studio .editor>.label{margin-top:10px}
+.studio .editor>.label h2{font-size:14px}
+.actions{font-size:13px;min-height:42px;color:var(--muted);border-bottom:1px solid var(--line)}
+.actions strong{color:var(--accent)}
+.actions button{color:white;background:#2c303a;min-height:32px;padding:4px 10px}
+.studio #drop{background:radial-gradient(#30343e 1px,transparent 1.1px) 0 0/19px 19px,#101217;display:block;border:0;border-radius:0;padding:36px 26px 56px;margin:0;overflow:auto;min-height:0}
+.studio #drop.ready{box-shadow:inset 0 0 0 2px var(--mint);background-color:#121f20}
+.studio .stack{padding-left:32px;min-width:260px}
+.tracks,.studio .row{display:flex;justify-content:start;align-items:stretch;gap:16px}
+.tracks{margin-bottom:18px;font:13px var(--mono);color:#afb6c4}
+.tracks strong,.studio .row>*{flex:1 0 170px;max-width:290px;min-width:0}
+.tracks strong:first-child{color:var(--mint)}
+.entry,.studio .exit{position:relative;background:#363b48;color:#e7edf5;font:600 14px var(--mono);padding:13px 18px;width:170px;border-radius:14px 14px 5px 5px;--edge:#606b80}
+.studio .exit{border-radius:5px 5px 14px 14px;gap:6px}
+.studio .exit small{font-size:11px}
+.studio .slot{min-height:0;border:0;display:block}
+.studio .slot>small{display:none}
+.studio .slot:has(.row):has(>div:not([style*="none"]))>small{display:block;position:absolute;left:-32px;top:20px}
+.studio .row{padding:0;background:transparent;box-shadow:none;position:relative}
+.studio .next:after{content:"▶";position:absolute;top:17px;left:-32px;color:var(--accent);background:#101217;font-size:16px}
+.studio .piece,.studio .native,.studio .empty{box-sizing:border-box;min-height:56px;border-radius:6px;padding:12px 14px;white-space:pre-wrap;overflow-wrap:anywhere;font:14px var(--mono)}
+.studio .piece{position:relative;justify-content:start;cursor:grab;user-select:none;border:1px solid var(--edge,#385385);color:var(--ink,#abd2ff);background:var(--fill,#233657);font-weight:600}
+.studio .piece:before{content:"⠿";opacity:.7}
+.studio .native{display:flex;align-items:center;background:#1f242d;color:#b9daef;border:1px solid #383e4b}
+.studio .empty{width:min(100%,290px);display:flex;align-items:center;border:1px dashed #566071;margin:6px 0}
+.studio .next .piece{box-shadow:inset 4px 0 var(--accent)}
+.studio .selected .piece,.studio .ready .piece:hover{outline:2px solid #ff985d;outline-offset:-2px}
+.studio .seam{position:absolute;display:flex;left:-24px;top:-9px;min-height:18px;height:18px;width:calc(100% + 24px);z-index:2;justify-content:start;font:16px monospace;color:#96a3b8;padding:0}
+.studio .seam:hover,.studio .seam:focus-visible,.studio .ready .seam{color:var(--mint);background:linear-gradient(transparent 44%,currentColor 45% 55%,transparent 56%) 18px 0/100% 100% no-repeat}
+.studio .seam:hover{background-color:#68e0bd26}
+.studio .controls{padding-block:14px;border-top:1px solid var(--line)}
+.studio .controls button{font-size:14px;min-height:42px}
+.override .tools{padding-bottom:10px}
+.override small{width:114px}
+.override button{flex:1;background:#2a2d37;min-height:32px}
+.override .chosen{background:#7047a1;color:#fff}
+.feedback{color:#ffc489;font:13px/1.5 system-ui}
+.feedback:not(:empty){padding-bottom:10px}
+.studio .other{display:flex;align-items:center;gap:16px;font:16px var(--mono);margin:16px 0}
+.other b{color:var(--mint)}
+.other small{margin-left:auto}
+.studio .display{padding:10px}
+.studio #bits{gap:3px}
+.studio pre{padding:14px;font-size:13px;min-height:210px}
+@media(max-width:1050px){
+.studio .grid{grid-template-columns:228px minmax(0,1fr)}
+.studio aside{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--line)}
+.studio .source{border-top:0}
+.studio .grid{grid-template-rows:minmax(440px,1fr) auto}
+.studio{height:auto;min-height:100dvh}
+.studio .library{max-height:calc(100dvh - 68px)}
+.studio .editor{height:calc(100dvh - 68px);min-height:560px}
 }
-summary{cursor:pointer;font-size:17px;font-weight:650}
-.compact{display:none}
-@media(max-width:1150px){
-.studio .compact{position:sticky;top:0;display:flex;gap:12px;align-items:center;font:14px var(--mono);z-index:2;background:#12161a;padding:12px;border:1px solid var(--line);border-radius:8px;margin-bottom:10px}
+@media(max-width:740px){
+.studio header{padding:0 12px;height:58px}
+.studio .grid,.studio aside{display:flex;flex-direction:column}
+.studio .library{max-height:none;padding:12px 14px}
+.studio .palette{display:grid;grid-template-columns:1fr 1fr;gap:0 8px}
+.studio .palette button{padding:8px;flex-wrap:wrap;font-size:13px;gap:3px}
+.studio .palette span{font-size:11px}
+.operands{grid-template-columns:repeat(4,minmax(0,1fr))}
+.operands label{font-size:11px}
+.operands select,.operands input{padding:8px 3px}
+.studio .editor{height:auto;min-height:0}
+.studio .compact{position:sticky;top:0;display:flex;gap:10px;align-items:center;font:14px var(--mono);z-index:6;background:#12161a;padding:12px;border-bottom:1px solid var(--line)}
 .compact b{color:var(--mint)}
 .compact small{margin-left:auto}
+.studio .bar,.studio .editor>.label,.studio .actions,.studio .controls,.studio .tray,.override{padding-inline:10px}
+.studio .tray button{flex:1;padding:5px 3px;flex-direction:column;gap:1px}
+.studio .tray span{font-size:11px}
+.studio #drop{flex:auto;min-height:310px;max-height:60dvh;padding:24px 12px 32px}
+.studio .controls svg,.controls svg{display:none}
+.controls button,.studio .controls button{padding:4px;font-size:13px}
+.actions{font-size:12px}
+.actions .tools{gap:3px;flex-wrap:wrap}
+.actions button{font-size:12px;padding:4px 7px}
 }
-.override .tools{margin-top:5px}
-.override .tools small{width:60px}
-.studio .override .arm .chosen:after{content:" · LSL"}
-@media(max-width:610px){.studio .override .arm .chosen:after{content:"LSL"}}
+.studio .piece code{overflow-wrap:anywhere;min-width:0}
+.studio .ready .seam{min-height:20px}
+@media(max-width:740px){
+.studio .tracks,.studio .row{gap:5px}
+.studio .tracks strong,.studio .row>*{flex:1 1 0}
+.studio .tracks strong{font-size:11px}
+.studio .row .native,.studio .row .piece{font-size:12px;padding:10px 6px}
+.studio .row .piece:before{display:none}
+.studio .stack{min-width:0}
+.studio .actions button{min-width:32px}
+}
+@media(max-width:740px){
+.studio .library details[open]{max-height:42dvh;overflow:auto;scrollbar-width:thin}
+.studio .library summary{position:sticky;top:0;background:var(--panel);padding:4px 0;z-index:3}
+.studio .editor{flex:none}
+}
 </style>

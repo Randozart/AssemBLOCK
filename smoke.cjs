@@ -78,6 +78,8 @@ async function exercise(page) {
     await expectValue(0);
     await click('clear');
     await click('undo');
+    assert.equal(await page.locator('.row:visible').count(), 4);
+    await click('clear');
     await click('run');
     assert.equal(await page.locator('.row:visible').count(), 0);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -96,6 +98,71 @@ async function compareTracks(page, expected) {
     }
 }
 
+async function downloadSource(page) {
+    const event = page.waitForEvent('download');
+    await page.click('#download');
+    const file = await event;
+    assert.equal(file.suggestedFilename(), 'shipment.bad');
+    assert.equal(readFileSync(await file.path(), 'utf8'), await page.textContent('#source'));
+}
+
+async function canvas(page) {
+    const click = id => page.click('#' + id);
+    const lines = () => page.locator('.row:visible .piece code').allTextContents();
+    await click('dev');
+    assert.equal(await page.locator('.native:visible').count(), 0);
+    assert.doesNotMatch(await page.innerText('body'), /AArch64|RV64|SLLI/);
+    await click('mov');
+    await click('add');
+    await downloadSource(page);
+    await page.dragAndDrop('#block2', '#block1');
+    assert.deepEqual(await lines(), ['add r0, r0, r0', 'mov r0, 6']);
+    await page.dragAndDrop('#nine', '#block1');
+    assert.deepEqual(await lines(), ['mov r0, 9', 'mov r0, 6']);
+    await page.dragAndDrop('#add', '[aria-label="Insert before line 2"]');
+    assert.deepEqual(await lines(), ['mov r0, 9', 'add r0, r0, r0', 'mov r0, 6']);
+    await page.press('#block2', 'Enter');
+    await click('down');
+    assert.deepEqual(await lines(), ['mov r0, 9', 'mov r0, 6', 'add r0, r0, r0']);
+    await page.tap('#block1');
+    await click('delete');
+    assert.deepEqual(await lines(), ['mov r0, 6', 'add r0, r0, r0']);
+    await click('undo');
+    assert.equal((await lines()).length, 3);
+    await click('clear');
+    await click('targets');
+    await click('armToggle');
+    assert.equal(await page.isVisible('#op28'), true);
+    assert.equal(await page.isVisible('#op18'), false);
+    await click('targets');
+    await click('rvToggle');
+    await click('add');
+    await page.fill('#name', 'bad name');
+    await click('define');
+    assert.equal(await page.isVisible('#call'), false);
+    await page.fill('#name', 'Twice');
+    await click('define');
+    await click('clear');
+    await click('mov');
+    await click('call');
+    await click('call');
+    assert.match(await page.textContent('#source'), /BlockTwice\n    BlockTwice\n    ret\n\ndefn BlockTwice\n    add r0, r0, r0/);
+    await downloadSource(page);
+    await compareTracks(page, 24);
+    await click('add');
+    await page.dragAndDrop('#block1', '#block4');
+    assert.deepEqual(await lines(), ['BlockTwice', 'BlockTwice', 'add r0, r0, r0', 'mov r0, 6']);
+    await click('undo');
+    await compareTracks(page, 48);
+    await click('clear');
+    await click('mov');
+    await page.fill('#name', 'New');
+    await click('define');
+    await click('undo');
+    assert.equal(await page.textContent('#call'), 'BlockTwice');
+    await click('clear');
+}
+
 async function developer(page) {
     const click = id => page.click('#' + id);
     const select = (id, value) => page.selectOption('#' + id, String(value));
@@ -103,7 +170,7 @@ async function developer(page) {
     await page.fill('#search', 'missing');
     await page.getByText('No matching instructions').waitFor();
     await page.fill('#search', 'DoUbLe');
-    assert.equal(await page.locator('.library button:visible').count(), 4);
+    assert.equal(await page.locator('.palette button:visible').count(), 4);
     await page.fill('#search', '');
     await page.fill('#imm', '65536');
     await click('op11');
@@ -122,10 +189,11 @@ async function developer(page) {
     await click('back');
     assert.equal(await page.textContent('#value'), '0');
     assert.equal(await page.textContent('.other span'), '32769');
-    await select('position', 2);
+    await click('block2');
     await click('op12');
     await click('swap2');
     assert.match(await page.innerText('.override .feedback'), /matching inputs/);
+    await click('block2');
     await select('rhs', 1);
     await click('op12');
     await click('swap2');
@@ -134,6 +202,19 @@ async function developer(page) {
     await click('arm2');
     assert.match(await page.textContent('#source'), /aarch64 => lsl r0, r1, #1/);
     await compareTracks(page, 65538);
+    await downloadSource(page);
+    await page.dragAndDrop('#block2', '#block1');
+    assert.equal(await page.locator('#arm1.chosen').count(), 1);
+    assert.equal(await page.locator('#swap1.chosen').count(), 1);
+    await click('undo');
+    const withOverrides = await page.textContent('#source');
+    await click('targets');
+    await click('rvToggle');
+    assert.equal(await page.isVisible('#swap2'), false);
+    assert.equal(await page.locator('.native:visible').count(), 2);
+    assert.equal(await page.textContent('#source'), withOverrides);
+    await click('targets');
+    await click('rvToggle');
     await click('swap2');
     assert.doesNotMatch(await page.textContent('#source'), /riscv64/);
     await compareTracks(page, 65538);
@@ -142,6 +223,7 @@ async function developer(page) {
     await compareTracks(page, 65538);
     await select('rhs', 0);
     for (const [id, expected] of [['op13',32769], ['op14',0], ['op15',32769], ['op16',32769]]) {
+        await click('block2');
         await click(id);
         await compareTracks(page, expected);
     }
@@ -150,7 +232,7 @@ async function developer(page) {
     await click('op19');
     await compareTracks(page, 18);
     await click('clear');
-    await select('position', 0);
+
     await click('op11');
     await select('lhs', 0);
     await click('op18');
@@ -169,6 +251,7 @@ async function main() {
         const errors = [];
         page.on('pageerror', e => errors.push(e.message));
         const source = await exercise(page);
+        await canvas(page);
         await developer(page);
         for (const width of [320, 390, 768, 801, 1024, 1152, 1366]) {
             await page.setViewportSize({ width, height: 800 });
