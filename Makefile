@@ -1,0 +1,10 @@
+BRIEV_ROOT ?= ../briev-lang
+BRIEVC = $(abspath $(BRIEV_ROOT))/target/release/brievc
+
+.PHONY: build test
+build:
+	mkdir -p build
+	$(BRIEVC) build $(CURDIR)/index.rbv --out $(CURDIR)/build
+
+test: build
+	NODE_PATH=$(abspath $(BRIEV_ROOT))/node_modules BRIEVC=$(BRIEVC) node smoke.cjs

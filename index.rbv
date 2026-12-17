@@ -1,0 +1,214 @@
+<head>
+<title>AssemBLOCK · Register lab</title>
+</head>
+let finished: Bool = false;
+// Four straight-line instructions. Empty slots always follow the program.
+let mode: Int = 0;
+let hand: Int = 0;
+let count: Int = 0;
+let pc: Int = 0;
+let value: Int = 0;
+let a: Int = 0;
+let b: Int = 0;
+let c: Int = 0;
+let d: Int = 0;
+let line1: String = "";
+let line2: String = "";
+let line3: String = "";
+let line4: String = "";
+let source: String = "section .text\nglobal shipment\nshipment:\n    ret";
+let bits: String = "00000000";
+let hex: String = "00";
+
+defn assembly(op: Int) -> String {
+    term match op {
+        1 => "mov r0, 6",
+        2 => "add r0, r0, r0",
+        3 => "mov r0, 9",
+        _ => "",
+    };
+}
+defn execute(op: Int, x: Int) -> Int {
+    term match op {
+        1 => 6,
+        2 => x + x,
+        3 => 9,
+        _ => x,
+    };
+}
+defn digit(n: Int) -> String {
+    term match n {
+        0 => "0", 1 => "1", 2 => "2", 3 => "3",
+        4 => "4", 5 => "5", 6 => "6", 7 => "7",
+        8 => "8", 9 => "9", 10 => "A", 11 => "B",
+        12 => "C", 13 => "D", 14 => "E", _ => "F",
+    };
+}
+defn binary(x: Int) -> String {
+    term digit(x / 128) + digit(x / 64 % 2) + digit(x / 32 % 2) + digit(x / 16 % 2)
+        + digit(x / 8 % 2) + digit(x / 4 % 2) + digit(x / 2 % 2) + digit(x % 2);
+}
+
+defn emit(op: Int) -> String {
+    when op == 0 { term ""; };
+    term "    " + assembly(op) + "\n";
+}
+txn open_lab(n: Int) [true][mode == n] {
+    mode = n;
+    term;
+}
+txn pick(op: Int) [true][hand == op] {
+    hand = op;
+    term;
+}
+txn cancel_drag [true][hand == 0] {
+    hand = 0;
+    term;
+}
+// 0 drops a held block. 4 clears and 5 undoes.
+txn edit(command: Int) [true][count >= 0 && count <= 4] {
+    let op: Int = command;
+    when op == 0 { op = hand; };
+    hand = 0;
+    when op > 3 || (op > 0 && count < 4) {
+        when op < 4 {
+            when count == 0 { a = op; };
+            when count == 1 { b = op; };
+            when count == 2 { c = op; };
+            when count == 3 { d = op; };
+            count += 1;
+        };
+        when op == 4 { count = 0; };
+        when op == 5 && count > 0 { count -= 1; };
+        when count < 4 { d = 0; };
+        when count < 3 { c = 0; };
+        when count < 2 { b = 0; };
+        when count < 1 { a = 0; };
+        line1 = assembly(a);
+        line2 = assembly(b);
+        line3 = assembly(c);
+        line4 = assembly(d);
+        source = "section .text\nglobal shipment\nshipment:\n" + emit(a) + emit(b) + emit(c) + emit(d) + "    ret";
+        pc = 0;
+        value = 0;
+        finished = false;
+        bits = "00000000";
+        hex = "00";
+    };
+    term;
+}
+txn advance(action: Int) [true][pc <= count] {
+    when action == 0 {
+        pc = 0;
+        value = 0;
+    };
+    let stop: Int = pc + action;
+    when pc == 0 && pc < count && pc < stop { value = execute(a, value); pc += 1; };
+    when pc == 1 && pc < count && pc < stop { value = execute(b, value); pc += 1; };
+    when pc == 2 && pc < count && pc < stop { value = execute(c, value); pc += 1; };
+    when pc == 3 && pc < count && pc < stop { value = execute(d, value); pc += 1; };
+    finished = pc == count;
+    bits = binary(value);
+    hex = digit(value / 16) + digit(value % 16);
+    term;
+}
+hold true { reside; };
+<view>
+<main b-window:pointerup="cancel_drag" b-window:pointercancel="cancel_drag" b-window:blur="cancel_drag">
+<header><strong><i>▰</i> Assem<span>BLOCK</span></strong><small>LAB / 01</small></header>
+<nav>
+<button id="academy" b-on:click="open_lab(0)" b-class="{ 'chosen': mode == 0 }">Academy</button>
+<button id="dev" b-on:click="open_lab(1)" b-class="{ 'chosen': mode == 1 }">Developer</button>
+</nav>
+<section b-show="mode == 0" class="brief">
+<small>01 &nbsp; / &nbsp; REGISTER BASICS</small>
+<h1>Double the shipment</h1>
+<p>Load 6 into <b>r0</b> with <b>MOV</b>. Use <em>ADD</em> to add r0 to itself. Press Step twice to watch 6 become 12.</p>
+</section>
+<section b-show="mode == 1" class="brief">
+<small>UNTITLED &nbsp; / &nbsp; LOCAL SESSION</small>
+<h1>Register lab</h1>
+<p>Build a four-block function. MOV replaces r0. ADD reads it twice and writes back the sum. The preview starts with r0 at zero.</p>
+</section>
+<div class="grid">
+<article>
+<div class="label">Blocks <span>Tap or drag to append</span></div>
+<div class="tray">
+<button id="mov" b-on:pointerdown="pick(1)" b-on:click="edit(1)">MOV <span>r0, 6</span></button>
+<button id="nine" b-on:pointerdown="pick(3)" b-on:click="edit(3)">MOV <span>r0, 9</span></button>
+<button id="add" b-on:pointerdown="pick(2)" b-on:click="edit(2)">ADD <span>r0, r0, r0</span></button>
+</div>
+<div class="label">Program <span><span b-text="count"></span> / 4</span></div>
+<section id="drop" b-on:pointerup="edit(0)" b-class="{ 'ready': hand > 0 }">
+<div b-show="count > 0"><div class="row" b-class="{ 'next': pc == 0 }">01 <code b-text="line1"></code></div></div>
+<div b-show="count > 1"><div class="row" b-class="{ 'next': pc == 1 }">02 <code b-text="line2"></code></div></div>
+<div b-show="count > 2"><div class="row" b-class="{ 'next': pc == 2 }">03 <code b-text="line3"></code></div></div>
+<div b-show="count > 3"><div class="row" b-class="{ 'next': pc == 3 }">04 <code b-text="line4"></code></div></div>
+<div class="empty" b-show="count == 0">+ &nbsp; Add your first block</div>
+</section>
+<div class="tools"><button id="undo" b-on:click="edit(5)">Undo</button><button id="clear" b-on:click="edit(4)">Clear</button><span>Fixed exit · ret</span></div>
+</article>
+<article>
+<div class="label">Register <span>Simulated · low byte</span></div>
+<div class="display" aria-live="polite">
+<div class="read"><b>r0</b><strong id="value" b-text="value"></strong><span>0x<span b-text="hex"></span></span></div>
+<div id="bits" b-text="bits"></div>
+</div>
+<div class="controls"><button id="reset" b-on:click="advance(0)">Reset</button><button id="step" b-on:click="advance(1)">Step →</button><button id="run" b-on:click="advance(4)">Run ▸</button></div>
+<div class="status" role="status">Executed <span b-text="pc"></span> / <span b-text="count"></span>
+<span b-show="mode == 0"><span b-show="finished"><span b-show="pc > 0"><b b-show="value == 12"> · Delivered ✓</b><span b-show="value != 12"> · Target 12</span></span></span></span></div>
+<div class="label">Source <span>shipment.bad</span></div>
+<pre id="source" b-text="source"></pre>
+</article>
+</div>
+</main>
+</view>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101419;color:#f2f1e9;font:16px system-ui,sans-serif}
+main{width:min(900px,94%);margin:auto;padding:22px 0}
+header,nav,.label,.tray,.tools,.controls,.read{display:flex;align-items:center;justify-content:space-between;gap:8px}
+header{font-size:23px;letter-spacing:-1px}
+header span,b,i,#bits{color:#82efd1}
+small,.label,.tools span,.status{font:13px monospace;color:#acb9c9;letter-spacing:.03em}
+nav{margin:20px 0;background:#1a2028;padding:4px;border-radius:12px}
+button{color:#dfe7ef;background:#25303b;border:1px solid #394655;min-height:44px;border-radius:8px;cursor:pointer;font:600 15px system-ui;flex:1}
+button:hover,button:focus-visible{border-color:#82efd1;filter:brightness(1.15)}
+nav button{background:transparent;border:0}
+.chosen,#run{background:#82efd1;color:#102823}
+h1{font-size:clamp(25px,4vw,36px);letter-spacing:-.04em;margin:4px 0}
+p{margin:0;color:#c4cdd7;line-height:1.5;max-width:660px}
+em,#add{color:#ffc079;font-style:normal;font-weight:bold}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:22px}
+article{min-width:0}
+.label{margin:0 0 10px;color:#eff4f9;font-weight:bold;text-transform:uppercase}
+.label span{text-transform:none;color:#aab8ca;font-weight:400}
+.tray{margin-bottom:20px}
+.tray button{user-select:none;cursor:grab;text-align:left;padding:10px;color:#82efd1;font:bold 16px monospace;box-shadow:inset 0 -3px #0003}
+.tray span{display:block;color:#e3e7ed;font:14px monospace;margin-top:4px;white-space:nowrap}
+#drop{background:#151c23;border:1px dashed #516273;padding:6px;border-radius:10px;min-height:76px}
+#drop.ready{border-color:#82efd1;background:#183331}
+.empty{text-align:center;color:#aab8ca;padding:19px 0}
+.row{background:#222b36;padding:10px;color:#93a6b9;border-radius:5px;margin:2px;font:14px monospace}
+code{color:white;font-size:16px;margin-left:12px}
+.next{box-shadow:inset 3px 0 #ffbb70;background:#3c3128}
+.next:after{content:"NEXT";float:right;color:#ffc079;font-size:11px}
+.tools{margin:6px 0}
+.tools button{flex:0 0 70px;background:transparent}
+.tools span{margin-left:auto}
+.display,pre{background:#080d11;padding:16px;border:1px solid #283746;border-radius:10px;font:15px monospace}
+.read strong{font-size:29px}
+#bits{font-size:24px;letter-spacing:.35em;text-align:center;padding-top:8px}
+.controls{margin:10px 0}
+.status{margin-bottom:20px}
+pre{line-height:1.6;margin:0;user-select:all;color:#bfdfef}
+@media(max-width:680px){
+main{padding:12px 0}
+nav{margin:12px 0}
+.grid{grid-template-columns:1fr;gap:8px;margin-top:14px}
+.tray{margin-bottom:12px}
+.tray button{padding:8px 5px}
+.tray span{font-size:12px}
+.display{padding:8px 14px}
+}
+</style>
