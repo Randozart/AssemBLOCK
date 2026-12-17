@@ -25,6 +25,7 @@ async function exercise(page) {
     const expectValue = async n => {
         await page.waitForFunction(x => document.querySelector('#value').textContent === String(x), n);
         assert.equal(await page.textContent('#bits'), n.toString(2).padStart(8, '0'));
+        assert.equal(await page.locator("#bits .on").count(), n.toString(2).split("1").length - 1);
         assert.equal(await page.textContent('.read span'), '0x' + n.toString(16).toUpperCase().padStart(2, '0'));
     };
     await page.goto(pathToFileURL(resolve('build/index.html')).href);
@@ -73,6 +74,10 @@ async function main() {
         const errors = [];
         page.on('pageerror', e => errors.push(e.message));
         const source = await exercise(page);
+        for (const width of [320, 390, 768, 1366]) {
+            await page.setViewportSize({ width, height: 800 });
+            assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        }
         assert.deepEqual(errors, []);
         checkTarget(source, 'aarch64', 'bl shipment\nmov x8, #93\nsvc #0');
         checkTarget(source, 'riscv64', 'call shipment\nli a7, 93\necall');

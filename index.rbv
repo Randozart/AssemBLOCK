@@ -17,7 +17,14 @@ let line2: String = "";
 let line3: String = "";
 let line4: String = "";
 let source: String = "section .text\nglobal shipment\nshipment:\n    ret";
-let bits: String = "00000000";
+let bit7: Int = 0;
+let bit6: Int = 0;
+let bit5: Int = 0;
+let bit4: Int = 0;
+let bit3: Int = 0;
+let bit2: Int = 0;
+let bit1: Int = 0;
+let bit0: Int = 0;
 let hex: String = "00";
 
 defn assembly(op: Int) -> String {
@@ -44,11 +51,6 @@ defn digit(n: Int) -> String {
         12 => "C", 13 => "D", 14 => "E", _ => "F",
     };
 }
-defn binary(x: Int) -> String {
-    term digit(x / 128) + digit(x / 64 % 2) + digit(x / 32 % 2) + digit(x / 16 % 2)
-        + digit(x / 8 % 2) + digit(x / 4 % 2) + digit(x / 2 % 2) + digit(x % 2);
-}
-
 defn emit(op: Int) -> String {
     when op == 0 { term ""; };
     term "    " + assembly(op) + "\n";
@@ -92,7 +94,14 @@ txn edit(command: Int) [true][count >= 0 && count <= 4] {
         pc = 0;
         value = 0;
         finished = false;
-        bits = "00000000";
+        bit7 = 0;
+        bit6 = 0;
+        bit5 = 0;
+        bit4 = 0;
+        bit3 = 0;
+        bit2 = 0;
+        bit1 = 0;
+        bit0 = 0;
         hex = "00";
     };
     term;
@@ -108,107 +117,222 @@ txn advance(action: Int) [true][pc <= count] {
     when pc == 2 && pc < count && pc < stop { value = execute(c, value); pc += 1; };
     when pc == 3 && pc < count && pc < stop { value = execute(d, value); pc += 1; };
     finished = pc == count;
-    bits = binary(value);
+    bit7 = value / 128 % 2;
+    bit6 = value / 64 % 2;
+    bit5 = value / 32 % 2;
+    bit4 = value / 16 % 2;
+    bit3 = value / 8 % 2;
+    bit2 = value / 4 % 2;
+    bit1 = value / 2 % 2;
+    bit0 = value / 1 % 2;
     hex = digit(value / 16) + digit(value % 16);
     term;
 }
 hold true { reside; };
 <view>
 <main b-window:pointerup="cancel_drag" b-window:pointercancel="cancel_drag" b-window:blur="cancel_drag">
-<header><strong><i>▰</i> Assem<span>BLOCK</span></strong><small>LAB / 01</small></header>
-<nav>
-<button id="academy" b-on:click="open_lab(0)" b-class="{ 'chosen': mode == 0 }">Academy</button>
-<button id="dev" b-on:click="open_lab(1)" b-class="{ 'chosen': mode == 1 }">Developer</button>
+
+<header><div class="brand"><svg width="35" height="36" viewBox="0 0 32 32" fill="#ff8546" aria-hidden="true"><path d="M1 9L16 1L31 9L16 17Z M1 13L16 21L31 13V18L16 26L1 18Z M1 22L16 30L31 22V26L16 34L1 26Z"/></svg>Assem<b>BLOCK</b></div>
+<nav aria-label="Workspace">
+<button id="academy" b-on:click="open_lab(0)" b-class="{ 'chosen': mode == 0 }"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9L12 4L22 9L12 14Z M6 12V17L12 20L18 17V12 M22 9V16"/></svg> Academy</button>
+<button id="dev" b-on:click="open_lab(1)" b-class="{ 'chosen': mode == 1 }"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 6L1 12L7 18M17 6L23 12L17 18M14 3L10 21"/></svg> Developer</button>
 </nav>
-<section b-show="mode == 0" class="brief">
-<small>01 &nbsp; / &nbsp; REGISTER BASICS</small>
+<div class="local"><i></i>Local session</div></header>
+<section class="brief">
+<div b-show="mode == 0">
+<div class="eyebrow">Academy &nbsp; / &nbsp; 01 &nbsp; · &nbsp; Register basics</div>
 <h1>Double the shipment</h1>
-<p>Load 6 into <b>r0</b> with <b>MOV</b>. Use <em>ADD</em> to add r0 to itself. Press Step twice to watch 6 become 12.</p>
-</section>
-<section b-show="mode == 1" class="brief">
-<small>UNTITLED &nbsp; / &nbsp; LOCAL SESSION</small>
+<p>Load <b>6</b> into r0 with <b>MOV</b>. Use <em>ADD</em> to double it.<br/>Press <strong>Step</strong> twice to deliver <strong>12</strong> crates.</p>
+</div>
+<div b-show="mode == 1">
+<div class="eyebrow">Developer &nbsp; / &nbsp; shipment.bad</div>
 <h1>Register lab</h1>
-<p>Build a four-block function. MOV replaces r0. ADD reads it twice and writes back the sum. The preview starts with r0 at zero.</p>
+<p>Start with r0 at zero. <b>MOV</b> replaces its value.<br/><em>ADD</em> doubles it. Adding a block rewinds.</p>
+</div>
+<svg class="scene" aria-hidden="true" viewBox="0 0 360 112" shape-rendering="crispEdges">
+<defs>
+<pattern id="dots" width="5" height="5" patternUnits="userSpaceOnUse"><rect width="1" height="1" fill="#78503b"/></pattern>
+<g id="crate"><path fill="#582c20" d="M0 0H28V28H0Z"/><path fill="#ff8b45" d="M1 1H27V26H1Z"/><path fill="#c94d25" d="M4 4H24V23H4Z"/><path stroke="#ff9c54" stroke-width="3" d="M4 4L24 23M4 23L24 4"/><path stroke="#ffd19a" stroke-width="2" d="M1 2H27"/></g>
+<g id="wheel"><path fill="#141619" stroke="#42454b" stroke-width="2" d="M4 0H16V3H20V17H16V20H4V17H0V3H4Z"/><path fill="#bab8ad" d="M6 6H14V14H6Z"/><path fill="#454958" d="M8 8H12V12H8Z"/></g>
+</defs>
+<path fill="url(#dots)" d="M10 0H360V112H10Z"/>
+<circle cx="256" cy="50" r="44" fill="#ff8847"/>
+<path stroke="#392c2c" stroke-width="2" d="M209 38H301M209 45H301M209 52H301M209 59H301"/>
+<path fill="#55352f" d="M30 90H60V78H82V66H107V57H120V43H132V33H151V42H163V51H180V63H212V52H233V63H268V50H287V40H299V29H314V38H326V46H339V56H360V96H30Z"/>
+<path fill="#35292a" d="M0 91H42V84H66V74H90V67H117V78H161V70H208V68H232V78H278V69H298V59H321V65H346V73H360V100H0Z"/>
+<path stroke="#a75434" stroke-width="2" d="M54 95H360M24 99H88M181 101H285M300 104H335M78 52H115M48 61H99M88 74H124"/>
+<path fill="#101315" d="M116 71H267V86H116Z"/>
+<use href="#crate" x="125" y="42"/><use href="#crate" x="153" y="42"/><use href="#crate" x="181" y="42"/><use href="#crate" x="125" y="14"/><use href="#crate" x="153" y="14"/><use href="#crate" x="181" y="14"/>
+<path fill="#f3642d" d="M216 34H250V40H255V48H259V57H264V62H272V82H216Z"/>
+<path fill="#ffd9ad" d="M215 32H251V36H215ZM117 69H214V74H117ZM261 64H272V71H261Z"/>
+<path fill="#202c36" d="M223 40H247V45H251V52H255V57H223Z"/>
+<path fill="#89c9c8" d="M226 42H245V46H234V50H230V54H226Z"/>
+<path fill="#ff9957" d="M216 60H259V64H216Z"/>
+<path fill="#aba79d" d="M254 78H276V84H254ZM118 78H129V83H118Z"/>
+<use href="#wheel" x="133" y="75"/><use href="#wheel" x="158" y="75"/><use href="#wheel" x="230" y="75"/>
+</svg>
 </section>
 <div class="grid">
-<article>
-<div class="label">Blocks <span>Tap or drag to append</span></div>
+<article class="editor">
+<div class="label"><h2><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3H10V10H3ZM3 14H10V21H3ZM14 14H21V21H14ZM17 3V10M14 6H21"/></svg> Instructions</h2><small>Tap or drag to add</small></div>
 <div class="tray">
 <button id="mov" b-on:pointerdown="pick(1)" b-on:click="edit(1)">MOV <span>r0, 6</span></button>
 <button id="nine" b-on:pointerdown="pick(3)" b-on:click="edit(3)">MOV <span>r0, 9</span></button>
 <button id="add" b-on:pointerdown="pick(2)" b-on:click="edit(2)">ADD <span>r0, r0, r0</span></button>
 </div>
-<div class="label">Program <span><span b-text="count"></span> / 4</span></div>
+<div class="label"><h2><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6H21M8 12H21M8 18H21M3 6H4M3 12H4M3 18H4"/></svg> Program <small><span b-text="count"></span>/4</small></h2>
+<div class="tools"><button id="undo" b-on:click="edit(5)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5L3 11L9 17M3 11H15Q21 11 21 19"/></svg> Undo</button><button id="clear" b-on:click="edit(4)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6H21M9 6V3H15V6M5 6L6 21H18L19 6M10 10V17M14 10V17"/></svg> Clear</button></div></div>
 <section id="drop" b-on:pointerup="edit(0)" b-class="{ 'ready': hand > 0 }">
-<div b-show="count > 0"><div class="row" b-class="{ 'next': pc == 0 }">01 <code b-text="line1"></code></div></div>
-<div b-show="count > 1"><div class="row" b-class="{ 'next': pc == 1 }">02 <code b-text="line2"></code></div></div>
-<div b-show="count > 2"><div class="row" b-class="{ 'next': pc == 2 }">03 <code b-text="line3"></code></div></div>
-<div b-show="count > 3"><div class="row" b-class="{ 'next': pc == 3 }">04 <code b-text="line4"></code></div></div>
-<div class="empty" b-show="count == 0">+ &nbsp; Add your first block</div>
+<div class="slot"><small>01</small><div b-show="count > 0"><div class="row" b-class="{ 'next': pc == 0 }"><code b-text="line1"></code></div></div><span class="empty" b-show="count == 0">＋ &nbsp; Add your first block</span></div>
+<div class="slot"><small>02</small><div b-show="count > 1"><div class="row" b-class="{ 'next': pc == 1 }"><code b-text="line2"></code></div></div><span class="empty" b-show="count == 1">＋ &nbsp; Add block</span></div>
+<div class="slot"><small>03</small><div b-show="count > 2"><div class="row" b-class="{ 'next': pc == 2 }"><code b-text="line3"></code></div></div><span class="empty" b-show="count == 2">＋ &nbsp; Add block</span></div>
+<div class="slot"><small>04</small><div b-show="count > 3"><div class="row" b-class="{ 'next': pc == 3 }"><code b-text="line4"></code></div></div><span class="empty" b-show="count == 3">＋ &nbsp; Add block</span></div>
+
+<div class="exit"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5V15H4M9 10L4 15L9 20"/></svg> ret <small>Fixed exit</small></div>
 </section>
-<div class="tools"><button id="undo" b-on:click="edit(5)">Undo</button><button id="clear" b-on:click="edit(4)">Clear</button><span>Fixed exit · ret</span></div>
+<div class="controls"><button id="reset" b-on:click="advance(0)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10A8 8 0 1 1 5 17M4 4V10H10"/></svg> Reset</button><button id="step" b-on:click="advance(1)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5L15 12L5 19ZM19 5V19"/></svg> Step</button><button id="run" b-on:click="advance(4)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4L20 12L6 20Z"/></svg> Run</button></div>
 </article>
-<article>
-<div class="label">Register <span>Simulated · low byte</span></div>
+<aside>
+<article class="register">
+<div class="label"><h2><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5H19V19H5ZM9 9H15V15H9ZM9 2V5M15 2V5M9 19V22M15 19V22M2 9H5M2 15H5M19 9H22M19 15H22"/></svg> Register</h2><small><i></i>Simulated</small></div>
 <div class="display" aria-live="polite">
 <div class="read"><b>r0</b><strong id="value" b-text="value"></strong><span>0x<span b-text="hex"></span></span></div>
-<div id="bits" b-text="bits"></div>
+<div id="bits"><span b-text="bit7" b-class="{ 'on': bit7 == 1 }"></span><span b-text="bit6" b-class="{ 'on': bit6 == 1 }"></span><span b-text="bit5" b-class="{ 'on': bit5 == 1 }"></span><span b-text="bit4" b-class="{ 'on': bit4 == 1 }"></span><span b-text="bit3" b-class="{ 'on': bit3 == 1 }"></span><span b-text="bit2" b-class="{ 'on': bit2 == 1 }"></span><span b-text="bit1" b-class="{ 'on': bit1 == 1 }"></span><span b-text="bit0" b-class="{ 'on': bit0 == 1 }"></span></div>
+<div class="legend"><span>7</span>Low byte<span>0</span></div>
 </div>
-<div class="controls"><button id="reset" b-on:click="advance(0)">Reset</button><button id="step" b-on:click="advance(1)">Step →</button><button id="run" b-on:click="advance(4)">Run ▸</button></div>
 <div class="status" role="status">Executed <span b-text="pc"></span> / <span b-text="count"></span>
 <span b-show="mode == 0"><span b-show="finished"><span b-show="pc > 0"><b b-show="value == 12"> · Delivered ✓</b><span b-show="value != 12"> · Target 12</span></span></span></span></div>
-<div class="label">Source <span>shipment.bad</span></div>
+</article>
+<article class="source"><div class="label"><h2><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 6L1 12L7 18M17 6L23 12L17 18M14 3L10 21"/></svg> Source</h2><small>shipment.bad</small></div>
 <pre id="source" b-text="source"></pre>
 </article>
+</aside>
 </div>
 </main>
 </view>
 <style>
 *{box-sizing:border-box}
-body{margin:0;background:#101419;color:#f2f1e9;font:16px system-ui,sans-serif}
-main{width:min(900px,94%);margin:auto;padding:22px 0}
-header,nav,.label,.tray,.tools,.controls,.read{display:flex;align-items:center;justify-content:space-between;gap:8px}
-header{font-size:23px;letter-spacing:-1px}
-header span,b,i,#bits{color:#82efd1}
-small,.label,.tools span,.status{font:13px monospace;color:#acb9c9;letter-spacing:.03em}
-nav{margin:20px 0;background:#1a2028;padding:4px;border-radius:12px}
-button{color:#dfe7ef;background:#25303b;border:1px solid #394655;min-height:44px;border-radius:8px;cursor:pointer;font:600 15px system-ui;flex:1}
-button:hover,button:focus-visible{border-color:#82efd1;filter:brightness(1.15)}
-nav button{background:transparent;border:0}
-.chosen,#run{background:#82efd1;color:#102823}
-h1{font-size:clamp(25px,4vw,36px);letter-spacing:-.04em;margin:4px 0}
-p{margin:0;color:#c4cdd7;line-height:1.5;max-width:660px}
-em,#add{color:#ffc079;font-style:normal;font-weight:bold}
-.grid{display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:22px}
-article{min-width:0}
-.label{margin:0 0 10px;color:#eff4f9;font-weight:bold;text-transform:uppercase}
-.label span{text-transform:none;color:#aab8ca;font-weight:400}
-.tray{margin-bottom:20px}
-.tray button{user-select:none;cursor:grab;text-align:left;padding:10px;color:#82efd1;font:bold 16px monospace;box-shadow:inset 0 -3px #0003}
-.tray span{display:block;color:#e3e7ed;font:14px monospace;margin-top:4px;white-space:nowrap}
-#drop{background:#151c23;border:1px dashed #516273;padding:6px;border-radius:10px;min-height:76px}
-#drop.ready{border-color:#82efd1;background:#183331}
-.empty{text-align:center;color:#aab8ca;padding:19px 0}
-.row{background:#222b36;padding:10px;color:#93a6b9;border-radius:5px;margin:2px;font:14px monospace}
-code{color:white;font-size:16px;margin-left:12px}
-.next{box-shadow:inset 3px 0 #ffbb70;background:#3c3128}
-.next:after{content:"NEXT";float:right;color:#ffc079;font-size:11px}
-.tools{margin:6px 0}
-.tools button{flex:0 0 70px;background:transparent}
-.tools span{margin-left:auto}
-.display,pre{background:#080d11;padding:16px;border:1px solid #283746;border-radius:10px;font:15px monospace}
-.read strong{font-size:29px}
-#bits{font-size:24px;letter-spacing:.35em;text-align:center;padding-top:8px}
-.controls{margin:10px 0}
-.status{margin-bottom:20px}
-pre{line-height:1.6;margin:0;user-select:all;color:#bfdfef}
-@media(max-width:680px){
-main{padding:12px 0}
-nav{margin:12px 0}
-.grid{grid-template-columns:1fr;gap:8px;margin-top:14px}
-.tray{margin-bottom:12px}
-.tray button{padding:8px 5px}
+:root{--accent:#ff8a4c;--mint:#68e0bd;--muted:#a3a8b4;--line:#33363f;--mono:"Fira Code",monospace}
+body{margin:0;background:#101115;color:#f5f4f1;font:16px system-ui,sans-serif}
+main{width:min(1090px,94%);margin:auto;padding-bottom:32px}
+header,.brand,nav,button,.label,h2,.tools,.controls,.read,.legend,.exit,.tray,.slot,.row{display:flex;align-items:center}
+header,.label,.legend{justify-content:space-between}
+header{height:78px;border-bottom:1px solid var(--line);position:relative}
+.brand{font-size:23px;letter-spacing:-1px;font-weight:700}
+.brand svg{margin-right:10px}
+.brand b,.eyebrow,h2 svg{color:var(--accent)}
+nav{position:absolute;left:50%;transform:translateX(-50%);background:#191b20;border:1px solid var(--line);padding:4px;border-radius:12px}
+button{color:var(--muted);background:none;min-height:40px;border:0;cursor:pointer;font:600 14px system-ui;border-radius:8px;gap:8px;justify-content:center;transition:background .15s,filter .15s}
+nav button{padding:0 20px}
+button:hover{filter:brightness(1.2);color:white}
+button:focus-visible{outline:2px solid white;outline-offset:2px}
+.chosen{color:white;background:#32353d;box-shadow:0 1px 5px #0005}
+.chosen svg{color:var(--accent)}
+small,.local,.legend,.status{font:13px var(--mono);color:var(--muted)}
+i{display:inline-block;width:7px;height:7px;margin:0 8px 1px 0;background:var(--mint);border-radius:50%;box-shadow:0 0 9px #67e9be55}
+.brief{position:relative;margin:24px 0;overflow:hidden;padding:24px 28px;background:linear-gradient(110deg,#242125,#211e21 55%,#33221f);border:1px solid #493630;border-radius:16px}
+.scene{position:absolute;width:49%;right:0;bottom:0;mask-image:linear-gradient(90deg,transparent,#000 26%)}
+.eyebrow{font:600 12px var(--mono);letter-spacing:1px;text-transform:uppercase}
+h1{font-size:clamp(28px,3vw,38px);letter-spacing:-.04em;margin:7px 0}
+p{margin:0;line-height:1.55;color:#c7c8d0}
+p b{color:var(--mint)}
+p em{color:#c6a9ff;font-weight:700;font-style:normal}
+p strong{color:white}
+.grid{display:grid;grid-template-columns:1.35fr 1fr;gap:20px}
+article{min-width:0;background:#1a1c22;border:1px solid #30333c;border-radius:16px;padding:22px}
+aside,.editor{display:flex;flex-direction:column;min-width:0}
+aside{gap:18px}
+h2{font-size:17px;margin:0;gap:10px;letter-spacing:-.02em}
+h2 svg{width:20px;height:20px}
+.tray{margin:18px 0 12px;gap:12px;border-bottom:1px solid var(--line);padding-bottom:24px}
+.tray button{flex:1;background:#173c36;box-shadow:0 3px #245a50;border:1px solid #357663;color:var(--mint);cursor:grab;user-select:none;align-items:start;flex-direction:column;position:relative;padding:11px 15px;gap:3px;font:700 17px var(--mono)}
+.tray button:after{content:"";position:absolute;top:13px;right:11px;width:10px;height:16px;background:radial-gradient(currentColor 1px,transparent 1.5px) 0 0/5px 5px;opacity:.65}
+.tray button:active{transform:translateY(2px);cursor:grabbing}
+.tray span{color:#ebf6f5;font:14px var(--mono);white-space:nowrap}
+#add{background:#35294a;border-color:#68528c;box-shadow:0 3px #524068;color:#c9aeff}
+.tools{gap:6px}
+.tools button{font-size:13px;gap:5px}
+.tools svg{width:16px}
+#drop{flex:1;border:1px solid #353842;background:radial-gradient(#292b33 .85px,transparent 1px) 0 0/14px 14px,#121419;padding:10px 16px;border-radius:11px;margin:10px 0 18px;display:grid;grid-template-rows:repeat(4,1fr) auto}
+#drop.ready{border-color:var(--mint);background-color:#10201d}
+.slot{position:relative;min-height:48px;gap:16px;border-bottom:1px solid #ffffff0c}
+.slot>small{color:#858d9f}
+.slot>div{flex:1}
+.empty{font:14px var(--mono);color:#afb6c4}
+.row{border-radius:6px;padding:7px 12px;background:#282c36;justify-content:space-between;font-size:16px}
+.next{box-shadow:inset 3px 0 var(--accent);background:#422c23}
+.next:after{content:"NEXT";font:12px var(--mono);color:#ffac76}
+.exit{gap:14px;font:15px var(--mono);color:#b4bbc9;padding:10px 0 3px}
+.exit small{margin-left:auto}
+.controls{gap:10px}
+.controls button{flex:1;min-height:46px;color:white;background:#31353f;border:1px solid #424550}
+#reset{background:transparent}
+#run{background:var(--accent);color:#22150d;border-color:#ffa471}
+#run svg{fill:currentColor}
+.display{margin:16px 0 12px;background:#101416;border:1px solid #303c3c;border-radius:10px;padding:16px;font-family:var(--mono)}
+.read{gap:14px}
+.read b{font-size:16px;color:var(--mint);background:#18352f;padding:4px 8px;border-radius:6px}
+.read strong{font-size:34px}
+.read>span{margin-left:auto;font-size:19px;color:var(--mint)}
+#bits{display:grid;grid-template-columns:repeat(8,1fr);gap:6px;margin:14px 0 6px}
+#bits span{background:#20272b;color:#aab7bf;border:1px solid #313d41;text-align:center;padding:8px 0;border-radius:6px;font-size:18px}
+#bits .on{background:var(--mint);border-color:#9ffbdf;color:#0b241e;box-shadow:0 0 12px #68e0bd30}
+.legend{font-size:11px;padding:0 4%}
+.status b{color:var(--mint)}
+.source{flex:1;display:flex;flex-direction:column}
+pre{margin:14px 0 0;padding:14px 18px;flex:1;background:#111318;font:14px/1.6 var(--mono);color:#b4d7ec;border-radius:8px;user-select:all;overflow:auto}
+@media(max-width:930px){
+.grid{grid-template-columns:1.2fr 1fr;gap:12px}
+article{padding:15px}
+.tray button{padding:10px}
 .tray span{font-size:12px}
-.display{padding:8px 14px}
+.scene{width:43%}
 }
+@media(max-width:760px){
+main{max-width:560px}
+header{height:62px}
+.local{display:none}
+.brand{font-size:18px}
+.brand svg{width:23px;margin-right:5px}
+nav{position:static;transform:none;padding:3px}
+nav button{padding:0 8px;min-height:36px;font-size:12px}
+nav svg{display:none}
+.brief{margin:10px 0;padding:14px}
+.eyebrow{font-size:10px;letter-spacing:.4px}
+h1{font-size:23px;margin:4px 0}
+.scene{width:120px;top:2px;right:-8px}
+p{font-size:13px;line-height:1.5}
+.grid{display:flex;flex-direction:column}
+article{padding:12px}
+h2{font-size:15px;gap:6px}
+small,.status{font-size:11px}
+.tray{gap:7px;margin:10px 0 4px;padding-bottom:13px}
+.tray button{padding:7px;font-size:14px}
+.tray button:after{right:5px;top:9px}
+.tools button{font-size:12px;padding:0 3px}
+#drop{padding:4px 10px;margin:0 0 9px;display:block}
+.slot{min-height:35px;gap:10px}
+.row{padding:5px 8px;font-size:14px}
+.exit{padding:5px 0;font-size:13px}
+.controls button{min-height:42px}
+aside{gap:12px}
+.display{padding:8px 12px;margin:9px 0}
+.read strong{font-size:24px}
+#bits{margin:7px 0 3px;gap:4px}
+#bits span{padding:4px 0;font-size:16px}
+}
+@media(max-width:400px){.scene{width:97px;top:3px}.brand svg{width:20px}nav button{padding:0 6px}}
+@media(max-width:355px){.scene,.brand svg{display:none}.tray span{font-size:11px}}
+@media(min-width:761px) and (max-height:850px){
+header{height:62px}
+.brief{margin:14px 0;padding:14px 22px}
+.scene{width:40%}
+h1{font-size:29px;margin:3px 0}
+article{padding:16px}
+.tray{margin:12px 0 6px;padding-bottom:15px}
+.slot{min-height:40px}
+.display{margin:10px 0;padding:10px 14px}
+#drop{margin:6px 0 12px}
+}
+@media(prefers-reduced-motion:reduce){button{transition:none}}
 </style>
