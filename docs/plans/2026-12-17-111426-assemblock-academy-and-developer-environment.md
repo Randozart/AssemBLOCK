@@ -75,6 +75,87 @@ Each campaign starts with a self-contained first job. Offer a short playable ref
 
 “Universal” means a common interface with explicit capability boundaries. The target matrix distinguishes emit, assemble, link, emulate and trace. No silent substitution for unsupported operations. Start with AArch64 and RV64, then add x86-64 and other profiles as each passes its own fixtures.
 
+### Full IDE design · 17 December 2026 amendment
+
+The [first workbench](2026-12-17-112120-first-workbench.md) and [visual redesign](2026-12-17-112916-workbench-ui.md) establish the starting point at `c80f654`. They share four slots, preset operands, one simulated register and a generated source preview. The following design describes planned capabilities. The four-slot limit and preset buttons belong to the prototype.
+
+#### Workspace layout
+
+Keep the program in the center while the user changes tools. Selecting an operation synchronizes the operand inspector, register highlights, source range and trace position wherever a mapping is known.
+
+| Area | Contents |
+|---|---|
+| Top bar | Project and file actions, undo and redo, target profiles, build, run, pause, stop, step and reverse step |
+| Left panel | Searchable instruction library, favorites, project files and reusable functions |
+| Center | Ordered portable program with adjacent, independently selectable architecture tracks. Toggle the control-flow graph without losing selection. |
+| Right panel | Machine state for the selected target, register lifetimes, flags, stack, memory and the selected instruction's operands, effects and documentation |
+| Bottom panel | Generated `.bad`, target assembly, bytes, diagnostics, metrics and execution trace |
+| Portrait | Keep the current block and compact register readout visible. Switch target tracks at the same operation. Open the library, inspectors and output in drawers. Provide tap and keyboard equivalents for dragging. |
+
+#### Instruction catalogue and operands
+
+Build the library from versioned Briev instruction and target definitions wherever available. Track coverage against each supported profile. Supplement gaps with reviewed descriptions and tested examples. Keep a compact favorites tray for common operations.
+
+- Browse portable movement, arithmetic, bitwise, comparisons, branching, memory, stack, SIMD and system operations. Browse native instructions separately by architecture and extension. Show whether each can be emitted, simulated, assembled or traced in the selected environment.
+- Search by mnemonic, alias or intent. For “multiply by two”, show applicable ADD, SHL and MUL forms with width, flag and overflow differences. Explain missing features and incompatible forms.
+- Every entry describes operand roles and widths, reads, writes, flags, clobbers, extension requirements, plain-language behavior and a small animated example. Link alternatives on other targets with their conditions for equivalence.
+- Drag a register into a socket or open a searchable picker. Distinguish compiler-allocated symbolic values (`counter`), portable registers (`r0`), target registers (`rax`, `x0`, `a0`) and special registers with target-specific restrictions. Include immediates, labels and structured addresses where legal. Explain invalid selections and never silently reinterpret a physical register on a target change.
+- Trace a value from its defining write to its uses and next overwrite. Show register aliases and partial writes. Distinguish possible paths through a branch from what the current execution actually did.
+
+#### Architecture tracks and generated source
+
+Each target column represents a profile including ISA extensions and ABI. Align groups by the portable operation or region they implement. For the packed sample below, selecting SEXTH highlights one AArch64 instruction and both RV64 shifts. Stepping by block reaches the same boundary on both machines. Stepping by instruction exposes the RV64 intermediate value.
+
+| Track state | What the user can do | Effect on source |
+|---|---|---|
+| Automatic | Inspect compiler-selected instructions and their provenance | Keep only the portable operation for this target |
+| Overridden | Drop or edit a target-specific implementation and inspect the resulting diff | Emit the explicit target alternative and retain the fallback |
+| Unsupported | Inspect the missing capability, change profile or supply a valid implementation | Preserve the program, block the affected build and explain why |
+
+For example, dropping an x86-64 LEA implementation onto a portable sum produces this region from Briev's [portable sum example](../../../briev-lang/examples/bad/portable-sum.bad).
+
+```asm
+site
+    add r0, r0, r1
+    x86_64 => leaq (r0,r1), r0
+end site
+```
+
+Here only the sum is observable. LEA leaves flags unchanged, so recheck the choice if flags become live. Validate operand order, widths, clobbers, memory effects and calling conventions. Show the generated diff before accepting an override. Removing it restores automatic selection, preserving other targets. Remove an empty site wrapper when the last override disappears.
+
+Map stable block IDs to source spans and sets of emitted instruction ranges. Support expansion, fusion, elimination and unknown mappings. For fused regions require an unambiguous source selection before editing. When the portable program changes, invalidate affected traces and revalidate overrides. Preserve invalid edits for repair. Never copy automatic disassembly into the source as an override.
+
+#### Beyond straight-line programs
+
+- **Control flow.** Link labels, conditional branches, fallthrough, loops and calls. Keep the linear listing and basic-block graph synchronized. Moving a block must expose changes to fallthrough before acceptance.
+- **Memory.** Inspect sections, symbols, stack frames and byte ranges. Build addresses from legal base, index, scale and displacement combinations. Drag a pointer onto the inspector to highlight touched bytes. Explain byte order, alignment and invalid accesses.
+- **Calls.** Show parameters, returns, ABI, stack alignment, saved registers and declared effects at each call. Illustrated failure case — a caller stores a live value in a caller-saved register, then calls a routine that overwrites it.
+- **Diagnostics.** Attach findings to blocks and targets. Check undefined reads, overwritten values, widths, extensions, stack balance, unreachable instructions, missing returns and override effects. Label guaranteed errors, possible hazards, runtime observations and unknowns separately.
+- **Reverse execution.** Begin with bounded simulator snapshots including memory changes, flags and program counter. Rewind, edit and replay from a valid state. Discard invalid future history. Offer native reverse stepping only when recorded state or deterministic replay supports it.
+- **Optimization.** Fork two variants and compare the same fixtures, initial state and observable effects. Display the metrics above per target, including unavailable fields. Show a counterexample before ranking an incorrect variant. Distinguish sampled agreement, exhaustive checks and proof.
+
+#### Project files and the source of truth
+
+Support multi-file projects, reusable functions, libraries, target profiles, linker configuration, test fixtures and reproducible artifacts. Keep versioned project data readable and diffable in Git. Keep private progress and machine-local preferences out of shared build inputs.
+
+Start with the structured document and deterministic export described below. Investigate making `shipment.bad` authoritative for program semantics, `shipment.assemblock` a disposable companion for visual layout, grouping and annotations, and `folio.toml` the build configuration where supported. Keep fixtures under `tests/` and resources under `assets/`. Avoid two independently editable copies of program logic.
+
+Adopt source-first storage only after an untouched file survives a byte-identical open/save cycle, an isolated block edit preserves unrelated text, external edits reconcile safely and deleting the companion leaves builds unchanged. Include comments, whitespace, labels, macros, raw regions, unknown syntax and target alternatives in the tests. On ambiguity, preserve the original and request reconciliation. Until then keep unrestricted import experimental.
+
+Provide a source block for operations the visual library cannot express. Preserve its exact text, target requirements and declared effects. Mark unknown effects conservatively and stop unsupported preview or analysis at that boundary. Keep export available even when simulation is incomplete.
+
+#### Academy progression and implementation checkpoints
+
+Academy reveals the same tools as each assignment needs them. Developer exposes all supported tools immediately. Switching modes must preserve the work and require no conversion.
+
+| Milestone | Demonstration required |
+|---|---|
+| Registers and arithmetic | Replace presets with sockets. Use MOV, select a register, change a width and inspect signedness, overflow and individual bits. |
+| Control flow, memory and calls | Follow a loop in both views, inspect a pointer, diagnose a clobber and rewind a stack write. |
+| Portability | Compare SEXTH across two machines. Add and remove the sum override, compile the generated source and confirm unaffected targets retain their behavior. Exercise a missing extension and a stale override. |
+| Optimization and projects | Compare variants against identical fixtures, reopen a project, rebuild outside the IDE and demonstrate a safe source round trip before adopting source-first storage. |
+| Systems and bare metal | Configure sections, linking, interrupts and a board. Boot the image and observe control transfer to a second stage inside AssemBLOCK. |
+
 ## Shared implementation and contracts
 
 Author application logic in Briev. Use .rbv for the interface, .bv for project data, validation, simulation, grading and tool coordination, and .bad for generated assembly. Compiler-generated browser bindings are expected. Keep handwritten JavaScript out of the application. Treat brievc, assemblers, linkers and QEMU as external tools. Prototype pointer events, file access, subprocess handling and trace capture early. Record missing Briev capabilities before committing to workarounds.
@@ -126,3 +207,5 @@ Record actual outcomes, affected contracts/docs, commits and evidence links as w
 - 2026-12-17T11:14:26+01:00 — Plan created before implementation.
 
 - 2026-12-17T11:18:20+01:00 — User-confirmed guiding goal — “The ambition is that someone could start by learning what MOV does and eventually build a bootloader without ever leaving AssemBLOCK.” Make MOV the first playable action before Double the shipment. Test the entire path from a blank learner profile through Academy into Developer. The learner must be able to build a bootloader, load a second stage, transfer control and see that stage produce a recognizable result in the emulator, all from within AssemBLOCK. A boot screen alone does not demonstrate the handoff. After toolchain setup, no external editor, terminal command or manual project conversion should be required.
+
+- 2026-12-17T11:43:06+01:00 — User-confirmed IDE direction. Extend the developer workbench design in this plan with parallel editable target tracks, operand selection, a full instruction catalogue and a path from guided lessons to systems projects. Preserve the existing staged delivery. Investigate lossless .bad editing before changing project storage. Check against compiler examples, local links and Git diff. Evidence belongs under ~/.cache/assemblock/ide-plan.

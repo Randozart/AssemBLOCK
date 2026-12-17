@@ -2,11 +2,29 @@
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const { execFileSync, spawnSync } = require('node:child_process');
-const { writeFileSync } = require('node:fs');
+const { writeFileSync, readFileSync } = require('node:fs');
 const { resolve } = require('node:path');
 const { pathToFileURL } = require('node:url');
 
-function checkTarget(source, arch, harness) {
+// Compare all 64 bits before reducing the outcome to a Linux exit code.
+function checkTarget(source, arch, expected) {
+    const harness = arch === 'aarch64'
+        ? `mov x0, #0
+mov x1, #0
+bl shipment
+ldr x2, =${expected}
+cmp x0, x2
+cset x0, ne
+mov x8, #93
+svc #0`
+        : `li a0, 0
+li a1, 0
+call shipment
+li a2, ${expected}
+xor a0, a0, a2
+snez a0, a0
+li a7, 93
+ecall`;
     const prefix = arch + '-linux-gnu-';
     const options = { cwd: 'build', stdio: 'pipe', timeout: 10000 };
     writeFileSync('build/' + arch + '.bad', source + '\n');
@@ -17,7 +35,7 @@ function checkTarget(source, arch, harness) {
     });
     execFileSync(prefix + 'ld', ['entry.o', arch + '.o', '-o', arch + '-test'], options);
     const run = spawnSync('qemu-' + arch, ['./' + arch + '-test'], options);
-    assert.equal(run.status, 12, String(run.error || run.stderr));
+    assert.equal(run.status, 0, String(run.error || run.stderr));
 }
 
 async function exercise(page) {
@@ -66,6 +84,83 @@ async function exercise(page) {
     return source;
 }
 
+async function compareTracks(page, expected) {
+    await page.click('#run');
+    await page.waitForFunction(x => document.querySelector('#value').textContent === String(x), expected);
+    const source = await page.textContent('#source');
+    for (const [arch, track] of [['aarch64', 'arm'], ['riscv64', 'rv']]) {
+        const lines = await page.locator('.row:visible [b-text^="' + track + '"]').allTextContents();
+        checkTarget(source, arch, expected);
+        const actual = readFileSync('build/' + arch + '.s', 'utf8').trim().split('shipment:\n')[1];
+        assert.equal(lines.join('\n') + '\nret', actual);
+    }
+}
+
+async function developer(page) {
+    const click = id => page.click('#' + id);
+    const select = (id, value) => page.selectOption('#' + id, String(value));
+    await click('dev');
+    await page.fill('#search', 'missing');
+    await page.getByText('No matching instructions').waitFor();
+    await page.fill('#search', 'DoUbLe');
+    assert.equal(await page.locator('.library button:visible').count(), 4);
+    await page.fill('#search', '');
+    await page.fill('#imm', '65536');
+    await click('op11');
+    assert.match(await page.innerText('.override .feedback'), /65535/);
+    await page.fill('#imm', '1.5');
+    await click('op11');
+    assert.equal(await page.locator('.row:visible').count(), 0);
+    await page.fill('#imm', '32769');
+    await select('dst', 1);
+    await page.dragAndDrop('#op11', '#drop');
+    await select('dst', 0);
+    await select('lhs', 1);
+    await click('op17');
+    await compareTracks(page, -32767);
+    assert.equal(await page.textContent('#bits'), '00000001');
+    await click('back');
+    assert.equal(await page.textContent('#value'), '0');
+    assert.equal(await page.textContent('.other span'), '32769');
+    await select('position', 2);
+    await click('op12');
+    await click('swap2');
+    assert.match(await page.innerText('.override .feedback'), /matching inputs/);
+    await select('rhs', 1);
+    await click('op12');
+    await click('swap2');
+    assert.match(await page.textContent('#source'), /riscv64 => slli r0, r1, 1/);
+    await compareTracks(page, 65538);
+    await click('arm2');
+    assert.match(await page.textContent('#source'), /aarch64 => lsl r0, r1, #1/);
+    await compareTracks(page, 65538);
+    await click('swap2');
+    assert.doesNotMatch(await page.textContent('#source'), /riscv64/);
+    await compareTracks(page, 65538);
+    await click('arm2');
+    assert.doesNotMatch(await page.textContent('#source'), /site/);
+    await compareTracks(page, 65538);
+    await select('rhs', 0);
+    for (const [id, expected] of [['op13',32769], ['op14',0], ['op15',32769], ['op16',32769]]) {
+        await click(id);
+        await compareTracks(page, expected);
+    }
+    await click('clear');
+    await page.fill('#imm', '9');
+    await click('op19');
+    await compareTracks(page, 18);
+    await click('clear');
+    await select('position', 0);
+    await click('op11');
+    await select('lhs', 0);
+    await click('op18');
+    await compareTracks(page, 18);
+    await click('op28');
+    await compareTracks(page, 36);
+    await page.click('summary');
+    assert.equal(await page.isVisible('#search'), false);
+}
+
 async function main() {
     const browser = await chromium.launch();
     try {
@@ -74,13 +169,14 @@ async function main() {
         const errors = [];
         page.on('pageerror', e => errors.push(e.message));
         const source = await exercise(page);
-        for (const width of [320, 390, 768, 1366]) {
+        await developer(page);
+        for (const width of [320, 390, 768, 801, 1024, 1152, 1366]) {
             await page.setViewportSize({ width, height: 800 });
             assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
         }
         assert.deepEqual(errors, []);
-        checkTarget(source, 'aarch64', 'bl shipment\nmov x8, #93\nsvc #0');
-        checkTarget(source, 'riscv64', 'call shipment\nli a7, 93\necall');
+        checkTarget(source, 'aarch64', 12);
+        checkTarget(source, 'riscv64', 12);
         console.log('Passed portrait editor and shipment.bad on AArch64 and RV64');
     } finally {
         await browser.close();

@@ -1,6 +1,7 @@
 <head>
 <title>AssemBLOCK · Register lab</title>
 </head>
+import { contains, to_lower_str } from "std/string.bv";
 let finished: Bool = false;
 // Four straight-line instructions. Empty slots always follow the program.
 let mode: Int = 0;
@@ -27,21 +28,149 @@ let bit1: Int = 0;
 let bit0: Int = 0;
 let hex: String = "00";
 
-defn assembly(op: Int) -> String {
-    term match op {
-        1 => "mov r0, 6",
-        2 => "add r0, r0, r0",
-        3 => "mov r0, 9",
-        _ => "",
+
+let other: Int = 0;
+let query: String = "";
+let showMove: Bool = true;
+let showAdd: Bool = true;
+let showSub: Bool = true;
+let showAnd: Bool = true;
+let showOr: Bool = true;
+let showXor: Bool = true;
+let showSign: Bool = true;
+let showArm: Bool = true;
+let showShift: Bool = true;
+let showSymbol: Bool = true;
+let noResults: Bool = false;
+let destination: Int = 0;
+let left: Int = 0;
+let right: Int = 0;
+let literal: String = "6";
+let slot: Int = 0;
+let notice: String = "Both input registers start at zero.";
+let arm1: String = "";
+let arm2: String = "";
+let arm3: String = "";
+let arm4: String = "";
+let rv1: String = "";
+let rv2: String = "";
+let rv3: String = "";
+let rv4: String = "";
+let lsl1: Bool = false;
+let lsl2: Bool = false;
+let lsl3: Bool = false;
+let lsl4: Bool = false;
+let shift1: Bool = false;
+let shift2: Bool = false;
+let shift3: Bool = false;
+let shift4: Bool = false;
+let symbolic: Bool = false;
+
+txn search(text: String) [true][query == text] {
+    query = text;
+    let q: String = to_lower_str(text);
+    showMove = contains("mov load literal li ldr", q);
+    showAdd = contains("add sum double arithmetic", q);
+    showSub = contains("sub subtract difference arithmetic", q);
+    showAnd = contains("and mask bitwise", q);
+    showOr = contains("or orr union bitwise", q);
+    showXor = contains("xor eor toggle bitwise", q);
+    showSign = contains("sexth sxth sign extend halfword", q);
+    showArm = contains("aarch64 lsl shift double override", q);
+    showShift = contains("rv64 slli shift double override", q);
+    showSymbol = contains("symbolic cargo double", q);
+    noResults = !(showMove || showAdd || showSub || showAnd || showOr || showXor || showSign || showArm || showShift || showSymbol);
+    term;
+}
+txn set_dest(n: Int) [true][destination == n] { destination = n; term; }
+txn set_left(n: Int) [true][left == n] { left = n; term; }
+txn set_right(n: Int) [true][right == n] { right = n; term; }
+txn set_literal(n: String) [true][literal == n] { literal = n; term; }
+txn set_slot(n: Int) [true][slot == n] { slot = n; term; }
+
+// Low decimal digit selects the operation. Tens encode destination, then
+// the two source registers. MOV uses the upper digits for its literal.
+defn block(kind: Int, dst: Int, lhs: Int, rhs: Int, imm: Int) -> Int {
+    when kind == 1 { term 1 + dst * 10 + imm * 100; };
+    term kind + dst * 10 + lhs * 100 + rhs * 1000;
+}
+// Only doubles carry flags above the register digits. Bit 0 selects
+// RV64 SLLI and bit 1 selects AArch64 LSL. MOV stores its literal there.
+defn overrides(op: Int) -> Int {
+    when op % 10 == 8 { term op / 10000; };
+    term 0;
+}
+defn mnemonic(kind: Int) -> String {
+    term match kind {
+        1 => "mov", 2 => "add", 3 => "sub", 4 => "and", 5 => "or",
+        6 => "xor", 7 => "sexth", 8 => "add", _ => "",
     };
 }
-defn execute(op: Int, x: Int) -> Int {
-    term match op {
-        1 => 6,
-        2 => x + x,
-        3 => 9,
-        _ => x,
+defn register_name(target: Int, id: Int) -> String {
+    let prefix: String = match target { 1 => "x", 2 => "a", _ => "r", };
+    term prefix + (id as String);
+}
+// Preview the assembler text for the supported compiler profiles only.
+defn listing(op: Int, target: Int) -> String {
+    when op == 0 { term ""; };
+    let k: Int = op % 10;
+    let dst: String = register_name(target, op / 10 % 10);
+    let lhs: String = register_name(target, op / 100 % 10);
+    let rhs: String = register_name(target, op / 1000 % 10);
+    let name: String = mnemonic(k);
+    when k == 1 {
+        let n: String = (op / 100) as String;
+        when target == 1 { term "ldr " + dst + ", =" + n; };
+        when target == 2 { term "li " + dst + ", " + n; };
+        term "mov " + dst + ", " + n;
     };
+    when k == 7 {
+        when target == 1 { term "sxth " + dst + ", w" + ((op / 100 % 10) as String); };
+        when target == 2 { term "slli " + dst + ", " + lhs + ", 48\nsrai " + dst + ", " + dst + ", 48"; };
+        term "sexth " + dst + ", " + lhs;
+    };
+    when target == 1 && overrides(op) >= 2 { term "lsl " + dst + ", " + lhs + ", #1"; };
+    when overrides(op) % 2 == 1 && target == 2 { term "slli " + dst + ", " + lhs + ", 1"; };
+    when target == 1 && k == 5 { name = "orr"; };
+    when target == 1 && k == 6 { name = "eor"; };
+    term name + " " + dst + ", " + lhs + ", " + rhs;
+}
+defn emit(op: Int) -> String {
+    when op == 0 { term ""; };
+    let line: String = listing(op, 0);
+    when op % 10 == 8 {
+        let args: String = register_name(0, op / 10 % 10) + ", " + register_name(0, op / 100 % 10);
+        let rows: String = "";
+        when overrides(op) >= 2 { rows = "    aarch64 => lsl " + args + ", #1\n"; };
+        when overrides(op) % 2 == 1 { rows = rows + "    riscv64 => slli " + args + ", 1\n"; };
+        term "    site\n    " + line + "\n" + rows + "    end site\n";
+    };
+    term "    " + line + "\n";
+}
+defn execute(op: Int, x: Int, y: Int) -> Int {
+    let lhs: Int = x;
+    let rhs: Int = x;
+    when op / 100 % 10 == 1 { lhs = y; };
+    when op / 1000 % 10 == 1 { rhs = y; };
+    let low: Int = lhs & 65535;
+    when low >= 32768 { low -= 65536; };
+    term match op % 10 {
+        1 => op / 100, 2 => lhs + rhs, 3 => lhs - rhs,
+        4 => lhs & rhs, 5 => lhs | rhs, 6 => lhs ^ rhs,
+        7 => low, 8 => lhs + lhs, 9 => lhs, _ => x,
+    };
+}
+// Reject invalid text before conversion, including empty and fractional inputs.
+defn parse_literal(text: String) -> Int {
+    when text::Length == 0 || text::Length > 5 { term -1; };
+    let n: Int = 0;
+    foreach i in 0..text::Length {
+        let c: Int = byte_at(text, i);
+        when c < 48 || c > 57 { term -1; };
+        n = n * 10 + c - 48;
+    };
+    when n > 65535 { term -1; };
+    term n;
 }
 defn digit(n: Int) -> String {
     term match n {
@@ -50,10 +179,6 @@ defn digit(n: Int) -> String {
         8 => "8", 9 => "9", 10 => "A", 11 => "B",
         12 => "C", 13 => "D", 14 => "E", _ => "F",
     };
-}
-defn emit(op: Int) -> String {
-    when op == 0 { term ""; };
-    term "    " + assembly(op) + "\n";
 }
 txn open_lab(n: Int) [true][mode == n] {
     mode = n;
@@ -67,30 +192,113 @@ txn cancel_drag [true][hand == 0] {
     hand = 0;
     term;
 }
-// 0 drops a held block. 4 clears and 5 undoes.
+// Commands 4/5 clear or remove the tail. 11..19 and 28 select library entries.
+// Commands 20..23 and 24..27 toggle one target on an existing double.
+// Return zero for unsupported edits so the original program stays intact.
+defn toggle_shift(old: Int, flag: Int) -> Int {
+    when old % 10 != 2 && old % 10 != 8 { term 0; };
+    let lhs: Int = old / 100 % 10;
+    when lhs != old / 1000 % 10 { term 0; };
+    let mask: Int = overrides(old) ^ flag;
+    let dst: Int = old / 10 % 10;
+    when mask == 0 { term block(2, dst, lhs, lhs, 0); };
+    term block(8, dst, lhs, lhs, 0) + mask * 10000;
+}
 txn edit(command: Int) [true][count >= 0 && count <= 4] {
-    let op: Int = command;
-    when op == 0 { op = hand; };
+    let cmd: Int = command;
+    when cmd == 0 { cmd = hand; };
     hand = 0;
-    when op > 3 || (op > 0 && count < 4) {
-        when op < 4 {
-            when count == 0 { a = op; };
-            when count == 1 { b = op; };
-            when count == 2 { c = op; };
-            when count == 3 { d = op; };
-            count += 1;
+    let index: Int = count + 1;
+    let op: Int = 0;
+    let changed: Bool = false;
+    let imm: Int = parse_literal(literal);
+    notice = "Both input registers start at zero.";
+    when symbolic && cmd != 4 { cmd = 0; notice = "Clear to leave the symbolic example."; };
+    when cmd == 1 { op = block(1, 0, 0, 0, 6); };
+    when cmd == 2 { op = 2; };
+    when cmd == 3 { op = block(1, 0, 0, 0, 9); };
+    when (cmd >= 11 && cmd <= 18) || cmd == 28 {
+        when slot > 0 { index = slot; };
+        op = block(cmd - 10, destination, left, right, imm);
+        when cmd == 18 { op = block(8, destination, left, left, 0) + 10000; };
+        when cmd == 28 { op = block(8, destination, left, left, 0) + 20000; };
+        when cmd == 11 && imm < 0 {
+            op = 0;
+            notice = "MOV needs a whole number from 0 to 65535.";
         };
-        when op == 4 { count = 0; };
-        when op == 5 && count > 0 { count -= 1; };
+    };
+    when cmd >= 20 && cmd <= 27 {
+        index = (cmd - 20) % 4 + 1;
+        let old: Int = match index { 1 => a, 2 => b, 3 => c, _ => d, };
+        let flag: Int = 1;
+        when cmd >= 24 { flag = 2; };
+        op = toggle_shift(old, flag);
+        notice = "Shift requires ADD with two matching inputs.";
+        when op > 0 { notice = "Track updated. Highlighted lines use explicit shifts."; };
+    };
+    when op > 0 && index > 4 { notice = "Full · select a line to replace it."; };
+    when op > 0 && index > count + 1 && index <= 4 { notice = "Fill the earlier lines first."; };
+    when op > 0 && index <= count + 1 && index <= 4 {
+        when index == 1 { a = op; };
+        when index == 2 { b = op; };
+        when index == 3 { c = op; };
+        when index == 4 { d = op; };
+        when index > count { count += 1; };
+        changed = true;
+    };
+    when cmd == 4 { count = 0; changed = true; };
+    when cmd == 5 && count > 0 { count -= 1; changed = true; };
+    when changed {
         when count < 4 { d = 0; };
         when count < 3 { c = 0; };
         when count < 2 { b = 0; };
         when count < 1 { a = 0; };
-        line1 = assembly(a);
-        line2 = assembly(b);
-        line3 = assembly(c);
-        line4 = assembly(d);
+        symbolic = false;
+        shift1 = overrides(a) % 2 == 1;
+        lsl1 = overrides(a) >= 2;
+        line1 = listing(a, 0);
+        shift2 = overrides(b) % 2 == 1;
+        lsl2 = overrides(b) >= 2;
+        line2 = listing(b, 0);
+        shift3 = overrides(c) % 2 == 1;
+        lsl3 = overrides(c) >= 2;
+        line3 = listing(c, 0);
+        shift4 = overrides(d) % 2 == 1;
+        lsl4 = overrides(d) >= 2;
+        line4 = listing(d, 0);
+        arm1 = listing(a, 1);
+        arm2 = listing(b, 1);
+        arm3 = listing(c, 1);
+        arm4 = listing(d, 1);
+        rv1 = listing(a, 2);
+        rv2 = listing(b, 2);
+        rv3 = listing(c, 2);
+        rv4 = listing(d, 2);
         source = "section .text\nglobal shipment\nshipment:\n" + emit(a) + emit(b) + emit(c) + emit(d) + "    ret";
+    };
+    when cmd == 19 && count > 0 { notice = "Clear first to load the symbolic example."; };
+    when cmd == 19 && count == 0 && imm < 0 { notice = "Use an integer from 0 to 65535."; };
+    when cmd == 19 && count == 0 && imm >= 0 {
+        symbolic = true;
+        changed = true;
+        count = 3;
+        a = block(1, 1, 0, 0, imm);
+        b = block(2, 1, 1, 1, 0);
+        c = block(9, 0, 1, 0, 0);
+        line1 = "let cargo = " + (imm as String);
+        line2 = "cargo += cargo";
+        line3 = "r0 = cargo";
+        arm1 = listing(a, 1);
+        arm2 = "add x1, x1, x1";
+        arm3 = "mov x0, x1";
+        rv1 = listing(a, 2);
+        rv2 = "add a1, a1, a1";
+        rv3 = "mv a0, a1";
+        source = "section .text\nglobal shipment\nshipment:\n    " + line1 + "\n    cargo += cargo\n    r0 = cargo\n    ret";
+        notice = "Compiler allocates cargo. Clear to leave this sample.";
+    };
+    when changed {
+        other = 0;
         pc = 0;
         value = 0;
         finished = false;
@@ -106,31 +314,38 @@ txn edit(command: Int) [true][count >= 0 && count <= 4] {
     };
     term;
 }
+// Replay the short pure prefix to step backward without retaining snapshots.
 txn advance(action: Int) [true][pc <= count] {
-    when action == 0 {
-        pc = 0;
-        value = 0;
-    };
     let stop: Int = pc + action;
-    when pc == 0 && pc < count && pc < stop { value = execute(a, value); pc += 1; };
-    when pc == 1 && pc < count && pc < stop { value = execute(b, value); pc += 1; };
-    when pc == 2 && pc < count && pc < stop { value = execute(c, value); pc += 1; };
-    when pc == 3 && pc < count && pc < stop { value = execute(d, value); pc += 1; };
+    when action == 0 { stop = 0; };
+    when action == 5 { stop = pc - 1; };
+    when stop < 0 { stop = 0; };
+    when stop > count { stop = count; };
+    value = 0;
+    other = 0;
+    foreach i in 0..stop {
+        let op: Int = match i { 0 => a, 1 => b, 2 => c, _ => d, };
+        let result: Int = execute(op, value, other);
+        when op / 10 % 10 == 0 { value = result; };
+        when op / 10 % 10 == 1 { other = result; };
+    };
+    pc = stop;
     finished = pc == count;
-    bit7 = value / 128 % 2;
-    bit6 = value / 64 % 2;
-    bit5 = value / 32 % 2;
-    bit4 = value / 16 % 2;
-    bit3 = value / 8 % 2;
-    bit2 = value / 4 % 2;
-    bit1 = value / 2 % 2;
-    bit0 = value / 1 % 2;
-    hex = digit(value / 16) + digit(value % 16);
+    let byte: Int = value & 255;
+    bit7 = byte / 128 % 2;
+    bit6 = byte / 64 % 2;
+    bit5 = byte / 32 % 2;
+    bit4 = byte / 16 % 2;
+    bit3 = byte / 8 % 2;
+    bit2 = byte / 4 % 2;
+    bit1 = byte / 2 % 2;
+    bit0 = byte / 1 % 2;
+    hex = digit(byte / 16) + digit(byte % 16);
     term;
 }
 hold true { reside; };
 <view>
-<main b-window:pointerup="cancel_drag" b-window:pointercancel="cancel_drag" b-window:blur="cancel_drag">
+<main b-class="{ 'studio': mode == 1 }" b-window:pointerup="cancel_drag" b-window:pointercancel="cancel_drag" b-window:blur="cancel_drag">
 
 <header><div class="brand"><svg width="35" height="36" viewBox="0 0 32 32" fill="#ff8546" aria-hidden="true"><path d="M1 9L16 1L31 9L16 17Z M1 13L16 21L31 13V18L16 26L1 18Z M1 22L16 30L31 22V26L16 34L1 26Z"/></svg>Assem<b>BLOCK</b></div>
 <nav aria-label="Workspace">
@@ -147,7 +362,7 @@ hold true { reside; };
 <div b-show="mode == 1">
 <div class="eyebrow">Developer &nbsp; / &nbsp; shipment.bad</div>
 <h1>Register lab</h1>
-<p>Start with r0 at zero. <b>MOV</b> replaces its value.<br/><em>ADD</em> doubles it. Adding a block rewinds.</p>
+<p>Set operands and placement in the library. Quick blocks always append.</p>
 </div>
 <svg class="scene" aria-hidden="true" viewBox="0 0 360 112" shape-rendering="crispEdges">
 <defs>
@@ -172,9 +387,35 @@ hold true { reside; };
 <use href="#wheel" x="133" y="75"/><use href="#wheel" x="158" y="75"/><use href="#wheel" x="230" y="75"/>
 </svg>
 </section>
+<div class="compact" b-show="mode == 1"><b>r0</b> <span b-text="value"></span><b>r1</b> <span b-text="other"></span><small>Step <span b-text="pc"></span> / <span b-text="count"></span></small></div>
 <div class="grid">
+<article class="library" b-show="mode == 1">
+<details open><summary>Instruction library</summary>
+<input type="search" id="search" placeholder="Search · try double" aria-label="Filter instructions" b-bind:value="query" />
+<div class="operands">
+<label>Write <select id="dst" b-bind:value="destination"><option value="0">r0 · x0 · a0</option><option value="1">r1 · x1 · a1</option></select></label>
+<label>Read A <select id="lhs" b-bind:value="left"><option value="0">r0 · x0 · a0</option><option value="1">r1 · x1 · a1</option></select></label>
+<label>Read B <select id="rhs" b-bind:value="right"><option value="0">r0 · x0 · a0</option><option value="1">r1 · x1 · a1</option></select></label>
+<label>Literal <input type="text" inputmode="numeric" value="6" maxlength="6" id="imm" b-bind:value="literal" /></label>
+<label>Place <select id="position" b-bind:value="slot"><option value="0">Append</option><option value="1">Line 1</option><option value="2">Line 2</option><option value="3">Line 3</option><option value="4">Line 4</option></select></label>
+</div>
+<div b-show="showMove"><button id="op11" b-on:pointerdown="pick(11)" b-on:click="edit(11)">MOV<span>Load literal</span></button></div>
+<div b-show="showAdd"><button id="op12" b-on:pointerdown="pick(12)" b-on:click="edit(12)">ADD<span>A + B</span></button></div>
+<div b-show="showSub"><button id="op13" b-on:pointerdown="pick(13)" b-on:click="edit(13)">SUB<span>A − B</span></button></div>
+<div b-show="showAnd"><button id="op14" b-on:pointerdown="pick(14)" b-on:click="edit(14)">AND<span>Mask A with B</span></button></div>
+<div b-show="showOr"><button id="op15" b-on:pointerdown="pick(15)" b-on:click="edit(15)">OR<span>A or B</span></button></div>
+<div b-show="showXor"><button id="op16" b-on:pointerdown="pick(16)" b-on:click="edit(16)">XOR<span>Toggle A with B</span></button></div>
+<div b-show="showSign"><button id="op17" b-on:pointerdown="pick(17)" b-on:click="edit(17)">SEXTH<span>Sign-extend A · 16 bits</span></button></div>
+<div b-show="showArm"><button id="op28" b-on:pointerdown="pick(28)" b-on:click="edit(28)">LSL<span>AArch64 · double A</span></button></div>
+<div b-show="showShift"><button id="op18" b-on:pointerdown="pick(18)" b-on:click="edit(18)">SLLI<span>RV64 · double A</span></button></div>
+<div b-show="showSymbol"><button id="op19" b-on:pointerdown="pick(19)" b-on:click="edit(19)">cargo<span>Double literal</span></button></div>
+<p b-show="noResults">No matching instructions</p>
+</details>
+</article>
+
 <article class="editor">
 <div class="label"><h2><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3H10V10H3ZM3 14H10V21H3ZM14 14H21V21H14ZM17 3V10M14 6H21"/></svg> Instructions</h2><small>Tap or drag to add</small></div>
+<div b-show="symbolic" class="feedback">Symbolic example · Clear to resume editing.</div>
 <div class="tray">
 <button id="mov" b-on:pointerdown="pick(1)" b-on:click="edit(1)">MOV <span>r0, 6</span></button>
 <button id="nine" b-on:pointerdown="pick(3)" b-on:click="edit(3)">MOV <span>r0, 9</span></button>
@@ -182,15 +423,24 @@ hold true { reside; };
 </div>
 <div class="label"><h2><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6H21M8 12H21M8 18H21M3 6H4M3 12H4M3 18H4"/></svg> Program <small><span b-text="count"></span>/4</small></h2>
 <div class="tools"><button id="undo" b-on:click="edit(5)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5L3 11L9 17M3 11H15Q21 11 21 19"/></svg> Undo</button><button id="clear" b-on:click="edit(4)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6H21M9 6V3H15V6M5 6L6 21H18L19 6M10 10V17M14 10V17"/></svg> Clear</button></div></div>
+<div class="tracks" b-show="mode == 1"><strong>Portable</strong><strong>AArch64</strong><strong>RV64</strong></div>
 <section id="drop" b-on:pointerup="edit(0)" b-class="{ 'ready': hand > 0 }">
-<div class="slot"><small>01</small><div b-show="count > 0"><div class="row" b-class="{ 'next': pc == 0 }"><code b-text="line1"></code></div></div><span class="empty" b-show="count == 0">＋ &nbsp; Add your first block</span></div>
-<div class="slot"><small>02</small><div b-show="count > 1"><div class="row" b-class="{ 'next': pc == 1 }"><code b-text="line2"></code></div></div><span class="empty" b-show="count == 1">＋ &nbsp; Add block</span></div>
-<div class="slot"><small>03</small><div b-show="count > 2"><div class="row" b-class="{ 'next': pc == 2 }"><code b-text="line3"></code></div></div><span class="empty" b-show="count == 2">＋ &nbsp; Add block</span></div>
-<div class="slot"><small>04</small><div b-show="count > 3"><div class="row" b-class="{ 'next': pc == 3 }"><code b-text="line4"></code></div></div><span class="empty" b-show="count == 3">＋ &nbsp; Add block</span></div>
+<div class="slot"><small>01</small><div b-show="count > 0"><div class="row" b-class="{ 'next': pc == 0 }"><code b-text="line1"></code><code class="native" b-text="arm1"></code><code class="native" b-text="rv1"></code></div></div><span class="empty" b-show="count == 0">＋ &nbsp; Add your first block</span></div>
+<div class="slot"><small>02</small><div b-show="count > 1"><div class="row" b-class="{ 'next': pc == 1 }"><code b-text="line2"></code><code class="native" b-text="arm2"></code><code class="native" b-text="rv2"></code></div></div><span class="empty" b-show="count == 1">＋ &nbsp; Add block</span></div>
+<div class="slot"><small>03</small><div b-show="count > 2"><div class="row" b-class="{ 'next': pc == 2 }"><code b-text="line3"></code><code class="native" b-text="arm3"></code><code class="native" b-text="rv3"></code></div></div><span class="empty" b-show="count == 2">＋ &nbsp; Add block</span></div>
+<div class="slot"><small>04</small><div b-show="count > 3"><div class="row" b-class="{ 'next': pc == 3 }"><code b-text="line4"></code><code class="native" b-text="arm4"></code><code class="native" b-text="rv4"></code></div></div><span class="empty" b-show="count == 3">＋ &nbsp; Add block</span></div>
 
 <div class="exit"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5V15H4M9 10L4 15L9 20"/></svg> ret <small>Fixed exit</small></div>
 </section>
-<div class="controls"><button id="reset" b-on:click="advance(0)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10A8 8 0 1 1 5 17M4 4V10H10"/></svg> Reset</button><button id="step" b-on:click="advance(1)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5L15 12L5 19ZM19 5V19"/></svg> Step</button><button id="run" b-on:click="advance(4)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4L20 12L6 20Z"/></svg> Run</button></div>
+<div class="controls"><button id="back" b-on:click="advance(5)">← Back</button><button id="reset" b-on:click="advance(0)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10A8 8 0 1 1 5 17M4 4V10H10"/></svg> Reset</button><button id="step" b-on:click="advance(1)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5L15 12L5 19ZM19 5V19"/></svg> Step</button><button id="run" b-on:click="advance(4)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4L20 12L6 20Z"/></svg> Run</button></div>
+<section class="override" b-show="mode == 1">
+<h2>Target overrides</h2>
+<p>Toggle a line to replace ADD with matching inputs by a shift. Tracks preview assembler text locally.</p>
+<div class="tools arm"><small>AArch64</small><button id="arm1" b-class="{ 'chosen': lsl1 }" b-on:click="edit(24)">01</button><button id="arm2" b-class="{ 'chosen': lsl2 }" b-on:click="edit(25)">02</button><button id="arm3" b-class="{ 'chosen': lsl3 }" b-on:click="edit(26)">03</button><button id="arm4" b-class="{ 'chosen': lsl4 }" b-on:click="edit(27)">04</button></div>
+<div class="tools"><small>RV64</small><button id="swap1" b-class="{ 'chosen': shift1 }" b-on:click="edit(20)">01</button><button id="swap2" b-class="{ 'chosen': shift2 }" b-on:click="edit(21)">02</button><button id="swap3" b-class="{ 'chosen': shift3 }" b-on:click="edit(22)">03</button><button id="swap4" b-class="{ 'chosen': shift4 }" b-on:click="edit(23)">04</button></div>
+<div class="feedback" role="status" b-text="notice"></div>
+</section>
+
 </article>
 <aside>
 <article class="register">
@@ -200,6 +450,7 @@ hold true { reside; };
 <div id="bits"><span b-text="bit7" b-class="{ 'on': bit7 == 1 }"></span><span b-text="bit6" b-class="{ 'on': bit6 == 1 }"></span><span b-text="bit5" b-class="{ 'on': bit5 == 1 }"></span><span b-text="bit4" b-class="{ 'on': bit4 == 1 }"></span><span b-text="bit3" b-class="{ 'on': bit3 == 1 }"></span><span b-text="bit2" b-class="{ 'on': bit2 == 1 }"></span><span b-text="bit1" b-class="{ 'on': bit1 == 1 }"></span><span b-text="bit0" b-class="{ 'on': bit0 == 1 }"></span></div>
 <div class="legend"><span>7</span>Low byte<span>0</span></div>
 </div>
+<div class="other"><b>r1</b> <span b-text="other"></span><small>x1 · a1</small></div>
 <div class="status" role="status">Executed <span b-text="pc"></span> / <span b-text="count"></span>
 <span b-show="mode == 0"><span b-show="finished"><span b-show="pc > 0"><b b-show="value == 12"> · Delivered ✓</b><span b-show="value != 12"> · Target 12</span></span></span></span></div>
 </article>
@@ -335,4 +586,83 @@ article{padding:16px}
 #drop{margin:6px 0 12px}
 }
 @media(prefers-reduced-motion:reduce){button{transition:none}}
+.native,.other,.studio .editor>.label:first-child,.studio .scene{display:none}
+.studio{width:min(1450px,96%)}
+.studio .brief{background:none;border:0;padding:0;margin:18px 0}
+.studio .eyebrow{display:none}
+.studio h1{font-size:24px}
+.studio .grid{grid-template-columns:255px minmax(0,1fr) minmax(285px,25%);gap:14px;align-items:start}
+.studio article{padding:16px}
+.library input,.library select,.override select{color:white;background:#101318;padding:8px;border:1px solid #444854;border-radius:6px;font:13px var(--mono);width:100%;min-width:0}
+#search{margin:14px 0}
+.operands{display:grid;gap:7px;border-bottom:1px solid var(--line);padding-bottom:14px;margin-bottom:8px}
+.operands label{display:grid;grid-template-columns:62px 1fr;align-items:center;color:#bbbfc9;font-size:13px}
+.library button{justify-content:space-between;width:100%;color:var(--mint);font:600 14px var(--mono);cursor:grab;user-select:none;padding:6px}
+.library button:hover{background:#292c35}
+.library button span{font:13px system-ui;color:#d4d7e0}
+#op18,#op19,#op28{color:#d8baff}
+.studio .native{display:block;color:#a6cde2}
+.studio .row,.tracks{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.tracks{margin:14px 0 0;padding-left:52px;color:var(--muted);font:12px var(--mono)}
+.studio .row{background:#232630;font:13px var(--mono);position:relative;padding:13px 6px}
+.studio .row code{white-space:pre-wrap;overflow-wrap:anywhere}
+.studio .next:after{content:"";position:absolute}
+.studio #drop{padding:8px;display:block}
+.studio .slot{min-height:75px;gap:8px}
+.studio .slot>div{min-width:0}
+.studio .other{display:flex;gap:14px;align-items:center;font:17px var(--mono);padding:10px 0 16px}
+.other small{margin-left:auto}
+.other b{color:var(--mint)}
+.override{margin-top:14px;border-top:1px solid var(--line);padding-top:14px}
+.override p,.hint{font-size:13px;margin:6px 0;color:#b9becc}
+.override button{background:#353144;color:#e0c8ff;flex:1}
+.feedback{font:13px/1.5 var(--mono);color:var(--accent);margin-top:12px}
+.studio #bits{gap:3px}
+.studio .display{padding:10px}
+.studio .controls button{font-size:13px;gap:3px}
+.studio pre{padding:10px;font-size:12px}
+@media(max-width:1150px){
+.studio .grid{grid-template-columns:230px minmax(0,1fr)}
+.studio aside{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr}
+}
+@media(max-width:800px){
+.studio .grid{display:flex;flex-direction:column;align-items:stretch}
+.studio .library{padding:12px}
+.studio .library details>div:not(.operands){display:inline-block;width:49%}
+.studio .library button{gap:3px;flex-wrap:wrap}
+.studio .library button span{font-size:11px}
+.operands{grid-template-columns:1fr 1fr}
+.operands label{display:block}
+.studio aside{display:flex}
+.studio .row{font-size:11px;padding:8px 4px;gap:4px}
+.tracks{padding-left:34px;font-size:11px}
+.studio .controls svg,.controls svg{display:none}
+.controls button{font-size:13px;padding:0 3px}
+.studio article{padding:10px}
+}
+.studio .tray{padding-bottom:10px;margin:0 0 6px}
+.studio .tray button{flex-direction:row;align-items:center;font-size:13px;padding:8px;gap:6px}
+.studio .tray button:after{display:none}
+.studio .tray span{font-size:12px}
+.studio .slot{min-height:60px}
+.studio .next{background:#382921}
+.studio .override .chosen{background:#73519c;color:white}
+.studio .override .chosen:after{content:" · SLLI";font-size:11px}
+@media(max-width:610px){
+.studio .tray button{flex-direction:column;gap:0;padding:4px}
+.studio .tray span{font-size:11px}
+.studio .override button{flex-direction:column;gap:0}
+.studio .override .chosen:after{content:"SLLI"}
+}
+summary{cursor:pointer;font-size:17px;font-weight:650}
+.compact{display:none}
+@media(max-width:1150px){
+.studio .compact{position:sticky;top:0;display:flex;gap:12px;align-items:center;font:14px var(--mono);z-index:2;background:#12161a;padding:12px;border:1px solid var(--line);border-radius:8px;margin-bottom:10px}
+.compact b{color:var(--mint)}
+.compact small{margin-left:auto}
+}
+.override .tools{margin-top:5px}
+.override .tools small{width:60px}
+.studio .override .arm .chosen:after{content:" · LSL"}
+@media(max-width:610px){.studio .override .arm .chosen:after{content:"LSL"}}
 </style>

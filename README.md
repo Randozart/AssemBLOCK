@@ -1,17 +1,27 @@
 # AssemBLOCK
 
-From MOV to bootloader. This first local prototype covers MOV and ADD.
+From MOV to bootloader. This local prototype shares a four-block program between Academy and Developer.
 
 Run `make build` with a current Briev checkout in `../briev-lang` and its release compiler built. Override the location with `make build BRIEV_ROOT=/path/to/briev-lang`. Open `build/index.html` directly in a browser.
 
-1. In Academy, tap **MOV r0, 6** and **ADD r0, r0, r0**. Desktop users can drag each button to the program. Keyboard users can tab to a button and press Enter.
-2. Press **Step** twice. The orange marker shows the next instruction. Watch r0 change from zero to 6 to 12.
-3. Switch to **Developer** to inspect the same program without the assignment. Clear it and try loading 9 and doubling three times. Select the source box to copy the function.
+## First delivery
 
-Both tabs share one temporary four-block sequence. Edits rewind the register. Reset keeps the program. Reloading discards it. Operands are presets. The preview starts with r0 at zero and shows the low byte. The generated function takes its initial r0 from its caller and ends in a fixed ret. The exercise checks the final value only.
+1. In Academy, tap **MOV r0, 6** and **ADD r0, r0, r0**. Desktop users can drag each button to the program. Keyboard users can tab to a button and press Enter.
+2. Press **Step** twice. Watch r0 change from zero to 6 to 12. **Back** replays one fewer instruction. Reset keeps the program.
+3. Switch to **Developer**. Under **Target overrides**, select line **02** for AArch64, RV64 or both. The portable ADD remains visible while LSL or SLLI replaces the corresponding target instruction. Inspect the generated `site` in the source panel. Toggle again to restore automatic selection.
+
+## Register lab
+
+- Search by mnemonic or keyword such as `double`. Set **Write**, **Read A**, **Read B** and **Place** before clicking or dragging a library entry. Quick blocks always append. Replacing a line discards its overrides. Undo removes the final instruction. Edits rewind both registers. Reloading discards this session.
+- MOV loads a decimal literal from 0 to 65535. ADD, SUB, AND, OR and XOR read A and B. SEXTH sign-extends A's low 16 bits. LSL and SLLI create doubling blocks with a target override. Overrides apply only to ADD with matching input registers.
+- Try MOV with Write r1 and literal 32769, then SEXTH with Write r0 and Read A r1. Run to get −32767. Compare one AArch64 instruction with two RV64 shifts. Decimal shows the signed result. The r0 bit cells and hex show only its low byte.
+- To try symbolic allocation, clear the program, enter a literal and choose **cargo**. This fixed example doubles a symbolic value and returns it in r0. Clear to leave the example. General symbolic editing and arbitrary physical registers remain planned.
+- The simulator initializes both registers to zero. A caller of the exported function supplies those inputs. The picker shows the two logical registers alongside their target mappings. Select the source box to copy the function.
 
 ## Verification
 
-Run `make test` with Node, Playwright installed in the Briev checkout, Playwright Chromium, GNU cross-binutils for aarch64-linux-gnu and riscv64-linux-gnu, and QEMU user emulators on PATH. The external test drives Chromium, checks the displayed source and runs the two-instruction solution through brievc and QEMU using Linux exit status. It checks the low byte only. No test code ships in the app. The application is authored in [index.rbv](index.rbv).
+The [RBV app](index.rbv) simulates portable operations and previews assembler text with local formatting rules for the two tested profiles. It does not invoke a compiler or emulator in the browser.
+
+Run `make test` with Node, Playwright installed in the Briev checkout, Playwright Chromium, GNU cross-binutils for aarch64-linux-gnu and riscv64-linux-gnu, and QEMU user emulators on PATH. The external test drives Chromium, compares example tracks with brievc assembly and checks the full return register inside each emulated process. No test code ships in the app.
 
 See the [master plan](docs/plans/2026-12-17-111426-assemblock-academy-and-developer-environment.md) for separate projects, persistence, full native traces and bootloader milestones.
