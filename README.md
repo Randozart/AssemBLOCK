@@ -16,15 +16,39 @@ Run `make build` with a current Briev checkout in `../briev-lang` and its releas
 - The program canvas scrolls with a virtual window: only visible rows plus a bounded margin are rendered, so long programs stay responsive. The UI accepts up to 512 entry instructions and rejects the next insertion with a visible notice.
 - On touch or keyboard, select a program block or **+**, then choose a replacement or insertion from the library. Use the up/down arrows or the start/end links to move a selected block, or **Delete** to remove it. Moving preserves overrides. Replacing discards them. Undo restores one edit, including Clear. Edits rewind both registers. Reloading discards this session.
 - MOV loads a decimal literal from 0 to 65535. ADD, SUB, AND, OR and XOR read A and B. SEXTH sign-extends A's low 16 bits. LSL and SLLI create doubling blocks with a target override. Overrides apply only to ADD with matching input registers; click a target cell to toggle its override.
-- Try MOV with Write r1 and literal 32769, then SEXTH with Write r0 and Read A r1. Run to get −32767. Compare one AArch64 instruction with two RV64 shifts. Decimal shows the signed result. The r0 bit cells and hex show only its low byte.
+- Try MOV with Write r1 and literal 32769, then SEXTH with Write r0 and Read A r1. Run to get −32767. Compare one AArch64 instruction with two RV64 shifts. The original r0 readout shows the signed value at the selected width; its bit cells and hex show only the low byte.
 - To try symbolic allocation, clear the program, enter a literal and choose **cargo**. This fixed example doubles a symbolic value and returns it in r0. Clear to leave the example. General symbolic editing and arbitrary physical registers remain planned.
 - The simulator initializes both registers to zero. A caller of the exported function supplies those inputs. Use **Download .bad** to save the complete function, including any referenced definition.
+
+### Word calculator (ISA-002)
+
+The Developer register panel has **Width** (8/16/32/64) and **Mode**
+(Unsigned/Signed) controls. Supported evaluation is 8-bit and 16-bit
+signed/unsigned plus 32-bit signed; the default remains 32-bit signed so
+Academy and existing fixtures behave exactly as before. Changing width or mode
+rewinds execution so an old result is never relabelled under a new
+interpretation.
+
+- **255 + 1 · 8** builds `MOV r0,255; MOV r1,1; ADD r0,r0,r1` and runs it:
+  r0 becomes `0`, the 8-bit wide binary is `00000000`, carry is set and
+  overflow is clear. **255 + 1 · 16** reaches `256` (`0000000100000000`) with
+  no carry. **127 + 1 · s8** gives signed `-128` (unsigned `128`,
+  `10000000`), no carry and overflow set.
+- The panel shows full-width binary and hex, separate unsigned and signed
+  decimal readouts, and carry/borrow plus overflow. `—` means the last
+  committed operation does not define that flag (for example a MOV, bitwise
+  operation or shift). Flags describe the last committed instruction, not a
+  guessed condition from the current value.
+- `64` bits and unsigned `32` bits are explicit unsupported boundaries for
+  this 32-bit browser simulator. They show a reason, fault on Run, and change
+  **Download .bad** to **Export refused** without producing a file. Return to a
+  supported width/mode to export again.
 
 ## Edit a placed instruction
 
 Select a portable block in Developer. Its operand strip starts with the values already in the block. Tap **Write**, **A** or **B** to switch between r0 and r1, or type a new MOV literal. **Apply** updates that line and rewinds execution. **Cancel** discards the draft. To change the opcode, select a replacement from the library. Inline calls have no editable arguments and the symbolic example is fixed.
 
-The register panel aligns the simulator’s two logical values with the selected targets. AArch64 x0 and x1 correspond to RV64 a0 and a1 (x10 and x11). The draft row shows reads and writes before applying an edit. Orange marks the final destination of the last simulated step. Both byte displays show the low eight bits. The mappings describe the preview, not live QEMU state.
+The register panel aligns the simulator’s two logical values with the selected targets. AArch64 x0 and x1 correspond to RV64 a0 and a1 (x10 and x11). The draft row shows reads and writes before applying an edit. Orange marks the final destination of the last simulated step. Both legacy byte displays show the low eight bits, while the word-calculator panel adds full-width binary/hex, signed and unsigned readouts, carry/overflow and explicit target/export support. The mappings describe the preview, not live QEMU state.
 
 ## Make a reusable block
 

@@ -34,17 +34,22 @@ import {
 import {
     OpArgs,
     OpSpec,
+    bitString,
+    exportableWidth,
+    hexString,
     lookupByKind,
     mnemonicForKind,
     overrideMask,
     roleForKind,
     searchMatches,
-    validate
+    unsignedText,
+    validate,
+    widthSupportSummary
 } from "./src/instructions.bv";
 import {
     ExecState,
     replayPrefix,
-    starterFixture,
+    runtimeFixture,
     starterLimits
 } from "./src/execution.bv";
 import {
@@ -141,6 +146,17 @@ let bit2: Int = 0;
 let bit1: Int = 0;
 let bit0: Int = 0;
 let hex: String = "00";
+// ISA-002 word-aware calculator state. Defaults preserve the 32-bit signed
+// legacy simulator; the Developer panel can switch width/interpretation.
+let width: Int = 32;
+let signedness: Int = 1;
+let wideBinary: String = "00000000000000000000000000000000";
+let wideHex: String = "00000000";
+let unsignedValue: String = "0";
+let carryLabel: String = "—";
+let overflowLabel: String = "—";
+let exportAllowed: Bool = true;
+let supportText: String = "Calculator: 32-bit signed · export ok";
 
 // Virtual window state. The native scroll offset is mirrored into Briev so
 // only the visible IDs plus a bounded overscan are rendered.
@@ -428,7 +444,8 @@ txn sync_view(fullDocument: Int) [true][count >= 0] {
         revision = view.revision;
         modelCount = view.count;
         modelError = view.modelError;
-        fileUrl = download_url(source);
+        when exportAllowed { fileUrl = download_url(source); };
+        when !exportAllowed { fileUrl = "#"; };
         limitCount = maxInstructions();
     };
     let win: EditorWindow = currentWindow(documents[0], scrollOffset, viewportHeight);
@@ -439,6 +456,31 @@ txn sync_view(fullDocument: Int) [true][count >= 0] {
     term;
 };
 
+defn flagText(defined: Bool, set: Bool) -> String {
+    when !defined { term "—"; };
+    when set { term "1 · set"; };
+    term "0 · clear";
+};
+
+// Refresh the calculator's interpretation of the current r0 without changing
+// execution state. Unsupported widths get an explicit placeholder and leave
+// the support sentence visible instead of inventing a 64-bit value.
+txn refresh_calculator [true][width >= 0] {
+    exportAllowed = exportableWidth(width, signedness);
+    supportText = widthSupportSummary(width, signedness);
+    when exportAllowed {
+        wideBinary = bitString(value, width);
+        wideHex = hexString(value, width);
+        unsignedValue = unsignedText(value, width);
+    };
+    when !exportAllowed {
+        wideBinary = "—";
+        wideHex = "—";
+        unsignedValue = "—";
+    };
+    term;
+};
+
 // A program edit invalidates execution history without changing view choices.
 txn reset_execution [true][pc >= 0] {
     pc = 0;
@@ -446,6 +488,8 @@ txn reset_execution [true][pc >= 0] {
     other = 0;
     lastWrite = 0 - 1;
     finished = false;
+    carryLabel = "—";
+    overflowLabel = "—";
     bit7 = 0;
     bit6 = 0;
     bit5 = 0;
@@ -458,6 +502,40 @@ txn reset_execution [true][pc >= 0] {
     otherHex = "00";
     otherBits = "00000000";
     runRevision = documentRevision();
+    refresh_calculator();
+    term;
+};
+
+// Width and interpretation are environment choices, not document edits.
+// Changing either rewinds execution so old results are never relabeled.
+txn set_width(w: Int) [true][width >= 0] {
+    when (w == 8 || w == 16 || w == 32 || w == 64) && width != w {
+        width = w;
+        reset_execution();
+        sync_view(1);
+        when w == 8 { notice = "Width set to 8 bits · execution reset."; };
+        when w == 16 { notice = "Width set to 16 bits · execution reset."; };
+        when w == 32 { notice = "Width set to 32 bits · execution reset."; };
+        when w == 64 { notice = "Width set to 64 bits · evaluation unavailable."; };
+    };
+    term;
+};
+
+txn set_signedness(s: Int) [true][signedness >= 0] {
+    when (s == 0 || s == 1) && signedness != s {
+        signedness = s;
+        reset_execution();
+        sync_view(1);
+        when s == 0 { notice = "Unsigned interpretation selected · execution reset."; };
+        when s == 1 { notice = "Signed interpretation selected · execution reset."; };
+    };
+    term;
+};
+
+txn attempt_export [true][width >= 0] {
+    when !exportAllowed {
+        notice = "Export refused · choose a supported width and signedness.";
+    };
     term;
 };
 
@@ -1204,12 +1282,16 @@ txn advance(action: Int) [true][pc >= 0] {
     when target < 0 && action != 4 { target = 0; };
     // The execution module replays ordered instruction IDs from the Document;
     // no fixed slot array is involved.
-    let state: ExecState = replayPrefix(documents[0], starterFixture(), starterLimits(), target);
+    let state: ExecState = replayPrefix(
+        documents[0], runtimeFixture(width, signedness), starterLimits(), target
+    );
     pc = state.blockIndex;
     value = state.r0;
     other = state.r1;
     lastWrite = state.lastWrite;
     finished = state.halted;
+    carryLabel = flagText(state.carryDefined, state.carry);
+    overflowLabel = flagText(state.overflowDefined, state.overflow);
     when action == 4 && state.stop == "budget" { notice = "Budget reached · Step or Run to continue."; };
     when state.stop == "fault" { notice = state.error; };
     let low: Int = other & 255;
@@ -1229,9 +1311,45 @@ txn advance(action: Int) [true][pc >= 0] {
     bit1 = byte / 2 % 2;
     bit0 = byte / 1 % 2;
     hex = digit(byte / 16) + digit(byte % 16);
+    refresh_calculator();
     sync_view(0);
     term;
 }
+
+// Calculator presets replace the program with MOV/MOV/ADD, select the word
+// interpretation and run immediately. The fixture itself stays zero-initialised;
+// the preset instructions are the visible inputs.
+txn calculator_preset(kind: Int) [true][width >= 0] {
+    when kind >= 0 && kind <= 2 {
+        let first: Int = 255;
+        let second: Int = 1;
+        let presetWidth: Int = 8;
+        let presetSignedness: Int = 0;
+        when kind == 1 { presetWidth = 16; };
+        when kind == 2 { first = 127; presetWidth = 8; presetSignedness = 1; };
+        width = presetWidth;
+        signedness = presetSignedness;
+        let firstIns: Instruction = instructionFromOp(block(1, 0, 0, 0, first), "");
+        let secondIns: Instruction = instructionFromOp(block(1, 1, 0, 0, second), "");
+        let sumIns: Instruction = instructionFromOp(block(2, 0, 0, 1, 0), "");
+        let items: List<Instruction> = [];
+        items <- firstIns;
+        items <- secondIns;
+        items <- sumIns;
+        let command: EditCommand = Restore(RestoreCommand {
+            bodyId: documents[0].entryBodyId,
+            instructions: items,
+        });
+        commit_change(command, "", 0);
+        reset_execution();
+        sync_view(1);
+        when kind == 0 { notice = "255 + 1 wraps to 0 at 8 bits · carry set."; };
+        when kind == 1 { notice = "255 + 1 reaches 256 at 16 bits · no carry."; };
+        when kind == 2 { notice = "Signed 127 + 1 overflows to -128 at 8 bits."; };
+        advance(4);
+    };
+    term;
+};
 hold true { reside; };
 <view>
 <main b-class="{ 'studio': mode == 1 }" b-window:pointerup="cancel_drag" b-window:pointercancel="cancel_drag" b-window:blur="cancel_drag">
@@ -1396,13 +1514,52 @@ hold true { reside; };
 <div id="bits"><span b-text="bit7" b-class="{ 'on': bit7 == 1 }"></span><span b-text="bit6" b-class="{ 'on': bit6 == 1 }"></span><span b-text="bit5" b-class="{ 'on': bit5 == 1 }"></span><span b-text="bit4" b-class="{ 'on': bit4 == 1 }"></span><span b-text="bit3" b-class="{ 'on': bit3 == 1 }"></span><span b-text="bit2" b-class="{ 'on': bit2 == 1 }"></span><span b-text="bit1" b-class="{ 'on': bit1 == 1 }"></span><span b-text="bit0" b-class="{ 'on': bit0 == 1 }"></span></div>
 <div class="legend"><span>7</span>Low byte<span>0</span></div>
 </div>
+<section class="calculator" b-show="mode == 1" aria-label="Word calculator" aria-live="polite">
+<div class="wordControls">
+<div class="wordGroup" role="group" aria-label="Word width"><small>Width</small>
+<button id="width8" b-on:click="set_width(8)" b-class="{ 'chosen': width == 8 }">8</button>
+<button id="width16" b-on:click="set_width(16)" b-class="{ 'chosen': width == 16 }">16</button>
+<button id="width32" b-on:click="set_width(32)" b-class="{ 'chosen': width == 32 }">32</button>
+<button id="width64" b-on:click="set_width(64)" b-class="{ 'chosen': width == 64 }">64</button>
+</div>
+<div class="wordGroup" role="group" aria-label="Integer interpretation"><small>Mode</small>
+<button id="modeUnsigned" b-on:click="set_signedness(0)" b-class="{ 'chosen': signedness == 0 }">Unsigned</button>
+<button id="modeSigned" b-on:click="set_signedness(1)" b-class="{ 'chosen': signedness == 1 }">Signed</button>
+</div>
+</div>
+<div class="presets" aria-label="Calculator presets">
+<button id="preset255x8" b-on:click="calculator_preset(0)">255 + 1 · 8</button>
+<button id="preset255x16" b-on:click="calculator_preset(1)">255 + 1 · 16</button>
+<button id="preset127x8" b-on:click="calculator_preset(2)">127 + 1 · s8</button>
+</div>
+<div class="wideRead">
+<div><small>Unsigned</small><strong id="unsignedValue" b-text="unsignedValue"></strong></div>
+<div><small>Signed</small><strong id="signedValue" b-text="value"></strong></div>
+<div><small>Hex</small><code id="wideHex">0x<span b-text="wideHex"></span></code></div>
+</div>
+<div class="wordBinary">
+<div class="sub"><span>Binary · <b b-text="width"></b> bits</span><span>Flags · last operation</span></div>
+<code id="wideBits" b-text="wideBinary"></code>
+</div>
+<div class="wordFlags">
+<div><small>Carry / borrow</small><b id="carryFlag" b-text="carryLabel"></b></div>
+<div><small>Overflow</small><b id="overflowFlag" b-text="overflowLabel"></b></div>
+</div>
+<p id="supportText" class="supportText" b-text="supportText"></p>
+<div class="targetSupport" aria-label="Target and export support">
+<span b-show="exportAllowed">Portable ok</span><span b-hide="exportAllowed">Portable unavailable</span>
+<span b-show="armVisible"><span b-show="exportAllowed">AArch64 ok</span><span b-hide="exportAllowed">AArch64 unavailable</span></span>
+<span b-show="rvVisible"><span b-show="exportAllowed">RV64 ok</span><span b-hide="exportAllowed">RV64 unavailable</span></span>
+</div>
+</section>
 <div class="other"><b>r1</b> <span b-text="other"></span><small>0x<span b-text="otherHex"></span></small></div>
 <div class="secondByte" b-show="mode == 1"><code b-text="otherBits"></code><small>Low byte</small></div>
 <div class="status" role="status">Executed <span b-text="pc"></span> / <span b-text="count"></span>
 <span b-show="mode == 0"><span b-show="finished"><span b-show="pc > 0"><b b-show="value == 12"> · Delivered ✓</b><span b-show="value != 12"> · Target 12</span></span></span></span></div>
 </article>
 <article class="source" b-attr="data-model-count: modelCount"><span id="modelRevision" hidden b-attr="data-model-revision: revision"></span><div class="label"><h2><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 6L1 12L7 18M17 6L23 12L17 18M14 3L10 21"/></svg> Source</h2><small b-attr="data-model-error: modelError">shipment.bad</small></div>
-<a id="download" download="shipment.bad" b-attr="href: fileUrl">↓ Download .bad</a>
+<a id="download" download="shipment.bad" b-attr="href: fileUrl" b-class="{ 'refused': exportAllowed == false }" b-on:click="attempt_export"><span b-show="exportAllowed">↓ Download .bad</span><span b-hide="exportAllowed">∅ Export refused</span></a>
+<small class="exportNote" b-hide="exportAllowed">Unsupported width or interpretation · no file is produced.</small>
 <pre id="source" b-text="source"></pre>
 </article>
 </aside>
@@ -1752,4 +1909,41 @@ summary{font-size:17px;font-weight:650;cursor:pointer}
 .studio .row.next:after{left:-18px;top:26px}
 .studio #drop>.exit{margin:12px 12px 20px 28px}
 }
+
+/* ISA-002 word-aware calculator */
+.targetSupport{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}
+.targetSupport>span{font:9px var(--mono);letter-spacing:.04em;text-transform:uppercase;color:#84939e;background:#151d21;border:1px solid #26333a;border-radius:4px;padding:3px 5px}
+.targetSupport span span{font:inherit}
+.calculator{margin:12px 0;padding:12px;background:#101416;border:1px solid #2b3a3b;border-radius:10px;font-family:var(--mono)}
+.wordControls{display:grid;grid-template-columns:1fr;gap:7px}
+.wordGroup{display:flex;align-items:center;gap:4px;flex-wrap:wrap;min-width:0}
+.wordGroup>small{flex:0 0 100%;font:10px system-ui;letter-spacing:.08em;text-transform:uppercase;color:#8f9ca8}
+.wordGroup button{flex:1;min-width:0;min-height:30px;padding:4px 5px;border:1px solid #34434a;background:#20262c;color:#c3ced7;font:600 11px var(--mono)}
+.wordGroup button.chosen{background:#173c36;border-color:#4b9c87;color:#a6f3df;box-shadow:inset 0 0 0 1px #68e0bd33}
+.presets{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px;margin:9px 0}
+.presets button{min-height:32px;padding:4px 3px;border:1px solid #5b426f;background:#2f2340;color:#dac1ff;font:600 10px var(--mono);white-space:normal;line-height:1.2}
+.wideRead{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:8px 0}
+.wideRead>div{min-width:0;padding:7px 8px;background:#171e22;border:1px solid #28343a;border-radius:6px}
+.wideRead small{display:block;font:9px system-ui;letter-spacing:.07em;text-transform:uppercase;color:#8895a1;margin-bottom:3px}
+.wideRead strong,.wideRead code{display:block;font:600 13px var(--mono);color:#8fe3d0;overflow-wrap:anywhere}
+.wideRead code{color:#d8baff}
+.wordBinary{margin-top:8px}
+.wordBinary .sub{display:flex;justify-content:space-between;gap:8px;font:10px var(--mono);color:#8f9ca8;margin-bottom:4px}
+.wordBinary .sub b{color:var(--mint)}
+#wideBits{display:block;padding:7px 9px;background:#0a0f13;border:1px solid #243239;border-radius:6px;font:13px/1.45 var(--mono);letter-spacing:.12em;color:#a6f3df;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-all}
+.wordFlags{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px}
+.wordFlags>div{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:6px 8px;background:#171e22;border:1px solid #28343a;border-radius:6px}
+.wordFlags small{font:10px system-ui;color:#98a5b0}
+.wordFlags b{font:600 11px var(--mono);color:#ffc489}
+.supportText{margin:8px 0 0;font:10px/1.45 var(--mono);color:#97a4af}
+#download.refused{color:#ffb48c}
+.exportNote{display:block;margin-top:4px;color:#ffb48c;font:10px/1.4 var(--mono)}
+@media(max-width:740px){
+.calculator{padding:8px;margin:8px 0}
+.wordControls{grid-template-columns:1fr;gap:6px}
+.presets{grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+#wideBits{font-size:11px;letter-spacing:.08em;padding:6px}
+.wordFlags{grid-template-columns:1fr 1fr}
+}
+@media(prefers-reduced-motion:reduce){.calculator button{transition:none}}
 </style>

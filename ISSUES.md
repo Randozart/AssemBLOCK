@@ -56,3 +56,13 @@ A single string replacement encoded only the first newline. The RBV download bui
 - **b-each object rows:** item projection works for `obj` rows but plain `struct` rows projected as a bare scalar and rendered every `b-text` as `true`. The canvas uses an `obj EditorRow`.
 - **Heap pressure in repeated edits:** deriving both target-profile sources on every edit exhausted the browser `WebHeap` allocation map around 425 instructions. The source pane only needs portable bytes and target previews are computed per visible row, so `deriveView` calls `emit(document, [])`; the UI now reaches 512 instructions and rejects the 513th with the declared limit notice.
 - **Closing regression:** once Briev fixes these shapes, add compiler tests for function-return struct/String field access inside txns, string item-trigger marshalling, and `List<struct>` b-each projection, then simplify the scalar snapshots and ordinal triggers.
+
+
+## 2026-12-17 22:00 CET · GAP-2026-12-17-04 · RBV `b-show` rejects boolean negation
+
+- **Classification:** Briev view-directive/expression limitation; worked around in ISA-002 without changing the compiler.
+- **Versions:** Briev source `ebfa36c74` with unrelated external backend edits preserved; pinned release `brievc` SHA-256 `3df3ececf927858526662f8cdfca9a30fee1c97b100db20cabe7056692b275e0`.
+- **Affected:** ISA-002 word calculator visibility in `index.rbv`.
+- **Minimal shape:** a `b-show` directive using a negated root Bool such as `b-show="!exportAllowed"` fails `brievc build` with: `view expression '!exportAllowed' is unsupported (Phase 2 directives) — only field, field <op> <literal>, or a literal`.
+- **Workaround:** positive `b-show="exportAllowed"` for the allowed state, `b-hide="exportAllowed"` for the inverse, and explicit comparisons such as `exportAllowed == false` in `b-class` keep the same behavior. No derived boolean or conjunction is required.
+- **Closing regression:** `b-show` and `b-hide` should accept boolean negation and simple conjunctions such as `field && otherField`, with a compiler regression test and the same behavior in the browser. Then the calculator can drop the split visible/hidden spans.

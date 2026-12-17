@@ -11,12 +11,20 @@ import {
     encodeInstruction,
     findBodyIndex
 } from "./program.bv";
-import { executeEncoded } from "./instructions.bv";
+import {
+    EvalResult,
+    canonicalBits,
+    evaluateEncoded,
+    signednessSupported,
+    widthSupported
+} from "./instructions.bv";
 import { validateDocument } from "./edits.bv";
 
 struct Fixture {
     r0: Int;
     r1: Int;
+    width: Int;
+    signedness: Int;
 };
 
 struct Limits {
@@ -43,6 +51,12 @@ struct Session {
     revision: Int;
     initialR0: Int;
     initialR1: Int;
+    width: Int;
+    signedness: Int;
+    carry: Bool;
+    overflow: Bool;
+    carryDefined: Bool;
+    overflowDefined: Bool;
     r0: Int;
     r1: Int;
     blockIndex: Int;
@@ -86,6 +100,12 @@ struct ExecState {
     revision: Int;
     blockIndex: Int;
     totalBlocks: Int;
+    width: Int;
+    signedness: Int;
+    carry: Bool;
+    overflow: Bool;
+    carryDefined: Bool;
+    overflowDefined: Bool;
     r0: Int;
     r1: Int;
     lastWrite: Int;
@@ -96,7 +116,29 @@ struct ExecState {
 };
 
 defn starterFixture() -> Fixture {
-    term Fixture { r0: 0, r1: 0 };
+    term Fixture { r0: 0, r1: 0, width: 32, signedness: 1 };
+};
+
+// Select an execution width/mode while preserving the interactive simulator's
+// zero-initialised register fixture.
+defn runtimeFixture(width: Int, signedness: Int) -> Fixture {
+    term Fixture { r0: 0, r1: 0, width: width, signedness: signedness };
+};
+
+// Calculator fixture: unsigned fixtures feed 255 + 1; signed fixtures feed
+// 127 + 1. The caller can execute an ADD r0, r0, r1 block against it.
+defn calculatorFixture(width: Int, signedness: Int) -> Fixture {
+    let a: Int = 255;
+    when signedness == 1 { a = 127; };
+    term Fixture { r0: a, r1: 1, width: width, signedness: signedness };
+};
+
+defn fixtureFault(width: Int, signedness: Int) -> String {
+    when width <= 0 { term "unspecified-width"; };
+    when !widthSupported(width) { term "unsupported-width"; };
+    when signedness != 0 && signedness != 1 { term "invalid-signedness"; };
+    when !signednessSupported(width, signedness) { term "unsupported-signedness"; };
+    term "";
 };
 
 defn starterLimits() -> Limits {
@@ -204,8 +246,34 @@ defn expandInstruction(
 };
 
 defn prepare(document: Document, fixture: Fixture, limits: Limits) -> Session {
-    let errors: List<Diagnostic> = validateDocument(document);
+    let configurationFault: String = fixtureFault(fixture.width, fixture.signedness);
     let emptyBlocks: List<ExecBlock> = [];
+    when configurationFault::Length > 0 {
+        term Session {
+            revision: document.revision,
+            initialR0: fixture.r0,
+            initialR1: fixture.r1,
+            width: fixture.width,
+            signedness: fixture.signedness,
+            carry: false,
+            overflow: false,
+            carryDefined: false,
+            overflowDefined: false,
+            r0: fixture.r0,
+            r1: fixture.r1,
+            blockIndex: 0,
+            microIndex: 0,
+            lastWrite: 0 - 1,
+            stepsExecuted: 0,
+            blocks: emptyBlocks,
+            budget: limits.runBudget,
+            halted: true,
+            error: configurationFault,
+        };
+    };
+    let initialR0: Int = canonicalBits(fixture.r0, fixture.width);
+    let initialR1: Int = canonicalBits(fixture.r1, fixture.width);
+    let errors: List<Diagnostic> = validateDocument(document);
     when errors::Length > 0 {
         let message: String = match errors::Length {
             0 => "",
@@ -213,10 +281,16 @@ defn prepare(document: Document, fixture: Fixture, limits: Limits) -> Session {
         };
         term Session {
             revision: document.revision,
-            initialR0: fixture.r0,
-            initialR1: fixture.r1,
-            r0: fixture.r0,
-            r1: fixture.r1,
+            initialR0: initialR0,
+            initialR1: initialR1,
+            width: fixture.width,
+            signedness: fixture.signedness,
+            carry: false,
+            overflow: false,
+            carryDefined: false,
+            overflowDefined: false,
+            r0: initialR0,
+            r1: initialR1,
             blockIndex: 0,
             microIndex: 0,
             lastWrite: 0 - 1,
@@ -231,10 +305,16 @@ defn prepare(document: Document, fixture: Fixture, limits: Limits) -> Session {
     when bodyIndex < 0 {
         term Session {
             revision: document.revision,
-            initialR0: fixture.r0,
-            initialR1: fixture.r1,
-            r0: fixture.r0,
-            r1: fixture.r1,
+            initialR0: initialR0,
+            initialR1: initialR1,
+            width: fixture.width,
+            signedness: fixture.signedness,
+            carry: false,
+            overflow: false,
+            carryDefined: false,
+            overflowDefined: false,
+            r0: initialR0,
+            r1: initialR1,
             blockIndex: 0,
             microIndex: 0,
             lastWrite: 0 - 1,
@@ -257,10 +337,16 @@ defn prepare(document: Document, fixture: Fixture, limits: Limits) -> Session {
     let empty: Bool = blocks::Length == 0;
     term Session {
         revision: document.revision,
-        initialR0: fixture.r0,
-        initialR1: fixture.r1,
-        r0: fixture.r0,
-        r1: fixture.r1,
+        initialR0: initialR0,
+        initialR1: initialR1,
+        width: fixture.width,
+        signedness: fixture.signedness,
+        carry: false,
+        overflow: false,
+        carryDefined: false,
+        overflowDefined: false,
+        r0: initialR0,
+        r1: initialR1,
         blockIndex: 0,
         microIndex: 0,
         lastWrite: 0 - 1,
@@ -294,6 +380,12 @@ defn step(session: Session, unit: Int) -> StepResult {
             revision: session.revision,
             initialR0: session.initialR0,
             initialR1: session.initialR1,
+            width: session.width,
+            signedness: session.signedness,
+            carry: session.carry,
+            overflow: session.overflow,
+            carryDefined: session.carryDefined,
+            overflowDefined: session.overflowDefined,
             r0: session.r0,
             r1: session.r1,
             blockIndex: session.blockIndex,
@@ -320,18 +412,30 @@ defn step(session: Session, unit: Int) -> StepResult {
         let r0: Int = session.r0;
         let r1: Int = session.r1;
         let lastWrite: Int = session.lastWrite;
+        let carry: Bool = session.carry;
+        let overflow: Bool = session.overflow;
+        let carryDefined: Bool = session.carryDefined;
+        let overflowDefined: Bool = session.overflowDefined;
         let stepsDone: Int = 0;
         let fault: String = "";
         foreach i in 0..block.steps::Length {
             when fault::Length == 0 {
                 let currentStep: ExecStep = block.steps[i];
                 when currentStep.fault::Length > 0 { fault = currentStep.fault; };
-                when currentStep.fault::Length == 0 {
-                    when !currentStep.isCall {
-                        let result: Int = executeEncoded(currentStep.op, r0, r1);
+                when currentStep.fault::Length == 0 && !currentStep.isCall {
+                    let evaluated: EvalResult = evaluateEncoded(
+                        currentStep.op, r0, r1, session.width, session.signedness
+                    );
+                    when !evaluated.ok { fault = evaluated.fault; };
+                    when evaluated.ok {
+                        let result: Int = evaluated.bits;
                         let dst: Int = currentStep.op / 10 % 10;
                         when dst == 0 { r0 = result; lastWrite = 0; };
                         when dst == 1 { r1 = result; lastWrite = 1; };
+                        carry = evaluated.flags.carry;
+                        overflow = evaluated.flags.overflow;
+                        carryDefined = evaluated.flags.carryDefined;
+                        overflowDefined = evaluated.flags.overflowDefined;
                         stepsDone += 1;
                     };
                 };
@@ -342,6 +446,12 @@ defn step(session: Session, unit: Int) -> StepResult {
                 revision: session.revision,
                 initialR0: session.initialR0,
                 initialR1: session.initialR1,
+                width: session.width,
+                signedness: session.signedness,
+                carry: carry,
+                overflow: overflow,
+                carryDefined: carryDefined,
+                overflowDefined: overflowDefined,
                 r0: r0,
                 r1: r1,
                 blockIndex: session.blockIndex,
@@ -368,6 +478,12 @@ defn step(session: Session, unit: Int) -> StepResult {
             revision: session.revision,
             initialR0: session.initialR0,
             initialR1: session.initialR1,
+            width: session.width,
+            signedness: session.signedness,
+            carry: carry,
+            overflow: overflow,
+            carryDefined: carryDefined,
+            overflowDefined: overflowDefined,
             r0: r0,
             r1: r1,
             blockIndex: nextBlockIndex,
@@ -396,6 +512,12 @@ defn step(session: Session, unit: Int) -> StepResult {
             revision: session.revision,
             initialR0: session.initialR0,
             initialR1: session.initialR1,
+            width: session.width,
+            signedness: session.signedness,
+            carry: session.carry,
+            overflow: session.overflow,
+            carryDefined: session.carryDefined,
+            overflowDefined: session.overflowDefined,
             r0: session.r0,
             r1: session.r1,
             blockIndex: session.blockIndex,
@@ -421,13 +543,61 @@ defn step(session: Session, unit: Int) -> StepResult {
     let r0: Int = session.r0;
     let r1: Int = session.r1;
     let lastWrite: Int = session.lastWrite;
+    let carry: Bool = session.carry;
+    let overflow: Bool = session.overflow;
+    let carryDefined: Bool = session.carryDefined;
+    let overflowDefined: Bool = session.overflowDefined;
     let stepsDone: Int = 0;
+    let instructionFault: String = "";
     when !currentStep.isCall {
-        let result: Int = executeEncoded(currentStep.op, r0, r1);
-        let dst: Int = currentStep.op / 10 % 10;
-        when dst == 0 { r0 = result; lastWrite = 0; };
-        when dst == 1 { r1 = result; lastWrite = 1; };
-        stepsDone = 1;
+        let evaluated: EvalResult = evaluateEncoded(
+            currentStep.op, r0, r1, session.width, session.signedness
+        );
+        when !evaluated.ok { instructionFault = evaluated.fault; };
+        when evaluated.ok {
+            let result: Int = evaluated.bits;
+            let dst: Int = currentStep.op / 10 % 10;
+            when dst == 0 { r0 = result; lastWrite = 0; };
+            when dst == 1 { r1 = result; lastWrite = 1; };
+            carry = evaluated.flags.carry;
+            overflow = evaluated.flags.overflow;
+            carryDefined = evaluated.flags.carryDefined;
+            overflowDefined = evaluated.flags.overflowDefined;
+            stepsDone = 1;
+        };
+    };
+    when instructionFault::Length > 0 {
+        let failed: Session = Session {
+            revision: session.revision,
+            initialR0: session.initialR0,
+            initialR1: session.initialR1,
+            width: session.width,
+            signedness: session.signedness,
+            carry: session.carry,
+            overflow: session.overflow,
+            carryDefined: session.carryDefined,
+            overflowDefined: session.overflowDefined,
+            r0: session.r0,
+            r1: session.r1,
+            blockIndex: session.blockIndex,
+            microIndex: session.microIndex,
+            lastWrite: session.lastWrite,
+            stepsExecuted: session.stepsExecuted,
+            blocks: session.blocks,
+            budget: session.budget,
+            halted: true,
+            error: instructionFault,
+        };
+        term StepResult {
+            session: failed, stop: "fault",
+            eventInstructionId: currentStep.instructionId, eventBodyId: currentStep.bodyId,
+            eventOp: currentStep.op, eventCallPath: currentStep.callPath,
+            eventDepth: currentStep.depth, eventIsCall: currentStep.isCall,
+            eventR0Before: session.r0, eventR1Before: session.r1,
+            eventR0: session.r0, eventR1: session.r1,
+            eventLastWrite: session.lastWrite, eventBlockIndex: session.blockIndex,
+            eventUnit: unit, error: instructionFault,
+        };
     };
     let nextMicro: Int = session.microIndex + 1;
     let nextBlockIndex: Int = session.blockIndex;
@@ -440,6 +610,12 @@ defn step(session: Session, unit: Int) -> StepResult {
         revision: session.revision,
         initialR0: session.initialR0,
         initialR1: session.initialR1,
+        width: session.width,
+        signedness: session.signedness,
+        carry: carry,
+        overflow: overflow,
+        carryDefined: carryDefined,
+        overflowDefined: overflowDefined,
         r0: r0,
         r1: r1,
         blockIndex: nextBlockIndex,
@@ -477,6 +653,10 @@ defn replayTo(session: Session, targetBlock: Int, targetMicro: Int) -> Session {
     let r0: Int = session.initialR0;
     let r1: Int = session.initialR1;
     let lastWrite: Int = 0 - 1;
+    let carry: Bool = false;
+    let overflow: Bool = false;
+    let carryDefined: Bool = false;
+    let overflowDefined: Bool = false;
     let stepsDone: Int = 0;
     let fault: String = "";
     let blockCount: Int = targetBlock;
@@ -489,11 +669,21 @@ defn replayTo(session: Session, targetBlock: Int, targetMicro: Int) -> Session {
                     let currentStep: ExecStep = block.steps[i];
                     when currentStep.fault::Length > 0 { fault = currentStep.fault; };
                     when currentStep.fault::Length == 0 && !currentStep.isCall {
-                        let result: Int = executeEncoded(currentStep.op, r0, r1);
-                        let dst: Int = currentStep.op / 10 % 10;
-                        when dst == 0 { r0 = result; lastWrite = 0; };
-                        when dst == 1 { r1 = result; lastWrite = 1; };
-                        stepsDone += 1;
+                        let evaluated: EvalResult = evaluateEncoded(
+                            currentStep.op, r0, r1, session.width, session.signedness
+                        );
+                        when !evaluated.ok { fault = evaluated.fault; };
+                        when evaluated.ok {
+                            let result: Int = evaluated.bits;
+                            let dst: Int = currentStep.op / 10 % 10;
+                            when dst == 0 { r0 = result; lastWrite = 0; };
+                            when dst == 1 { r1 = result; lastWrite = 1; };
+                            carry = evaluated.flags.carry;
+                            overflow = evaluated.flags.overflow;
+                            carryDefined = evaluated.flags.carryDefined;
+                            overflowDefined = evaluated.flags.overflowDefined;
+                            stepsDone += 1;
+                        };
                     };
                 };
             };
@@ -508,11 +698,21 @@ defn replayTo(session: Session, targetBlock: Int, targetMicro: Int) -> Session {
                 let currentStep: ExecStep = block.steps[i];
                 when currentStep.fault::Length > 0 { fault = currentStep.fault; };
                 when currentStep.fault::Length == 0 && !currentStep.isCall {
-                    let result: Int = executeEncoded(currentStep.op, r0, r1);
-                    let dst: Int = currentStep.op / 10 % 10;
-                    when dst == 0 { r0 = result; lastWrite = 0; };
-                    when dst == 1 { r1 = result; lastWrite = 1; };
-                    stepsDone += 1;
+                    let evaluated: EvalResult = evaluateEncoded(
+                        currentStep.op, r0, r1, session.width, session.signedness
+                    );
+                    when !evaluated.ok { fault = evaluated.fault; };
+                    when evaluated.ok {
+                        let result: Int = evaluated.bits;
+                        let dst: Int = currentStep.op / 10 % 10;
+                        when dst == 0 { r0 = result; lastWrite = 0; };
+                        when dst == 1 { r1 = result; lastWrite = 1; };
+                        carry = evaluated.flags.carry;
+                        overflow = evaluated.flags.overflow;
+                        carryDefined = evaluated.flags.carryDefined;
+                        overflowDefined = evaluated.flags.overflowDefined;
+                        stepsDone += 1;
+                    };
                 };
             };
         };
@@ -523,6 +723,12 @@ defn replayTo(session: Session, targetBlock: Int, targetMicro: Int) -> Session {
         revision: session.revision,
         initialR0: session.initialR0,
         initialR1: session.initialR1,
+        width: session.width,
+        signedness: session.signedness,
+        carry: carry,
+        overflow: overflow,
+        carryDefined: carryDefined,
+        overflowDefined: overflowDefined,
         r0: r0,
         r1: r1,
         blockIndex: blockCount,
@@ -558,7 +764,11 @@ defn reset(session: Session) -> Session {
 // again resumes from that exact cursor. Budget <= 0 uses session.budget.
 defn run(session: Session, unit: Int, budget: Int) -> RunResult {
     when session.halted {
-        term RunResult { session: session, stop: "halted", events: 0 };
+        let stop: String = match session.error::Length {
+            0 => "halted",
+            _ => "fault",
+        };
+        term RunResult { session: session, stop: stop, events: 0 };
     };
     let limit: Int = budget;
     when limit <= 0 { limit = session.budget; };
@@ -606,6 +816,12 @@ defn replayPrefix(document: Document, fixture: Fixture, limits: Limits, blocks: 
             revision: prepared.revision,
             blockIndex: prepared.blockIndex,
             totalBlocks: prepared.blocks::Length,
+            width: prepared.width,
+            signedness: prepared.signedness,
+            carry: prepared.carry,
+            overflow: prepared.overflow,
+            carryDefined: prepared.carryDefined,
+            overflowDefined: prepared.overflowDefined,
             r0: prepared.r0,
             r1: prepared.r1,
             lastWrite: prepared.lastWrite,
@@ -624,6 +840,12 @@ defn replayPrefix(document: Document, fixture: Fixture, limits: Limits, blocks: 
         revision: outcome.session.revision,
         blockIndex: outcome.session.blockIndex,
         totalBlocks: outcome.session.blocks::Length,
+        width: outcome.session.width,
+        signedness: outcome.session.signedness,
+        carry: outcome.session.carry,
+        overflow: outcome.session.overflow,
+        carryDefined: outcome.session.carryDefined,
+        overflowDefined: outcome.session.overflowDefined,
         r0: outcome.session.r0,
         r1: outcome.session.r1,
         lastWrite: outcome.session.lastWrite,

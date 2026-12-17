@@ -2,7 +2,7 @@
 // validation, simulation and source emission. Every existing prototype form
 // keeps its CORE-001 legacy encoding (kind digit) while the stable operation
 // key is the interface used by new code.
-import { contains } from "std/string";
+import { contains, to_string } from "std/string";
 import { Diagnostic } from "./program.bv";
 
 struct OpSpec {
@@ -43,6 +43,46 @@ struct EffectSet {
     flags: String;
     memory: String;
     known: Bool;
+};
+
+// ISA-002: fixed-width integer evaluation used by the calculator and the
+// ordered simulator. `bits` is the canonical two's-complement value in the
+// selected width; binary/hex/unsignedText carry the exact bit pattern.
+struct EvalInputs {
+    a: Int;
+    b: Int;
+    shift: Int;
+};
+
+struct EvalFlags {
+    zero: Bool;
+    negative: Bool;
+    carry: Bool;
+    overflow: Bool;
+    carryDefined: Bool;
+    overflowDefined: Bool;
+};
+
+struct EvalResult {
+    ok: Bool;
+    bits: Int;
+    binary: String;
+    hex: String;
+    unsignedText: String;
+    signedValue: Int;
+    flags: EvalFlags;
+    fault: String;
+};
+
+struct WidthSupport {
+    width: Int;
+    signedness: Int;
+    supported: Bool;
+    portable: Bool;
+    aarch64: Bool;
+    riscv64: Bool;
+    exportable: Bool;
+    reason: String;
 };
 
 // Provenance for the reviewed supplementary semantics: CORE-001's legacy
@@ -305,6 +345,351 @@ defn executeEncoded(op: Int, x: Int, y: Int) -> Int {
     when op / 100 % 10 == 1 { lhs = y; };
     when op / 1000 % 10 == 1 { rhs = y; };
     term executeSpec(opSpec, x, lhs, rhs, op / 100);
+};
+
+// ── ISA-002: supported widths and fixed-width evaluation ───────────────────
+
+defn supportedIntegerWidths() -> List<Int> {
+    let widths: List<Int> = [];
+    widths <- 8;
+    widths <- 16;
+    widths <- 32;
+    term widths;
+};
+
+defn widthSupported(width: Int) -> Bool {
+    when width == 8 || width == 16 || width == 32 { term true; };
+    term false;
+};
+
+// The browser Int is a signed 32-bit value. 8/16-bit signed and unsigned
+// operations are complete; 32-bit is supported in signed mode only. That
+// boundary is explicit rather than silently truncating the input range.
+defn signednessSupported(width: Int, signedness: Int) -> Bool {
+    when signedness != 0 && signedness != 1 { term false; };
+    when width == 8 || width == 16 { term true; };
+    when width == 32 && signedness == 1 { term true; };
+    term false;
+};
+
+defn widthSupport(width: Int, signedness: Int) -> WidthSupport {
+    when width <= 0 {
+        term WidthSupport {
+            width: width, signedness: signedness, supported: false,
+            portable: false, aarch64: false, riscv64: false, exportable: false,
+            reason: "Width is unspecified; choose 8, 16 or 32 bits.",
+        };
+    };
+    when !widthSupported(width) {
+        term WidthSupport {
+            width: width, signedness: signedness, supported: false,
+            portable: false, aarch64: false, riscv64: false, exportable: false,
+            reason: to_string(width) + "-bit evaluation is not implemented in this calculator.",
+        };
+    };
+    when signedness != 0 && signedness != 1 {
+        term WidthSupport {
+            width: width, signedness: signedness, supported: false,
+            portable: false, aarch64: false, riscv64: false, exportable: false,
+            reason: "Signedness must be unsigned (0) or signed (1).",
+        };
+    };
+    when width == 32 && signedness == 0 {
+        term WidthSupport {
+            width: width, signedness: signedness, supported: false,
+            portable: false, aarch64: false, riscv64: false, exportable: false,
+            reason: "Unsigned 32-bit input ranges are not implemented in the 32-bit browser Int model.",
+        };
+    };
+    term WidthSupport {
+        width: width, signedness: signedness, supported: true,
+        portable: true, aarch64: true, riscv64: true, exportable: true,
+        reason: "",
+    };
+};
+
+defn exportableWidth(width: Int, signedness: Int) -> Bool {
+    term widthSupport(width, signedness).exportable;
+};
+
+defn widthSupportSummary(width: Int, signedness: Int) -> String {
+    let support: WidthSupport = widthSupport(width, signedness);
+    when !support.supported { term "Support: " + support.reason; };
+    let sign: String = match signedness { 0 => "unsigned", _ => "signed", };
+    term "Calculator: " + to_string(width) + "-bit " + sign + " · export ok";
+};
+
+defn bitDigit(bit: Int) -> String {
+    term match bit { 0 => "0", _ => "1", };
+};
+
+defn hexDigit(value: Int) -> String {
+    term match value {
+        0 => "0", 1 => "1", 2 => "2", 3 => "3",
+        4 => "4", 5 => "5", 6 => "6", 7 => "7",
+        8 => "8", 9 => "9", 10 => "A", 11 => "B",
+        12 => "C", 13 => "D", 14 => "E", _ => "F",
+    };
+};
+
+defn decimalDigit(value: Int) -> String {
+    term match value {
+        0 => "0", 1 => "1", 2 => "2", 3 => "3", 4 => "4",
+        5 => "5", 6 => "6", 7 => "7", 8 => "8", _ => "9",
+    };
+};
+
+defn canonicalBits(value: Int, width: Int) -> Int {
+    when width == 8 {
+        let masked: Int = value & 255;
+        when masked >= 128 { term masked - 256; };
+        term masked;
+    };
+    when width == 16 {
+        let masked: Int = value & 65535;
+        when masked >= 32768 { term masked - 65536; };
+        term masked;
+    };
+    term value;
+};
+
+defn bitString(bits: Int, width: Int) -> String {
+    let text: String = "";
+    foreach i in 0..width {
+        let shift: Int = width - 1 - i;
+        text = text + bitDigit((bits >> shift) & 1);
+    };
+    term text;
+};
+
+defn hexString(bits: Int, width: Int) -> String {
+    let nibbles: Int = width / 4;
+    let text: String = "";
+    foreach i in 0..nibbles {
+        let shift: Int = (nibbles - 1 - i) * 4;
+        text = text + hexDigit((bits >> shift) & 15);
+    };
+    term text;
+};
+
+// Format the full unsigned decimal range, including 32-bit values above
+// 2^31-1, without ever constructing a positive 32-bit value that cannot fit
+// in the signed browser Int. The two 16-bit limbs are divided by ten in a
+// pair, which keeps every intermediate below 2^31.
+defn unsignedText(bits: Int, width: Int) -> String {
+    when width == 8 { term to_string(bits & 255); };
+    when width == 16 { term to_string(bits & 65535); };
+    when width == 32 {
+        when bits >= 0 { term to_string(bits); };
+        let high: Int = (bits >> 16) & 65535;
+        let low: Int = bits & 65535;
+        let digits: String = "";
+        foreach step in 0..12 {
+            when high != 0 || low != 0 || digits::Length == 0 {
+                let highQuotient: Int = high / 10;
+                let remainder: Int = high % 10;
+                let current: Int = remainder * 65536 + low;
+                high = highQuotient;
+                low = current / 10;
+                digits = decimalDigit(current % 10) + digits;
+            };
+        };
+        term digits;
+    };
+    term "0";
+};
+
+defn evalFault(code: String) -> EvalResult {
+    term EvalResult {
+        ok: false,
+        bits: 0,
+        binary: "",
+        hex: "",
+        unsignedText: "",
+        signedValue: 0,
+        flags: EvalFlags {
+            zero: false, negative: false, carry: false, overflow: false,
+            carryDefined: false, overflowDefined: false,
+        },
+        fault: code,
+    };
+};
+
+defn isKnownEvalOp(op: String) -> Bool {
+    when op == "mov.imm" || op == "mov.reg" || op == "add" || op == "sub"
+        || op == "and" || op == "or" || op == "xor" || op == "sexth"
+        || op == "add.double" || op == "add.double.aarch64"
+        || op == "add.double.riscv64" || op == "shl" || op == "shr"
+        || op == "sar" { term true; };
+    term false;
+};
+
+defn needsSecondOperand(op: String) -> Bool {
+    when op == "add" || op == "sub" || op == "and" || op == "or" || op == "xor" {
+        term true;
+    };
+    term false;
+};
+
+defn operandFault(value: Int, width: Int, signedness: Int) -> String {
+    when width == 8 {
+        when signedness == 1 {
+            when value < 0 - 128 || value > 127 { term "operand-out-of-range"; };
+            term "";
+        };
+        when value < 0 || value > 255 { term "operand-out-of-range"; };
+        term "";
+    };
+    when width == 16 {
+        when signedness == 1 {
+            when value < 0 - 32768 || value > 32767 { term "operand-out-of-range"; };
+            term "";
+        };
+        when value < 0 || value > 65535 { term "operand-out-of-range"; };
+        term "";
+    };
+    when width == 32 && signedness == 1 { term ""; };
+    term "unsupported-width";
+};
+
+// Internal evaluator: inputs are canonical register bit patterns from the
+// selected width. No input-domain re-validation is performed here because a
+// register can hold any bit pattern, including the unsigned high half.
+defn evaluateNormalized(op: String, width: Int, inputs: EvalInputs) -> EvalResult {
+    when !isKnownEvalOp(op) { term evalFault("unknown-operation"); };
+    let a: Int = canonicalBits(inputs.a, width);
+    let b: Int = canonicalBits(inputs.b, width);
+    let result: Int = 0;
+    let carry: Bool = false;
+    let overflow: Bool = false;
+    let carryDefined: Bool = false;
+    let overflowDefined: Bool = false;
+
+    when op == "mov.imm" || op == "mov.reg" {
+        result = a;
+    };
+
+    when op == "add" || op == "add.double"
+        || op == "add.double.aarch64" || op == "add.double.riscv64" {
+        let rhs: Int = b;
+        when op != "add" { rhs = a; };
+        let sum: Int = a + rhs;
+        result = canonicalBits(sum, width);
+        let sa: Bool = a < 0;
+        let sb: Bool = rhs < 0;
+        let sr: Bool = result < 0;
+        carry = (sa && sb) || ((sa || sb) && !sr);
+        overflow = (sa == sb) && (sr != sa);
+        carryDefined = true;
+        overflowDefined = true;
+    };
+
+    when op == "sub" {
+        let difference: Int = a - b;
+        result = canonicalBits(difference, width);
+        let sa: Bool = a < 0;
+        let sb: Bool = b < 0;
+        let sr: Bool = result < 0;
+        let borrow: Bool = a < b;
+        when sa != sb { borrow = !sa; };
+        carry = borrow;
+        overflow = (sa != sb) && (sr != sa);
+        carryDefined = true;
+        overflowDefined = true;
+    };
+
+    when op == "and" { result = canonicalBits(a & b, width); };
+    when op == "or" { result = canonicalBits(a | b, width); };
+    when op == "xor" { result = canonicalBits(a ^ b, width); };
+
+    when op == "sexth" {
+        when width < 16 { term evalFault("unsupported-operation-for-width"); };
+        let low: Int = a & 65535;
+        let extended: Int = low;
+        when low >= 32768 { extended = low - 65536; };
+        result = canonicalBits(extended, width);
+    };
+
+    when op == "shl" || op == "shr" || op == "sar" {
+        let shift: Int = inputs.shift;
+        when shift < 0 || shift >= width { term evalFault("illegal-shift"); };
+        when op == "shl" {
+            result = canonicalBits(a << shift, width);
+        };
+        when op == "sar" {
+            result = canonicalBits(a >> shift, width);
+        };
+        when op == "shr" {
+            when width == 8 { result = canonicalBits((a & 255) >> shift, width); };
+            when width == 16 { result = canonicalBits((a & 65535) >> shift, width); };
+            when width == 32 {
+                when shift == 0 { result = a; };
+                when shift > 0 {
+                    let mask: Int = (1 << (32 - shift)) - 1;
+                    result = canonicalBits((a >> shift) & mask, width);
+                };
+            };
+        };
+    };
+
+    let flags: EvalFlags = EvalFlags {
+        zero: result == 0,
+        negative: result < 0,
+        carry: carry,
+        overflow: overflow,
+        carryDefined: carryDefined,
+        overflowDefined: overflowDefined,
+    };
+    term EvalResult {
+        ok: true,
+        bits: result,
+        binary: bitString(result, width),
+        hex: hexString(result, width),
+        unsignedText: unsignedText(result, width),
+        signedValue: result,
+        flags: flags,
+        fault: "",
+    };
+};
+
+// Public calculator contract. `signedness` 0 means unsigned, 1 means signed:
+// it defines the accepted input domain; the result reports both signed and
+// unsigned interpretations plus bit-exact binary/hex strings.
+defn evaluate(op: String, width: Int, signedness: Int, inputs: EvalInputs) -> EvalResult {
+    when width <= 0 { term evalFault("unspecified-width"); };
+    when !widthSupported(width) { term evalFault("unsupported-width"); };
+    when signedness != 0 && signedness != 1 { term evalFault("invalid-signedness"); };
+    when !signednessSupported(width, signedness) { term evalFault("unsupported-signedness"); };
+    when !isKnownEvalOp(op) { term evalFault("unknown-operation"); };
+
+    let firstFault: String = operandFault(inputs.a, width, signedness);
+    when firstFault::Length > 0 { term evalFault(firstFault); };
+    when needsSecondOperand(op) {
+        let secondFault: String = operandFault(inputs.b, width, signedness);
+        when secondFault::Length > 0 { term evalFault(secondFault); };
+    };
+
+    let a: Int = canonicalBits(inputs.a, width);
+    let b: Int = canonicalBits(inputs.b, width);
+    term evaluateNormalized(op, width, EvalInputs { a: a, b: b, shift: inputs.shift });
+};
+
+// Execution-facing wrapper: registers are already canonical width patterns.
+// Only MOV immediate literals are range-checked because they are authored.
+defn evaluateEncoded(op: Int, x: Int, y: Int, width: Int, signedness: Int) -> EvalResult {
+    when op == 0 || op == 10 { term evalFault("not-an-arithmetic-step"); };
+    let opSpec: OpSpec = lookupByKind(op % 10, 0);
+    let key: String = opSpec.key;
+    let lhs: Int = x;
+    let rhs: Int = x;
+    when op / 100 % 10 == 1 { lhs = y; };
+    when op / 1000 % 10 == 1 { rhs = y; };
+    when key == "mov.imm" {
+        let literal: Int = op / 100;
+        when width == 8 && literal > 255 { term evalFault("operand-out-of-range"); };
+        term evaluateNormalized(key, width, EvalInputs { a: literal, b: 0, shift: 0 });
+    };
+    term evaluateNormalized(key, width, EvalInputs { a: lhs, b: rhs, shift: 0 });
 };
 
 defn registerName(target: Int, id: Int) -> String {

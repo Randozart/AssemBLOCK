@@ -855,6 +855,131 @@ async function uiWindow(page) {
     }
 }
 
+// ISA-002: width-aware calculator controls, presets, flags, unsupported
+// configurations and export refusal in the real browser.
+async function calculatorView(page) {
+    const click = id => page.click('#' + id);
+    const waitText = (selector, expected) => page.waitForFunction(
+        ([sel, value]) => document.querySelector(sel)?.textContent.trim() === value,
+        [selector, expected],
+        { timeout: 5000 }
+    );
+    const waitIncludes = (selector, expected) => page.waitForFunction(
+        ([sel, value]) => (document.querySelector(sel)?.textContent || '').includes(value),
+        [selector, expected],
+        { timeout: 5000 }
+    );
+
+    await page.goto(PAGE_URL, { waitUntil: 'domcontentloaded', timeout: 15000 });
+    await page.waitForFunction(
+        () => document.querySelector('#value')?.textContent === '0',
+        undefined,
+        { timeout: 15000 }
+    );
+    await click('dev');
+    assert.equal(await page.textContent('#wideBits'), '0'.repeat(32));
+    assert.equal(await page.textContent('#wideHex span'), '00000000');
+    assert.equal(await page.textContent('#supportText'), 'Calculator: 32-bit signed · export ok');
+    assert.equal(await page.getAttribute('#download', 'href').then(href => href.startsWith('data:text/plain')), true);
+
+    // 255 + 1 wraps at eight bits and carries out.
+    await click('preset255x8');
+    await waitText('#value', '0');
+    await waitIncludes('#supportText', '8-bit unsigned');
+    assert.equal(await page.textContent('#unsignedValue'), '0');
+    assert.equal(await page.textContent('#wideHex span'), '00');
+    assert.equal(await page.textContent('#wideBits'), '00000000');
+    assert.equal(await page.textContent('#carryFlag'), '1 · set');
+    assert.equal(await page.textContent('#overflowFlag'), '0 · clear');
+    const source8 = await page.textContent('#source');
+    assert.match(source8, /mov r0, 255\n    mov r1, 1\n    add r0, r0, r1/);
+    assert(await page.locator('#width8').evaluate(el => el.classList.contains('chosen')));
+    assert(await page.locator('#modeUnsigned').evaluate(el => el.classList.contains('chosen')));
+
+    // The same program reaches 256 at sixteen bits. Changing width rewinds
+    // execution until Run replays it under the new interpretation.
+    await click('width16');
+    await waitText('#value', '0');
+    await waitIncludes('#supportText', '16-bit unsigned');
+    assert.equal(await page.textContent('#wideBits'), '0'.repeat(16));
+    assert.equal(await page.textContent('#source'), source8);
+    await click('run');
+    await waitText('#value', '256');
+    assert.equal(await page.textContent('#unsignedValue'), '256');
+    assert.equal(await page.textContent('#wideHex span'), '0100');
+    assert.equal(await page.textContent('#wideBits'), '0000000100000000');
+    assert.equal(await page.textContent('#carryFlag'), '0 · clear');
+    assert.equal(await page.textContent('#overflowFlag'), '0 · clear');
+
+    // Signed 127 + 1 is a separate overflow result, not an unsigned carry.
+    await click('preset127x8');
+    await waitText('#value', '-128');
+    await waitIncludes('#supportText', '8-bit signed');
+    assert.equal(await page.textContent('#signedValue'), '-128');
+    assert.equal(await page.textContent('#unsignedValue'), '128');
+    assert.equal(await page.textContent('#wideHex span'), '80');
+    assert.equal(await page.textContent('#wideBits'), '10000000');
+    assert.equal(await page.textContent('#carryFlag'), '0 · clear');
+    assert.equal(await page.textContent('#overflowFlag'), '1 · set');
+    const sourceSigned = await page.textContent('#source');
+    assert.match(sourceSigned, /mov r0, 127\n    mov r1, 1\n    add r0, r0, r1/);
+
+    // 64-bit evaluation is explicitly unsupported, faults on Run and refuses
+    // export without producing a download.
+    await click('width64');
+    await waitIncludes('#supportText', '64-bit evaluation is not implemented');
+    assert.equal(await page.textContent('#wideBits'), '—');
+    assert.equal(await page.textContent('#wideHex span'), '—');
+    assert.equal(await page.textContent('#unsignedValue'), '—');
+    assert.match(await page.innerText('#download'), /Export refused/);
+    assert.equal(await page.getAttribute('#download', 'href'), '#');
+    let downloads = 0;
+    const countDownload = () => { downloads += 1; };
+    page.on('download', countDownload);
+    await click('download');
+    await page.waitForTimeout(200);
+    page.off('download', countDownload);
+    assert.equal(downloads, 0);
+    assert.match(await page.innerText('.override .feedback'), /Export refused/);
+    await click('run');
+    await waitIncludes('.override .feedback', 'unsupported-width');
+
+    // 32-bit unsigned is also explicitly unsupported; signed 32 restores the
+    // legacy default and re-enables export.
+    await click('width32');
+    await waitIncludes('#supportText', '32-bit signed');
+    await click('modeUnsigned');
+    await waitIncludes('#supportText', 'Unsigned 32-bit input ranges are not implemented');
+    assert.match(await page.innerText('#download'), /Export refused/);
+    assert.equal(await page.getAttribute('#download', 'href'), '#');
+    await click('run');
+    await waitIncludes('.override .feedback', 'unsupported-signedness');
+    await click('modeSigned');
+    await waitIncludes('#supportText', '32-bit signed');
+    assert.equal(await page.getAttribute('#download', 'href').then(href => href.startsWith('data:text/plain')), true);
+
+    // Portrait and desktop keep the controls and wide bit display inside the
+    // viewport without clipped labels.
+    for (const width of [320, 390, 1280]) {
+        await page.setViewportSize({ width, height: 844 });
+        await page.waitForTimeout(150);
+        const geometry = await page.evaluate(() => {
+            const calc = document.querySelector('.calculator');
+            const cr = calc.getBoundingClientRect();
+            const clipped = [];
+            for (const el of calc.querySelectorAll('button, code, strong, .wordGroup, .wordRead > div, .wordFlags > div')) {
+                if (el.scrollWidth > el.clientWidth + 1) clipped.push(el.id || el.className || el.tagName);
+            }
+            return { overflow: document.documentElement.scrollWidth > innerWidth, left: cr.left, right: cr.right, clipped };
+        });
+        assert.equal(geometry.overflow, false, 'document overflow at ' + width);
+        assert(geometry.left >= 0 && geometry.right <= width + 1, 'calculator overflow at ' + width);
+        assert.deepEqual(geometry.clipped, [], 'clipped controls at ' + width + ': ' + geometry.clipped.join(','));
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    console.log('Passed width-aware calculator preset, flag and export-refusal checks');
+}
+
 async function main() {
     const browser = await chromium.launch();
     try {
@@ -869,6 +994,7 @@ async function main() {
         await editModel(page);
         await executionView(page);
         await uiWindow(page);
+        await calculatorView(page);
         await legacyBoundary(page, source);
         for (const width of [320, 390, 768, 801, 1024, 1152, 1366]) {
             await page.setViewportSize({ width, height: 800 });

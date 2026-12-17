@@ -1,0 +1,192 @@
+// ISA-002: fixed-width integer evaluation, signed inspection, carry/overflow,
+// explicit widths and fault boundaries. Expected results are written directly
+// from two's-complement arithmetic rather than derived from the implementation.
+import {
+    EvalInputs,
+    EvalResult,
+    WidthSupport,
+    evaluate,
+    exportableWidth,
+    signednessSupported,
+    supportedIntegerWidths,
+    widthSupport,
+    widthSupportSummary,
+    widthSupported
+} from "../src/instructions.bv";
+
+defn inputs(a: Int, b: Int, shift: Int) -> EvalInputs {
+    term EvalInputs { a: a, b: b, shift: shift };
+};
+
+defn both(a: Int, b: Int) -> EvalInputs {
+    term EvalInputs { a: a, b: b, shift: 0 };
+};
+
+test unsigned_eight_and_sixteen_bit_wrap {
+    let eight: EvalResult = evaluate("add", 8, 0, both(255, 1));
+    expect eight.ok;
+    expect eight.bits == 0;
+    expect eight.binary == "00000000";
+    expect eight.hex == "00";
+    expect eight.unsignedText == "0";
+    expect eight.signedValue == 0;
+    expect eight.flags.zero;
+    expect eight.flags.negative == false;
+    expect eight.flags.carry;
+    expect eight.flags.carryDefined;
+    expect eight.flags.overflow == false;
+    expect eight.flags.overflowDefined;
+
+    let sixteen: EvalResult = evaluate("add", 16, 0, both(255, 1));
+    expect sixteen.ok;
+    expect sixteen.bits == 256;
+    expect sixteen.binary == "0000000100000000";
+    expect sixteen.hex == "0100";
+    expect sixteen.unsignedText == "256";
+    expect sixteen.signedValue == 256;
+    expect sixteen.flags.zero == false;
+    expect sixteen.flags.carry == false;
+    expect sixteen.flags.carryDefined;
+    expect sixteen.flags.overflow == false;
+    expect sixteen.flags.overflowDefined;
+};
+
+test signed_127_plus_one_is_independently_overflow {
+    let signed8: EvalResult = evaluate("add", 8, 1, both(127, 1));
+    expect signed8.ok;
+    expect signed8.bits == 0 - 128;
+    expect signed8.binary == "10000000";
+    expect signed8.hex == "80";
+    expect signed8.unsignedText == "128";
+    expect signed8.signedValue == 0 - 128;
+    expect signed8.flags.zero == false;
+    expect signed8.flags.negative;
+    expect signed8.flags.carry == false;
+    expect signed8.flags.carryDefined;
+    expect signed8.flags.overflow;
+    expect signed8.flags.overflowDefined;
+
+    let signed16: EvalResult = evaluate("add", 16, 1, both(32767, 1));
+    expect signed16.ok;
+    expect signed16.bits == 0 - 32768;
+    expect signed16.binary == "1000000000000000";
+    expect signed16.flags.carry == false;
+    expect signed16.flags.overflow;
+};
+
+test carry_borrow_and_bitwise_definedness {
+    let subtraction: EvalResult = evaluate("sub", 8, 0, both(0, 1));
+    expect subtraction.ok;
+    expect subtraction.bits == 0 - 1;
+    expect subtraction.binary == "11111111";
+    expect subtraction.unsignedText == "255";
+    expect subtraction.signedValue == 0 - 1;
+    expect subtraction.flags.carry;
+    expect subtraction.flags.carryDefined;
+    expect subtraction.flags.overflow == false;
+    expect subtraction.flags.overflowDefined;
+
+    let masked: EvalResult = evaluate("and", 8, 0, both(255, 15));
+    expect masked.ok;
+    expect masked.bits == 15;
+    expect masked.binary == "00001111";
+    expect masked.flags.zero == false;
+    expect masked.flags.negative == false;
+    expect masked.flags.carryDefined == false;
+    expect masked.flags.overflowDefined == false;
+};
+
+test shift_semantics_and_illegal_shifts {
+    let shifted: EvalResult = evaluate("shl", 8, 0, inputs(1, 0, 7));
+    expect shifted.ok;
+    expect shifted.bits == 0 - 128;
+    expect shifted.binary == "10000000";
+    expect shifted.unsignedText == "128";
+    expect shifted.flags.carryDefined == false;
+    expect shifted.flags.overflowDefined == false;
+
+    let logical: EvalResult = evaluate("shr", 8, 0, inputs(255, 0, 1));
+    expect logical.ok;
+    expect logical.bits == 127;
+    expect logical.binary == "01111111";
+
+    let arithmetic: EvalResult = evaluate("sar", 8, 1, inputs(0 - 128, 0, 1));
+    expect arithmetic.ok;
+    expect arithmetic.bits == 0 - 64;
+    expect arithmetic.binary == "11000000";
+
+    let tooFar: EvalResult = evaluate("shl", 8, 0, inputs(1, 0, 8));
+    expect tooFar.ok == false;
+    expect tooFar.fault == "illegal-shift";
+    expect tooFar.binary == "";
+    let negative: EvalResult = evaluate("shr", 8, 0, inputs(1, 0, 0 - 1));
+    expect negative.ok == false;
+    expect negative.fault == "illegal-shift";
+};
+
+test widths_support_and_export_refusal {
+    let widths: List<Int> = supportedIntegerWidths();
+    expect widths::Length == 3;
+    expect widths[0] == 8;
+    expect widths[1] == 16;
+    expect widths[2] == 32;
+    expect widthSupported(8);
+    expect widthSupported(16);
+    expect widthSupported(32);
+    expect widthSupported(64) == false;
+    expect signednessSupported(32, 1);
+    expect signednessSupported(32, 0) == false;
+
+    let eight: WidthSupport = widthSupport(8, 0);
+    expect eight.supported;
+    expect eight.portable;
+    expect eight.aarch64;
+    expect eight.riscv64;
+    expect eight.exportable;
+    let sixteenSigned: WidthSupport = widthSupport(16, 1);
+    expect sixteenSigned.supported;
+    expect sixteenSigned.exportable;
+    let thirtyTwo: WidthSupport = widthSupport(32, 1);
+    expect thirtyTwo.supported;
+    expect thirtyTwo.exportable;
+    let thirtyTwoUnsigned: WidthSupport = widthSupport(32, 0);
+    expect thirtyTwoUnsigned.supported == false;
+    expect thirtyTwoUnsigned.exportable == false;
+    let sixtyFour: WidthSupport = widthSupport(64, 0);
+    expect sixtyFour.supported == false;
+    expect sixtyFour.exportable == false;
+    expect exportableWidth(64, 1) == false;
+    expect exportableWidth(8, 1);
+
+    let unspecified: EvalResult = evaluate("add", 0, 0, both(1, 1));
+    expect unspecified.ok == false;
+    expect unspecified.fault == "unspecified-width";
+    let unsupportedWidth: EvalResult = evaluate("add", 64, 1, both(1, 1));
+    expect unsupportedWidth.ok == false;
+    expect unsupportedWidth.fault == "unsupported-width";
+    let unsupportedSignedness: EvalResult = evaluate("add", 32, 0, both(1, 1));
+    expect unsupportedSignedness.ok == false;
+    expect unsupportedSignedness.fault == "unsupported-signedness";
+    let outOfRange: EvalResult = evaluate("add", 8, 0, both(256, 1));
+    expect outOfRange.ok == false;
+    expect outOfRange.fault == "operand-out-of-range";
+
+    expect widthSupportSummary(8, 0)::Length > 0;
+};
+
+test thirty_two_bit_unsigned_formatting_and_shifts {
+    let negative: EvalResult = evaluate("sub", 32, 1, both(0, 1));
+    expect negative.ok;
+    expect negative.bits == 0 - 1;
+    expect negative.binary::Length == 32;
+    expect negative.unsignedText == "4294967295";
+    expect negative.signedValue == 0 - 1;
+    expect negative.flags.carry;
+    expect negative.flags.overflow == false;
+
+    let logical: EvalResult = evaluate("shr", 32, 1, inputs(0 - 1, 0, 1));
+    expect logical.ok;
+    expect logical.bits == 2147483647;
+    expect logical.unsignedText == "2147483647";
+    expect logical.binary::Length == 32;
+};

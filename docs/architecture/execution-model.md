@@ -20,13 +20,31 @@ partially advanced session that can be resumed by another `run`/`step`; a
 fault or exhausted block list stops with `halted`/`fault`. `back` and `reset`
 replay from the fixture to an exact block/micro prefix.
 
+`Fixture` now carries `width` and `signedness` alongside `r0` and `r1`.
+`starterFixture()` remains 32-bit signed, `runtimeFixture(width, signedness)`
+provides the zero-initialised interactive fixture and
+`calculatorFixture(width, signedness)` supplies the reviewed 255 + 1
+(unsigned) or 127 + 1 (signed) inputs. `prepare` rejects unspecified,
+unsupported or invalid width/signedness configurations with explicit faults
+before executing instructions, and canonicalises fixture registers to the
+selected width. Each committed non-call instruction is evaluated through
+`evaluateEncoded`; writes are width-normalized, and `Session` records the last
+operation's `carry`, `overflow`, `carryDefined` and `overflowDefined` flags.
+MOV, bitwise and shift steps leave carry/overflow undefined; ADD/SUB define
+them. A faulting instruction does not write a register or replace the previous
+flags. `back`, `reset` and `replayPrefix` preserve the width, mode and defined
+flag state at the replayed prefix. `run` on an errored halted session returns
+`fault` rather than masking the error as a normal halt.
+
 For the RBV view, `replayPrefix(document, fixture, limits, blocks)` returns a
-primitive-only `ExecState` snapshot (`blockIndex`, registers, last write,
-halt, stop and total blocks). `index.rbv` stores `pc`, registers and
-`runRevision` as view state; a program edit resets them, while view changes
-(tracks, search, mode) leave them untouched. This keeps the Session inside the
-execution module while the current RBV/WASM backend's imported-struct handle
-issues (`GAP-2026-12-17-02`, GitHub #300) are unresolved.
+primitive-only `ExecState` snapshot (`blockIndex`, width/signedness, registers,
+last write, carry/overflow and definedness, halt, stop and total blocks).
+`index.rbv` stores `pc`, registers, width, interpretation, flag labels and
+`runRevision` as view state; a program edit or width/mode change resets
+execution, while non-semantic view changes (tracks, search, mode) leave
+readouts untouched. This keeps the Session inside the execution module while
+the current RBV/WASM backend's imported-struct handle issues
+(`GAP-2026-12-17-02`, GitHub #300) are unresolved.
 
 ## Backends and trust
 

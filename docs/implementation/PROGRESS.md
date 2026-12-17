@@ -253,3 +253,33 @@ Checks — full review-tree `make test` passed 34 Briev tests (9 CORE-002 + 8 IS
 Evidence — portable label `ui-001-scrollable-program-window`; complete logs remain private outside the checkout. Compiler/ABI workarounds are recorded in `ISSUES.md` GAP-2026-12-17-03.
 Blockers — none; Briev checkout remains externally dirty and is not rebuilt by this package.
 Next — ISA-002 (`packages/foundation.md#isa-002`), *Width-aware calculator*.
+
+## ISA-002 · active · 2026-12-17T21:28:37+01:00 · codex
+
+Baseline and plan — `ac04752` (UI-001 complete); plan [isa-002-width-aware-calculator](../plans/2026-12-17-212837-isa-002-width-aware-calculator.md). Briev `ebfa36c74` external dirty edits preserved; pinned release binary SHA-256 `3df3ececf927858526662f8cdfca9a30fee1c97b100db20cabe7056692b275e0`.
+Scope — add width/signedness evaluation, carry/overflow and support flags to `src/instructions.bv`; make ordered execution width-aware and expose flag snapshots in `src/execution.bv`; add width controls, wide bits, signed/unsigned values, calculator presets and export refusal to `index.rbv`; extend unit and browser coverage.
+Checks — baseline UI-001 suite passed; focused checks pending. The browser Int width is 32-bit signed, so 8/16-bit signed and unsigned plus 32-bit signed are supported; 32-bit unsigned and 64-bit are explicit faults/refusals.
+Evidence — portable label `isa-002-width-aware-calculator`; private logs remain outside the checkout.
+Blockers — none in AssemBLOCK; do not rebuild the externally dirty Briev checkout.
+Next — implement `evaluate` and width support, then wire execution and the calculator UI.
+
+
+## ISA-002 · review · 2026-12-17T22:00:00+01:00 · codex
+
+Baseline and plan — `ac04752` (UI-001 complete); plan [isa-002-width-aware-calculator](../plans/2026-12-17-212837-isa-002-width-aware-calculator.md). Briev `ebfa36c74` external dirty edits preserved; pinned release binary SHA-256 `3df3ececf927858526662f8cdfca9a30fee1c97b100db20cabe7056692b275e0`.
+Changed files — `src/instructions.bv`, `src/execution.bv`, `index.rbv`, `tests/calculator.bv`, `tests/execution.bv`, `Makefile`, `smoke.cjs`, `README.md`, `docs/architecture/instruction-model.md`, `docs/architecture/execution-model.md`, `ISSUES.md` and queue/handoff records.
+Behavior — `evaluate` publishes exact-width two's-complement results, binary/hex, unsigned text, signed value, zero/negative, carry/overflow definedness, per-target support flags and explicit faults for 8/16/32-bit supported modes; 32-bit unsigned and 64-bit evaluation are refused. Execution fixtures/sessions carry width and signedness, route committed instructions through `evaluateEncoded`, record the last operation's carry/overflow flags and expose them in `ExecState`. The Developer panel exposes width/mode buttons, 255 + 1 and signed 127 + 1 presets, wide binary/hex, dual readouts, flags, target/export support and export refusal. Legacy defaults stay 32-bit signed.
+Checks — `tests/calculator.bv` passed 6/6; `tests/execution.bv` passed 7/7; `tests/instructions.bv` remains 8/8. Full `make test` passed 44 Briev tests, 20 legacy fixtures with 38 QEMU target runs, five-instruction real-target checks, the portrait/editor suite and `calculatorView` (presets, wrap at 8 versus 256 at 16, signed overflow, defined flags, width-change replay, unsupported-width/signedness faults, export refusal without download, and 320/390/1280-pixel layout without clipping). `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `git diff --check`, `praetor validate --warn --target src` and root Praetor validation passed.
+Evidence — portable label `isa-002-width-aware-calculator`; private logs remain outside the checkout. No Briev source changes; the `b-show` negation limitation is recorded as GAP-2026-12-17-04.
+Blockers — none in AssemBLOCK; do not rebuild the externally dirty Briev checkout.
+Next — freeze the final recorded tree, commit ISA-002 and select REG-001.
+
+## ISA-002 · done · 2026-12-17T22:00:00+01:00 · codex
+
+Baseline and plan — `ac04752` (UI-001 complete); plan [isa-002-width-aware-calculator](../plans/2026-12-17-212837-isa-002-width-aware-calculator.md). Briev `ebfa36c74` external dirty edits preserved; pinned release binary SHA-256 `3df3ececf927858526662f8cdfca9a30fee1c97b100db20cabe7056692b275e0`.
+Changed files — `src/instructions.bv`, `src/execution.bv`, `index.rbv`, `tests/calculator.bv`, `tests/execution.bv`, `Makefile`, `smoke.cjs`, `README.md`, `docs/architecture/instruction-model.md`, `docs/architecture/execution-model.md`, `ISSUES.md`, `docs/implementation/DEPENDENCIES.md`, `docs/implementation/PROGRESS.md` and the ISA-002 plan.
+Behavior — `src/instructions.bv` provides width/signedness support metadata, per-target/export flags, fixed-width `evaluate`, canonical bit normalization, exact binary/hex and unsigned formatting, flags, fault codes and the execution adapter. Supported evaluation is 8/16-bit signed and unsigned plus 32-bit signed; 32-bit unsigned input ranges and 64-bit evaluation fault explicitly. `src/execution.bv` carries width/signedness and last-operation carry/overflow definedness in `Session`/`ExecState`, canonicalises fixtures, rejects invalid configurations before execution, preserves flags across back/reset and keeps legacy 32-bit signed defaults. `index.rbv` adds the Developer word calculator with width/mode controls, three presets, wide binary/hex, signed/unsigned readouts, carry/overflow readouts, target/export support text and export refusal without a download; unsupported configurations fault visibly on Run.
+Checks — final review-tree `make test` passed 44 Briev tests (9 CORE-002 + 8 ISA-001 + 6 ISA-002 calculator + 6 EDIT-001 + 7 RUN-001 + 4 SRC-001 + 4 UI-001), 20 legacy fixtures with 38 QEMU AArch64/RV64 target runs, the five-instruction real-target checks, the portrait/editor suite and `calculatorView` (255 + 1 wraps at 8 and reaches 256 at 16, signed 127 + 1 overflows independently, flags distinguish defined/undefined, width changes replay, 64-bit and 32-bit unsigned fault/refuse export, and controls fit 320/390/1280 px without clipping). `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `git diff --check`, `praetor validate --warn --target src` and root Praetor validation passed.
+Evidence — portable label `isa-002-width-aware-calculator`; complete logs remain private outside the checkout. Briev source was not rebuilt; the `b-show` negation limitation is recorded in GAP-2026-12-17-04.
+Blockers — none; the Briev checkout remains externally dirty and is preserved.
+Next — REG-001 (`packages/foundation.md#reg-001`), *Profile register banks*.

@@ -13,7 +13,7 @@ Allowed states are queued, active, review, blocked and done. Transition from que
 | RUN-001 | I | EDIT-001 | done | [Execute arbitrary straight-line sequences](packages/foundation.md#run-001) |
 | SRC-001 | I | EDIT-001 | done | [Emit ordered programs with source spans](packages/foundation.md#src-001) |
 | UI-001 | I | RUN-001 SRC-001 | done | [Remove the four-block ceiling](packages/foundation.md#ui-001) |
-| ISA-002 | I | UI-001 | queued | [Width-aware calculator](packages/foundation.md#isa-002) |
+| ISA-002 | I | UI-001 | done | [Width-aware calculator](packages/foundation.md#isa-002) |
 | REG-001 | I | ISA-002 | queued | [Profile register banks](packages/foundation.md#reg-001) |
 | SAVE-001 | I | UI-001 | queued | [Portable project exchange](packages/foundation.md#save-001) |
 | SAVE-002 | I | SAVE-001 | queued | [Autosave and independent copies](packages/foundation.md#save-002) |

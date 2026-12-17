@@ -10,6 +10,44 @@ Use the Briev checkout's config/bad-isa.dbvl and config/bad-registers.dbvl and c
 
 `src/instructions.bv` is the reviewed supplementary catalogue. It preserves the CORE-001 legacy encodings while exposing stable operation keys (`mov.imm`, `add`, `add.double.aarch64`, `call.defined` ...), `lookup`, `validate`, `effects`, draft roles, simulation and target rendering. `catalogueProvenance()` records the review source: CORE-001's frozen fixtures, Briev's `.bad` core ISA and register configs (bad-dialect plan dated 2026-09-21), and compiler commit `b68306ffa`. For that review, the release compiler `brievc` SHA-256 was `3df3ececf927858526662f8cdfca9a30fee1c97b100db20cabe7056692b275e0`, `config/bad-isa.dbvl` was `ac047b04fc8551eb6d05f349ee062ed41b65f5d0b9c6802708a657355983da57`, and `config/bad-registers.dbvl` was `0322f922f880c362bfa1b255c1b83c4242b6e188ad34c9428bd4615907d60e9e`. `tests/instructions.bv` pins every starter form, availability state, draft role, alias effect and emission spelling; update the provenance and fixtures when these compiler inputs change.
 
+## Fixed-width evaluation (ISA-002, 2026-12-17)
+
+`src/instructions.bv` now separates the legacy CORE-001 integer oracle
+(`executeEncoded`) from fixed-width evaluation:
+
+- `supportedIntegerWidths()` returns `[8, 16, 32]`. `widthSupported(width)`
+  recognises those widths, and `signednessSupported(width, signedness)` accepts
+  `0` unsigned and `1` signed at 8/16 bits and signed-only at 32 bits.
+- `widthSupport(width, signedness)` returns a `WidthSupport` with explicit
+  `supported`, `portable`, `aarch64`, `riscv64` and `exportable` flags plus a
+  reason. `exportableWidth` gates downloads, and `widthSupportSummary` renders
+  the user-facing support sentence.
+- `evaluate(op, width, signedness, inputs)` accepts `EvalInputs { a, b, shift }`
+  and returns an `EvalResult` with `ok`, canonical two's-complement `bits`,
+  exact-width `binary` and `hex`, unsigned decimal `unsignedText`,
+  `signedValue`, `EvalFlags` and a fault code. `0` is unsigned and `1` signed.
+  Inputs are validated against that domain before normalization.
+- Supported operations are the catalogue's move, add, subtract, bitwise,
+  SEXTH and shift keys, plus the ADD-double site variants. ADD/SUB define
+  carry/borrow and signed overflow; moves, bitwise operations and shifts leave
+  carry and overflow explicitly undefined. Zero and negative are computed for
+  every successful result. SEXTH requires at least 16 bits. Shifts reject
+  `shift < 0` or `shift >= width`. Unknown operations, unspecified widths,
+  unsupported widths/signedness, out-of-domain operands and illegal shifts
+  return faults rather than inventing a result.
+- `evaluateEncoded(op, x, y, width, signedness)` is the execution-facing
+  adapter. Registers are already canonical bit patterns; authored MOV
+  immediates are range-checked for the selected width. Encoded empty/call
+  sentinels are not arithmetic steps. `executeEncoded` remains the frozen
+  32-bit legacy reference used by CORE-001 tests.
+
+The browser/WASM `Int` is a signed 32-bit value. Therefore 8-bit and 16-bit
+signed/unsigned evaluation and 32-bit signed evaluation are complete, while
+32-bit unsigned input domains and 64-bit evaluation are explicit unsupported
+boundaries. A 32-bit signed result still reports its full unsigned decimal
+interpretation (for example `-1` also reads as `4294967295`) without claiming
+that an unsigned 32-bit input range is supported.
+
 ## Decode today's values once
 
 The following are temporary input fixtures, never a project format.

@@ -21,6 +21,7 @@ import {
     Session,
     StepResult,
     back,
+    calculatorFixture,
     prepare,
     reset,
     revisionMatches,
@@ -254,4 +255,139 @@ test budget_stop_is_resumable_and_revision_invalidates_history {
     let result: EditResult = appliedPatch(edited);
     expect result.changed;
     expect revisionMatches(session, result.document) == false;
+};
+
+
+// ISA-002: fixed-width execution preserves register bit patterns, reports
+// carry/overflow definedness on each committed operation and refuses malformed
+// configurations before executing instructions.
+defn addR0R1Document() -> Document {
+    let items: List<Instruction> = [];
+    items <- addIns("2", 0, 0, 1);
+    term entryDocument(items);
+};
+
+defn addConstantDocument(first: Int, second: Int) -> Document {
+    let items: List<Instruction> = [];
+    items <- movIns("2", 0, first);
+    items <- movIns("3", 1, second);
+    items <- addIns("4", 0, 0, 1);
+    term entryDocument(items);
+};
+
+test calculator_fixture_and_width_aware_results {
+    let doc: Document = addR0R1Document();
+
+    let eight: Session = prepare(doc, calculatorFixture(8, 0), starterLimits());
+    expect eight.width == 8;
+    expect eight.signedness == 0;
+    expect eight.r0 == 0 - 1;
+    expect eight.r1 == 1;
+    let result8: RunResult = run(eight, 0, 10);
+    expect result8.stop == "halted";
+    expect result8.session.r0 == 0;
+    expect result8.session.carry;
+    expect result8.session.carryDefined;
+    expect result8.session.overflow == false;
+    expect result8.session.overflowDefined;
+
+    let sixteen: Session = prepare(doc, calculatorFixture(16, 0), starterLimits());
+    let result16: RunResult = run(sixteen, 0, 10);
+    expect result16.session.r0 == 256;
+    expect result16.session.carry == false;
+    expect result16.session.carryDefined;
+    expect result16.session.overflow == false;
+    expect result16.session.overflowDefined;
+
+    let signed: Session = prepare(doc, calculatorFixture(8, 1), starterLimits());
+    let resultSigned: RunResult = run(signed, 0, 10);
+    expect resultSigned.session.r0 == 0 - 128;
+    expect resultSigned.session.carry == false;
+    expect resultSigned.session.carryDefined;
+    expect resultSigned.session.overflow;
+    expect resultSigned.session.overflowDefined;
+};
+
+test execution_normalizes_mov_and_add_per_width {
+    let doc: Document = addConstantDocument(255, 1);
+
+    let eight: RunResult = run(prepare(doc, starterFixture(), starterLimits()), 0, 10);
+    // 32-bit fixture is rejected for this program only when the environment
+    // requests another width; use the calculator fixture to select 8 bits.
+    expect eight.stop == "halted";
+    expect eight.session.r0 == 256;
+
+    let wrap: RunResult = run(prepare(doc, calculatorFixture(8, 0), starterLimits()), 0, 10);
+    expect wrap.stop == "halted";
+    expect wrap.session.stepsExecuted == 3;
+    expect wrap.session.r0 == 0;
+    expect wrap.session.carry;
+    expect wrap.session.overflow == false;
+
+    let wide: RunResult = run(prepare(doc, calculatorFixture(16, 0), starterLimits()), 0, 10);
+    expect wide.session.r0 == 256;
+    expect wide.session.carry == false;
+    expect wide.session.overflow == false;
+};
+
+test replay_preserves_width_and_flag_definedness {
+    let doc: Document = addConstantDocument(127, 1);
+    let session: Session = prepare(doc, calculatorFixture(8, 1), starterLimits());
+    let first: StepResult = step(session, 0);
+    expect first.session.r0 == 127;
+    expect first.session.carryDefined == false;
+    expect first.session.overflowDefined == false;
+    let second: StepResult = step(first.session, 0);
+    expect second.session.r1 == 1;
+    expect second.session.carryDefined == false;
+    let third: StepResult = step(second.session, 0);
+    expect third.stop == "halted";
+    expect third.session.r0 == 0 - 128;
+    expect third.session.overflow;
+    expect third.session.overflowDefined;
+
+    let beforeAdd: Session = back(third.session);
+    expect beforeAdd.blockIndex == 2;
+    expect beforeAdd.r0 == 127;
+    expect beforeAdd.r1 == 1;
+    expect beforeAdd.carryDefined == false;
+    expect beforeAdd.overflowDefined == false;
+
+    let replayed: RunResult = run(beforeAdd, 0, 10);
+    expect replayed.stop == "halted";
+    expect replayed.session.r0 == 0 - 128;
+    expect replayed.session.overflow;
+    let cleared: Session = reset(third.session);
+    expect cleared.r0 == 127;
+    expect cleared.r1 == 1;
+    expect cleared.stepsExecuted == 0;
+    expect cleared.carryDefined == false;
+    expect cleared.overflowDefined == false;
+};
+
+test unsupported_configuration_and_instruction_faults {
+    let movTooWide: Document = entryDocument([
+        movIns("2", 0, 256)
+    ]);
+    let validConfig: Session = prepare(movTooWide, calculatorFixture(8, 0), starterLimits());
+    expect validConfig.halted == false;
+    let faulted: RunResult = run(validConfig, 0, 10);
+    expect faulted.stop == "fault";
+    expect faulted.session.error == "operand-out-of-range";
+    expect faulted.session.stepsExecuted == 0;
+    expect faulted.session.r0 == 0 - 1;
+
+    let unsupportedWidth: Session = prepare(movTooWide, calculatorFixture(64, 0), starterLimits());
+    expect unsupportedWidth.halted;
+    expect unsupportedWidth.error == "unsupported-width";
+    let unsupportedStep: StepResult = step(unsupportedWidth, 0);
+    expect unsupportedStep.stop == "fault";
+    expect unsupportedStep.error == "unsupported-width";
+
+    let unsupportedMode: Session = prepare(movTooWide, calculatorFixture(32, 0), starterLimits());
+    expect unsupportedMode.halted;
+    expect unsupportedMode.error == "unsupported-signedness";
+    let unspecified: Session = prepare(movTooWide, calculatorFixture(0, 0), starterLimits());
+    expect unspecified.halted;
+    expect unspecified.error == "unspecified-width";
 };
