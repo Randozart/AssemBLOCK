@@ -19,6 +19,12 @@ Run `make build` with a current Briev checkout in `../briev-lang` and its releas
 - To try symbolic allocation, clear the program, enter a literal and choose **cargo**. This fixed example doubles a symbolic value and returns it in r0. Clear to leave the example. General symbolic editing and arbitrary physical registers remain planned.
 - The simulator initializes both registers to zero. A caller of the exported function supplies those inputs. Use **Download .bad** to save the complete function, including any referenced definition.
 
+## Edit a placed instruction
+
+Select a portable block in Developer. Its operand strip starts with the values already in the block. Tap **Write**, **A** or **B** to switch between r0 and r1, or type a new MOV literal. **Apply** updates that line and rewinds execution. **Cancel** discards the draft. To change the opcode, select a replacement from the library. Inline calls have no editable arguments and the symbolic example is fixed.
+
+The register panel aligns the simulator’s two logical values with the selected targets. AArch64 x0 and x1 correspond to RV64 a0 and a1 (x10 and x11). The draft row shows reads and writes before applying an edit. Orange marks the final destination of the last simulated step. Both byte displays show the low eight bits. The mappings describe the preview, not live QEMU state.
+
 ## Make a reusable block
 
 Start with just ADD r0, r0, r0. In **My definition**, enter `Twice` after the fixed `Block` prefix and choose **Make stack a defn**. The stack becomes one call to `BlockTwice`. Clear the caller, append MOV r0, 6, then use BlockTwice twice. Run to get 24. The exported inline sequence expands at each use. The simulator steps over one call at a time.

@@ -2,6 +2,22 @@
 <title>AssemBLOCK · Register lab</title>
 </head>
 import { contains, to_lower_str } from "std/string.bv";
+// The selection is a draft. Only Apply writes to the program and undo buffer.
+let editing: Bool = false;
+let editKind: Int = 0;
+let editLabel: String = "";
+let editDst: Int = 0;
+let editA: Int = 0;
+let editB: Int = 0;
+let editInitial: String = "";
+let editInput: String = "";
+let typed: Bool = false;
+let editError: String = "";
+let role0: String = "";
+let role1: String = "";
+let otherHex: String = "00";
+let otherBits: String = "00000000";
+let lastWrite: Int = -1;
 let finished: Bool = false;
 // Four straight-line instructions. Empty slots always follow the program.
 let mode: Int = 0;
@@ -157,10 +173,47 @@ txn set_dest(n: Int) [true][destination == n] { destination = n; term; }
 txn set_left(n: Int) [true][left == n] { left = n; term; }
 txn set_right(n: Int) [true][right == n] { right = n; term; }
 txn set_literal(n: String) [true][literal == n] { literal = n; term; }
+// Each block button resets the number form to its bound default before editing.
+txn type_number(text: String) [true][editInput == text] {
+    editInput = text;
+    typed = true;
+    editError = "";
+    term;
+}
+defn usage(kind: Int, dst: Int, lhs: Int, rhs: Int, id: Int) -> String {
+    let reads: Bool = kind != 1 && (lhs == id || (kind != 7 && rhs == id));
+    when reads && dst == id { term "Read + write"; };
+    when reads { term "Read"; };
+    when dst == id { term "Write"; };
+    term "Unused";
+}
+txn choose_operand(field: Int) [editing][editDst >= 0 && editDst <= 1] {
+    when field == 1 { editDst = 1 - editDst; };
+    when field == 2 { editA = 1 - editA; };
+    when field == 3 { editB = 1 - editB; };
+    editError = "";
+    role0 = usage(editKind, editDst, editA, editB, 0);
+    role1 = usage(editKind, editDst, editA, editB, 1);
+    term;
+}
 // A selected block is the patch destination. A seam inserts before it.
 txn focus_line(n: Int) [true][slot >= 0 && slot <= 4] {
     slot = n % 10;
     inserting = n > 10;
+    let selected: Int = match slot { 1 => a, 2 => b, 3 => c, 4 => d, _ => 0, };
+    editing = mode == 1 && !inserting && !symbolic && selected != 0 && selected != 10;
+    editError = "";
+    typed = false;
+    when editing {
+        editKind = selected % 10;
+        editLabel = mnemonic(editKind);
+        editDst = selected / 10 % 10;
+        editA = selected / 100 % 10;
+        editB = selected / 1000 % 10;
+        editInitial = (selected / 100) as String;
+        role0 = usage(editKind, editDst, editA, editB, 0);
+        role1 = usage(editKind, editDst, editA, editB, 1);
+    };
     term;
 }
 
@@ -269,6 +322,7 @@ defn digit(n: Int) -> String {
 }
 txn open_lab(n: Int) [true][mode == n] {
     mode = n;
+    editing = false;
     slot = 0;
     inserting = false;
     targetMenu = false;
@@ -339,6 +393,27 @@ txn edit(command: Int) [true][count >= 0 && count <= 4] {
             d = 0;
             count -= 1;
             changed = true;
+        };
+    };
+    // Retain target-specific shifts only when the two ADD inputs agree.
+    when cmd == 46 && editing {
+        index = slot;
+        let original: Int = match slot { 1 => a, 2 => b, 3 => c, _ => d, };
+        let number: Int = original / 100;
+        when editKind == 1 && typed { number = parse_literal(editInput); };
+        op = block(editKind, editDst, editA, editB, number) + overrides(original) * 10000;
+        when editKind == 1 && number < 0 {
+            op = 0;
+            editError = "Use a decimal integer from 0 to 65535.";
+        };
+        when editKind == 8 && editA != editB {
+            op = 0;
+            editError = "Shift overrides need matching inputs. Match A and B or remove the overrides first.";
+        };
+        when op == original {
+            op = 0;
+            editing = false;
+            slot = 0;
         };
     };
     when cmd == 45 && bodySize > 0 { op = 10; };
@@ -500,6 +575,10 @@ txn edit(command: Int) [true][count >= 0 && count <= 4] {
             canUndo = true;
         };
         slot = 0;
+        editing = false;
+        lastWrite = -1;
+        otherHex = "00";
+        otherBits = "00000000";
         inserting = false;
         color1 = match a % 10 { 1 => 1, 2 => 2, 3 => 2, 8 => 2, 0 => 3, _ => 0, };
         color2 = match b % 10 { 1 => 1, 2 => 2, 3 => 2, 8 => 2, 0 => 3, _ => 0, };
@@ -531,6 +610,7 @@ txn advance(action: Int) [true][pc <= count] {
     when stop > count { stop = count; };
     value = 0;
     other = 0;
+    lastWrite = -1;
     foreach i in 0..stop {
         let op: Int = match i { 0 => a, 1 => b, 2 => c, _ => d, };
         let steps: Int = 1;
@@ -538,10 +618,18 @@ txn advance(action: Int) [true][pc <= count] {
         foreach j in 0..steps {
             let ins: Int = op;
             when op == 10 { ins = match j { 0 => bodyA, 1 => bodyB, 2 => bodyC, _ => bodyD, }; };
+            lastWrite = ins / 10 % 10;
             let result: Int = execute(ins, value, other);
             when ins / 10 % 10 == 0 { value = result; };
             when ins / 10 % 10 == 1 { other = result; };
         };
+    };
+    let low: Int = other & 255;
+    otherHex = digit(low / 16) + digit(low % 16);
+    otherBits = "";
+    foreach j in 0..8 {
+        otherBits = digit(low % 2) + otherBits;
+        low = low / 2;
     };
     pc = stop;
     finished = pc == count;
@@ -596,7 +684,8 @@ hold true { reside; };
 <use href="#wheel" x="133" y="75"/><use href="#wheel" x="158" y="75"/><use href="#wheel" x="230" y="75"/>
 </svg>
 </section>
-<div class="compact" b-show="mode == 1"><b>r0</b> <span b-text="value"></span><b>r1</b> <span b-text="other"></span><small>Step <span b-text="pc"></span> / <span b-text="count"></span></small></div>
+<div class="compact" b-show="mode == 1"><div><b>r0</b> <span b-text="value"></span><small><span b-show="armVisible">x0 </span><span b-show="rvVisible">a0</span></small></div>
+<div><b>r1</b> <span b-text="other"></span><small><span b-show="armVisible">x1 </span><span b-show="rvVisible">a1</span></small></div><small>Step <span b-text="pc"></span> / <span b-text="count"></span></small></div>
 <div class="grid">
 <article class="library" b-show="mode == 1">
 <details open><summary>Block library</summary>
@@ -651,14 +740,25 @@ hold true { reside; };
 <div class="label"><h2><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6H21M8 12H21M8 18H21M3 6H4M3 12H4M3 18H4"/></svg> Program <small><span b-text="count"></span>/4</small></h2>
 <div class="tools"><button id="undo" b-on:click="edit(5)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5L3 11L9 17M3 11H15Q21 11 21 19"/></svg> Undo</button><button id="clear" b-on:click="edit(4)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6H21M9 6V3H15V6M5 6L6 21H18L19 6M10 10V17M14 10V17"/></svg> Clear</button></div></div>
 <div class="actions" b-show="mode == 1">
-<div b-show="slot == 0">Select a block to replace it · Use + to insert</div>
+<div b-show="slot == 0">Select a block to edit it · Use + to insert</div>
 <div b-show="slot > 0"><div class="tools">
-<strong><span b-show="inserting">Insert before</span><span b-hide="inserting">Replace</span> #<span b-text="slot"></span></strong>
+<strong><span b-show="inserting">Insert before</span><span b-hide="inserting">Block</span> #<span b-text="slot"></span></strong>
 <button id="up" aria-label="Move up" b-on:click="edit(41)">↑</button>
 <button id="down" aria-label="Move down" b-on:click="edit(42)">↓</button>
 <button id="delete" b-on:click="edit(43)">Delete</button>
 <button id="cancel" b-on:click="focus_line(0)">Cancel</button>
 </div></div></div>
+<div class="operandPanel" b-show="editing">
+<div class="fieldRow">
+<strong b-text="editLabel"></strong>
+<button id="editDst" b-on:click="choose_operand(1)">Write <b>r<span b-text="editDst"></span></b></button>
+<form id="numberForm" b-show="editKind == 1"><label>Literal <input id="editNumber" type="text" inputmode="numeric" maxlength="6" b-attr="value: editInitial" b-bind:value="editInput" /></label><input type="text" hidden /></form>
+<button id="editA" b-show="editKind != 1" b-on:click="choose_operand(2)">A <b>r<span b-text="editA"></span></b></button>
+<div b-show="editKind != 1"><button id="editB" b-show="editKind != 7" b-on:click="choose_operand(3)">B <b>r<span b-text="editB"></span></b></button></div>
+<button id="applyEdit" b-on:click="edit(46)">Apply</button>
+</div>
+<div role="alert" b-text="editError"></div>
+</div>
 <section id="drop" b-on:pointerup="edit(0)" b-class="{ 'ready': hand > 0 }">
 <div class="stack">
 <div class="tracks" b-show="mode == 1"><strong>Portable</strong><strong b-show="armVisible">AArch64</strong><strong b-show="rvVisible">RV64</strong></div>
@@ -667,28 +767,28 @@ hold true { reside; };
 <div b-show="count > 0">
 <button class="seam" aria-label="Insert before line 1" b-on:pointerup="edit(71)" b-on:click="focus_line(11)">+</button>
 <div class="row" b-class="{ 'next': pc == 0 }">
-<button class="piece" id="block1" b-class="{ 'moveBlock': color1 == 1, 'mathBlock': color1 == 2, 'userBlock': color1 == 3 }" b-on:pointerdown="pick(31)" b-on:pointerup="edit(61)" b-on:click="focus_line(1)"><code b-text="line1"></code></button>
+<button type="reset" form="numberForm" class="piece" id="block1" b-class="{ 'moveBlock': color1 == 1, 'mathBlock': color1 == 2, 'userBlock': color1 == 3 }" b-on:pointerdown="pick(31)" b-on:pointerup="edit(61)" b-on:click="focus_line(1)"><code b-text="line1"></code></button>
 <code class="native" b-show="armVisible" b-text="arm1"></code><code class="native" b-show="rvVisible" b-text="rv1"></code>
 </div></div><span class="empty" b-show="count == 0">＋ &nbsp; Drop a block here</span></div>
 <div class="slot" b-class="{ 'selected': slot == 2 }"><small>02</small>
 <div b-show="count > 1">
 <button class="seam" aria-label="Insert before line 2" b-on:pointerup="edit(72)" b-on:click="focus_line(12)">+</button>
 <div class="row" b-class="{ 'next': pc == 1 }">
-<button class="piece" id="block2" b-class="{ 'moveBlock': color2 == 1, 'mathBlock': color2 == 2, 'userBlock': color2 == 3 }" b-on:pointerdown="pick(32)" b-on:pointerup="edit(62)" b-on:click="focus_line(2)"><code b-text="line2"></code></button>
+<button type="reset" form="numberForm" class="piece" id="block2" b-class="{ 'moveBlock': color2 == 1, 'mathBlock': color2 == 2, 'userBlock': color2 == 3 }" b-on:pointerdown="pick(32)" b-on:pointerup="edit(62)" b-on:click="focus_line(2)"><code b-text="line2"></code></button>
 <code class="native" b-show="armVisible" b-text="arm2"></code><code class="native" b-show="rvVisible" b-text="rv2"></code>
 </div></div><span class="empty" b-show="count == 1">＋ &nbsp; Add block</span></div>
 <div class="slot" b-class="{ 'selected': slot == 3 }"><small>03</small>
 <div b-show="count > 2">
 <button class="seam" aria-label="Insert before line 3" b-on:pointerup="edit(73)" b-on:click="focus_line(13)">+</button>
 <div class="row" b-class="{ 'next': pc == 2 }">
-<button class="piece" id="block3" b-class="{ 'moveBlock': color3 == 1, 'mathBlock': color3 == 2, 'userBlock': color3 == 3 }" b-on:pointerdown="pick(33)" b-on:pointerup="edit(63)" b-on:click="focus_line(3)"><code b-text="line3"></code></button>
+<button type="reset" form="numberForm" class="piece" id="block3" b-class="{ 'moveBlock': color3 == 1, 'mathBlock': color3 == 2, 'userBlock': color3 == 3 }" b-on:pointerdown="pick(33)" b-on:pointerup="edit(63)" b-on:click="focus_line(3)"><code b-text="line3"></code></button>
 <code class="native" b-show="armVisible" b-text="arm3"></code><code class="native" b-show="rvVisible" b-text="rv3"></code>
 </div></div><span class="empty" b-show="count == 2">＋ &nbsp; Add block</span></div>
 <div class="slot" b-class="{ 'selected': slot == 4 }"><small>04</small>
 <div b-show="count > 3">
 <button class="seam" aria-label="Insert before line 4" b-on:pointerup="edit(74)" b-on:click="focus_line(14)">+</button>
 <div class="row" b-class="{ 'next': pc == 3 }">
-<button class="piece" id="block4" b-class="{ 'moveBlock': color4 == 1, 'mathBlock': color4 == 2, 'userBlock': color4 == 3 }" b-on:pointerdown="pick(34)" b-on:pointerup="edit(64)" b-on:click="focus_line(4)"><code b-text="line4"></code></button>
+<button type="reset" form="numberForm" class="piece" id="block4" b-class="{ 'moveBlock': color4 == 1, 'mathBlock': color4 == 2, 'userBlock': color4 == 3 }" b-on:pointerdown="pick(34)" b-on:pointerup="edit(64)" b-on:click="focus_line(4)"><code b-text="line4"></code></button>
 <code class="native" b-show="armVisible" b-text="arm4"></code><code class="native" b-show="rvVisible" b-text="rv4"></code>
 </div></div><span class="empty" b-show="count == 3">＋ &nbsp; Add block</span></div>
 <div class="exit"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5V15H4M9 10L4 15L9 20"/></svg> ret <small>Fixed exit</small></div>
@@ -705,12 +805,21 @@ hold true { reside; };
 <aside>
 <article class="register">
 <div class="label"><h2><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5H19V19H5ZM9 9H15V15H9ZM9 2V5M15 2V5M9 19V22M15 19V22M2 9H5M2 15H5M19 9H22M19 15H22"/></svg> Register</h2><small><i></i>Simulated</small></div>
+<div class="bank" aria-label="Register mappings" b-show="mode == 1">
+<div class="bankrow"><small>Portable</small><b>r0</b><b>r1</b></div>
+<div class="bankrow armBank" b-show="armVisible"><small>AArch64</small><b>x0</b><b>x1</b></div>
+<div class="bankrow rvBank" b-show="rvVisible"><small>RV64</small><b>a0 <small>x10</small></b><b>a1 <small>x11</small></b></div>
+<div class="bankrow values"><small>Value</small><b b-text="value" b-class="{ 'written': lastWrite == 0 }"></b><b b-text="other" b-class="{ 'written': lastWrite == 1 }"></b></div>
+<div class="bankrow roles" b-show="editing"><small>Draft</small><strong b-text="role0"></strong><strong b-text="role1"></strong></div>
+<div class="key" b-show="lastWrite >= 0">Last write → r<span b-text="lastWrite"></span></div>
+</div>
 <div class="display" aria-live="polite">
 <div class="read"><b>r0</b><strong id="value" b-text="value"></strong><span>0x<span b-text="hex"></span></span></div>
 <div id="bits"><span b-text="bit7" b-class="{ 'on': bit7 == 1 }"></span><span b-text="bit6" b-class="{ 'on': bit6 == 1 }"></span><span b-text="bit5" b-class="{ 'on': bit5 == 1 }"></span><span b-text="bit4" b-class="{ 'on': bit4 == 1 }"></span><span b-text="bit3" b-class="{ 'on': bit3 == 1 }"></span><span b-text="bit2" b-class="{ 'on': bit2 == 1 }"></span><span b-text="bit1" b-class="{ 'on': bit1 == 1 }"></span><span b-text="bit0" b-class="{ 'on': bit0 == 1 }"></span></div>
 <div class="legend"><span>7</span>Low byte<span>0</span></div>
 </div>
-<div class="other"><b>r1</b> <span b-text="other"></span><small><span b-show="armVisible">x1 </span><span b-show="rvVisible">a1</span></small></div>
+<div class="other"><b>r1</b> <span b-text="other"></span><small>0x<span b-text="otherHex"></span></small></div>
+<div class="secondByte" b-show="mode == 1"><code b-text="otherBits"></code><small>Low byte</small></div>
 <div class="status" role="status">Executed <span b-text="pc"></span> / <span b-text="count"></span>
 <span b-show="mode == 0"><span b-show="finished"><span b-show="pc > 0"><b b-show="value == 12"> · Delivered ✓</b><span b-show="value != 12"> · Target 12</span></span></span></span></div>
 </article>
@@ -958,6 +1067,10 @@ summary{font-size:17px;font-weight:650;cursor:pointer}
 .studio .editor{height:auto;min-height:0}
 .studio .compact{position:sticky;top:0;display:flex;gap:10px;align-items:center;font:14px var(--mono);z-index:6;background:#12161a;padding:12px;border-bottom:1px solid var(--line)}
 .compact b{color:var(--mint)}
+.compact>div:nth-child(2) b{color:#d8baff}
+.compact>div small{display:block;color:inherit;opacity:.8}
+.compact>div{min-width:0;overflow-wrap:anywhere}
+.compact>small{flex:none}
 .compact small{margin-left:auto}
 .studio .bar,.studio .editor>.label,.studio .actions,.studio .controls,.studio .tray,.override{padding-inline:10px}
 .studio .tray button{flex:1;padding:5px 3px;flex-direction:column;gap:1px}
@@ -984,5 +1097,35 @@ summary{font-size:17px;font-weight:650;cursor:pointer}
 .studio .library details[open]{max-height:42dvh;overflow:auto;scrollbar-width:thin}
 .studio .library summary{position:sticky;top:0;background:var(--panel);padding:4px 0;z-index:3}
 .studio .editor{flex:none}
+}
+.operandPanel{background:#1b2029;padding:12px 18px;border-bottom:1px solid #364253}
+.fieldRow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.fieldRow strong{font:700 15px var(--mono);text-transform:uppercase;color:var(--mint)}
+.fieldRow button,.fieldRow input{background:#2b3240;color:white;border:1px solid #40495a;border-radius:7px;padding:7px 10px;font-size:14px}
+.fieldRow input{width:80px;font:14px var(--mono)}
+.fieldRow label{font-size:13px;color:#b9c3d2}
+.fieldRow b{font:600 14px var(--mono);color:var(--mint)}
+#applyEdit{background:var(--mint);color:#11211d;margin-left:auto}
+.operandPanel [role=alert]{color:#ffb48c;font-size:13px}
+.bank{margin-top:16px}
+.bankrow{display:grid;grid-template-columns:30% 1fr 1fr;gap:5px;margin-bottom:5px;align-items:stretch}
+.bankrow>*{display:flex;align-items:center;justify-content:center;font:600 14px var(--mono);padding:7px 1px}
+.bankrow>small{font:12px system-ui;color:#b8c2d0;justify-content:start}
+.bankrow b{color:#8fe3d0;background:#183331;border-radius:5px;gap:4px}
+.bankrow b:last-child{color:#d8baff;background:#302744}
+.bankrow b small{font-size:10px}
+.values b{font-size:13px;overflow-wrap:anywhere;min-width:0}
+.bankrow .written{outline:2px solid #ff985d}
+.roles strong{font:600 11px system-ui;color:#e1e6ef;text-align:center}
+.key{color:#ffaf7b;font:12px var(--mono);text-align:right;padding-top:4px}
+.studio .other b{color:#d8baff}
+.studio .other{margin:12px 0 6px}
+.secondByte{display:flex;align-items:center;justify-content:space-between;margin:6px 0 12px;color:#d8baff}
+.secondByte code{letter-spacing:.28em}
+.secondByte small{font-size:11px}
+@media(max-width:740px){
+.operandPanel{padding:8px}
+.fieldRow{gap:4px}
+.fieldRow button{padding:6px;font-size:12px;gap:4px}
 }
 </style>

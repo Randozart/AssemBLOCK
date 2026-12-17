@@ -106,6 +106,70 @@ async function downloadSource(page) {
     assert.equal(readFileSync(await file.path(), 'utf8'), await page.textContent('#source'));
 }
 
+async function inspectOperands(page) {
+    const click = id => page.click('#' + id);
+    const source = () => page.textContent('#source');
+    await click('dev');
+    await click('mov');
+    await click('add');
+    await click('block1');
+    assert.equal(await page.inputValue('#editNumber'), '6');
+    assert.equal(await page.isVisible('.armBank'), false);
+    assert.equal(await page.isVisible('.rvBank'), false);
+    const before = await source();
+    await page.fill('#editNumber', '13');
+    await click('editDst');
+    await click('cancel');
+    assert.equal(await source(), before);
+    await click('block1');
+    assert.equal(await page.inputValue('#editNumber'), '6');
+    await page.fill('#editNumber', '65536');
+    await click('applyEdit');
+    assert.equal(await source(), before);
+    assert.match(await page.innerText('[role=alert]'), /65535/);
+    await page.fill('#editNumber', '17');
+    await click('editDst');
+    await click('applyEdit');
+    assert.match(await source(), /mov r1, 17/);
+    await click('undo');
+    assert.equal(await source(), before);
+    await click('block1');
+    await page.fill('#editNumber', '17');
+    await click('editDst');
+    await click('applyEdit');
+    for (const id of ['armToggle', 'rvToggle']) {
+        await click('targets');
+        await click(id);
+    }
+    assert.deepEqual(await page.locator('.armBank b').allTextContents(), ['x0','x1']);
+    assert.deepEqual(await page.locator('.rvBank small').allTextContents(), ['RV64','x10','x11']);
+    await click('arm2');
+    await click('swap2');
+    const original = await source();
+    await click('block2');
+    await click('editA');
+    await click('applyEdit');
+    assert.equal(await source(), original);
+    assert.match(await page.innerText('[role=alert]'), /matching inputs/);
+    await click('editB');
+    assert.deepEqual(await page.locator('.roles strong').allTextContents(), ['Write','Read']);
+    await click('applyEdit');
+    assert.match(await source(), /lsl r0, r1, #1/);
+    assert.match(await source(), /slli r0, r1, 1/);
+    await compareTracks(page, 34);
+    assert.equal(await page.textContent('.values .written'), '34');
+    await click('back');
+    assert.equal(await page.textContent('.values .written'), '17');
+    assert.equal(await page.textContent('.secondByte code'), '00010001');
+    await click('reset');
+    assert.equal(await page.locator('.written').count(), 0);
+    await click('clear');
+    for (const id of ['armToggle', 'rvToggle']) {
+        await click('targets');
+        await click(id);
+    }
+}
+
 async function canvas(page) {
     const click = id => page.click('#' + id);
     const lines = () => page.locator('.row:visible .piece code').allTextContents();
@@ -251,6 +315,7 @@ async function main() {
         const errors = [];
         page.on('pageerror', e => errors.push(e.message));
         const source = await exercise(page);
+        await inspectOperands(page);
         await canvas(page);
         await developer(page);
         for (const width of [320, 390, 768, 801, 1024, 1152, 1366]) {
