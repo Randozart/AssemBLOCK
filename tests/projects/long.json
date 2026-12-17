@@ -1,0 +1,30 @@
+{
+  "schema": 1,
+  "nextId": "9",
+  "entry": "2",
+  "modules": [
+    {
+      "id": "1",
+      "name": "main",
+      "bodies": [
+        {
+          "id": "2",
+          "kind": "entry",
+          "name": "shipment",
+          "exit": "ret",
+          "instructions": [
+            {"id":"3","op":"mov","args":[{"reg":"r0"},{"imm":"6"}],"overrides":{}},
+            {"id":"4","op":"add","args":[{"reg":"r0"},{"reg":"r0"},{"reg":"r0"}],"overrides":{}},
+            {"id":"5","op":"mov","args":[{"reg":"r1"},{"imm":"9"}],"overrides":{}},
+            {"id":"6","op":"sub","args":[{"reg":"r0"},{"reg":"r0"},{"reg":"r1"}],"overrides":{}},
+            {"id":"7","op":"mov","args":[{"reg":"r1"},{"imm":"2"}],"overrides":{}},
+            {"id":"8","op":"add","args":[{"reg":"r0"},{"reg":"r0"},{"reg":"r1"}],"overrides":{}}
+          ]
+        }
+      ]
+    }
+  ],
+  "profiles": [],
+  "fixtures": [],
+  "assets": []
+}

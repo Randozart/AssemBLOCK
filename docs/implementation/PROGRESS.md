@@ -314,3 +314,34 @@ Checks — final review-tree `make test` passed 49 Briev tests (9 CORE-002 + 8 I
 Evidence — portable label `reg-001-profile-register-banks`; complete logs remain private outside the checkout. Briev source was not rebuilt; GAP-2026-12-17-05 records the b-each nested-div and reserved-identifier workarounds.
 Blockers — none; the Briev checkout remains externally dirty and is preserved.
 Next — SAVE-001 (`packages/foundation.md#save-001`), *Portable project exchange*.
+
+
+## SAVE-001 · active · 2026-12-17T22:49:01+01:00 · codex
+
+Baseline and plan — `bd1546c` (REG-001 complete); clean tracked tree; plan [save-001-portable-project-exchange](../plans/2026-12-17-224901-save-001-portable-project-exchange.md). Briev checkout `ebfa36c74` with unrelated external edits preserved; pinned release binary SHA-256 `3df3ececf927858526662f8cdfca9a30fee1c97b100db20cabe7056692b275e0`.
+Scope — add `src/project.bv` for deterministic v1 project JSON encoding, bounded decoding, path diagnostics, ID/reference/nextId validation, unsafe-path/digest checks, version migration boundaries and Document adapters; add `tests/project.bv` and `tests/projects/` fixtures including the shipment example and a >4-instruction project.
+Checks — baseline 49-test suite, 20 legacy fixtures, 38 QEMU runs and browser checks passed at `bd1546c`; implementation and focused SAVE-001 checks pending.
+Evidence — portable label `save-001-portable-project-exchange`; private logs remain outside the checkout.
+Blockers — none in AssemBLOCK; do not rebuild the externally dirty Briev checkout.
+Next — implement the v1 project module and fixtures, then run focused and full verification.
+
+
+## SAVE-001 · review · 2026-12-17T23:02:00+01:00 · codex
+
+Baseline and plan — `bd1546c` (REG-001 complete); plan [save-001-portable-project-exchange](../plans/2026-12-17-224901-save-001-portable-project-exchange.md). Briev checkout `ebfa36c74` with unrelated external edits preserved; pinned release binary SHA-256 `3df3ececf927858526662f8cdfca9a30fee1c97b100db20cabe7056692b275e0`.
+Changed files — `src/project.bv`, `tests/project.bv`, `tests/projects/shipment.json`, `tests/projects/long.json`, `tests/projects/README.md`, `Makefile`, `README.md`, `docs/AGENT_GUIDE.md`, `docs/architecture/project-format.md`, `ISSUES.md` and queue/handoff records.
+Behavior — `src/project.bv` implements the v1 Project model, canonical deterministic JSON encoding, bounded decoding with JSON-path diagnostics, duplicate-key/unknown-field rejection, typed operand and target-override validation, global ID/nextId/reference checks, explicit profiles, typed fixtures, safe asset paths/digests and Document adapters. The reviewed shipment fixture re-encodes byte-identically and the long fixture restores six instructions.
+Checks — `tests/project.bv` passed 8/8. Full `make test` passed 57 Briev tests, 20 legacy fixtures with 38 QEMU AArch64/RV64 target runs, five-instruction real-target checks, `registerBanks`, calculator and legacy browser checks. `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `git diff --check`, `praetor validate --warn --target src` and root Praetor validation passed.
+Evidence — portable label `save-001-portable-project-exchange`; private logs remain outside the checkout. No Briev source changes; the `reg` reserved identifier is recorded as GAP-2026-12-17-06.
+Blockers — none in AssemBLOCK; do not rebuild the externally dirty Briev checkout.
+Next — freeze the final recorded tree, commit SAVE-001 and select SAVE-002.
+
+## SAVE-001 · done · 2026-12-17T23:02:00+01:00 · codex
+
+Baseline and plan — `bd1546c` (REG-001 complete); plan [save-001-portable-project-exchange](../plans/2026-12-17-224901-save-001-portable-project-exchange.md). Briev checkout `ebfa36c74` with unrelated external edits preserved; pinned release binary SHA-256 `3df3ececf927858526662f8cdfca9a30fee1c97b100db20cabe7056692b275e0`.
+Changed files — `src/project.bv`, `tests/project.bv`, `tests/projects/shipment.json`, `tests/projects/long.json`, `tests/projects/README.md`, `Makefile`, `README.md`, `docs/AGENT_GUIDE.md`, `docs/architecture/project-format.md`, `ISSUES.md`, `docs/implementation/DEPENDENCIES.md`, `docs/implementation/PROGRESS.md` and the SAVE-001 plan.
+Behavior — v1 portable project exchange is implemented: deterministic UTF-8 JSON encoding, strict bounded decoding, duplicate-key and unknown-field rejection, canonical decimal IDs/values, nextId high-water validation, module/body/instruction/definition/call references, typed operands, one-step target-override sequences with declared effects, explicit profile arrays, typed fixtures, safe relative asset paths/digests/sizes and Document adapters. The documented shipment example round-trips byte-for-byte and a six-instruction fixture restores into an ordered Document. Non-v1 schemas are rejected at the migration boundary without changing live state.
+Checks — final review-tree `make test` passed 57 Briev tests (9 CORE-002 + 8 ISA-001 + 6 ISA-002 + 5 REG-001 + 8 SAVE-001 + 6 EDIT-001 + 7 RUN-001 + 4 SRC-001 + 4 UI-001), 20 legacy fixtures with 38 QEMU AArch64/RV64 target runs, five-instruction real-target checks, `registerBanks`, calculator and legacy browser checks. `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `git diff --check`, `praetor validate --warn --target src` and root Praetor validation passed.
+Evidence — portable label `save-001-portable-project-exchange`; complete logs remain private outside the checkout. Briev source was not rebuilt; GAP-2026-12-17-06 records the `reg` reserved-identifier workaround.
+Blockers — none; the Briev checkout remains externally dirty and is preserved.
+Next — SAVE-002 (`packages/foundation.md#save-002`), *Autosave and independent copies*.

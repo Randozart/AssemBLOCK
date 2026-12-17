@@ -15,7 +15,7 @@ Allowed states are queued, active, review, blocked and done. Transition from que
 | UI-001 | I | RUN-001 SRC-001 | done | [Remove the four-block ceiling](packages/foundation.md#ui-001) |
 | ISA-002 | I | UI-001 | done | [Width-aware calculator](packages/foundation.md#isa-002) |
 | REG-001 | I | ISA-002 | done | [Profile register banks](packages/foundation.md#reg-001) |
-| SAVE-001 | I | UI-001 | queued | [Portable project exchange](packages/foundation.md#save-001) |
+| SAVE-001 | I | UI-001 | done | [Portable project exchange](packages/foundation.md#save-001) |
 | SAVE-002 | I | SAVE-001 | queued | [Autosave and independent copies](packages/foundation.md#save-002) |
 | ACA-001 | I | SAVE-002 ISA-002 | queued | [Make Academy use the shared project](packages/foundation.md#aca-001) |
 | FLOW-001 | II | UI-001 | queued | [Labels and branches](packages/control.md#flow-001) |

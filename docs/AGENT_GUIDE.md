@@ -29,6 +29,7 @@ Start here from a fresh checkout. The default assignment is **one verified packa
 | Program | `src/program.bv` owns typed documents, stable identities and the legacy decoder. The UI displays only the entry body; the model has no fixed slot count. |
 | Output | `src/emit.bv` produces portable and target-profile source, byte spans and diagnostics; `index.rbv` renders the visible target previews per row. |
 | Execution | `src/execution.bv` replays ordered instruction IDs with inline expansion and resumable budgets; `advance` exposes prefix controls. |
+| Project exchange | `src/project.bv` encodes/decodes the v1 JSON project and validates identities, references, limits and asset paths; `tests/projects/` holds reviewed fixtures. |
 | Verification | [Makefile](../Makefile) builds bundled HTML and runs the Briev suites. [smoke.cjs](../smoke.cjs) exercises Chromium (including virtual scrolling) and checks selected programs with brievc, GNU cross-tools and QEMU. |
 | Future modules | Paths under src/ and tests/ on cards are proposed boundaries. Confirm Briev import, build and test support before creating a module. Keep equivalent code in index.rbv temporarily if packaging is the demonstrated blocker. |
 

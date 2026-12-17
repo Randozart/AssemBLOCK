@@ -1,0 +1,400 @@
+// SAVE-001: portable v1 project exchange. The reviewed shipment fixture is
+// captured byte-for-byte from docs/architecture/project-format.md; the long
+// fixture carries six instructions to prove restoration past four blocks.
+import { replace, to_string } from "std/string";
+import { is_err, is_ok, unwrap } from "std/result";
+import {
+    Body,
+    Definition,
+    Diagnostic,
+    Document,
+    Instruction
+} from "../src/program.bv";
+import {
+    Project,
+    ProjectAsset,
+    ProjectFixture,
+    ProjectLimits,
+    ProjectModule,
+    decode,
+    defaultProjectLimits,
+    documentToProject,
+    documentToProjectAuto,
+    encode,
+    projectToDocument,
+    validateProject
+} from "../src/project.bv";
+
+defn shipmentJson() -> String {
+    term "{\n  \"schema\": 1,\n  \"nextId\": \"5\",\n  \"entry\": \"2\",\n  \"modules\": [\n    {\n      \"id\": \"1\",\n      \"name\": \"main\",\n      \"bodies\": [\n        {\n          \"id\": \"2\",\n          \"kind\": \"entry\",\n          \"name\": \"shipment\",\n          \"exit\": \"ret\",\n          \"instructions\": [\n            {\"id\":\"3\",\"op\":\"mov\",\"args\":[{\"reg\":\"r0\"},{\"imm\":\"6\"}],\"overrides\":{}},\n            {\"id\":\"4\",\"op\":\"add\",\"args\":[{\"reg\":\"r0\"},{\"reg\":\"r0\"},{\"reg\":\"r0\"}],\"overrides\":{}}\n          ]\n        }\n      ]\n    }\n  ],\n  \"profiles\": [],\n  \"fixtures\": [],\n  \"assets\": []\n}\n";
+};
+
+defn longJson() -> String {
+    term "{\n  \"schema\": 1,\n  \"nextId\": \"9\",\n  \"entry\": \"2\",\n  \"modules\": [\n    {\n      \"id\": \"1\",\n      \"name\": \"main\",\n      \"bodies\": [\n        {\n          \"id\": \"2\",\n          \"kind\": \"entry\",\n          \"name\": \"shipment\",\n          \"exit\": \"ret\",\n          \"instructions\": [\n            {\"id\":\"3\",\"op\":\"mov\",\"args\":[{\"reg\":\"r0\"},{\"imm\":\"6\"}],\"overrides\":{}},\n            {\"id\":\"4\",\"op\":\"add\",\"args\":[{\"reg\":\"r0\"},{\"reg\":\"r0\"},{\"reg\":\"r0\"}],\"overrides\":{}},\n            {\"id\":\"5\",\"op\":\"mov\",\"args\":[{\"reg\":\"r1\"},{\"imm\":\"9\"}],\"overrides\":{}},\n            {\"id\":\"6\",\"op\":\"sub\",\"args\":[{\"reg\":\"r0\"},{\"reg\":\"r0\"},{\"reg\":\"r1\"}],\"overrides\":{}},\n            {\"id\":\"7\",\"op\":\"mov\",\"args\":[{\"reg\":\"r1\"},{\"imm\":\"2\"}],\"overrides\":{}},\n            {\"id\":\"8\",\"op\":\"add\",\"args\":[{\"reg\":\"r0\"},{\"reg\":\"r0\"},{\"reg\":\"r1\"}],\"overrides\":{}}\n          ]\n        }\n      ]\n    }\n  ],\n  \"profiles\": [],\n  \"fixtures\": [],\n  \"assets\": []\n}\n";
+};
+
+defn errorCodeProject(result: Result<Project, List<Diagnostic>>) -> String {
+    term match result {
+        Ok(_) => "",
+        Err(errors) => match errors::Length { 0 => "", _ => errors[0].code, },
+    };
+};
+
+defn errorPathProject(result: Result<Project, List<Diagnostic>>) -> String {
+    term match result {
+        Ok(_) => "",
+        Err(errors) => match errors::Length { 0 => "", _ => errors[0].subject, },
+    };
+};
+
+defn errorCodeEncoding(result: Result<String, List<Diagnostic>>) -> String {
+    term match result {
+        Ok(_) => "",
+        Err(errors) => match errors::Length { 0 => "", _ => errors[0].code, },
+    };
+};
+
+defn tightLimits(maxBytes: Int, maxDepth: Int, maxInstructions: Int) -> ProjectLimits {
+    term ProjectLimits {
+        maxBytes: maxBytes,
+        maxDepth: maxDepth,
+        maxModules: 16,
+        maxBodies: 256,
+        maxInstructions: maxInstructions,
+        maxDefinitions: 128,
+        maxProfiles: 8,
+        maxFixtures: 128,
+        maxAssets: 128,
+        maxStringLength: 4096,
+        maxIdDigits: 18,
+    };
+};
+
+defn assetBlock(path: String, digest: String, size: String) -> String {
+    term "  \"assets\": [\n    {\"path\":\"" + path + "\",\"sha256\":\"" + digest
+        + "\",\"size\":\"" + size + "\"}\n  ]\n";
+};
+
+defn projectWithAsset(path: String, digest: String, size: String) -> Project {
+    let instructions: List<Instruction> = [];
+    instructions <- Instruction {
+        id: "3", kind: 1, dst: 0, lhs: 0, rhs: 0, literal: 6,
+        overrideMask: 0, callTargetId: "", authored: "",
+    };
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "2", kind: "entry", name: "shipment", instructions: instructions };
+    let modules: List<ProjectModule> = [];
+    modules <- ProjectModule { id: "1", name: "main", bodies: bodies };
+    let definitions: List<Definition> = [];
+    let profiles: List<String> = [];
+    let fixtures: List<ProjectFixture> = [];
+    let assets: List<ProjectAsset> = [];
+    assets <- ProjectAsset { path: path, sha256: digest, size: size };
+    term Project {
+        schema: 1, nextId: "4", entry: "2", modules: modules,
+        definitions: definitions, profiles: profiles, fixtures: fixtures, assets: assets,
+    };
+};
+
+const DIGEST64: String = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+test shipment_example_round_trips_identically {
+    let raw: String = shipmentJson();
+    let decoded: Result<Project, List<Diagnostic>> = decode(raw, defaultProjectLimits());
+    expect is_ok(decoded);
+    let project: Project = unwrap(decoded);
+    expect project.schema == 1;
+    expect project.nextId == "5";
+    expect project.entry == "2";
+    expect project.modules::Length == 1;
+    expect project.modules[0].id == "1";
+    expect project.modules[0].name == "main";
+    expect project.modules[0].bodies::Length == 1;
+    expect project.modules[0].bodies[0].id == "2";
+    expect project.modules[0].bodies[0].kind == "entry";
+    expect project.modules[0].bodies[0].name == "shipment";
+    expect project.modules[0].bodies[0].instructions::Length == 2;
+    expect project.modules[0].bodies[0].instructions[0].id == "3";
+    expect project.modules[0].bodies[0].instructions[0].kind == 1;
+    expect project.modules[0].bodies[0].instructions[0].literal == 6;
+    expect project.modules[0].bodies[0].instructions[1].id == "4";
+    expect project.modules[0].bodies[0].instructions[1].kind == 2;
+    expect project.profiles::Length == 0;
+    expect project.fixtures::Length == 0;
+    expect project.assets::Length == 0;
+
+    let encoded: Result<String, List<Diagnostic>> = encode(project);
+    expect is_ok(encoded);
+    expect unwrap(encoded) == raw;
+
+    let documentResult: Result<Document, List<Diagnostic>> = projectToDocument(project);
+    expect is_ok(documentResult);
+    let document: Document = unwrap(documentResult);
+    expect document.entryBodyId == "2";
+    expect document.nextId == 5;
+    expect document.bodies[0].instructions::Length == 2;
+
+    let rebuilt: Result<Project, List<Diagnostic>> = documentToProject(
+        document, "1", "main", [], [], []
+    );
+    expect is_ok(rebuilt);
+    expect unwrap(encode(unwrap(rebuilt))) == raw;
+
+    let automatic: Result<Project, List<Diagnostic>> = documentToProjectAuto(
+        document, "main", [], [], []
+    );
+    expect is_ok(automatic);
+    let autoProject: Project = unwrap(automatic);
+    expect autoProject.modules[0].id == "5";
+    expect autoProject.nextId == "6";
+    expect is_ok(decode(unwrap(encode(autoProject)), defaultProjectLimits()));
+};
+
+test long_project_restores_more_than_four_instructions {
+    let raw: String = longJson();
+    let decoded: Result<Project, List<Diagnostic>> = decode(raw, defaultProjectLimits());
+    expect is_ok(decoded);
+    let project: Project = unwrap(decoded);
+    let documentResult: Result<Document, List<Diagnostic>> = projectToDocument(project);
+    expect is_ok(documentResult);
+    let document: Document = unwrap(documentResult);
+    expect document.bodies[0].instructions::Length == 6;
+    expect document.bodies[0].instructions[0].id == "3";
+    expect document.bodies[0].instructions[5].id == "8";
+    expect document.bodies[0].instructions[5].kind == 2;
+    expect document.nextId == 9;
+    expect unwrap(encode(project)) == raw;
+};
+
+test round_trips_rich_v1_extensions {
+    let ins0: Instruction = Instruction {
+        id: "3", kind: 1, dst: 0, lhs: 0, rhs: 0, literal: 6,
+        overrideMask: 0, callTargetId: "", authored: "",
+    };
+    let ins1: Instruction = Instruction {
+        id: "4", kind: 8, dst: 0, lhs: 0, rhs: 0, literal: 0,
+        overrideMask: 3, callTargetId: "", authored: "",
+    };
+    let ins2: Instruction = Instruction {
+        id: "5", kind: 10, dst: 0, lhs: 0, rhs: 0, literal: 0,
+        overrideMask: 0, callTargetId: "6", authored: "",
+    };
+    let ins3: Instruction = Instruction {
+        id: "8", kind: 1, dst: 1, lhs: 0, rhs: 0, literal: 6,
+        overrideMask: 0, callTargetId: "", authored: "let cargo = 6",
+    };
+    let entryInstructions: List<Instruction> = [];
+    entryInstructions <- ins0;
+    entryInstructions <- ins1;
+    entryInstructions <- ins2;
+    entryInstructions <- ins3;
+    let inlineInstructions: List<Instruction> = [];
+    inlineInstructions <- Instruction {
+        id: "11", kind: 2, dst: 0, lhs: 0, rhs: 0, literal: 0,
+        overrideMask: 0, callTargetId: "", authored: "",
+    };
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "2", kind: "entry", name: "shipment", instructions: entryInstructions };
+    bodies <- Body { id: "10", kind: "inline", name: "Double", instructions: inlineInstructions };
+    let modules: List<ProjectModule> = [];
+    modules <- ProjectModule { id: "1", name: "main", bodies: bodies };
+    let definitions: List<Definition> = [];
+    definitions <- Definition { id: "6", name: "Double", bodyId: "10" };
+    let profiles: List<String> = [];
+    profiles <- "aarch64";
+    profiles <- "riscv64";
+    let fixtures: List<ProjectFixture> = [];
+    fixtures <- ProjectFixture {
+        id: "7", name: "double-six", width: "32", signedness: "1",
+        r0: "6", r1: "0", expected: "12",
+    };
+    let assets: List<ProjectAsset> = [];
+    assets <- ProjectAsset { path: "assets/level.bin", sha256: DIGEST64, size: "1024" };
+    let project: Project = Project {
+        schema: 1, nextId: "20", entry: "2", modules: modules,
+        definitions: definitions, profiles: profiles, fixtures: fixtures, assets: assets,
+    };
+    let encodedResult: Result<String, List<Diagnostic>> = encode(project);
+    expect is_ok(encodedResult);
+    let encoded: String = unwrap(encodedResult);
+    let decodedResult: Result<Project, List<Diagnostic>> = decode(encoded, defaultProjectLimits());
+    expect is_ok(decodedResult);
+    let decoded: Project = unwrap(decodedResult);
+    expect decoded.profiles::Length == 2;
+    expect decoded.profiles[1] == "riscv64";
+    expect decoded.definitions::Length == 1;
+    expect decoded.definitions[0].bodyId == "10";
+    expect decoded.fixtures::Length == 1;
+    expect decoded.fixtures[0].expected == "12";
+    expect decoded.assets::Length == 1;
+    expect decoded.assets[0].path == "assets/level.bin";
+    expect decoded.modules[0].bodies::Length == 2;
+    expect decoded.modules[0].bodies[0].instructions[1].kind == 8;
+    expect decoded.modules[0].bodies[0].instructions[1].overrideMask == 3;
+    expect decoded.modules[0].bodies[0].instructions[2].kind == 10;
+    expect decoded.modules[0].bodies[0].instructions[2].callTargetId == "6";
+    expect decoded.modules[0].bodies[0].instructions[3].authored == "let cargo = 6";
+    expect unwrap(encode(decoded)) == encoded;
+
+    let documentResult: Result<Document, List<Diagnostic>> = projectToDocument(decoded);
+    expect is_ok(documentResult);
+    let document: Document = unwrap(documentResult);
+    expect document.bodies::Length == 2;
+    expect document.bodies[0].instructions[1].overrideMask == 3;
+    expect document.definitions[0].id == "6";
+};
+
+test rejects_duplicate_keys_unknown_fields_and_future_versions {
+    let duplicate: String = replace(
+        shipmentJson(),
+        "  \"schema\": 1,\n",
+        "  \"schema\": 1,\n  \"schema\": 1,\n"
+    );
+    let duplicateResult: Result<Project, List<Diagnostic>> = decode(duplicate, defaultProjectLimits());
+    expect is_err(duplicateResult);
+    expect errorCodeProject(duplicateResult) == "duplicate-key";
+    expect errorPathProject(duplicateResult) == "$.schema";
+
+    let unknown: String = replace(
+        shipmentJson(),
+        "  \"assets\": []\n",
+        "  \"assets\": [],\n  \"surprise\": 0\n"
+    );
+    let unknownResult: Result<Project, List<Diagnostic>> = decode(unknown, defaultProjectLimits());
+    expect is_err(unknownResult);
+    expect errorCodeProject(unknownResult) == "unknown-field";
+    expect errorPathProject(unknownResult) == "$.surprise";
+
+    let future: String = replace(shipmentJson(), "\"schema\": 1", "\"schema\": 2");
+    let futureResult: Result<Project, List<Diagnostic>> = decode(future, defaultProjectLimits());
+    expect is_err(futureResult);
+    expect errorCodeProject(futureResult) == "unsupported-schema";
+    expect errorPathProject(futureResult) == "$.schema";
+};
+
+test rejects_duplicate_ids_and_bad_high_water_marks {
+    let duplicateId: String = replace(
+        shipmentJson(),
+        "\"id\":\"4\"",
+        "\"id\":\"3\""
+    );
+    let duplicateResult: Result<Project, List<Diagnostic>> = decode(duplicateId, defaultProjectLimits());
+    expect is_err(duplicateResult);
+    expect errorCodeProject(duplicateResult) == "duplicate-id";
+    expect errorPathProject(duplicateResult) == "$.modules[0].bodies[0].instructions[1].id";
+
+    let lowNext: String = replace(shipmentJson(), "\"nextId\": \"5\"", "\"nextId\": \"4\"");
+    let lowResult: Result<Project, List<Diagnostic>> = decode(lowNext, defaultProjectLimits());
+    expect is_err(lowResult);
+    expect errorCodeProject(lowResult) == "invalid-next-id";
+    expect errorPathProject(lowResult) == "$.nextId";
+
+    let nonCanonical: String = replace(shipmentJson(), "\"nextId\": \"5\"", "\"nextId\": \"05\"");
+    expect errorCodeProject(decode(nonCanonical, defaultProjectLimits())) == "invalid-next-id";
+
+    let badInstructionId: String = replace(shipmentJson(), "\"id\":\"3\"", "\"id\":\"03\"");
+    expect errorCodeProject(decode(badInstructionId, defaultProjectLimits())) == "invalid-id";
+};
+
+test rejects_bad_references_and_malformed_operands {
+    let danglingEntry: String = replace(shipmentJson(), "\"entry\": \"2\"", "\"entry\": \"99\"");
+    let entryResult: Result<Project, List<Diagnostic>> = decode(danglingEntry, defaultProjectLimits());
+    expect is_err(entryResult);
+    expect errorCodeProject(entryResult) == "dangling-entry";
+    expect errorPathProject(entryResult) == "$.entry";
+
+    let callJson: String = "{\n  \"schema\": 1,\n  \"nextId\": \"5\",\n  \"entry\": \"2\",\n  \"modules\": [{\"id\":\"1\",\"name\":\"main\",\"bodies\":[{\"id\":\"2\",\"kind\":\"entry\",\"name\":\"shipment\",\"exit\":\"ret\",\"instructions\":[{\"id\":\"3\",\"op\":\"call\",\"args\":[{\"def\":\"99\"}],\"overrides\":{}}]}]}],\n  \"profiles\": [], \"fixtures\": [], \"assets\": []\n}\n";
+    let callResult: Result<Project, List<Diagnostic>> = decode(callJson, defaultProjectLimits());
+    expect is_err(callResult);
+    expect errorCodeProject(callResult) == "dangling-call";
+    expect errorPathProject(callResult) == "$.modules[0].bodies[0].instructions[0].args[0].def";
+
+    let doublePayload: String = replace(
+        shipmentJson(),
+        "{\"reg\":\"r0\"},{\"imm\":\"6\"}",
+        "{\"reg\":\"r0\",\"imm\":\"1\"},{\"imm\":\"6\"}"
+    );
+    let payloadResult: Result<Project, List<Diagnostic>> = decode(doublePayload, defaultProjectLimits());
+    expect is_err(payloadResult);
+    expect errorCodeProject(payloadResult) == "invalid-operand-tag";
+    expect errorPathProject(payloadResult) == "$.modules[0].bodies[0].instructions[0].args[0]";
+
+    let unknownOp: String = replace(shipmentJson(), "\"op\":\"mov\"", "\"op\":\"mul\"");
+    let opResult: Result<Project, List<Diagnostic>> = decode(unknownOp, defaultProjectLimits());
+    expect is_err(opResult);
+    expect errorCodeProject(opResult) == "unknown-operation";
+    expect errorPathProject(opResult) == "$.modules[0].bodies[0].instructions[0].op";
+};
+
+test rejects_unsafe_asset_paths_bad_digests_and_duplicates {
+    let badPaths: List<String> = [];
+    badPaths <- "../secret";
+    badPaths <- "/etc/passwd";
+    badPaths <- "https://example.com/x";
+    badPaths <- "assets/../escape";
+    badPaths <- "assets//nested";
+    foreach i in 0..badPaths::Length {
+        let raw: String = replace(
+            shipmentJson(),
+            "  \"assets\": []\n",
+            assetBlock(badPaths[i], DIGEST64, "1024")
+        );
+        let result: Result<Project, List<Diagnostic>> = decode(raw, defaultProjectLimits());
+        expect is_err(result);
+        expect errorCodeProject(result) == "unsafe-path";
+        expect errorPathProject(result) == "$.assets[0].path";
+        let encoded: Result<String, List<Diagnostic>> = encode(projectWithAsset(badPaths[i], DIGEST64, "1024"));
+        expect errorCodeEncoding(encoded) == "unsafe-path";
+    };
+
+    let badDigest: String = replace(
+        shipmentJson(),
+        "  \"assets\": []\n",
+        assetBlock("assets/level.bin", "abc", "1024")
+    );
+    let digestResult: Result<Project, List<Diagnostic>> = decode(badDigest, defaultProjectLimits());
+    expect errorCodeProject(digestResult) == "invalid-digest";
+    expect errorPathProject(digestResult) == "$.assets[0].sha256";
+
+    let badSize: String = replace(
+        shipmentJson(),
+        "  \"assets\": []\n",
+        assetBlock("assets/level.bin", DIGEST64, "01")
+    );
+    expect errorCodeProject(decode(badSize, defaultProjectLimits())) == "invalid-size";
+
+    let duplicateBlock: String = "  \"assets\": [\n"
+        + "    {\"path\":\"assets/level.bin\",\"sha256\":\"" + DIGEST64 + "\",\"size\":\"1\"},\n"
+        + "    {\"path\":\"assets/level.bin\",\"sha256\":\"" + DIGEST64 + "\",\"size\":\"2\"}\n"
+        + "  ]\n";
+    let duplicateRaw: String = replace(shipmentJson(), "  \"assets\": []\n", duplicateBlock);
+    let duplicateResult: Result<Project, List<Diagnostic>> = decode(duplicateRaw, defaultProjectLimits());
+    expect errorCodeProject(duplicateResult) == "duplicate-asset-path";
+    expect errorPathProject(duplicateResult) == "$.assets[1].path";
+};
+
+test enforces_limits_and_rejects_invalid_project_shapes {
+    let raw: String = shipmentJson();
+    expect errorCodeProject(decode(raw, tightLimits(10, 32, 4096))) == "project-too-large";
+    expect errorCodeProject(decode(raw, tightLimits(2097152, 1, 4096))) == "nesting-limit";
+    expect errorCodeProject(decode(raw, tightLimits(2097152, 32, 1))) == "limit-instructions";
+
+    let project: Project = unwrap(decode(raw, defaultProjectLimits()));
+    let document: Document = unwrap(projectToDocument(project));
+    let colliding: Result<Project, List<Diagnostic>> = documentToProject(
+        document, "2", "main", [], [], []
+    );
+    expect is_err(colliding);
+    expect errorCodeProject(colliding) == "duplicate-id";
+    expect errorCodeEncoding(encode(projectWithAsset("assets/ok.bin", "abc", "1"))) == "invalid-digest";
+
+    let base: Project = projectWithAsset("assets/ok.bin", DIGEST64, "1");
+    let badProfiles: List<String> = [];
+    badProfiles <- "x86_64";
+    let unsupportedProfile: Project = Project {
+        schema: base.schema, nextId: base.nextId, entry: base.entry, modules: base.modules,
+        definitions: base.definitions, profiles: badProfiles,
+        fixtures: base.fixtures, assets: base.assets,
+    };
+    expect errorCodeEncoding(encode(unsupportedProfile)) == "unsupported-profile";
+};

@@ -76,3 +76,13 @@ A single string replacement encoded only the first newline. The RBV download bui
 - **b-each nested containers:** a b-each item whose wrapper `div` contained two nested `div` siblings (`regIdentity` and `regMaps`) generated a template containing only the first nested div and its bindings; the second container disappeared, so target aliases and chips never rendered. The same markup with `span` containers for the inner sections preserved both branches and all bindings. Keep a single item wrapper and avoid multiple nested `div` siblings inside a b-each template until this is fixed.
 - **Reserved identifier:** using `spec` as a local variable or function parameter failed to parse with `expected identifier, found 'spec'` (for example at `defn specMatches(spec: RegisterSpec, ...)`), with no indication that the word is reserved. Renaming to `regSpec` compiled and passed.
 - **Closing regression:** add compiler/view tests for multiple nested `div` siblings inside a b-each item template and for reserved-word diagnostics (or allow `spec` as an ordinary identifier). Then the inspector template can return to the clearer div-based structure if desired.
+
+
+## 2026-12-17 23:02 CET · GAP-2026-12-17-06 · `reg` is a reserved identifier
+
+- **Classification:** Briev parser ergonomics; worked around in SAVE-001 without changing the compiler.
+- **Versions:** Briev source `ebfa36c74` with unrelated external backend edits preserved; pinned release `brievc` SHA-256 `3df3ececf927858526662f8cdfca9a30fee1c97b100db20cabe7056692b275e0`.
+- **Affected:** SAVE-001 `DecodedArg` landing in `src/project.bv`.
+- **Minimal shape:** declaring a struct field or local named `reg` fails with `invalid statement: 'reg' is reserved and cannot be used as a name`; the diagnostic is clear but the reserved list is not otherwise discoverable. Renaming the field to `regIndex` compiled and passed all tests.
+- **Workaround:** use `regIndex` (or another non-reserved name) for register indices in Briev data structures. The existing GAP-2026-12-17-05 records `spec`; `reg` joins the practical reserved-name list.
+- **Closing regression:** publish the reserved-word list or permit `reg` as a field/local name where unambiguous; add a parser test once changed.

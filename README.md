@@ -57,6 +57,22 @@ Start with just ADD r0, r0, r0. In **My definition**, enter `Twice` after the fi
 
 One definition is available per session. A new one replaces it. Use 1–20 ASCII letters or digits for the suffix. The definition body contains the portable instructions extracted from the current stack. Target overrides, symbolic samples, nested definitions and parameters are not supported inside a definition yet.
 
+## Portable project exchange (SAVE-001)
+
+`src/project.bv` implements the v1 JSON project contract without tying it to
+the browser UI. It provides deterministic `encode(project)` bytes, bounded
+`decode(bytes, limits)` validation with JSON-path diagnostics, shared
+`validateProject`, and adapters between the exchange `Project` and the
+current `Document`. IDs are unique canonical decimal strings with a validated
+`nextId` high-water mark; references, typed operand payloads, target
+overrides, fixture records and asset paths/digests are checked before a candidate can replace live state.
+
+The reviewed fixtures live in [`tests/projects/`](tests/projects/README.md):
+`shipment.json` is the byte-exact example from
+[the project format](docs/architecture/project-format.md), and `long.json`
+contains six instructions. The Developer download remains the `.bad` source
+export; autosave and explicit project import/export controls are SAVE-002.
+
 ## Verification
 
 The [RBV app](index.rbv) simulates portable operations and previews assembler text with local formatting rules for the two tested profiles. It does not invoke a compiler or emulator in the browser.

@@ -1,0 +1,1714 @@
+// SAVE-001: portable v1 project exchange. The wire format is deterministic
+// UTF-8 JSON with stable key ordering, order-preserving arrays and canonical
+// decimal strings for machine-sized values. decode validates shape, IDs,
+// references, limits and paths before returning a candidate; it never mutates
+// caller state. The existing Document remains an in-memory adapter target.
+import { to_int, to_string } from "std/string";
+import { json_parse, json_stringify, JsonValue } from "std/json.bv";
+import {
+    StringBuilder,
+    append_str,
+    into_string,
+    new_builder
+} from "std/string_builder";
+import {
+    Body,
+    Definition,
+    Diagnostic,
+    Document,
+    Instruction,
+    makeDiagnostic
+} from "./program.bv";
+
+struct ProjectLimits {
+    maxBytes: Int;
+    maxDepth: Int;
+    maxModules: Int;
+    maxBodies: Int;
+    maxInstructions: Int;
+    maxDefinitions: Int;
+    maxProfiles: Int;
+    maxFixtures: Int;
+    maxAssets: Int;
+    maxStringLength: Int;
+    maxIdDigits: Int;
+};
+
+struct ProjectModule {
+    id: String;
+    name: String;
+    bodies: List<Body>;
+};
+
+struct ProjectFixture {
+    id: String;
+    name: String;
+    width: String;
+    signedness: String;
+    r0: String;
+    r1: String;
+    expected: String;
+};
+
+struct ProjectAsset {
+    path: String;
+    sha256: String;
+    size: String;
+};
+
+struct Project {
+    schema: Int;
+    nextId: String;
+    entry: String;
+    modules: List<ProjectModule>;
+    definitions: List<Definition>;
+    profiles: List<String>;
+    fixtures: List<ProjectFixture>;
+    assets: List<ProjectAsset>;
+};
+
+struct DecodedArg {
+    tag: String;
+    regIndex: Int;
+    text: String;
+};
+
+defn defaultProjectLimits() -> ProjectLimits {
+    term ProjectLimits {
+        maxBytes: 2097152,
+        maxDepth: 32,
+        maxModules: 16,
+        maxBodies: 256,
+        maxInstructions: 4096,
+        maxDefinitions: 128,
+        maxProfiles: 8,
+        maxFixtures: 128,
+        maxAssets: 128,
+        maxStringLength: 4096,
+        maxIdDigits: 18,
+    };
+};
+
+defn projectDiagnostic(code: String, message: String, path: String) -> Diagnostic {
+    term makeDiagnostic(code, message, path);
+};
+
+defn emptyProblem() -> Diagnostic {
+    term projectDiagnostic("", "", "");
+};
+
+defn oneError(code: String, message: String, path: String) -> List<Diagnostic> {
+    let errors: List<Diagnostic> = [];
+    errors <- projectDiagnostic(code, message, path);
+    term errors;
+};
+
+defn firstProblem(existing: Diagnostic, candidate: Diagnostic) -> Diagnostic {
+    when existing.code::Length > 0 { term existing; };
+    term candidate;
+};
+
+defn hasString(items: List<String>, value: String) -> Bool {
+    foreach item in items {
+        when item == value { term true; };
+    };
+    term false;
+};
+
+defn byteIsDigit(value: Int) -> Bool {
+    term value >= 48 && value <= 57;
+};
+
+defn isPositiveDecimal(text: String, maxDigits: Int) -> Bool {
+    when text::Length == 0 || text::Length > maxDigits { term false; };
+    when byte_at(text, 0) < 49 || byte_at(text, 0) > 57 { term false; };
+    foreach i in 0..text::Length {
+        when !byteIsDigit(byte_at(text, i)) { term false; };
+    };
+    term true;
+};
+
+defn isNonNegativeDecimal(text: String, maxDigits: Int) -> Bool {
+    when text == "0" { term true; };
+    term isPositiveDecimal(text, maxDigits);
+};
+
+defn isSignedDecimal(text: String, maxDigits: Int) -> Bool {
+    when text::Length > 0 && byte_at(text, 0) == 45 {
+        let body: String = text[1:text::Length];
+        term isPositiveDecimal(body, maxDigits);
+    };
+    term isNonNegativeDecimal(text, maxDigits);
+};
+
+defn fieldIndex(pairs: List<(String, JsonValue)>, key: String) -> Int {
+    foreach i in 0..pairs::Length {
+        when pairs[i].0 == key { term i; };
+    };
+    term 0 - 1;
+};
+
+defn validatePairs(pairs: List<(String, JsonValue)>, allowed: List<String>, path: String)
+    -> Result<List<(String, JsonValue)>, List<Diagnostic>>
+{
+    foreach i in 0..pairs::Length {
+        let key: String = pairs[i].0;
+        when !hasString(allowed, key) {
+            term Err(oneError("unknown-field", "Unrecognised field '" + key + "'.", path + "." + key));
+        };
+        foreach j in 0..i {
+            when pairs[j].0 == key {
+                term Err(oneError("duplicate-key", "Duplicate object key '" + key + "'.", path + "." + key));
+            };
+        };
+    };
+    term Ok(pairs);
+};
+
+defn validateObject(value: JsonValue, allowed: List<String>, path: String)
+    -> Result<List<(String, JsonValue)>, List<Diagnostic>>
+{
+    term match value {
+        Object(pairs) => validatePairs(pairs, allowed, path),
+        _ => Err(oneError("expected-object", "Expected a JSON object.", path)),
+    };
+};
+
+defn requiredValue(pairs: List<(String, JsonValue)>, key: String, path: String)
+    -> Result<JsonValue, List<Diagnostic>>
+{
+    let index: Int = fieldIndex(pairs, key);
+    when index < 0 {
+        term Err(oneError("missing-field", "Missing required field '" + key + "'.", path + "." + key));
+    };
+    term Ok(pairs[index].1);
+};
+
+defn expectString(value: JsonValue, path: String) -> Result<String, List<Diagnostic>> {
+    term match value {
+        StrVal(text) => Ok(text),
+        _ => Err(oneError("expected-string", "Expected a JSON string.", path)),
+    };
+};
+
+defn expectInt(value: JsonValue, path: String) -> Result<Int, List<Diagnostic>> {
+    term match value {
+        IntVal(number) => Ok(number),
+        _ => Err(oneError("expected-integer", "Expected a JSON integer.", path)),
+    };
+};
+
+defn expectArray(value: JsonValue, path: String) -> Result<List<JsonValue>, List<Diagnostic>> {
+    term match value {
+        Array(items) => Ok(items),
+        _ => Err(oneError("expected-array", "Expected a JSON array.", path)),
+    };
+};
+
+defn requiredString(pairs: List<(String, JsonValue)>, key: String, path: String)
+    -> Result<String, List<Diagnostic>>
+{
+    let found: Result<JsonValue, List<Diagnostic>> = requiredValue(pairs, key, path);
+    let value: JsonValue = match found {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    term expectString(value, path + "." + key);
+};
+
+defn requiredArray(pairs: List<(String, JsonValue)>, key: String, path: String)
+    -> Result<List<JsonValue>, List<Diagnostic>>
+{
+    let found: Result<JsonValue, List<Diagnostic>> = requiredValue(pairs, key, path);
+    let value: JsonValue = match found {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    term expectArray(value, path + "." + key);
+};
+
+defn optionalArray(pairs: List<(String, JsonValue)>, key: String, path: String)
+    -> Result<List<JsonValue>, List<Diagnostic>>
+{
+    let index: Int = fieldIndex(pairs, key);
+    when index < 0 {
+        let empty: List<JsonValue> = [];
+        term Ok(empty);
+    };
+    term expectArray(pairs[index].1, path + "." + key);
+};
+
+defn quoteJson(text: String) -> String {
+    let encoded: Result<String, String> = json_stringify(StrVal(text));
+    term match encoded {
+        Ok(value) => value,
+        Err(_) => "\"\"",
+    };
+};
+
+// ── Decoding helpers ───────────────────────────────────────────────────────
+
+defn decodeArgFields(fields: List<(String, JsonValue)>, path: String, limits: ProjectLimits)
+    -> Result<DecodedArg, List<Diagnostic>>
+{
+    when fields::Length != 1 {
+        term Err(oneError("invalid-operand-tag", "An operand object must contain exactly one tagged payload.", path));
+    };
+    let key: String = fields[0].0;
+    let value: JsonValue = fields[0].1;
+    when key == "reg" {
+        let text: String = match expectString(value, path + ".reg") {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        when text == "r0" { term Ok(DecodedArg { tag: "reg", regIndex: 0, text: "" }); };
+        when text == "r1" { term Ok(DecodedArg { tag: "reg", regIndex: 1, text: "" }); };
+        term Err(oneError("invalid-register", "Register operand must be r0 or r1.", path + ".reg"));
+    };
+    when key == "imm" {
+        let text: String = match expectString(value, path + ".imm") {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        when !isNonNegativeDecimal(text, limits.maxIdDigits) {
+            term Err(oneError("invalid-literal", "Immediate must be a canonical non-negative decimal string.", path + ".imm"));
+        };
+        term Ok(DecodedArg { tag: "imm", regIndex: 0 - 1, text: text });
+    };
+    when key == "def" {
+        let text: String = match expectString(value, path + ".def") {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        when !isPositiveDecimal(text, limits.maxIdDigits) {
+            term Err(oneError("invalid-id", "Definition reference must be a canonical positive decimal id.", path + ".def"));
+        };
+        term Ok(DecodedArg { tag: "def", regIndex: 0 - 1, text: text });
+    };
+    term Err(oneError("invalid-operand-tag", "Unsupported operand payload.", path));
+};
+
+defn decodeArg(value: JsonValue, path: String, limits: ProjectLimits)
+    -> Result<DecodedArg, List<Diagnostic>>
+{
+    let shape: Result<List<(String, JsonValue)>, List<Diagnostic>> = validateObject(value, ["reg", "imm", "def"], path);
+    let fields: List<(String, JsonValue)> = match shape {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    term decodeArgFields(fields, path, limits);
+};
+
+defn decodeArgs(values: List<JsonValue>, path: String, limits: ProjectLimits)
+    -> Result<List<DecodedArg>, List<Diagnostic>>
+{
+    let args: List<DecodedArg> = [];
+    foreach i in 0..values::Length {
+        let decoded: Result<DecodedArg, List<Diagnostic>> = decodeArg(
+            values[i], path + "[" + to_string(i) + "]", limits
+        );
+        let arg: DecodedArg = match decoded {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        args <- arg;
+    };
+    term Ok(args);
+};
+
+defn argAsReg(arg: DecodedArg, path: String) -> Result<Int, List<Diagnostic>> {
+    when arg.tag != "reg" {
+        term Err(oneError("expected-register", "Expected a register operand.", path));
+    };
+    term Ok(arg.regIndex);
+};
+
+defn argAsImm(arg: DecodedArg, path: String) -> Result<String, List<Diagnostic>> {
+    when arg.tag != "imm" {
+        term Err(oneError("expected-immediate", "Expected an immediate operand.", path));
+    };
+    term Ok(arg.text);
+};
+
+defn argAsDef(arg: DecodedArg, path: String) -> Result<String, List<Diagnostic>> {
+    when arg.tag != "def" {
+        term Err(oneError("expected-definition", "Expected a definition reference.", path));
+    };
+    term Ok(arg.text);
+};
+
+defn parseSmallNonNegative(text: String, maximum: Int, path: String) -> Result<Int, List<Diagnostic>> {
+    when !isNonNegativeDecimal(text, 18) {
+        term Err(oneError("invalid-number", "Expected a canonical non-negative decimal string.", path));
+    };
+    let value: Int = to_int(text);
+    when value < 0 || value > maximum {
+        term Err(oneError("number-range", "Number is outside the supported range.", path));
+    };
+    term Ok(value);
+};
+
+defn requireArity(args: List<DecodedArg>, expected: Int, op: String, path: String)
+    -> Result<Bool, List<Diagnostic>>
+{
+    when args::Length != expected {
+        term Err(oneError(
+            "wrong-arity",
+            "Operation '" + op + "' expects " + to_string(expected) + " operands.",
+            path + ".args"
+        ));
+    };
+    term Ok(true);
+};
+
+// Validate the declared effect object on a target override. v1 supports only
+// the catalogue's declared none/none effect for the ADD-double alternatives.
+defn decodeOverrideEffects(value: JsonValue, path: String) -> Result<Bool, List<Diagnostic>> {
+    let shape: Result<List<(String, JsonValue)>, List<Diagnostic>> = validateObject(value, ["flags", "memory"], path);
+    let fields: List<(String, JsonValue)> = match shape {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let flags: String = match requiredString(fields, "flags", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let memory: String = match requiredString(fields, "memory", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when flags != "none" || memory != "none" {
+        term Err(oneError(
+            "unsupported-override-effect",
+            "Only declared none/none effects are supported for v1 target overrides.",
+            path
+        ));
+    };
+    term Ok(true);
+};
+
+defn decodeOverrideSequence(value: JsonValue, path: String, expectedOp: String, dst: Int, lhs: Int, limits: ProjectLimits)
+    -> Result<Bool, List<Diagnostic>>
+{
+    let shape: Result<List<(String, JsonValue)>, List<Diagnostic>> = validateObject(value, ["op", "args"], path);
+    let fields: List<(String, JsonValue)> = match shape {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let op: String = match requiredString(fields, "op", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when op != expectedOp {
+        term Err(oneError("invalid-override-sequence", "Override sequence uses the wrong operation.", path + ".op"));
+    };
+    let argValues: List<JsonValue> = match requiredArray(fields, "args", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when argValues::Length != 3 {
+        term Err(oneError("invalid-override-sequence", "Override sequence must carry three operands.", path + ".args"));
+    };
+    let args: List<DecodedArg> = match decodeArgs(argValues, path + ".args", limits) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let first: Int = match argAsReg(args[0], path + ".args[0]") {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let second: Int = match argAsReg(args[1], path + ".args[1]") {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let immediate: String = match argAsImm(args[2], path + ".args[2]") {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when first != dst || second != lhs || immediate != "1" {
+        term Err(oneError(
+            "invalid-override-sequence",
+            "Override sequence must double the instruction's source into its destination.",
+            path + ".args"
+        ));
+    };
+    term Ok(true);
+};
+
+defn decodeOverrideEntry(value: JsonValue, path: String, targetKey: String, dst: Int, lhs: Int, limits: ProjectLimits)
+    -> Result<Bool, List<Diagnostic>>
+{
+    let shape: Result<List<(String, JsonValue)>, List<Diagnostic>> = validateObject(value, ["sequence", "effects"], path);
+    let fields: List<(String, JsonValue)> = match shape {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let sequenceValues: List<JsonValue> = match requiredArray(fields, "sequence", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when sequenceValues::Length != 1 {
+        term Err(oneError(
+            "unsupported-override-sequence",
+            "v1 target overrides contain exactly one typed instruction sequence.",
+            path + ".sequence"
+        ));
+    };
+    let expectedOp: String = match targetKey {
+        "aarch64" => "lsl",
+        _ => "slli",
+    };
+    let sequenceOk: Bool = match decodeOverrideSequence(
+        sequenceValues[0], path + ".sequence[0]", expectedOp, dst, lhs, limits
+    ) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let effectsValue: JsonValue = match requiredValue(fields, "effects", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let effectsOk: Bool = match decodeOverrideEffects(effectsValue, path + ".effects") {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    term Ok(sequenceOk && effectsOk);
+};
+
+defn decodeOverrides(value: JsonValue, path: String, allowShift: Bool, dst: Int, lhs: Int, rhs: Int, limits: ProjectLimits)
+    -> Result<Int, List<Diagnostic>>
+{
+    let shape: Result<List<(String, JsonValue)>, List<Diagnostic>> = validateObject(value, ["aarch64", "riscv64"], path);
+    let fields: List<(String, JsonValue)> = match shape {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when fields::Length > 0 && !allowShift {
+        term Err(oneError(
+            "unexpected-override",
+            "Only the ADD operation can carry v1 target overrides.",
+            path
+        ));
+    };
+    when !allowShift { term Ok(0); };
+    let mask: Int = 0;
+    foreach i in 0..fields::Length {
+        let targetKey: String = fields[i].0;
+        let decoded: Bool = match decodeOverrideEntry(fields[i].1, path + "." + targetKey, targetKey, dst, lhs, limits) {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        when targetKey == "aarch64" { mask += 2; };
+        when targetKey == "riscv64" { mask += 1; };
+    };
+    when mask > 0 && lhs != rhs {
+        term Err(oneError(
+            "invalid-override-inputs",
+            "Target shift overrides require matching ADD inputs.",
+            path
+        ));
+    };
+    term Ok(mask);
+};
+
+defn decodeInstructionFields(fields: List<(String, JsonValue)>, path: String, limits: ProjectLimits)
+    -> Result<Instruction, List<Diagnostic>>
+{
+    let id: String = match requiredString(fields, "id", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when !isPositiveDecimal(id, limits.maxIdDigits) {
+        term Err(oneError("invalid-id", "Instruction id must be a canonical positive decimal string.", path + ".id"));
+    };
+    let op: String = match requiredString(fields, "op", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let argValues: List<JsonValue> = match requiredArray(fields, "args", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let args: List<DecodedArg> = match decodeArgs(argValues, path + ".args", limits) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let overridesValue: JsonValue = match requiredValue(fields, "overrides", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let authored: String = "";
+    let authoredIndex: Int = fieldIndex(fields, "authored");
+    when authoredIndex >= 0 {
+        authored = match expectString(fields[authoredIndex].1, path + ".authored") {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+    };
+
+    when op == "mov" {
+        let arity: Bool = match requireArity(args, 2, op, path) {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        let dst: Int = match argAsReg(args[0], path + ".args[0]") {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        let unusedMask: Int = match decodeOverrides(overridesValue, path + ".overrides", false, dst, 0, 0, limits) {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        when args[1].tag == "imm" {
+            let literal: Int = match parseSmallNonNegative(args[1].text, 65535, path + ".args[1].imm") {
+                Ok(inner) => inner,
+                Err(errors) => { term Err(errors); },
+            };
+            term Ok(Instruction {
+                id: id, kind: 1, dst: dst, lhs: 0, rhs: 0, literal: literal,
+                overrideMask: 0, callTargetId: "", authored: authored,
+            });
+        };
+        when args[1].tag == "reg" {
+            term Ok(Instruction {
+                id: id, kind: 9, dst: dst, lhs: args[1].regIndex, rhs: 0, literal: 0,
+                overrideMask: 0, callTargetId: "", authored: authored,
+            });
+        };
+        term Err(oneError("invalid-mov-operand", "MOV expects an immediate or register source.", path + ".args[1]"));
+    };
+
+    when op == "add" {
+        let arity: Bool = match requireArity(args, 3, op, path) {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        let dst: Int = match argAsReg(args[0], path + ".args[0]") {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        let lhs: Int = match argAsReg(args[1], path + ".args[1]") {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        let rhs: Int = match argAsReg(args[2], path + ".args[2]") {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        let mask: Int = match decodeOverrides(overridesValue, path + ".overrides", true, dst, lhs, rhs, limits) {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        let kind: Int = match mask { 0 => 2, _ => 8, };
+        term Ok(Instruction {
+            id: id, kind: kind, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+            overrideMask: mask, callTargetId: "", authored: authored,
+        });
+    };
+
+    when op == "sub" || op == "and" || op == "or" || op == "xor" {
+        let arity: Bool = match requireArity(args, 3, op, path) {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        let dst: Int = match argAsReg(args[0], path + ".args[0]") {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        let lhs: Int = match argAsReg(args[1], path + ".args[1]") {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        let rhs: Int = match argAsReg(args[2], path + ".args[2]") {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        let unusedMask: Int = match decodeOverrides(overridesValue, path + ".overrides", false, dst, lhs, rhs, limits) {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        let kind: Int = match op { "sub" => 3, "and" => 4, "or" => 5, _ => 6, };
+        term Ok(Instruction {
+            id: id, kind: kind, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+            overrideMask: 0, callTargetId: "", authored: authored,
+        });
+    };
+
+    when op == "sexth" {
+        let arity: Bool = match requireArity(args, 2, op, path) {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        let dst: Int = match argAsReg(args[0], path + ".args[0]") {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        let lhs: Int = match argAsReg(args[1], path + ".args[1]") {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        let unusedMask: Int = match decodeOverrides(overridesValue, path + ".overrides", false, dst, lhs, 0, limits) {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        term Ok(Instruction {
+            id: id, kind: 7, dst: dst, lhs: lhs, rhs: 0, literal: 0,
+            overrideMask: 0, callTargetId: "", authored: authored,
+        });
+    };
+
+    when op == "call" {
+        let arity: Bool = match requireArity(args, 1, op, path) {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        let targetId: String = match argAsDef(args[0], path + ".args[0]") {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        let unusedMask: Int = match decodeOverrides(overridesValue, path + ".overrides", false, 0, 0, 0, limits) {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        term Ok(Instruction {
+            id: id, kind: 10, dst: 0, lhs: 0, rhs: 0, literal: 0,
+            overrideMask: 0, callTargetId: targetId, authored: authored,
+        });
+    };
+
+    term Err(oneError("unknown-operation", "Unknown project operation '" + op + "'.", path + ".op"));
+};
+
+defn decodeInstruction(value: JsonValue, path: String, limits: ProjectLimits)
+    -> Result<Instruction, List<Diagnostic>>
+{
+    let shape: Result<List<(String, JsonValue)>, List<Diagnostic>> = validateObject(
+        value, ["id", "op", "args", "overrides", "authored"], path
+    );
+    let fields: List<(String, JsonValue)> = match shape {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    term decodeInstructionFields(fields, path, limits);
+};
+
+defn decodeBody(value: JsonValue, path: String, limits: ProjectLimits)
+    -> Result<Body, List<Diagnostic>>
+{
+    let shape: Result<List<(String, JsonValue)>, List<Diagnostic>> = validateObject(
+        value, ["id", "kind", "name", "exit", "instructions"], path
+    );
+    let fields: List<(String, JsonValue)> = match shape {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let id: String = match requiredString(fields, "id", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when !isPositiveDecimal(id, limits.maxIdDigits) {
+        term Err(oneError("invalid-id", "Body id must be a canonical positive decimal string.", path + ".id"));
+    };
+    let kind: String = match requiredString(fields, "kind", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when kind != "entry" && kind != "inline" {
+        term Err(oneError("unsupported-body-kind", "Body kind must be entry or inline.", path + ".kind"));
+    };
+    let name: String = match requiredString(fields, "name", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let exitName: String = match requiredString(fields, "exit", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when exitName != "ret" {
+        term Err(oneError("unsupported-exit", "v1 bodies support only the fixed ret exit.", path + ".exit"));
+    };
+    let instructionValues: List<JsonValue> = match requiredArray(fields, "instructions", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let instructions: List<Instruction> = [];
+    foreach i in 0..instructionValues::Length {
+        let decoded: Result<Instruction, List<Diagnostic>> = decodeInstruction(
+            instructionValues[i],
+            path + ".instructions[" + to_string(i) + "]",
+            limits
+        );
+        let instruction: Instruction = match decoded {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        instructions <- instruction;
+    };
+    term Ok(Body { id: id, kind: kind, name: name, instructions: instructions });
+};
+
+defn decodeModule(value: JsonValue, path: String, limits: ProjectLimits)
+    -> Result<ProjectModule, List<Diagnostic>>
+{
+    let shape: Result<List<(String, JsonValue)>, List<Diagnostic>> = validateObject(value, ["id", "name", "bodies"], path);
+    let fields: List<(String, JsonValue)> = match shape {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let id: String = match requiredString(fields, "id", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when !isPositiveDecimal(id, limits.maxIdDigits) {
+        term Err(oneError("invalid-id", "Module id must be a canonical positive decimal string.", path + ".id"));
+    };
+    let name: String = match requiredString(fields, "name", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let bodyValues: List<JsonValue> = match requiredArray(fields, "bodies", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let bodies: List<Body> = [];
+    foreach i in 0..bodyValues::Length {
+        let decoded: Result<Body, List<Diagnostic>> = decodeBody(
+            bodyValues[i], path + ".bodies[" + to_string(i) + "]", limits
+        );
+        let body: Body = match decoded {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        bodies <- body;
+    };
+    term Ok(ProjectModule { id: id, name: name, bodies: bodies });
+};
+
+defn decodeDefinition(value: JsonValue, path: String, limits: ProjectLimits)
+    -> Result<Definition, List<Diagnostic>>
+{
+    let shape: Result<List<(String, JsonValue)>, List<Diagnostic>> = validateObject(value, ["id", "name", "body"], path);
+    let fields: List<(String, JsonValue)> = match shape {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let id: String = match requiredString(fields, "id", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when !isPositiveDecimal(id, limits.maxIdDigits) {
+        term Err(oneError("invalid-id", "Definition id must be a canonical positive decimal string.", path + ".id"));
+    };
+    let name: String = match requiredString(fields, "name", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let bodyId: String = match requiredString(fields, "body", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when !isPositiveDecimal(bodyId, limits.maxIdDigits) {
+        term Err(oneError("invalid-id", "Definition body reference must be a canonical positive decimal id.", path + ".body"));
+    };
+    term Ok(Definition { id: id, name: name, bodyId: bodyId });
+};
+
+defn decodeProfile(value: JsonValue, path: String) -> Result<String, List<Diagnostic>> {
+    term expectString(value, path);
+};
+
+defn decodeFixture(value: JsonValue, path: String, limits: ProjectLimits)
+    -> Result<ProjectFixture, List<Diagnostic>>
+{
+    let shape: Result<List<(String, JsonValue)>, List<Diagnostic>> = validateObject(
+        value, ["id", "name", "width", "signedness", "r0", "r1", "expected"], path
+    );
+    let fields: List<(String, JsonValue)> = match shape {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let id: String = match requiredString(fields, "id", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when !isPositiveDecimal(id, limits.maxIdDigits) {
+        term Err(oneError("invalid-id", "Fixture id must be a canonical positive decimal string.", path + ".id"));
+    };
+    let name: String = match requiredString(fields, "name", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let width: String = match requiredString(fields, "width", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when !isPositiveDecimal(width, limits.maxIdDigits) {
+        term Err(oneError("invalid-fixture-width", "Fixture width must be a canonical positive decimal string.", path + ".width"));
+    };
+    let signedness: String = match requiredString(fields, "signedness", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when signedness != "0" && signedness != "1" {
+        term Err(oneError("invalid-fixture-signedness", "Fixture signedness must be 0 (unsigned) or 1 (signed).", path + ".signedness"));
+    };
+    let r0: String = match requiredString(fields, "r0", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let r1: String = match requiredString(fields, "r1", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let expected: String = match requiredString(fields, "expected", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when !isSignedDecimal(r0, limits.maxIdDigits)
+        || !isSignedDecimal(r1, limits.maxIdDigits)
+        || !isSignedDecimal(expected, limits.maxIdDigits) {
+        term Err(oneError("invalid-fixture-value", "Fixture register/expected values must be canonical signed decimal strings.", path));
+    };
+    term Ok(ProjectFixture {
+        id: id, name: name, width: width, signedness: signedness,
+        r0: r0, r1: r1, expected: expected,
+    });
+};
+
+defn isLowerHex64(text: String) -> Bool {
+    when text::Length != 64 { term false; };
+    foreach i in 0..text::Length {
+        let b: Int = byte_at(text, i);
+        let ok: Bool = (b >= 48 && b <= 57) || (b >= 97 && b <= 102);
+        when !ok { term false; };
+    };
+    term true;
+};
+
+// Asset paths must be relative, segment-safe and fetch-free. Reject leading
+// separators, backslashes, empty/dot/dotdot segments, scheme-ish colons and
+// control bytes.
+defn safeAssetPath(path: String, maxLength: Int) -> Bool {
+    when path::Length == 0 || path::Length > maxLength { term false; };
+    when byte_at(path, 0) == 47 || byte_at(path, 0) == 92 { term false; };
+    let segmentLength: Int = 0;
+    foreach i in 0..path::Length {
+        let b: Int = byte_at(path, i);
+        when b < 32 || b == 58 || b == 92 { term false; };
+        when b == 47 {
+            when segmentLength == 0 { term false; };
+            let start: Int = i - segmentLength;
+            let segment: String = path[start:i];
+            when segment == "." || segment == ".." { term false; };
+            segmentLength = 0;
+        };
+        when b != 47 { segmentLength += 1; };
+    };
+    when segmentLength == 0 { term false; };
+    let finalStart: Int = path::Length - segmentLength;
+    let finalSegment: String = path[finalStart:path::Length];
+    when finalSegment == "." || finalSegment == ".." { term false; };
+    term true;
+};
+
+defn decodeAsset(value: JsonValue, path: String, limits: ProjectLimits)
+    -> Result<ProjectAsset, List<Diagnostic>>
+{
+    let shape: Result<List<(String, JsonValue)>, List<Diagnostic>> = validateObject(value, ["path", "sha256", "size"], path);
+    let fields: List<(String, JsonValue)> = match shape {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let assetPath: String = match requiredString(fields, "path", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when !safeAssetPath(assetPath, limits.maxStringLength) {
+        term Err(oneError("unsafe-path", "Asset paths must be relative, clean and fetch-free.", path + ".path"));
+    };
+    let digest: String = match requiredString(fields, "sha256", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when !isLowerHex64(digest) {
+        term Err(oneError("invalid-digest", "Asset sha256 must be 64 lowercase hexadecimal characters.", path + ".sha256"));
+    };
+    let size: String = match requiredString(fields, "size", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when !isNonNegativeDecimal(size, limits.maxIdDigits) {
+        term Err(oneError("invalid-size", "Asset size must be a canonical non-negative decimal string.", path + ".size"));
+    };
+    term Ok(ProjectAsset { path: assetPath, sha256: digest, size: size });
+};
+
+defn decodeProjectValue(value: JsonValue, limits: ProjectLimits) -> Result<Project, List<Diagnostic>> {
+    let shape: Result<List<(String, JsonValue)>, List<Diagnostic>> = validateObject(
+        value, ["schema", "nextId", "entry", "modules", "definitions", "profiles", "fixtures", "assets"], "$"
+    );
+    let fields: List<(String, JsonValue)> = match shape {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let schemaValue: JsonValue = match requiredValue(fields, "schema", "$") {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let schema: Int = match expectInt(schemaValue, "$.schema") {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when schema != 1 {
+        term Err(oneError("unsupported-schema", "Project schema version is not supported by this reader.", "$.schema"));
+    };
+    let nextId: String = match requiredString(fields, "nextId", "$") {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when !isPositiveDecimal(nextId, limits.maxIdDigits) {
+        term Err(oneError("invalid-next-id", "nextId must be a canonical positive decimal string.", "$.nextId"));
+    };
+    let entry: String = match requiredString(fields, "entry", "$") {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when !isPositiveDecimal(entry, limits.maxIdDigits) {
+        term Err(oneError("invalid-id", "entry must be a canonical positive decimal body id.", "$.entry"));
+    };
+    let moduleValues: List<JsonValue> = match requiredArray(fields, "modules", "$") {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let modules: List<ProjectModule> = [];
+    foreach i in 0..moduleValues::Length {
+        let decoded: Result<ProjectModule, List<Diagnostic>> = decodeModule(
+            moduleValues[i], "$.modules[" + to_string(i) + "]", limits
+        );
+        let module: ProjectModule = match decoded {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        modules <- module;
+    };
+    let defValues: List<JsonValue> = match optionalArray(fields, "definitions", "$") {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let definitions: List<Definition> = [];
+    foreach i in 0..defValues::Length {
+        let decoded: Result<Definition, List<Diagnostic>> = decodeDefinition(
+            defValues[i], "$.definitions[" + to_string(i) + "]", limits
+        );
+        let definition: Definition = match decoded {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        definitions <- definition;
+    };
+    let profileValues: List<JsonValue> = match requiredArray(fields, "profiles", "$") {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let profiles: List<String> = [];
+    foreach i in 0..profileValues::Length {
+        let decoded: Result<String, List<Diagnostic>> = decodeProfile(profileValues[i], "$.profiles[" + to_string(i) + "]");
+        let profile: String = match decoded {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        profiles <- profile;
+    };
+    let fixtureValues: List<JsonValue> = match requiredArray(fields, "fixtures", "$") {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let fixtures: List<ProjectFixture> = [];
+    foreach i in 0..fixtureValues::Length {
+        let decoded: Result<ProjectFixture, List<Diagnostic>> = decodeFixture(
+            fixtureValues[i], "$.fixtures[" + to_string(i) + "]", limits
+        );
+        let fixture: ProjectFixture = match decoded {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        fixtures <- fixture;
+    };
+    let assetValues: List<JsonValue> = match requiredArray(fields, "assets", "$") {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let assets: List<ProjectAsset> = [];
+    foreach i in 0..assetValues::Length {
+        let decoded: Result<ProjectAsset, List<Diagnostic>> = decodeAsset(
+            assetValues[i], "$.assets[" + to_string(i) + "]", limits
+        );
+        let asset: ProjectAsset = match decoded {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        assets <- asset;
+    };
+    term Ok(Project {
+        schema: schema, nextId: nextId, entry: entry, modules: modules,
+        definitions: definitions, profiles: profiles, fixtures: fixtures, assets: assets,
+    });
+};
+
+defn jsonDepth(value: JsonValue, depth: Int) -> Int {
+    term match value {
+        Array(items) => {
+            let maximum: Int = depth;
+            foreach i in 0..items::Length {
+                let child: Int = jsonDepth(items[i], depth + 1);
+                when child > maximum { maximum = child; };
+            };
+            maximum
+        },
+        Object(pairs) => {
+            let maximum: Int = depth;
+            foreach i in 0..pairs::Length {
+                let child: Int = jsonDepth(pairs[i].1, depth + 1);
+                when child > maximum { maximum = child; };
+            };
+            maximum
+        },
+        _ => depth,
+    };
+};
+
+defn decode(bytes: String, limits: ProjectLimits) -> Result<Project, List<Diagnostic>> {
+    when bytes::Length > limits.maxBytes {
+        term Err(oneError("project-too-large", "Project JSON exceeds the configured byte limit.", "$"));
+    };
+    let parsed: Result<JsonValue, String> = json_parse(bytes);
+    let value: JsonValue = match parsed {
+        Ok(inner) => inner,
+        Err(message) => { term Err(oneError("invalid-json", "Project JSON is malformed: " + message, "$")); },
+    };
+    let depth: Int = jsonDepth(value, 0);
+    when depth > limits.maxDepth {
+        term Err(oneError("nesting-limit", "Project JSON exceeds the configured nesting depth.", "$"));
+    };
+    let decoded: Result<Project, List<Diagnostic>> = decodeProjectValue(value, limits);
+    let project: Project = match decoded {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let errors: List<Diagnostic> = validateProject(project, limits);
+    when errors::Length > 0 { term Err(errors); };
+    term Ok(project);
+};
+
+// ── Validation ─────────────────────────────────────────────────────────────
+
+defn bodyExists(project: Project, bodyId: String) -> Bool {
+    foreach i in 0..project.modules::Length {
+        let module: ProjectModule = project.modules[i];
+        foreach j in 0..module.bodies::Length {
+            when module.bodies[j].id == bodyId { term true; };
+        };
+    };
+    term false;
+};
+
+defn definitionExists(project: Project, definitionId: String) -> Bool {
+    foreach i in 0..project.definitions::Length {
+        when project.definitions[i].id == definitionId { term true; };
+    };
+    term false;
+};
+
+defn validProfileId(name: String) -> Bool {
+    term name == "aarch64" || name == "riscv64";
+};
+
+defn checkHeader(project: Project, limits: ProjectLimits) -> Diagnostic {
+    when project.schema != 1 {
+        term projectDiagnostic("unsupported-schema", "Project schema version is not supported by this writer.", "$.schema");
+    };
+    when !isPositiveDecimal(project.nextId, limits.maxIdDigits) {
+        term projectDiagnostic("invalid-next-id", "nextId must be a canonical positive decimal string.", "$.nextId");
+    };
+    when !isPositiveDecimal(project.entry, limits.maxIdDigits) {
+        term projectDiagnostic("invalid-id", "entry must be a canonical positive decimal body id.", "$.entry");
+    };
+    when project.modules::Length == 0 {
+        term projectDiagnostic("missing-module", "A project needs at least one module.", "$.modules");
+    };
+    when project.modules::Length > limits.maxModules {
+        term projectDiagnostic("limit-modules", "Project module count exceeds the configured limit.", "$.modules");
+    };
+    when project.definitions::Length > limits.maxDefinitions {
+        term projectDiagnostic("limit-definitions", "Project definition count exceeds the configured limit.", "$.definitions");
+    };
+    when project.profiles::Length > limits.maxProfiles {
+        term projectDiagnostic("limit-profiles", "Project profile count exceeds the configured limit.", "$.profiles");
+    };
+    when project.fixtures::Length > limits.maxFixtures {
+        term projectDiagnostic("limit-fixtures", "Project fixture count exceeds the configured limit.", "$.fixtures");
+    };
+    when project.assets::Length > limits.maxAssets {
+        term projectDiagnostic("limit-assets", "Project asset count exceeds the configured limit.", "$.assets");
+    };
+    term emptyProblem();
+};
+
+defn checkInstructionShape(instruction: Instruction, path: String, limits: ProjectLimits) -> Diagnostic {
+    when !isPositiveDecimal(instruction.id, limits.maxIdDigits) {
+        term projectDiagnostic("invalid-id", "Instruction id must be a canonical positive decimal string.", path + ".id");
+    };
+    when instruction.authored::Length > limits.maxStringLength {
+        term projectDiagnostic("string-too-long", "Authored text exceeds the configured string limit.", path + ".authored");
+    };
+    let badRegister: Bool = instruction.dst < 0 || instruction.dst > 1
+        || instruction.lhs < 0 || instruction.lhs > 1
+        || instruction.rhs < 0 || instruction.rhs > 1;
+    when instruction.kind == 1 {
+        when instruction.dst < 0 || instruction.dst > 1 {
+            term projectDiagnostic("invalid-register", "MOV destination must be r0 or r1.", path + ".args[0]");
+        };
+        when instruction.literal < 0 || instruction.literal > 65535 {
+            term projectDiagnostic("literal-range", "MOV literal must be between 0 and 65535.", path + ".args[1].imm");
+        };
+        when instruction.lhs != 0 || instruction.rhs != 0 || instruction.overrideMask != 0 || instruction.callTargetId::Length > 0 {
+            term projectDiagnostic("invalid-instruction-shape", "MOV immediate has unused operand fields set.", path);
+        };
+        term emptyProblem();
+    };
+    when instruction.kind >= 2 && instruction.kind <= 6 {
+        when badRegister {
+            term projectDiagnostic("invalid-register", "Binary operations must use r0 or r1.", path + ".args");
+        };
+        when instruction.literal != 0 || instruction.overrideMask != 0 || instruction.callTargetId::Length > 0 {
+            term projectDiagnostic("invalid-instruction-shape", "Binary operation has unused fields set.", path);
+        };
+        term emptyProblem();
+    };
+    when instruction.kind == 7 {
+        when instruction.dst < 0 || instruction.dst > 1 || instruction.lhs < 0 || instruction.lhs > 1 {
+            term projectDiagnostic("invalid-register", "SEXTH must use r0 or r1.", path + ".args");
+        };
+        when instruction.rhs != 0 || instruction.literal != 0 || instruction.overrideMask != 0 || instruction.callTargetId::Length > 0 {
+            term projectDiagnostic("invalid-instruction-shape", "SEXTH has unused fields set.", path);
+        };
+        term emptyProblem();
+    };
+    when instruction.kind == 8 {
+        when badRegister {
+            term projectDiagnostic("invalid-register", "Target-shift ADD must use r0 or r1.", path + ".args");
+        };
+        when instruction.lhs != instruction.rhs {
+            term projectDiagnostic("invalid-override-inputs", "Target shift overrides require matching ADD inputs.", path + ".args");
+        };
+        when instruction.overrideMask < 1 || instruction.overrideMask > 3 {
+            term projectDiagnostic("invalid-override-mask", "Target shift ADD must carry one or two override bits.", path + ".overrides");
+        };
+        when instruction.literal != 0 || instruction.callTargetId::Length > 0 {
+            term projectDiagnostic("invalid-instruction-shape", "Target-shift ADD has unused fields set.", path);
+        };
+        term emptyProblem();
+    };
+    when instruction.kind == 9 {
+        when instruction.dst < 0 || instruction.dst > 1 || instruction.lhs < 0 || instruction.lhs > 1 {
+            term projectDiagnostic("invalid-register", "Register MOV must use r0 or r1.", path + ".args");
+        };
+        when instruction.rhs != 0 || instruction.literal != 0 || instruction.overrideMask != 0 || instruction.callTargetId::Length > 0 {
+            term projectDiagnostic("invalid-instruction-shape", "Register MOV has unused fields set.", path);
+        };
+        term emptyProblem();
+    };
+    when instruction.kind == 10 {
+        when instruction.dst != 0 || instruction.lhs != 0 || instruction.rhs != 0
+            || instruction.literal != 0 || instruction.overrideMask != 0 {
+            term projectDiagnostic("invalid-instruction-shape", "Call instruction has unused operand fields set.", path);
+        };
+        when !isPositiveDecimal(instruction.callTargetId, limits.maxIdDigits) {
+            term projectDiagnostic("invalid-definition-reference", "Call target must be a canonical positive decimal definition id.", path + ".args[0].def");
+        };
+        term emptyProblem();
+    };
+    term projectDiagnostic("invalid-operation", "Only the reviewed v1 operation kinds are supported.", path + ".op");
+};
+
+defn checkModules(project: Project, limits: ProjectLimits) -> Diagnostic {
+    let problem: Diagnostic = emptyProblem();
+    let bodyCount: Int = 0;
+    let instructionCount: Int = 0;
+    foreach mi in 0..project.modules::Length {
+        let module: ProjectModule = project.modules[mi];
+        let modulePath: String = "$.modules[" + to_string(mi) + "]";
+        when problem.code::Length == 0 && !isPositiveDecimal(module.id, limits.maxIdDigits) {
+            problem = projectDiagnostic("invalid-id", "Module id must be a canonical positive decimal string.", modulePath + ".id");
+        };
+        when problem.code::Length == 0 && (module.name::Length == 0 || module.name::Length > limits.maxStringLength) {
+            problem = projectDiagnostic("invalid-name", "Module name must be nonempty and within the string limit.", modulePath + ".name");
+        };
+        foreach bi in 0..module.bodies::Length {
+            bodyCount += 1;
+            let body: Body = module.bodies[bi];
+            let bodyPath: String = modulePath + ".bodies[" + to_string(bi) + "]";
+            when problem.code::Length == 0 && bodyCount > limits.maxBodies {
+                problem = projectDiagnostic("limit-bodies", "Project body count exceeds the configured limit.", bodyPath);
+            };
+            when problem.code::Length == 0 && !isPositiveDecimal(body.id, limits.maxIdDigits) {
+                problem = projectDiagnostic("invalid-id", "Body id must be a canonical positive decimal string.", bodyPath + ".id");
+            };
+            when problem.code::Length == 0 && body.kind != "entry" && body.kind != "inline" {
+                problem = projectDiagnostic("unsupported-body-kind", "Body kind must be entry or inline.", bodyPath + ".kind");
+            };
+            when problem.code::Length == 0 && (body.name::Length == 0 || body.name::Length > limits.maxStringLength) {
+                problem = projectDiagnostic("invalid-name", "Body name must be nonempty and within the string limit.", bodyPath + ".name");
+            };
+            foreach ii in 0..body.instructions::Length {
+                instructionCount += 1;
+                let instruction: Instruction = body.instructions[ii];
+                let instructionPath: String = bodyPath + ".instructions[" + to_string(ii) + "]";
+                when problem.code::Length == 0 && instructionCount > limits.maxInstructions {
+                    problem = projectDiagnostic("limit-instructions", "Project instruction count exceeds the configured limit.", instructionPath);
+                };
+                when problem.code::Length == 0 {
+                    problem = firstProblem(problem, checkInstructionShape(instruction, instructionPath, limits));
+                };
+            };
+        };
+    };
+    term problem;
+};
+
+defn checkDefinitions(project: Project, limits: ProjectLimits) -> Diagnostic {
+    let problem: Diagnostic = emptyProblem();
+    foreach i in 0..project.definitions::Length {
+        let definition: Definition = project.definitions[i];
+        let path: String = "$.definitions[" + to_string(i) + "]";
+        when problem.code::Length == 0 && !isPositiveDecimal(definition.id, limits.maxIdDigits) {
+            problem = projectDiagnostic("invalid-id", "Definition id must be a canonical positive decimal string.", path + ".id");
+        };
+        when problem.code::Length == 0 && (definition.name::Length == 0 || definition.name::Length > limits.maxStringLength) {
+            problem = projectDiagnostic("invalid-name", "Definition name must be nonempty and within the string limit.", path + ".name");
+        };
+        when problem.code::Length == 0 && !isPositiveDecimal(definition.bodyId, limits.maxIdDigits) {
+            problem = projectDiagnostic("invalid-id", "Definition body reference must be a canonical positive decimal id.", path + ".body");
+        };
+        when problem.code::Length == 0 && !bodyExists(project, definition.bodyId) {
+            problem = projectDiagnostic("dangling-body", "Definition references a missing body.", path + ".body");
+        };
+    };
+    term problem;
+};
+
+defn checkReferences(project: Project) -> Diagnostic {
+    when !bodyExists(project, project.entry) {
+        term projectDiagnostic("dangling-entry", "The entry body reference does not resolve.", "$.entry");
+    };
+    foreach mi in 0..project.modules::Length {
+        let module: ProjectModule = project.modules[mi];
+        foreach bi in 0..module.bodies::Length {
+            let body: Body = module.bodies[bi];
+            foreach ii in 0..body.instructions::Length {
+                let instruction: Instruction = body.instructions[ii];
+                when instruction.kind == 10 && !definitionExists(project, instruction.callTargetId) {
+                    term projectDiagnostic(
+                        "dangling-call",
+                        "Call instruction references a missing definition.",
+                        "$.modules[" + to_string(mi) + "].bodies[" + to_string(bi)
+                            + "].instructions[" + to_string(ii) + "].args[0].def"
+                    );
+                };
+            };
+        };
+    };
+    term emptyProblem();
+};
+
+defn checkProfiles(project: Project, limits: ProjectLimits) -> Diagnostic {
+    let seen: List<String> = [];
+    foreach i in 0..project.profiles::Length {
+        let name: String = project.profiles[i];
+        let path: String = "$.profiles[" + to_string(i) + "]";
+        when name::Length == 0 || name::Length > limits.maxStringLength || !validProfileId(name) {
+            term projectDiagnostic("unsupported-profile", "Project profile is not a reviewed v1 target.", path);
+        };
+        when hasString(seen, name) {
+            term projectDiagnostic("duplicate-profile", "A project profile may appear only once.", path);
+        };
+        seen <- name;
+    };
+    term emptyProblem();
+};
+
+defn checkFixtures(project: Project, limits: ProjectLimits) -> Diagnostic {
+    foreach i in 0..project.fixtures::Length {
+        let fixture: ProjectFixture = project.fixtures[i];
+        let path: String = "$.fixtures[" + to_string(i) + "]";
+        when !isPositiveDecimal(fixture.id, limits.maxIdDigits) {
+            term projectDiagnostic("invalid-id", "Fixture id must be a canonical positive decimal string.", path + ".id");
+        };
+        when fixture.name::Length == 0 || fixture.name::Length > limits.maxStringLength {
+            term projectDiagnostic("invalid-name", "Fixture name must be nonempty and within the string limit.", path + ".name");
+        };
+        when !isPositiveDecimal(fixture.width, limits.maxIdDigits) {
+            term projectDiagnostic("invalid-fixture-width", "Fixture width must be a canonical positive decimal string.", path + ".width");
+        };
+        when fixture.signedness != "0" && fixture.signedness != "1" {
+            term projectDiagnostic("invalid-fixture-signedness", "Fixture signedness must be 0 or 1.", path + ".signedness");
+        };
+        when !isSignedDecimal(fixture.r0, limits.maxIdDigits)
+            || !isSignedDecimal(fixture.r1, limits.maxIdDigits)
+            || !isSignedDecimal(fixture.expected, limits.maxIdDigits) {
+            term projectDiagnostic("invalid-fixture-value", "Fixture values must be canonical signed decimal strings.", path);
+        };
+    };
+    term emptyProblem();
+};
+
+defn checkAssets(project: Project, limits: ProjectLimits) -> Diagnostic {
+    let seenPaths: List<String> = [];
+    foreach i in 0..project.assets::Length {
+        let asset: ProjectAsset = project.assets[i];
+        let path: String = "$.assets[" + to_string(i) + "]";
+        when !safeAssetPath(asset.path, limits.maxStringLength) {
+            term projectDiagnostic("unsafe-path", "Asset paths must be relative, clean and fetch-free.", path + ".path");
+        };
+        when hasString(seenPaths, asset.path) {
+            term projectDiagnostic("duplicate-asset-path", "Asset paths must be unique.", path + ".path");
+        };
+        when !isLowerHex64(asset.sha256) {
+            term projectDiagnostic("invalid-digest", "Asset sha256 must be 64 lowercase hexadecimal characters.", path + ".sha256");
+        };
+        when !isNonNegativeDecimal(asset.size, limits.maxIdDigits) {
+            term projectDiagnostic("invalid-size", "Asset size must be a canonical non-negative decimal string.", path + ".size");
+        };
+        seenPaths <- asset.path;
+    };
+    term emptyProblem();
+};
+
+defn checkIdentitySet(project: Project, limits: ProjectLimits) -> Diagnostic {
+    let ids: List<String> = [];
+    let paths: List<String> = [];
+    foreach mi in 0..project.modules::Length {
+        let module: ProjectModule = project.modules[mi];
+        let modulePath: String = "$.modules[" + to_string(mi) + "]";
+        ids <- module.id;
+        paths <- modulePath + ".id";
+        foreach bi in 0..module.bodies::Length {
+            let body: Body = module.bodies[bi];
+            let bodyPath: String = modulePath + ".bodies[" + to_string(bi) + "]";
+            ids <- body.id;
+            paths <- bodyPath + ".id";
+            foreach ii in 0..body.instructions::Length {
+                ids <- body.instructions[ii].id;
+                paths <- bodyPath + ".instructions[" + to_string(ii) + "].id";
+            };
+        };
+    };
+    foreach di in 0..project.definitions::Length {
+        ids <- project.definitions[di].id;
+        paths <- "$.definitions[" + to_string(di) + "].id";
+    };
+    foreach fi in 0..project.fixtures::Length {
+        ids <- project.fixtures[fi].id;
+        paths <- "$.fixtures[" + to_string(fi) + "].id";
+    };
+    let seen: List<String> = [];
+    let maximumId: Int = 0;
+    foreach i in 0..ids::Length {
+        let id: String = ids[i];
+        when !isPositiveDecimal(id, limits.maxIdDigits) {
+            term projectDiagnostic("invalid-id", "Semantic object ids must be canonical positive decimal strings.", paths[i]);
+        };
+        when hasString(seen, id) {
+            term projectDiagnostic("duplicate-id", "Project identities must be unique across semantic objects.", paths[i]);
+        };
+        let numericId: Int = to_int(id);
+        when numericId > maximumId { maximumId = numericId; };
+        seen <- id;
+    };
+    let nextIdValue: Int = to_int(project.nextId);
+    when nextIdValue <= maximumId {
+        term projectDiagnostic("invalid-next-id", "nextId must be greater than every numeric project id.", "$.nextId");
+    };
+    term emptyProblem();
+};
+
+defn validateProject(project: Project, limits: ProjectLimits) -> List<Diagnostic> {
+    let problem: Diagnostic = emptyProblem();
+    problem = firstProblem(problem, checkHeader(project, limits));
+    when problem.code::Length > 0 { term oneError(problem.code, problem.message, problem.subject); };
+    problem = firstProblem(problem, checkModules(project, limits));
+    when problem.code::Length > 0 { term oneError(problem.code, problem.message, problem.subject); };
+    problem = firstProblem(problem, checkDefinitions(project, limits));
+    when problem.code::Length > 0 { term oneError(problem.code, problem.message, problem.subject); };
+    problem = firstProblem(problem, checkReferences(project));
+    when problem.code::Length > 0 { term oneError(problem.code, problem.message, problem.subject); };
+    problem = firstProblem(problem, checkProfiles(project, limits));
+    when problem.code::Length > 0 { term oneError(problem.code, problem.message, problem.subject); };
+    problem = firstProblem(problem, checkFixtures(project, limits));
+    when problem.code::Length > 0 { term oneError(problem.code, problem.message, problem.subject); };
+    problem = firstProblem(problem, checkAssets(project, limits));
+    when problem.code::Length > 0 { term oneError(problem.code, problem.message, problem.subject); };
+    problem = firstProblem(problem, checkIdentitySet(project, limits));
+    when problem.code::Length > 0 { term oneError(problem.code, problem.message, problem.subject); };
+    let errors: List<Diagnostic> = [];
+    term errors;
+};
+
+// ── Canonical encoding ─────────────────────────────────────────────────────
+
+defn spaces(count: Int) -> String {
+    let text: String = "";
+    foreach i in 0..count { text = text + " "; };
+    term text;
+};
+
+defn regArgText(index: Int) -> String {
+    let name: String = match index { 0 => "r0", _ => "r1", };
+    term "{\"reg\":\"" + name + "\"}";
+};
+
+defn overrideStepText(op: String, dst: Int, lhs: Int) -> String {
+    term "{\"op\":\"" + op + "\",\"args\":["
+        + regArgText(dst) + "," + regArgText(lhs) + ",{\"imm\":\"1\"}]}";
+};
+
+defn overrideEntryText(op: String, dst: Int, lhs: Int) -> String {
+    term "{\"sequence\":[" + overrideStepText(op, dst, lhs)
+        + "],\"effects\":{\"flags\":\"none\",\"memory\":\"none\"}}";
+};
+
+defn overridesText(instruction: Instruction) -> String {
+    let parts: String = "";
+    when instruction.kind == 8 {
+        when instruction.overrideMask >= 2 {
+            parts = parts + "\"aarch64\":" + overrideEntryText("lsl", instruction.dst, instruction.lhs);
+        };
+        when instruction.overrideMask % 2 == 1 {
+            when parts::Length > 0 { parts = parts + ","; };
+            parts = parts + "\"riscv64\":" + overrideEntryText("slli", instruction.dst, instruction.lhs);
+        };
+    };
+    term "{" + parts + "}";
+};
+
+defn instructionCompact(instruction: Instruction) -> String {
+    let op: String = "unknown";
+    let args: String = "";
+    when instruction.kind == 1 {
+        op = "mov";
+        args = regArgText(instruction.dst) + ",{\"imm\":" + quoteJson(to_string(instruction.literal)) + "}";
+    };
+    when instruction.kind == 2 || instruction.kind == 8 {
+        op = "add";
+        args = regArgText(instruction.dst) + "," + regArgText(instruction.lhs) + "," + regArgText(instruction.rhs);
+    };
+    when instruction.kind == 3 { op = "sub"; args = regArgText(instruction.dst) + "," + regArgText(instruction.lhs) + "," + regArgText(instruction.rhs); };
+    when instruction.kind == 4 { op = "and"; args = regArgText(instruction.dst) + "," + regArgText(instruction.lhs) + "," + regArgText(instruction.rhs); };
+    when instruction.kind == 5 { op = "or"; args = regArgText(instruction.dst) + "," + regArgText(instruction.lhs) + "," + regArgText(instruction.rhs); };
+    when instruction.kind == 6 { op = "xor"; args = regArgText(instruction.dst) + "," + regArgText(instruction.lhs) + "," + regArgText(instruction.rhs); };
+    when instruction.kind == 7 { op = "sexth"; args = regArgText(instruction.dst) + "," + regArgText(instruction.lhs); };
+    when instruction.kind == 9 { op = "mov"; args = regArgText(instruction.dst) + "," + regArgText(instruction.lhs); };
+    when instruction.kind == 10 {
+        op = "call";
+        args = "{\"def\":" + quoteJson(instruction.callTargetId) + "}";
+    };
+    let text: String = "{\"id\":" + quoteJson(instruction.id)
+        + ",\"op\":\"" + op + "\",\"args\":[" + args + "],\"overrides\":"
+        + overridesText(instruction);
+    when instruction.authored::Length > 0 {
+        text = text + ",\"authored\":" + quoteJson(instruction.authored);
+    };
+    term text + "}";
+};
+
+defn encodeProjectText(project: Project) -> String {
+    let b: StringBuilder = new_builder();
+    b = append_str(b, "{\n");
+    b = append_str(b, "  \"schema\": 1,\n");
+    b = append_str(b, "  \"nextId\": " + quoteJson(project.nextId) + ",\n");
+    b = append_str(b, "  \"entry\": " + quoteJson(project.entry) + ",\n");
+    b = append_str(b, "  \"modules\": [\n");
+    foreach mi in 0..project.modules::Length {
+        let module: ProjectModule = project.modules[mi];
+        b = append_str(b, "    {\n");
+        b = append_str(b, "      \"id\": " + quoteJson(module.id) + ",\n");
+        b = append_str(b, "      \"name\": " + quoteJson(module.name) + ",\n");
+        when module.bodies::Length == 0 {
+            b = append_str(b, "      \"bodies\": []\n");
+        };
+        when module.bodies::Length > 0 {
+            b = append_str(b, "      \"bodies\": [\n");
+            foreach bi in 0..module.bodies::Length {
+                let body: Body = module.bodies[bi];
+                b = append_str(b, "        {\n");
+                b = append_str(b, "          \"id\": " + quoteJson(body.id) + ",\n");
+                b = append_str(b, "          \"kind\": " + quoteJson(body.kind) + ",\n");
+                b = append_str(b, "          \"name\": " + quoteJson(body.name) + ",\n");
+                b = append_str(b, "          \"exit\": \"ret\",\n");
+                when body.instructions::Length == 0 {
+                    b = append_str(b, "          \"instructions\": []\n");
+                };
+                when body.instructions::Length > 0 {
+                    b = append_str(b, "          \"instructions\": [\n");
+                    foreach ii in 0..body.instructions::Length {
+                        b = append_str(b, "            " + instructionCompact(body.instructions[ii]));
+                        when ii + 1 < body.instructions::Length { b = append_str(b, ","); };
+                        b = append_str(b, "\n");
+                    };
+                    b = append_str(b, "          ]\n");
+                };
+                b = append_str(b, "        }");
+                when bi + 1 < module.bodies::Length { b = append_str(b, ","); };
+                b = append_str(b, "\n");
+            };
+            b = append_str(b, "      ]\n");
+        };
+        b = append_str(b, "    }");
+        when mi + 1 < project.modules::Length { b = append_str(b, ","); };
+        b = append_str(b, "\n");
+    };
+    b = append_str(b, "  ],\n");
+    when project.definitions::Length > 0 {
+        b = append_str(b, "  \"definitions\": [\n");
+        foreach di in 0..project.definitions::Length {
+            let definition: Definition = project.definitions[di];
+            b = append_str(b, "    {\"id\":" + quoteJson(definition.id)
+                + ",\"name\":" + quoteJson(definition.name)
+                + ",\"body\":" + quoteJson(definition.bodyId) + "}");
+            when di + 1 < project.definitions::Length { b = append_str(b, ","); };
+            b = append_str(b, "\n");
+        };
+        b = append_str(b, "  ],\n");
+    };
+    when project.profiles::Length == 0 {
+        b = append_str(b, "  \"profiles\": [],\n");
+    };
+    when project.profiles::Length > 0 {
+        b = append_str(b, "  \"profiles\": [\n");
+        foreach pi in 0..project.profiles::Length {
+            b = append_str(b, "    " + quoteJson(project.profiles[pi]));
+            when pi + 1 < project.profiles::Length { b = append_str(b, ","); };
+            b = append_str(b, "\n");
+        };
+        b = append_str(b, "  ],\n");
+    };
+    when project.fixtures::Length == 0 {
+        b = append_str(b, "  \"fixtures\": [],\n");
+    };
+    when project.fixtures::Length > 0 {
+        b = append_str(b, "  \"fixtures\": [\n");
+        foreach fi in 0..project.fixtures::Length {
+            let fixture: ProjectFixture = project.fixtures[fi];
+            b = append_str(b, "    {\"id\":" + quoteJson(fixture.id)
+                + ",\"name\":" + quoteJson(fixture.name)
+                + ",\"width\":" + quoteJson(fixture.width)
+                + ",\"signedness\":" + quoteJson(fixture.signedness)
+                + ",\"r0\":" + quoteJson(fixture.r0)
+                + ",\"r1\":" + quoteJson(fixture.r1)
+                + ",\"expected\":" + quoteJson(fixture.expected) + "}");
+            when fi + 1 < project.fixtures::Length { b = append_str(b, ","); };
+            b = append_str(b, "\n");
+        };
+        b = append_str(b, "  ],\n");
+    };
+    when project.assets::Length == 0 {
+        b = append_str(b, "  \"assets\": []\n");
+    };
+    when project.assets::Length > 0 {
+        b = append_str(b, "  \"assets\": [\n");
+        foreach ai in 0..project.assets::Length {
+            let asset: ProjectAsset = project.assets[ai];
+            b = append_str(b, "    {\"path\":" + quoteJson(asset.path)
+                + ",\"sha256\":" + quoteJson(asset.sha256)
+                + ",\"size\":" + quoteJson(asset.size) + "}");
+            when ai + 1 < project.assets::Length { b = append_str(b, ","); };
+            b = append_str(b, "\n");
+        };
+        b = append_str(b, "  ]\n");
+    };
+    b = append_str(b, "}\n");
+    term into_string(b);
+};
+
+defn encode(project: Project) -> Result<String, List<Diagnostic>> {
+    let limits: ProjectLimits = defaultProjectLimits();
+    let errors: List<Diagnostic> = validateProject(project, limits);
+    when errors::Length > 0 { term Err(errors); };
+    let text: String = encodeProjectText(project);
+    when text::Length > limits.maxBytes {
+        term Err(oneError("project-too-large", "Encoded project exceeds the configured byte limit.", "$"));
+    };
+    term Ok(text);
+};
+
+// ── Document adapters ──────────────────────────────────────────────────────
+
+defn documentToProject(
+    document: Document,
+    moduleId: String,
+    moduleName: String,
+    profiles: List<String>,
+    fixtures: List<ProjectFixture>,
+    assets: List<ProjectAsset>
+) -> Result<Project, List<Diagnostic>> {
+    let modules: List<ProjectModule> = [];
+    modules <- ProjectModule { id: moduleId, name: moduleName, bodies: document.bodies };
+    let project: Project = Project {
+        schema: 1,
+        nextId: to_string(document.nextId),
+        entry: document.entryBodyId,
+        modules: modules,
+        definitions: document.definitions,
+        profiles: profiles,
+        fixtures: fixtures,
+        assets: assets,
+    };
+    let errors: List<Diagnostic> = validateProject(project, defaultProjectLimits());
+    when errors::Length > 0 { term Err(errors); };
+    term Ok(project);
+};
+
+defn documentToProjectAuto(
+    document: Document,
+    moduleName: String,
+    profiles: List<String>,
+    fixtures: List<ProjectFixture>,
+    assets: List<ProjectAsset>
+) -> Result<Project, List<Diagnostic>> {
+    let moduleId: String = to_string(document.nextId);
+    let modules: List<ProjectModule> = [];
+    modules <- ProjectModule { id: moduleId, name: moduleName, bodies: document.bodies };
+    let project: Project = Project {
+        schema: 1,
+        nextId: to_string(document.nextId + 1),
+        entry: document.entryBodyId,
+        modules: modules,
+        definitions: document.definitions,
+        profiles: profiles,
+        fixtures: fixtures,
+        assets: assets,
+    };
+    let errors: List<Diagnostic> = validateProject(project, defaultProjectLimits());
+    when errors::Length > 0 { term Err(errors); };
+    term Ok(project);
+};
+
+defn projectToDocument(project: Project) -> Result<Document, List<Diagnostic>> {
+    let errors: List<Diagnostic> = validateProject(project, defaultProjectLimits());
+    when errors::Length > 0 { term Err(errors); };
+    let bodies: List<Body> = [];
+    foreach mi in 0..project.modules::Length {
+        let module: ProjectModule = project.modules[mi];
+        foreach bi in 0..module.bodies::Length {
+            bodies <- module.bodies[bi];
+        };
+    };
+    let nextId: Int = to_int(project.nextId);
+    term Ok(Document {
+        revision: 0,
+        nextId: nextId,
+        entryBodyId: project.entry,
+        bodies: bodies,
+        definitions: project.definitions,
+    });
+};

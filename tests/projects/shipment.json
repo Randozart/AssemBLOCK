@@ -1,0 +1,26 @@
+{
+  "schema": 1,
+  "nextId": "5",
+  "entry": "2",
+  "modules": [
+    {
+      "id": "1",
+      "name": "main",
+      "bodies": [
+        {
+          "id": "2",
+          "kind": "entry",
+          "name": "shipment",
+          "exit": "ret",
+          "instructions": [
+            {"id":"3","op":"mov","args":[{"reg":"r0"},{"imm":"6"}],"overrides":{}},
+            {"id":"4","op":"add","args":[{"reg":"r0"},{"reg":"r0"},{"reg":"r0"}],"overrides":{}}
+          ]
+        }
+      ]
+    }
+  ],
+  "profiles": [],
+  "fixtures": [],
+  "assets": []
+}
