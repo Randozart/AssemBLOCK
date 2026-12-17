@@ -45,7 +45,6 @@ import {
     OpArgs,
     OpSpec,
     emitEncoded,
-    executeEncoded,
     listingEncoded,
     lookupByKind,
     mnemonicForKind,
@@ -54,6 +53,12 @@ import {
     searchMatches,
     validate
 } from "./src/instructions.bv";
+import {
+    ExecState,
+    replayPrefix,
+    starterFixture,
+    starterLimits
+} from "./src/execution.bv";
 
 // EDIT-001: the typed Document is authoritative. The visible four slots are a
 // derived view adapter; every mutation goes through src/edits.bv commands.
@@ -64,6 +69,7 @@ struct ModelStatus {
 let modelCount: Int = 0;
 let modelError: String = "";
 let documents: List<Document> = [emptyDocument()];
+let runRevision: Int = 0;
 let history: History = historyNew();
 let selectedId: String = "";
 let revision: Int = 0;
@@ -503,6 +509,11 @@ defn deriveView(document: Document) -> DerivedView {
     };
 };
 
+// Read a Document field outside the txn list-index lowering path.
+defn documentRevision() -> Int {
+    term documents[0].revision;
+};
+
 txn name_block(text: String) [true][draft == text] { draft = text; term; }
 defn valid_name(text: String) -> Bool {
     when text::Length == 0 || text::Length > 20 { term false; };
@@ -619,9 +630,6 @@ defn preview(op: Int, target: Int) -> String {
 }
 defn emit(op: Int, name: String) -> String {
     term emitEncoded(op, name);
-}
-defn execute(op: Int, x: Int, y: Int) -> Int {
-    term executeEncoded(op, x, y);
 }
 // Reject invalid text before conversion, including empty and fractional inputs.
 defn parse_literal(text: String) -> Int {
@@ -1048,6 +1056,7 @@ txn edit(command: Int) [true][count >= 0 && count <= 4] {
         bit1 = 0;
         bit0 = 0;
         hex = "00";
+        runRevision = documentRevision();
         let model: ModelStatus = currentModelStatus();
         modelCount = model.instructionCount;
         modelError = model.errorCode;
@@ -1055,28 +1064,29 @@ txn edit(command: Int) [true][count >= 0 && count <= 4] {
     term;
 }
 // Replay the short pure prefix to step backward without retaining snapshots.
-txn advance(action: Int) [true][pc <= count] {
-    let stop: Int = pc + action;
-    when action == 0 { stop = 0; };
-    when action == 5 { stop = pc - 1; };
-    when stop < 0 { stop = 0; };
-    when stop > count { stop = count; };
-    value = 0;
-    other = 0;
-    lastWrite = -1;
-    foreach i in 0..stop {
-        let op: Int = match i { 0 => a, 1 => b, 2 => c, _ => d, };
-        let steps: Int = 1;
-        when op == 10 { steps = bodySize; };
-        foreach j in 0..steps {
-            let ins: Int = op;
-            when op == 10 { ins = match j { 0 => bodyA, 1 => bodyB, 2 => bodyC, _ => bodyD, }; };
-            lastWrite = ins / 10 % 10;
-            let result: Int = execute(ins, value, other);
-            when ins / 10 % 10 == 0 { value = result; };
-            when ins / 10 % 10 == 1 { other = result; };
-        };
+txn advance(action: Int) [true][pc >= 0] {
+    // View changes never touch pc/runRevision. Program edits reset them in
+    // `edit`; a stale revision is also caught here and rewound.
+    when runRevision != documentRevision() {
+        pc = 0;
+        runRevision = documents[0].revision;
     };
+    let target: Int = pc;
+    when action == 0 { target = 0; };
+    when action == 5 { target = pc - 1; };
+    when action == 1 { target = pc + 1; };
+    when action == 4 { target = 0 - 1; };
+    when target < 0 && action != 4 { target = 0; };
+    // The execution module replays ordered instruction IDs from the Document;
+    // no fixed slot array is involved.
+    let state: ExecState = replayPrefix(documents[0], starterFixture(), starterLimits(), target);
+    pc = state.blockIndex;
+    value = state.r0;
+    other = state.r1;
+    lastWrite = state.lastWrite;
+    finished = state.halted;
+    when action == 4 && state.stop == "budget" { notice = "Budget reached · Step or Run to continue."; };
+    when state.stop == "fault" { notice = state.error; };
     let low: Int = other & 255;
     otherHex = digit(low / 16) + digit(low % 16);
     otherBits = "";
@@ -1084,8 +1094,6 @@ txn advance(action: Int) [true][pc <= count] {
         otherBits = digit(low % 2) + otherBits;
         low = low / 2;
     };
-    pc = stop;
-    finished = pc == count;
     let byte: Int = value & 255;
     bit7 = byte / 128 % 2;
     bit6 = byte / 64 % 2;

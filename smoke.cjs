@@ -569,6 +569,64 @@ async function editModel(page) {
     assert.match(await page.innerText('.override .feedback'), /No later edit/);
 }
 
+// RUN-001: execution state is independent of view changes and invalidated by
+// a program edit; prefix replay still exposes ordered step/back/run results.
+async function executionView(page) {
+    const waitValue = value => page.waitForFunction(
+        x => document.querySelector('#value')?.textContent === String(x),
+        value,
+        { timeout: 5000 }
+    );
+    const revision = async () => Number(await page.getAttribute('#modelRevision', 'data-model-revision'));
+
+    await page.goto(PAGE_URL, { waitUntil: 'domcontentloaded', timeout: 15000 });
+    await page.waitForFunction(
+        () => document.querySelector('#value')?.textContent === '0',
+        undefined,
+        { timeout: 15000 }
+    );
+    await page.click('#dev');
+    await page.click('#mov');
+    await page.click('#add');
+    await page.click('#run');
+    await waitValue(12);
+    assert.match(await page.innerText('.status'), /Executed 2 \/ 2/);
+    const revBefore = await revision();
+
+    // View changes (target tracks, search, mode switches) do not invalidate
+    // execution state or advance the program revision.
+    await page.click('#targets');
+    await page.click('#armToggle');
+    await page.click('#targets');
+    await page.click('#rvToggle');
+    await page.fill('#search', 'double');
+    await page.click('#academy');
+    await page.click('#dev');
+    assert.equal(await page.textContent('#value'), '12');
+    assert.match(await page.innerText('.status'), /Executed 2 \/ 2/);
+    assert.equal(await revision(), revBefore);
+
+    // Back and step replay ordered prefixes through the execution module.
+    await page.click('#back');
+    await waitValue(6);
+    assert.match(await page.innerText('.status'), /Executed 1 \/ 2/);
+    await page.click('#step');
+    await waitValue(12);
+    assert.match(await page.innerText('.status'), /Executed 2 \/ 2/);
+
+    // A program edit invalidates execution history and advances revision once.
+    await page.fill('#search', '');
+    await page.click('#block1');
+    await page.fill('#imm', '7');
+    await page.click('#op11');
+    await waitValue(0);
+    assert.match(await page.innerText('.status'), /Executed 0 \/ 2/);
+    assert.equal(await revision(), revBefore + 1);
+    await page.click('#run');
+    await waitValue(14);
+    assert.match(await page.innerText('.status'), /Executed 2 \/ 2/);
+}
+
 async function main() {
     const browser = await chromium.launch();
     try {
@@ -581,6 +639,7 @@ async function main() {
         await canvas(page);
         await developer(page);
         await editModel(page);
+        await executionView(page);
         await legacyBoundary(page, source);
         for (const width of [320, 390, 768, 801, 1024, 1152, 1366]) {
             await page.setViewportSize({ width, height: 800 });

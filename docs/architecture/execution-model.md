@@ -6,6 +6,28 @@
 
 `step(session, unit) → event | halted | fault | budgetReached`. Units are source block, machine instruction, simulation tick and frame, each explicitly supported by the backend. A committed event records sequence, source ID and expansion path if known, previous and next PC, reads, register and memory deltas, flags, device events and tick. A fault records cause, offending access and PC without partial instruction writes. Report halt, breakpoint, pause, cancellation and limit stops separately. PC initially addresses the first operation. In the straight-line prototype PC counts completed blocks.
 
+## Current implementation (RUN-001, 2026-12-17)
+
+`src/execution.bv` provides `prepare(document, fixture, limits) -> Session`,
+`step(session, unit) -> StepResult`, `back(session)`, `reset(session)`,
+`run(session, unit, budget) -> RunResult` and `revisionMatches(session,
+document)`. `prepare` validates the Document and expands every entry
+instruction into an ordered `ExecBlock`; an inline call contributes a call
+marker plus its body's instructions with the call ID as `callPath`. `step`
+supports unit 0 (one source block, expanding its inline body) and unit 1 (one
+expanded instruction/call marker). `run` stops with `stop == "budget"` and a
+partially advanced session that can be resumed by another `run`/`step`; a
+fault or exhausted block list stops with `halted`/`fault`. `back` and `reset`
+replay from the fixture to an exact block/micro prefix.
+
+For the RBV view, `replayPrefix(document, fixture, limits, blocks)` returns a
+primitive-only `ExecState` snapshot (`blockIndex`, registers, last write,
+halt, stop and total blocks). `index.rbv` stores `pc`, registers and
+`runRevision` as view state; a program edit resets them, while view changes
+(tracks, search, mode) leave them untouched. This keeps the Session inside the
+execution module while the current RBV/WASM backend's imported-struct handle
+issues (`GAP-2026-12-17-02`, GitHub #300) are unresolved.
+
 ## Backends and trust
 
 | Backend | Evidence and limits |

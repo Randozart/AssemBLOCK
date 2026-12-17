@@ -1,0 +1,635 @@
+// RUN-001: deterministic straight-line execution over ordered instruction IDs.
+// A session records the program revision, fixture, expanded source blocks and
+// resumable cursor. Inline calls are expanded into ordered ExecSteps with
+// provenance; source-block and expanded-instruction units are both available.
+import {
+    Body,
+    Definition,
+    Diagnostic,
+    Document,
+    Instruction,
+    encodeInstruction,
+    findBodyIndex
+} from "./program.bv";
+import { executeEncoded } from "./instructions.bv";
+import { validateDocument } from "./edits.bv";
+
+struct Fixture {
+    r0: Int;
+    r1: Int;
+};
+
+struct Limits {
+    runBudget: Int;
+    maxCallDepth: Int;
+};
+
+struct ExecStep {
+    instructionId: String;
+    bodyId: String;
+    op: Int;
+    callPath: String;
+    depth: Int;
+    isCall: Bool;
+    fault: String;
+};
+
+struct ExecBlock {
+    blockId: String;
+    steps: List<ExecStep>;
+};
+
+struct Session {
+    revision: Int;
+    initialR0: Int;
+    initialR1: Int;
+    r0: Int;
+    r1: Int;
+    blockIndex: Int;
+    microIndex: Int;
+    lastWrite: Int;
+    stepsExecuted: Int;
+    blocks: List<ExecBlock>;
+    budget: Int;
+    halted: Bool;
+    error: String;
+};
+
+struct StepResult {
+    session: Session;
+    stop: String;
+    eventInstructionId: String;
+    eventBodyId: String;
+    eventOp: Int;
+    eventCallPath: String;
+    eventDepth: Int;
+    eventIsCall: Bool;
+    eventR0Before: Int;
+    eventR1Before: Int;
+    eventR0: Int;
+    eventR1: Int;
+    eventLastWrite: Int;
+    eventBlockIndex: Int;
+    eventUnit: Int;
+    error: String;
+};
+
+struct RunResult {
+    session: Session;
+    stop: String;
+    events: Int;
+};
+
+// Primitive-only snapshot for RBV view state. Keeping the Session inside the
+// execution module avoids passing a large imported struct through txn state.
+struct ExecState {
+    revision: Int;
+    blockIndex: Int;
+    totalBlocks: Int;
+    r0: Int;
+    r1: Int;
+    lastWrite: Int;
+    stepsExecuted: Int;
+    halted: Bool;
+    stop: String;
+    error: String;
+};
+
+defn starterFixture() -> Fixture {
+    term Fixture { r0: 0, r1: 0 };
+};
+
+defn starterLimits() -> Limits {
+    term Limits { runBudget: 100000, maxCallDepth: 8 };
+};
+
+defn findDefinitionIndex(definitions: List<Definition>, definitionId: String) -> Int {
+    foreach i in 0..definitions::Length {
+        when definitions[i].id == definitionId { term i; };
+    };
+    term 0 - 1;
+};
+
+defn findDefinition(definitions: List<Definition>, definitionId: String) -> Definition {
+    let index: Int = findDefinitionIndex(definitions, definitionId);
+    when index < 0 { term Definition { id: "", name: "", bodyId: "" }; };
+    term definitions[index];
+};
+
+defn findBody(document: Document, bodyId: String) -> Body {
+    let index: Int = findBodyIndex(document.bodies, bodyId);
+    when index < 0 {
+        let empty: List<Instruction> = [];
+        term Body { id: "", kind: "", name: "", instructions: empty };
+    };
+    term document.bodies[index];
+};
+
+defn listHasString(items: List<String>, value: String) -> Bool {
+    foreach item in items {
+        when item == value { term true; };
+    };
+    term false;
+};
+
+defn faultStep(message: String, callPath: String, depth: Int) -> ExecStep {
+    term ExecStep {
+        instructionId: "", bodyId: "", op: 0 - 1, callPath: callPath,
+        depth: depth, isCall: false, fault: message,
+    };
+};
+
+// Expand one entry instruction into its executable steps. A call marker keeps
+// the call's own identity; its inline body follows with the call ID as path.
+defn expandInstruction(
+    document: Document,
+    instruction: Instruction,
+    callPath: String,
+    depth: Int,
+    maxDepth: Int,
+    seen: List<String>
+) -> List<ExecStep> {
+    let steps: List<ExecStep> = [];
+    when instruction.kind != 10 {
+        steps <- ExecStep {
+            instructionId: instruction.id,
+            bodyId: "",
+            op: encodeInstruction(instruction),
+            callPath: callPath,
+            depth: depth,
+            isCall: false,
+            fault: "",
+        };
+        term steps;
+    };
+    when depth + 1 > maxDepth {
+        steps <- faultStep("maximum call depth exceeded", callPath, depth);
+        term steps;
+    };
+    let definition: Definition = findDefinition(document.definitions, instruction.callTargetId);
+    when definition.id::Length == 0 {
+        steps <- faultStep("call target is missing", callPath, depth);
+        term steps;
+    };
+    let inline: Body = findBody(document, definition.bodyId);
+    when inline.id::Length == 0 {
+        steps <- faultStep("inline definition body is missing", callPath, depth);
+        term steps;
+    };
+    when listHasString(seen, inline.id) {
+        steps <- faultStep("recursive inline call", callPath, depth);
+        term steps;
+    };
+    steps <- ExecStep {
+        instructionId: instruction.id,
+        bodyId: "",
+        op: 10,
+        callPath: callPath,
+        depth: depth,
+        isCall: true,
+        fault: "",
+    };
+    let nestedPath: String = match callPath::Length {
+        0 => instruction.id,
+        _ => callPath + "/" + instruction.id,
+    };
+    let nextSeen: List<String> = [];
+    foreach id in seen { nextSeen <- id; };
+    nextSeen <- inline.id;
+    foreach inner in inline.instructions {
+        let expanded: List<ExecStep> = expandInstruction(document, inner, nestedPath, depth + 1, maxDepth, nextSeen);
+        foreach step in expanded { steps <- step; };
+    };
+    term steps;
+};
+
+defn prepare(document: Document, fixture: Fixture, limits: Limits) -> Session {
+    let errors: List<Diagnostic> = validateDocument(document);
+    let emptyBlocks: List<ExecBlock> = [];
+    when errors::Length > 0 {
+        let message: String = match errors::Length {
+            0 => "",
+            _ => errors[0].message,
+        };
+        term Session {
+            revision: document.revision,
+            initialR0: fixture.r0,
+            initialR1: fixture.r1,
+            r0: fixture.r0,
+            r1: fixture.r1,
+            blockIndex: 0,
+            microIndex: 0,
+            lastWrite: 0 - 1,
+            stepsExecuted: 0,
+            blocks: emptyBlocks,
+            budget: limits.runBudget,
+            halted: true,
+            error: message,
+        };
+    };
+    let bodyIndex: Int = findBodyIndex(document.bodies, document.entryBodyId);
+    when bodyIndex < 0 {
+        term Session {
+            revision: document.revision,
+            initialR0: fixture.r0,
+            initialR1: fixture.r1,
+            r0: fixture.r0,
+            r1: fixture.r1,
+            blockIndex: 0,
+            microIndex: 0,
+            lastWrite: 0 - 1,
+            stepsExecuted: 0,
+            blocks: emptyBlocks,
+            budget: limits.runBudget,
+            halted: true,
+            error: "entry body is missing",
+        };
+    };
+    let entry: Body = document.bodies[bodyIndex];
+    let blocks: List<ExecBlock> = [];
+    let seen: List<String> = [];
+    foreach instruction in entry.instructions {
+        let expanded: List<ExecStep> = expandInstruction(
+            document, instruction, "", 0, limits.maxCallDepth, seen
+        );
+        blocks <- ExecBlock { blockId: instruction.id, steps: expanded };
+    };
+    let empty: Bool = blocks::Length == 0;
+    term Session {
+        revision: document.revision,
+        initialR0: fixture.r0,
+        initialR1: fixture.r1,
+        r0: fixture.r0,
+        r1: fixture.r1,
+        blockIndex: 0,
+        microIndex: 0,
+        lastWrite: 0 - 1,
+        stepsExecuted: 0,
+        blocks: blocks,
+        budget: limits.runBudget,
+        halted: empty,
+        error: "",
+    };
+};
+
+// Execute one source block (unit 0) or one expanded instruction (unit 1).
+defn step(session: Session, unit: Int) -> StepResult {
+    when session.halted {
+        let stop: String = match session.error::Length {
+            0 => "halted",
+            _ => "fault",
+        };
+        term StepResult {
+            session: session, stop: stop,
+            eventInstructionId: "", eventBodyId: "", eventOp: 0, eventCallPath: "",
+            eventDepth: 0, eventIsCall: false,
+            eventR0Before: session.r0, eventR1Before: session.r1,
+            eventR0: session.r0, eventR1: session.r1,
+            eventLastWrite: session.lastWrite, eventBlockIndex: session.blockIndex,
+            eventUnit: unit, error: session.error,
+        };
+    };
+    when session.blockIndex >= session.blocks::Length {
+        let stopped: Session = Session {
+            revision: session.revision,
+            initialR0: session.initialR0,
+            initialR1: session.initialR1,
+            r0: session.r0,
+            r1: session.r1,
+            blockIndex: session.blockIndex,
+            microIndex: session.microIndex,
+            lastWrite: session.lastWrite,
+            stepsExecuted: session.stepsExecuted,
+            blocks: session.blocks,
+            budget: session.budget,
+            halted: true,
+            error: "",
+        };
+        term StepResult {
+            session: stopped, stop: "halted",
+            eventInstructionId: "", eventBodyId: "", eventOp: 0, eventCallPath: "",
+            eventDepth: 0, eventIsCall: false,
+            eventR0Before: session.r0, eventR1Before: session.r1,
+            eventR0: session.r0, eventR1: session.r1,
+            eventLastWrite: session.lastWrite, eventBlockIndex: session.blockIndex,
+            eventUnit: unit, error: "",
+        };
+    };
+    let block: ExecBlock = session.blocks[session.blockIndex];
+    when unit == 0 {
+        let r0: Int = session.r0;
+        let r1: Int = session.r1;
+        let lastWrite: Int = session.lastWrite;
+        let stepsDone: Int = 0;
+        let fault: String = "";
+        foreach i in 0..block.steps::Length {
+            when fault::Length == 0 {
+                let currentStep: ExecStep = block.steps[i];
+                when currentStep.fault::Length > 0 { fault = currentStep.fault; };
+                when currentStep.fault::Length == 0 {
+                    when !currentStep.isCall {
+                        let result: Int = executeEncoded(currentStep.op, r0, r1);
+                        let dst: Int = currentStep.op / 10 % 10;
+                        when dst == 0 { r0 = result; lastWrite = 0; };
+                        when dst == 1 { r1 = result; lastWrite = 1; };
+                        stepsDone += 1;
+                    };
+                };
+            };
+        };
+        when fault::Length > 0 {
+            let failed: Session = Session {
+                revision: session.revision,
+                initialR0: session.initialR0,
+                initialR1: session.initialR1,
+                r0: r0,
+                r1: r1,
+                blockIndex: session.blockIndex,
+                microIndex: session.microIndex,
+                lastWrite: lastWrite,
+                stepsExecuted: session.stepsExecuted + stepsDone,
+                blocks: session.blocks,
+                budget: session.budget,
+                halted: true,
+                error: fault,
+            };
+            term StepResult {
+                session: failed, stop: "fault",
+                eventInstructionId: block.blockId, eventBodyId: "", eventOp: 0,
+                eventCallPath: "", eventDepth: 0, eventIsCall: false,
+                eventR0Before: session.r0, eventR1Before: session.r1,
+                eventR0: r0, eventR1: r1, eventLastWrite: lastWrite,
+                eventBlockIndex: session.blockIndex, eventUnit: unit, error: fault,
+            };
+        };
+        let nextBlockIndex: Int = session.blockIndex + 1;
+        let done: Bool = nextBlockIndex >= session.blocks::Length;
+        let nextSession: Session = Session {
+            revision: session.revision,
+            initialR0: session.initialR0,
+            initialR1: session.initialR1,
+            r0: r0,
+            r1: r1,
+            blockIndex: nextBlockIndex,
+            microIndex: 0,
+            lastWrite: lastWrite,
+            stepsExecuted: session.stepsExecuted + stepsDone,
+            blocks: session.blocks,
+            budget: session.budget,
+            halted: done,
+            error: "",
+        };
+        let stop: String = match done { true => "halted", false => "" };
+        term StepResult {
+            session: nextSession, stop: stop,
+            eventInstructionId: block.blockId, eventBodyId: "",
+            eventOp: 0, eventCallPath: "", eventDepth: 0, eventIsCall: false,
+            eventR0Before: session.r0, eventR1Before: session.r1,
+            eventR0: r0, eventR1: r1, eventLastWrite: lastWrite,
+            eventBlockIndex: nextBlockIndex, eventUnit: unit, error: "",
+        };
+    };
+    // unit 1: one expanded machine instruction / call marker.
+    let currentStep: ExecStep = block.steps[session.microIndex];
+    when currentStep.fault::Length > 0 {
+        let failed: Session = Session {
+            revision: session.revision,
+            initialR0: session.initialR0,
+            initialR1: session.initialR1,
+            r0: session.r0,
+            r1: session.r1,
+            blockIndex: session.blockIndex,
+            microIndex: session.microIndex,
+            lastWrite: session.lastWrite,
+            stepsExecuted: session.stepsExecuted,
+            blocks: session.blocks,
+            budget: session.budget,
+            halted: true,
+            error: currentStep.fault,
+        };
+        term StepResult {
+            session: failed, stop: "fault",
+            eventInstructionId: currentStep.instructionId, eventBodyId: currentStep.bodyId,
+            eventOp: currentStep.op, eventCallPath: currentStep.callPath,
+            eventDepth: currentStep.depth, eventIsCall: currentStep.isCall,
+            eventR0Before: session.r0, eventR1Before: session.r1,
+            eventR0: session.r0, eventR1: session.r1,
+            eventLastWrite: session.lastWrite, eventBlockIndex: session.blockIndex,
+            eventUnit: unit, error: currentStep.fault,
+        };
+    };
+    let r0: Int = session.r0;
+    let r1: Int = session.r1;
+    let lastWrite: Int = session.lastWrite;
+    let stepsDone: Int = 0;
+    when !currentStep.isCall {
+        let result: Int = executeEncoded(currentStep.op, r0, r1);
+        let dst: Int = currentStep.op / 10 % 10;
+        when dst == 0 { r0 = result; lastWrite = 0; };
+        when dst == 1 { r1 = result; lastWrite = 1; };
+        stepsDone = 1;
+    };
+    let nextMicro: Int = session.microIndex + 1;
+    let nextBlockIndex: Int = session.blockIndex;
+    when nextMicro >= block.steps::Length {
+        nextMicro = 0;
+        nextBlockIndex += 1;
+    };
+    let done: Bool = nextBlockIndex >= session.blocks::Length;
+    let nextSession: Session = Session {
+        revision: session.revision,
+        initialR0: session.initialR0,
+        initialR1: session.initialR1,
+        r0: r0,
+        r1: r1,
+        blockIndex: nextBlockIndex,
+        microIndex: nextMicro,
+        lastWrite: lastWrite,
+        stepsExecuted: session.stepsExecuted + stepsDone,
+        blocks: session.blocks,
+        budget: session.budget,
+        halted: done,
+        error: "",
+    };
+    let stop: String = match done { true => "halted", false => "" };
+    term StepResult {
+        session: nextSession, stop: stop,
+        eventInstructionId: currentStep.instructionId,
+        eventBodyId: currentStep.bodyId,
+        eventOp: currentStep.op,
+        eventCallPath: currentStep.callPath,
+        eventDepth: currentStep.depth,
+        eventIsCall: currentStep.isCall,
+        eventR0Before: session.r0,
+        eventR1Before: session.r1,
+        eventR0: r0,
+        eventR1: r1,
+        eventLastWrite: lastWrite,
+        eventBlockIndex: nextBlockIndex,
+        eventUnit: unit,
+        error: "",
+    };
+};
+
+// Replay from the fixture to an exact block/micro prefix. Used by back/reset
+// and kept equivalent to forward execution.
+defn replayTo(session: Session, targetBlock: Int, targetMicro: Int) -> Session {
+    let r0: Int = session.initialR0;
+    let r1: Int = session.initialR1;
+    let lastWrite: Int = 0 - 1;
+    let stepsDone: Int = 0;
+    let fault: String = "";
+    let blockCount: Int = targetBlock;
+    when blockCount > session.blocks::Length { blockCount = session.blocks::Length; };
+    foreach b in 0..blockCount {
+        when fault::Length == 0 {
+            let block: ExecBlock = session.blocks[b];
+            foreach i in 0..block.steps::Length {
+                when fault::Length == 0 {
+                    let currentStep: ExecStep = block.steps[i];
+                    when currentStep.fault::Length > 0 { fault = currentStep.fault; };
+                    when currentStep.fault::Length == 0 && !currentStep.isCall {
+                        let result: Int = executeEncoded(currentStep.op, r0, r1);
+                        let dst: Int = currentStep.op / 10 % 10;
+                        when dst == 0 { r0 = result; lastWrite = 0; };
+                        when dst == 1 { r1 = result; lastWrite = 1; };
+                        stepsDone += 1;
+                    };
+                };
+            };
+        };
+    };
+    when fault::Length == 0 && targetMicro > 0 && blockCount < session.blocks::Length {
+        let block: ExecBlock = session.blocks[blockCount];
+        let limit: Int = targetMicro;
+        when limit > block.steps::Length { limit = block.steps::Length; };
+        foreach i in 0..limit {
+            when fault::Length == 0 {
+                let currentStep: ExecStep = block.steps[i];
+                when currentStep.fault::Length > 0 { fault = currentStep.fault; };
+                when currentStep.fault::Length == 0 && !currentStep.isCall {
+                    let result: Int = executeEncoded(currentStep.op, r0, r1);
+                    let dst: Int = currentStep.op / 10 % 10;
+                    when dst == 0 { r0 = result; lastWrite = 0; };
+                    when dst == 1 { r1 = result; lastWrite = 1; };
+                    stepsDone += 1;
+                };
+            };
+        };
+    };
+    let failed: Bool = fault::Length > 0;
+    let atEnd: Bool = blockCount >= session.blocks::Length;
+    term Session {
+        revision: session.revision,
+        initialR0: session.initialR0,
+        initialR1: session.initialR1,
+        r0: r0,
+        r1: r1,
+        blockIndex: blockCount,
+        microIndex: targetMicro,
+        lastWrite: lastWrite,
+        stepsExecuted: stepsDone,
+        blocks: session.blocks,
+        budget: session.budget,
+        halted: failed || atEnd,
+        error: fault,
+    };
+};
+
+defn back(session: Session) -> Session {
+    let targetBlock: Int = session.blockIndex;
+    let targetMicro: Int = session.microIndex;
+    when session.microIndex > 0 {
+        targetMicro = session.microIndex - 1;
+    };
+    when session.microIndex == 0 && session.blockIndex > 0 {
+        targetBlock = session.blockIndex - 1;
+        targetMicro = 0;
+    };
+    term replayTo(session, targetBlock, targetMicro);
+};
+
+defn reset(session: Session) -> Session {
+    term replayTo(session, 0, 0);
+};
+
+// Run up to a caller-supplied unit budget. A nonempty budget that ends before
+// halt returns stop "budget" with the partially advanced session; calling run
+// again resumes from that exact cursor. Budget <= 0 uses session.budget.
+defn run(session: Session, unit: Int, budget: Int) -> RunResult {
+    when session.halted {
+        term RunResult { session: session, stop: "halted", events: 0 };
+    };
+    let limit: Int = budget;
+    when limit <= 0 { limit = session.budget; };
+    let current: Session = session;
+    let executed: Int = 0;
+    let stop: String = "";
+    foreach i in 0..limit {
+        when stop::Length == 0 {
+            let outcome: StepResult = step(current, unit);
+            when outcome.stop == "fault" {
+                current = outcome.session;
+                stop = "fault";
+            };
+            when outcome.stop == "halted" {
+                current = outcome.session;
+                executed += 1;
+                stop = "halted";
+            };
+            when outcome.stop::Length == 0 {
+                current = outcome.session;
+                executed += 1;
+            };
+        };
+    };
+    when stop::Length == 0 { stop = "budget"; };
+    term RunResult { session: current, stop: stop, events: executed };
+};
+
+defn revisionMatches(session: Session, document: Document) -> Bool {
+    term session.revision == document.revision;
+};
+
+// Replay to an exact source-block prefix and return a primitive snapshot.
+// `blocks < 0` runs to halt (or the session budget); `blocks == 0` resets.
+// This is the simple prefix replay permitted by the execution contract and
+// keeps the view adapter independent of the compiler's struct-handle ABI.
+defn replayPrefix(document: Document, fixture: Fixture, limits: Limits, blocks: Int) -> ExecState {
+    let prepared: Session = prepare(document, fixture, limits);
+    when blocks == 0 {
+        let stop: String = match prepared.halted {
+            true => match prepared.error::Length { 0 => "halted", _ => "fault" },
+            false => "",
+        };
+        term ExecState {
+            revision: prepared.revision,
+            blockIndex: prepared.blockIndex,
+            totalBlocks: prepared.blocks::Length,
+            r0: prepared.r0,
+            r1: prepared.r1,
+            lastWrite: prepared.lastWrite,
+            stepsExecuted: prepared.stepsExecuted,
+            halted: prepared.halted,
+            stop: stop,
+            error: prepared.error,
+        };
+    };
+    let budget: Int = blocks;
+    when budget < 0 { budget = 0; };
+    let outcome: RunResult = run(prepared, 0, budget);
+    let stop: String = outcome.stop;
+    when budget > 0 && stop == "budget" { stop = "prefix"; };
+    term ExecState {
+        revision: outcome.session.revision,
+        blockIndex: outcome.session.blockIndex,
+        totalBlocks: outcome.session.blocks::Length,
+        r0: outcome.session.r0,
+        r1: outcome.session.r1,
+        lastWrite: outcome.session.lastWrite,
+        stepsExecuted: outcome.session.stepsExecuted,
+        halted: outcome.session.halted,
+        stop: stop,
+        error: outcome.session.error,
+    };
+};

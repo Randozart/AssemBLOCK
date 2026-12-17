@@ -161,3 +161,35 @@ Checks — final review-tree `make test` passed 23 Briev tests (9 CORE-002 + 8 I
 Evidence — portable label `edit-001-ordered-commands`; complete logs remain private outside the checkout.
 Blockers — none. Label-specific dangling checks remain for FLOW-001 because labels are not yet in the program model; call/definition references are validated now. Briev WASM struct/string workarounds are recorded as GAP-2026-12-17-02.
 Next — RUN-001 (`packages/foundation.md#run-001`), *Execute arbitrary straight-line sequences*.
+
+
+## RUN-001 · active · 2026-12-17T17:45:18+01:00 · codex
+
+Baseline and plan — `06275e6` (EDIT-001 complete); clean tracked tree; Briev release compiler `b68306ffa`; plan [run-001-ordered-execution](../plans/2026-12-17-174518-run-001-ordered-execution.md).
+Scope — add `src/execution.bv` with `Session`, `prepare`, `step`, `back`, `reset`, `run`, ordered-ID inline expansion, resumable budgets and revision checks; replace the fixed-slot `advance` replay in `index.rbv`; add `tests/execution.bv` and browser view/revision coverage.
+Checks — CORE-002, ISA-001, EDIT-001, 20 legacy fixtures and 38 QEMU runs are the baseline; implementation and new tests pending.
+Evidence — portable label `run-001-ordered-execution`; private logs remain outside the checkout.
+Blockers — none; compiler struct-handle workarounds are tracked as GAP-2026-12-17-02 / GitHub #300.
+Next — implement the execution session, integrate the view, and run the focused and full suites.
+
+
+## RUN-001 · review · 2026-12-17T17:55:00+01:00 · codex
+
+Baseline and plan — `06275e6`; plan [run-001-ordered-execution](../plans/2026-12-17-174518-run-001-ordered-execution.md).
+Changed files — `src/execution.bv`, `index.rbv`, `tests/execution.bv`, `Makefile`, `smoke.cjs`, `docs/architecture/execution-model.md`, `ISSUES.md` and queue/handoff records.
+Behavior — `prepare` validates the ordered Document and expands entry instructions into source blocks with call markers and inline-body steps carrying provenance. `step` supports source-block (unit 0) and expanded-instruction (unit 1) units; `run` returns a resumable `budget` stop; `back`/`reset` replay exact prefixes; `revisionMatches` detects program edits. The RBV view stores only `pc`, register/result state and `runRevision`; view changes preserve execution state, while program edits reset it. The old fixed-slot replay loop and `execute` wrapper are removed; the view calls the ordered execution module through `replayPrefix` and a primitive `ExecState` snapshot.
+Checks — `tests/execution.bv` passed 3/3 (prefix states at 0/1/5/100, two inline calls with expanded call/inline provenance and replay, resumable budget and revision invalidation). Full `make test` passed 26 Briev tests, 20 legacy fixtures with 38 QEMU AArch64/RV64 target runs, the portrait/editor check, `editModel` and the new `executionView` browser test (view changes preserve value/pc, edit resets history and advances revision, step/back/run work).
+Evidence — portable label `run-001-ordered-execution`; final validation pending on the recorded review tree. The compiler issue is filed as GitHub #300 with a RUN-001 addendum.
+Blockers — none in AssemBLOCK; compiler workarounds are recorded in GAP-2026-12-17-02.
+Next — freeze the review state, rerun the full suite and checks, then record done and select the next eligible package.
+
+
+## RUN-001 · done · 2026-12-17T17:54:52+01:00 · codex
+
+Baseline and plan — `06275e6`; plan [run-001-ordered-execution](../plans/2026-12-17-174518-run-001-ordered-execution.md).
+Changed files — `src/execution.bv`, `index.rbv`, `tests/execution.bv`, `Makefile`, `smoke.cjs`, `docs/architecture/execution-model.md`, `ISSUES.md`, `docs/implementation/DEPENDENCIES.md`, `docs/implementation/PROGRESS.md` and the RUN-001 plan.
+Behavior — `src/execution.bv` implements ordered straight-line execution over Document instruction IDs: `prepare` validates and expands source blocks (call markers plus inline-body steps with provenance); `step` supports source-block and expanded-instruction units; `run` returns a resumable budget stop; `back`/`reset` replay exact prefixes; `revisionMatches` detects program edits. `index.rbv` no longer has the fixed-slot replay loop or `execute` wrapper: `pc`, registers and `runRevision` are view state, view changes preserve them, program edits reset them, and the view calls `replayPrefix` returning a primitive `ExecState` snapshot.
+Checks — final review-tree `make test` passed 26 Briev tests (9 CORE-002 + 8 ISA-001 + 6 EDIT-001 + 3 RUN-001), 20 legacy fixtures with 38 QEMU AArch64/RV64 target runs, the portrait/editor check, `editModel` and the new `executionView` browser test (view changes preserve value/pc, edit resets history and advances revision, step/back/run work). `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `git diff --check`, `praetor validate --warn --target src` and root Praetor validation passed.
+Evidence — portable label `run-001-ordered-execution`; complete logs remain private outside the checkout. Compiler issue filed at https://github.com/Randozart/briev-lang/issues/300 with the RUN-001 addendum.
+Blockers — none in AssemBLOCK; RBV/WASM struct-handle workarounds are recorded in GAP-2026-12-17-02.
+Next — SRC-001 (`packages/foundation.md#src-001`), *Emit ordered programs with source spans*.
