@@ -10,6 +10,7 @@ test: build
 	$(BRIEVC) test $(CURDIR)/tests/core-002.bv
 	$(BRIEVC) test $(CURDIR)/tests/instructions.bv
 	$(BRIEVC) test $(CURDIR)/tests/calculator.bv
+	$(BRIEVC) test $(CURDIR)/tests/profiles.bv
 	$(BRIEVC) test $(CURDIR)/tests/edits.bv
 	$(BRIEVC) test $(CURDIR)/tests/execution.bv
 	$(BRIEVC) test $(CURDIR)/tests/emit.bv

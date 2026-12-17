@@ -66,3 +66,13 @@ A single string replacement encoded only the first newline. The RBV download bui
 - **Minimal shape:** a `b-show` directive using a negated root Bool such as `b-show="!exportAllowed"` fails `brievc build` with: `view expression '!exportAllowed' is unsupported (Phase 2 directives) — only field, field <op> <literal>, or a literal`.
 - **Workaround:** positive `b-show="exportAllowed"` for the allowed state, `b-hide="exportAllowed"` for the inverse, and explicit comparisons such as `exportAllowed == false` in `b-class` keep the same behavior. No derived boolean or conjunction is required.
 - **Closing regression:** `b-show` and `b-hide` should accept boolean negation and simple conjunctions such as `field && otherField`, with a compiler regression test and the same behavior in the browser. Then the calculator can drop the split visible/hidden spans.
+
+
+## 2026-12-17 22:31 CET · GAP-2026-12-17-05 · RBV b-each nested item containers and reserved `spec` identifier
+
+- **Classification:** Briev view-template/parser limitations; worked around in REG-001 without changing the compiler.
+- **Versions:** Briev source `ebfa36c74` with unrelated external backend edits preserved; pinned release `brievc` SHA-256 `3df3ececf927858526662f8cdfca9a30fee1c97b100db20cabe7056692b275e0`.
+- **Affected:** REG-001 generated register inspector in `index.rbv`; `src/profiles.bv` local names.
+- **b-each nested containers:** a b-each item whose wrapper `div` contained two nested `div` siblings (`regIdentity` and `regMaps`) generated a template containing only the first nested div and its bindings; the second container disappeared, so target aliases and chips never rendered. The same markup with `span` containers for the inner sections preserved both branches and all bindings. Keep a single item wrapper and avoid multiple nested `div` siblings inside a b-each template until this is fixed.
+- **Reserved identifier:** using `spec` as a local variable or function parameter failed to parse with `expected identifier, found 'spec'` (for example at `defn specMatches(spec: RegisterSpec, ...)`), with no indication that the word is reserved. Renaming to `regSpec` compiled and passed.
+- **Closing regression:** add compiler/view tests for multiple nested `div` siblings inside a b-each item template and for reserved-word diagnostics (or allow `spec` as an ordinary identifier). Then the inspector template can return to the clearer div-based structure if desired.

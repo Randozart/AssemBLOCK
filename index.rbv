@@ -53,6 +53,13 @@ import {
     starterLimits
 } from "./src/execution.bv";
 import {
+    RegisterSpec,
+    logicalRegisterSpec,
+    operandLabel,
+    registerMeta,
+    reservedSummary
+} from "./src/profiles.bv";
+import {
     EmitResult,
     emit,
     instructionLine,
@@ -98,6 +105,23 @@ obj EditorRow {
     canShift: Bool;
     lslOn: Bool;
     slliOn: Bool;
+};
+
+// REG-001: generated register inspector rows. Only logical r0/r1 carry live
+// values; target aliases and ABI/reserved metadata come from src/profiles.bv.
+obj RegisterRow {
+    id: String;
+    logical: Int;
+    valueText: String;
+    written: Bool;
+    portable: String;
+    portableMeta: String;
+    showArm: Bool;
+    arm: String;
+    armMeta: String;
+    showRv: Bool;
+    rv: String;
+    rvMeta: String;
 };
 
 let modelCount: Int = 0;
@@ -157,6 +181,17 @@ let carryLabel: String = "—";
 let overflowLabel: String = "—";
 let exportAllowed: Bool = true;
 let supportText: String = "Calculator: 32-bit signed · export ok";
+// REG-001: inspector data and profile-resolved operand labels are derived
+// from the same bank metadata used by listing/emission.
+let register_rows: List<RegisterRow> = [];
+let operandLabel0: String = "r0";
+let operandLabel1: String = "r1";
+let armReg0: String = "x0";
+let armReg1: String = "x1";
+let rvReg0: String = "a0";
+let rvReg1: String = "a1";
+let armReservedText: String = "";
+let rvReservedText: String = "";
 
 // Virtual window state. The native scroll offset is mirrored into Briev so
 // only the visible IDs plus a bounded overscan are rendered.
@@ -381,6 +416,48 @@ defn buildEditorRows(
     term rows;
 };
 
+// Keep txn code on primitive returns: register metadata is resolved inside
+// pure helpers and published as scalar labels or object rows.
+defn registerCanonical(profile: Int, logical: Int) -> String {
+    let regSpec: RegisterSpec = logicalRegisterSpec(profile, logical);
+    when regSpec.storageId::Length == 0 { term ""; };
+    term regSpec.canonical;
+};
+
+defn profileOperandLabel(logical: Int, showArm: Bool, showRv: Bool) -> String {
+    let label: String = "r" + to_string(logical);
+    when showArm { label = label + " · " + operandLabel(1, logical); };
+    when showRv { label = label + " · " + operandLabel(2, logical); };
+    term label;
+};
+
+defn makeRegisterRow(logical: Int, currentValue: Int, lastWrite: Int, showArm: Bool, showRv: Bool) -> RegisterRow {
+    let pSpec: RegisterSpec = logicalRegisterSpec(0, logical);
+    let aSpec: RegisterSpec = logicalRegisterSpec(1, logical);
+    let rSpec: RegisterSpec = logicalRegisterSpec(2, logical);
+    term RegisterRow {
+        id: "r" + to_string(logical),
+        logical: logical,
+        valueText: to_string(currentValue),
+        written: lastWrite == logical,
+        portable: pSpec.canonical,
+        portableMeta: "logical · " + pSpec.access,
+        showArm: showArm,
+        arm: aSpec.canonical,
+        armMeta: registerMeta(1, logical),
+        showRv: showRv,
+        rv: rSpec.canonical,
+        rvMeta: registerMeta(2, logical),
+    };
+};
+
+defn buildRegisterRows(v0: Int, v1: Int, lastWrite: Int, showArm: Bool, showRv: Bool) -> List<RegisterRow> {
+    let rows: List<RegisterRow> = [];
+    rows <- makeRegisterRow(0, v0, lastWrite, showArm, showRv);
+    rows <- makeRegisterRow(1, v1, lastWrite, showArm, showRv);
+    term rows;
+};
+
 struct DerivedView {
     count: Int;
     source: String;
@@ -450,6 +527,15 @@ txn sync_view(fullDocument: Int) [true][count >= 0] {
     };
     let win: EditorWindow = currentWindow(documents[0], scrollOffset, viewportHeight);
     visible_rows = buildEditorRows(documents[0], win, selectedId, slot, pc, armVisible, rvVisible);
+    register_rows = buildRegisterRows(value, other, lastWrite, armVisible, rvVisible);
+    operandLabel0 = profileOperandLabel(0, armVisible, rvVisible);
+    operandLabel1 = profileOperandLabel(1, armVisible, rvVisible);
+    armReg0 = registerCanonical(1, 0);
+    armReg1 = registerCanonical(1, 1);
+    rvReg0 = registerCanonical(2, 0);
+    rvReg1 = registerCanonical(2, 1);
+    when armReservedText == "" { armReservedText = reservedSummary(1); };
+    when rvReservedText == "" { rvReservedText = reservedSummary(2); };
     rowOffset = to_string(win.topOffset) + "px";
     endOffset = to_string(count * rowHeight()) + "px";
     spacerHeight = to_string((count + 1) * rowHeight()) + "px";
@@ -1389,16 +1475,16 @@ hold true { reside; };
 <use href="#wheel" x="133" y="75"/><use href="#wheel" x="158" y="75"/><use href="#wheel" x="230" y="75"/>
 </svg>
 </section>
-<div class="compact" b-show="mode == 1"><div><b>r0</b> <span b-text="value"></span><small><span b-show="armVisible">x0 </span><span b-show="rvVisible">a0</span></small></div>
-<div><b>r1</b> <span b-text="other"></span><small><span b-show="armVisible">x1 </span><span b-show="rvVisible">a1</span></small></div><small>Step <span b-text="pc"></span> / <span b-text="count"></span></small></div>
+<div class="compact" b-show="mode == 1"><div><b>r0</b> <span b-text="value"></span><small><span b-show="armVisible" b-text="armReg0"></span><span b-show="armVisible"> </span><span b-show="rvVisible" b-text="rvReg0"></span></small></div>
+<div><b>r1</b> <span b-text="other"></span><small><span b-show="armVisible" b-text="armReg1"></span><span b-show="armVisible"> </span><span b-show="rvVisible" b-text="rvReg1"></span></small></div><small>Step <span b-text="pc"></span> / <span b-text="count"></span></small></div>
 <div class="grid">
 <article class="library" b-show="mode == 1">
 <details open><summary>Block library</summary>
 <input type="search" id="search" placeholder="Search · try double" aria-label="Filter instructions" b-bind:value="query" />
 <div class="operands">
-<label>Write <select id="dst" b-bind:value="destination"><option value="0">r0</option><option value="1">r1</option></select></label>
-<label>Read A <select id="lhs" b-bind:value="left"><option value="0">r0</option><option value="1">r1</option></select></label>
-<label>Read B <select id="rhs" b-bind:value="right"><option value="0">r0</option><option value="1">r1</option></select></label>
+<label>Write <select id="dst" b-bind:value="destination"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option></select></label>
+<label>Read A <select id="lhs" b-bind:value="left"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option></select></label>
+<label>Read B <select id="rhs" b-bind:value="right"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option></select></label>
 <label>Literal <input type="text" inputmode="numeric" value="6" maxlength="6" id="imm" b-bind:value="literal" /></label>
 
 </div>
@@ -1501,11 +1587,21 @@ hold true { reside; };
 <aside>
 <article class="register">
 <div class="label"><h2><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5H19V19H5ZM9 9H15V15H9ZM9 2V5M15 2V5M9 19V22M15 19V22M2 9H5M2 15H5M19 9H22M19 15H22"/></svg> Register</h2><small><i></i>Simulated</small></div>
-<div class="bank" aria-label="Register mappings" b-show="mode == 1">
-<div class="bankrow"><small>Portable</small><b>r0</b><b>r1</b></div>
-<div class="bankrow armBank" b-show="armVisible"><small>AArch64</small><b>x0</b><b>x1</b></div>
-<div class="bankrow rvBank" b-show="rvVisible"><small>RV64</small><b>a0 <small>x10</small></b><b>a1 <small>x11</small></b></div>
-<div class="bankrow values"><small>Value</small><b b-text="value" b-class="{ 'written': lastWrite == 0 }"></b><b b-text="other" b-class="{ 'written': lastWrite == 1 }"></b></div>
+<div class="bank" aria-label="Register inspector" b-show="mode == 1">
+<div class="regRows">
+<div b-each:row="register_rows" b-key="row.id">
+<div class="regRow" b-class="{ 'written': row.written }">
+<span class="regIdentity"><small>r<span b-text="row.logical"></span></small><b b-text="row.valueText"></b></span>
+<span class="regMaps">
+<span class="regChip portableBank"><b b-text="row.portable"></b><small b-text="row.portableMeta"></small></span>
+<span class="regChip armBank" b-show="row.showArm"><b b-text="row.arm"></b><small b-text="row.armMeta"></small></span>
+<span class="regChip rvBank" b-show="row.showRv"><b b-text="row.rv"></b><small b-text="row.rvMeta"></small></span>
+</span>
+</div>
+</div>
+</div>
+<p class="bankReserved" b-show="armVisible" b-text="armReservedText"></p>
+<p class="bankReserved" b-show="rvVisible" b-text="rvReservedText"></p>
 <div class="bankrow roles" b-show="editing"><small>Draft</small><strong b-text="role0"></strong><strong b-text="role1"></strong></div>
 <div class="key" b-show="lastWrite >= 0">Last write → r<span b-text="lastWrite"></span></div>
 </div>
@@ -1864,6 +1960,25 @@ summary{font-size:17px;font-weight:650;cursor:pointer}
 .fieldRow{gap:4px}
 .fieldRow button{padding:6px;font-size:12px;gap:4px}
 }
+/* REG-001 generated register inspector */
+.regRows{display:flex;flex-direction:column;gap:7px}
+.regRow{display:grid;grid-template-columns:54px minmax(0,1fr);gap:8px;align-items:stretch;padding:7px;border:1px solid #2b3440;border-radius:8px;background:#151a20;transition:border-color .15s,box-shadow .15s}
+.regRow.written{border-color:#ff985d;box-shadow:0 0 0 1px #ff985d55,inset 3px 0 #ff985d;background:#211a18}
+.regIdentity{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-width:0}
+.regIdentity small{font:10px system-ui;letter-spacing:.08em;text-transform:uppercase;color:#8f9ca8}
+.regIdentity b{font:700 16px var(--mono);color:var(--mint);overflow-wrap:anywhere;text-align:center}
+.regMaps{display:flex;flex-wrap:wrap;align-items:stretch;gap:5px;min-width:0}
+.regChip{display:flex;flex-direction:column;justify-content:center;gap:2px;min-width:0;max-width:100%;padding:5px 7px;border:1px solid #2c3b44;border-radius:6px;background:#182128}
+.regChip b{font:700 12px var(--mono);color:#9be7d3;overflow-wrap:anywhere}
+.regChip small{font:9px/1.3 var(--mono);color:#8d9ba7;overflow-wrap:anywhere}
+.regChip.armBank{border-color:#3a526f;background:#172231}
+.regChip.armBank b{color:#b8d8ff}
+.regChip.rvBank{border-color:#574273;background:#211a2d}
+.regChip.rvBank b{color:#d8baff}
+.bankReserved{margin:8px 0 0;padding:6px 8px;border:1px dashed #34434c;border-radius:6px;font:10px/1.4 var(--mono);color:#98a6b2;overflow-wrap:anywhere}
+.bankReserved:empty{display:none}
+.roles{padding:8px 0 0;margin:0;border:0;background:transparent}
+.roles strong{background:#1c2430;border:1px solid #303d4c;border-radius:6px;padding:6px 4px}
 /* UI-001 virtualized program window */
 #drop{position:relative;display:block;overflow:auto;padding:0;min-height:260px;max-height:380px;border:1px solid #353842;background:radial-gradient(#292b33 .85px,transparent 1px) 0 0/14px 14px,#121419;border-radius:11px}
 .scrollAnchor{position:absolute;left:0;top:0;width:1px;height:1px;pointer-events:none}

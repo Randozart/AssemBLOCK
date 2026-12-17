@@ -305,8 +305,8 @@ async function inspectOperands(page) {
     await click('add');
     await pieceAt(page, 1).click();
     assert.equal(await page.inputValue('#editNumber'), '6');
-    assert.equal(await page.isVisible('.armBank'), false);
-    assert.equal(await page.isVisible('.rvBank'), false);
+    assert.equal(await page.locator('.armBank:visible').count(), 0);
+    assert.equal(await page.locator('.rvBank:visible').count(), 0);
     const before = await source();
     await page.fill('#editNumber', '13');
     await click('editDst');
@@ -333,7 +333,10 @@ async function inspectOperands(page) {
         await click(id);
     }
     assert.deepEqual(await page.locator('.armBank b').allTextContents(), ['x0','x1']);
-    assert.deepEqual(await page.locator('.rvBank small').allTextContents(), ['RV64','x10','x11']);
+    assert.deepEqual(await page.locator('.rvBank small').allTextContents(), [
+        'x10 · 0–63 · arg 0 / ret 0 · caller',
+        'x11 · 0–63 · arg 1 / ret 1 · caller',
+    ]);
     await armAt(page, 2).click();
     await rvAt(page, 2).click();
     const original = await source();
@@ -348,9 +351,9 @@ async function inspectOperands(page) {
     assert.match(await source(), /lsl r0, r1, #1/);
     assert.match(await source(), /slli r0, r1, 1/);
     await compareTracks(page, 34);
-    assert.equal(await page.textContent('.values .written'), '34');
+    assert.equal(await page.textContent('.regRow.written .regIdentity b'), '34');
     await click('back');
-    assert.equal(await page.textContent('.values .written'), '17');
+    assert.equal(await page.textContent('.regRow.written .regIdentity b'), '17');
     assert.equal(await page.textContent('.secondByte code'), '00010001');
     await click('reset');
     assert.equal(await page.locator('.written').count(), 0);
@@ -857,6 +860,98 @@ async function uiWindow(page) {
 
 // ISA-002: width-aware calculator controls, presets, flags, unsupported
 // configurations and export refusal in the real browser.
+// REG-001: validated register banks drive the inspector rows and operand
+// option labels. Only tracked r0/r1 carry live values; aliases, ranges, ABI
+// roles and reserved locations are metadata.
+async function registerBanks(page) {
+    const click = id => page.click('#' + id);
+    const waitOptions = expected => page.waitForFunction(
+        value => Array.from(document.querySelectorAll('#dst option')).map(o => o.textContent.trim()).join('|') === value,
+        expected,
+        { timeout: 5000 }
+    );
+    await page.goto(PAGE_URL, { waitUntil: 'domcontentloaded', timeout: 15000 });
+    await page.waitForFunction(
+        () => document.querySelector('#value')?.textContent === '0',
+        undefined,
+        { timeout: 15000 }
+    );
+    await click('dev');
+
+    assert.equal(await page.locator('.regRow').count(), 2);
+    assert.deepEqual(await page.locator('.regRow .regIdentity b').allTextContents(), ['0', '0']);
+    assert.deepEqual(await page.locator('#dst option').allTextContents(), ['r0', 'r1']);
+    assert.equal(await page.locator('.armBank:visible').count(), 0);
+    assert.equal(await page.locator('.rvBank:visible').count(), 0);
+    assert.equal(await page.locator('.bankReserved:visible').count(), 0);
+
+    // The generated inspector highlights the logical row for the last
+    // committed write: MOV r0,6 then MOV r1,6 leaves r1 highlighted.
+    await click('mov');
+    await page.selectOption('#dst', '1');
+    await click('op11');
+    await page.selectOption('#dst', '0');
+    await click('run');
+    await page.waitForFunction(
+        () => document.querySelector('#value')?.textContent === '6'
+            && document.querySelector('.other span')?.textContent === '6',
+        undefined,
+        { timeout: 5000 }
+    );
+    assert.equal(await page.locator('.regRow.written').count(), 1);
+    assert.equal(await page.locator('.regRow').nth(0).evaluate(el => el.classList.contains('written')), false);
+    assert.equal(await page.locator('.regRow').nth(1).evaluate(el => el.classList.contains('written')), true);
+    assert.equal(await page.textContent('.regRow.written .regIdentity b'), '6');
+
+    // AArch64: logical r0/r1 map to x0/x1 and overlapping w0/w1 aliases.
+    await click('targets');
+    await click('armToggle');
+    await waitOptions('r0 · x0 (w0)|r1 · x1 (w1)');
+    assert.equal(await page.locator('.armBank:visible').count(), 2);
+    assert.deepEqual(await page.locator('.armBank b').allTextContents(), ['x0', 'x1']);
+    assert.deepEqual(await page.locator('.armBank small').allTextContents(), [
+        'w0 · 0–63 · arg 0 / ret 0 · caller',
+        'w1 · 0–63 · arg 1 / ret 1 · caller',
+    ]);
+    assert.equal(await page.locator('.bankReserved:visible').innerText(),
+        'AArch64 · AAPCS64 · reserved: x18, sp, xzr, pc');
+
+    // RV64: the same logical inputs map to a0/a1 with x10/x11 aliases.
+    await click('targets');
+    await click('rvToggle');
+    await waitOptions('r0 · x0 (w0) · a0 (x10)|r1 · x1 (w1) · a1 (x11)');
+    assert.equal(await page.locator('.rvBank:visible').count(), 2);
+    assert.deepEqual(await page.locator('.rvBank b').allTextContents(), ['a0', 'a1']);
+    assert.deepEqual(await page.locator('.rvBank small').allTextContents(), [
+        'x10 · 0–63 · arg 0 / ret 0 · caller',
+        'x11 · 0–63 · arg 1 / ret 1 · caller',
+    ]);
+    const reserved = await page.locator('.bankReserved:visible').allInnerTexts();
+    assert.equal(reserved.length, 2);
+    assert(reserved.some(text => text.includes('AArch64 · AAPCS64 · reserved: x18, sp, xzr, pc')));
+    assert(reserved.some(text => text.includes('RV64 · LP64 · reserved: zero, sp, gp, tp, pc')));
+    assert.match(await page.locator('.compact').innerText(), /x0[\s\S]*a0/);
+
+    // Portrait and desktop keep generated chips inside the inspector without
+    // document overflow.
+    for (const width of [320, 390, 1280]) {
+        await page.setViewportSize({ width, height: 844 });
+        await page.waitForTimeout(150);
+        const geometry = await page.evaluate(() => {
+            const bank = document.querySelector('.bank').getBoundingClientRect();
+            const chips = Array.from(document.querySelectorAll('.regChip')).map(el => el.getBoundingClientRect());
+            return {
+                overflow: document.documentElement.scrollWidth > innerWidth,
+                outside: chips.some(rect => rect.left < bank.left - 1 || rect.right > bank.right + 1),
+            };
+        });
+        assert.equal(geometry.overflow, false, 'document overflow at ' + width);
+        assert.equal(geometry.outside, false, 'register chips escape inspector at ' + width);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    console.log('Passed profile register banks, aliases, ABI metadata and last-write highlight checks');
+}
+
 async function calculatorView(page) {
     const click = id => page.click('#' + id);
     const waitText = (selector, expected) => page.waitForFunction(
@@ -991,6 +1086,7 @@ async function main() {
         await inspectOperands(page);
         await canvas(page);
         await developer(page);
+        await registerBanks(page);
         await editModel(page);
         await executionView(page);
         await uiWindow(page);

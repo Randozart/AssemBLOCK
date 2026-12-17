@@ -4,6 +4,7 @@
 // key is the interface used by new code.
 import { contains, to_string } from "std/string";
 import { Diagnostic } from "./program.bv";
+import { RegisterSpec, logicalRegisterSpec } from "./profiles.bv";
 
 struct OpSpec {
     key: String;
@@ -693,8 +694,10 @@ defn evaluateEncoded(op: Int, x: Int, y: Int, width: Int, signedness: Int) -> Ev
 };
 
 defn registerName(target: Int, id: Int) -> String {
+    let regSpec: RegisterSpec = logicalRegisterSpec(target, id);
+    when regSpec.storageId::Length > 0 { term regSpec.canonical; };
     let prefix: String = match target { 1 => "x", 2 => "a", _ => "r", };
-    term prefix + (id as String);
+    term prefix + to_string(id);
 };
 
 defn targetMnemonic(opSpec: OpSpec, target: Int) -> String {

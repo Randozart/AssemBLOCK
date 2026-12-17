@@ -283,3 +283,34 @@ Checks — final review-tree `make test` passed 44 Briev tests (9 CORE-002 + 8 I
 Evidence — portable label `isa-002-width-aware-calculator`; complete logs remain private outside the checkout. Briev source was not rebuilt; the `b-show` negation limitation is recorded in GAP-2026-12-17-04.
 Blockers — none; the Briev checkout remains externally dirty and is preserved.
 Next — REG-001 (`packages/foundation.md#reg-001`), *Profile register banks*.
+
+
+## REG-001 · active · 2026-12-17T22:10:26+01:00 · codex
+
+Baseline and plan — `8ea6c7d` (ISA-002 complete); clean tracked tree; plan [reg-001-profile-register-banks](../plans/2026-12-17-221026-reg-001-profile-register-banks.md). Briev checkout `ebfa36c74` with unrelated external edits preserved; pinned release binary SHA-256 `3df3ececf927858526662f8cdfca9a30fee1c97b100db20cabe7056692b275e0`.
+Scope — add `src/profiles.bv` with profile register banks, storage identities, overlapping aliases, reserved locations, ABI effects, logical resolution and pin validation; route `src/instructions.bv` register names and `index.rbv` inspector rows/operand labels through it; add `tests/profiles.bv` and browser coverage for alias metadata, reserved locations and last-write highlighting.
+Checks — baseline 44-test suite, 20 legacy fixtures, 38 QEMU runs and browser checks passed at `8ea6c7d`; implementation and focused REG-001 checks pending.
+Evidence — portable label `reg-001-profile-register-banks`; private logs remain outside the checkout.
+Blockers — none in AssemBLOCK; do not rebuild the externally dirty Briev checkout.
+Next — implement profile metadata and wire the shared inspector/operand surfaces, then run focused and full verification.
+
+
+## REG-001 · review · 2026-12-17T22:31:00+01:00 · codex
+
+Baseline and plan — `8ea6c7d` (ISA-002 complete); plan [reg-001-profile-register-banks](../plans/2026-12-17-221026-reg-001-profile-register-banks.md). Briev checkout `ebfa36c74` with unrelated external edits preserved; pinned release binary SHA-256 `3df3ececf927858526662f8cdfca9a30fee1c97b100db20cabe7056692b275e0`.
+Changed files — `src/profiles.bv`, `src/instructions.bv`, `index.rbv`, `tests/profiles.bv`, `Makefile`, `smoke.cjs`, `README.md`, `docs/architecture/instruction-model.md`, `docs/architecture/execution-model.md`, `ISSUES.md` and queue/handoff records.
+Behavior — `src/profiles.bv` publishes reviewed Portable/AArch64/RV64 profiles, full target register banks, storage identities, xN/wN and a0/x10 aliases, bit ranges, access, ABI/preservation roles, reserved locations and pin validation. `resolveRegister` matches x0 and a0 to logical r0 and exposes overlapping aliases; special locations resolve as metadata without live values. `src/instructions.bv` delegates register naming to the profile bank. `index.rbv` generates inspector rows and target-aware operand labels from that metadata, shows reserved summaries for enabled tracks and highlights the logical row of the last committed write.
+Checks — `tests/profiles.bv` passed 5/5; existing instruction, execution and emission suites remained green. Full `make test` passed 49 Briev tests, 20 legacy fixtures with 38 QEMU AArch64/RV64 target runs, five-instruction real-target checks, the portrait/editor suite and `registerBanks` (default labels, generated rows, r1 last-write highlight, x0/w0 and a0/x10 mappings, reserved summaries, target-aware operand labels and 320/390/1280-pixel geometry). `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `git diff --check`, `praetor validate --warn --target src` and root Praetor validation passed.
+Evidence — portable label `reg-001-profile-register-banks`; private logs remain outside the checkout. No Briev source changes; b-each nested-div and `spec` identifier findings are recorded as GAP-2026-12-17-05.
+Blockers — none in AssemBLOCK; do not rebuild the externally dirty Briev checkout.
+Next — freeze the final recorded tree, commit REG-001 and select SAVE-001.
+
+## REG-001 · done · 2026-12-17T22:31:00+01:00 · codex
+
+Baseline and plan — `8ea6c7d` (ISA-002 complete); plan [reg-001-profile-register-banks](../plans/2026-12-17-221026-reg-001-profile-register-banks.md). Briev checkout `ebfa36c74` with unrelated external edits preserved; pinned release binary SHA-256 `3df3ececf927858526662f8cdfca9a30fee1c97b100db20cabe7056692b275e0`.
+Changed files — `src/profiles.bv`, `src/instructions.bv`, `index.rbv`, `tests/profiles.bv`, `Makefile`, `smoke.cjs`, `README.md`, `docs/architecture/instruction-model.md`, `docs/architecture/execution-model.md`, `ISSUES.md`, `docs/implementation/DEPENDENCIES.md`, `docs/implementation/PROGRESS.md` and the REG-001 plan.
+Behavior — Portable r0/r1 map to AArch64 x0/x1 (overlapping w0/w1 aliases) and RV64 a0/a1 (with x10/x11 aliases); full target banks describe ABI roles, preservation, special/reserved locations and access. `resolveRegister` exposes storage identity, bit range, flags, aliases and faults; pin validation accepts only canonical full-width storage and rejects partial, conflicting, unsupported and reserved/read-only destinations. The register inspector and operand labels are generated from the reviewed profile data; only tracked r0/r1 have live values, and the last committed write is highlighted on the matching logical row.
+Checks — final review-tree `make test` passed 49 Briev tests (9 CORE-002 + 8 ISA-001 + 6 ISA-002 calculator + 5 REG-001 profiles + 6 EDIT-001 + 7 RUN-001 + 4 SRC-001 + 4 UI-001), 20 legacy fixtures with 38 QEMU AArch64/RV64 target runs, the five-instruction real-target checks, the portrait/editor suite, `registerBanks` and the calculator/legacy browser checks. `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `git diff --check`, `praetor validate --warn --target src` and root Praetor validation passed.
+Evidence — portable label `reg-001-profile-register-banks`; complete logs remain private outside the checkout. Briev source was not rebuilt; GAP-2026-12-17-05 records the b-each nested-div and reserved-identifier workarounds.
+Blockers — none; the Briev checkout remains externally dirty and is preserved.
+Next — SAVE-001 (`packages/foundation.md#save-001`), *Portable project exchange*.

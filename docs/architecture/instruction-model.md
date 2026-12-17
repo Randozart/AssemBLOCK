@@ -48,6 +48,47 @@ boundaries. A 32-bit signed result still reports its full unsigned decimal
 interpretation (for example `-1` also reads as `4294967295`) without claiming
 that an unsigned 32-bit input range is supported.
 
+## Profile register banks (REG-001, 2026-12-17)
+
+`src/profiles.bv` is the reviewed profile metadata source consumed by the
+instruction naming, editor inspector and operand-option labels:
+
+- `profileSpec(profile)` describes Portable (logical), AArch64 (AAPCS64) and
+  RV64 (LP64). `bankRegisters(profile)` returns the full-width target bank:
+  AArch64 x0–x30 plus sp, xzr/wzr and pc; RV64 x0–x31 with their ABI names
+  (zero, ra, sp, gp, tp, t0–t6, s0–s11, a0–a7), plus pc. Portable exposes
+  logical r0 and r1.
+- `resolveRegister(profile, operand)` accepts logical names (`r0`/`r1`),
+  canonical names and aliases and returns `ResolvedRegister` with `ok`,
+  `profile`, requested `operand`, `name`, `canonical`, `storageId`, `logical`
+  input, `bitLo`/`bitHi`, `access`, `aliases`, `reserved`,
+  `destinationAllowed`, `tracked`, `preserved`, `abi`, `fault` and `message`.
+  AArch64 x0/r0 shares storage with the overlapping w0 alias (bits 0–31);
+  RV64 a0/r0 shares storage with x10 (bits 0–63), and a1/r1 shares with x11.
+  Unknown profiles, cross-profile names, unknown aliases and malformed
+  register names fail explicitly.
+- Reserved and special locations are described as metadata:
+  AArch64 x18 (platform), sp, xzr/wzr (read-only zero) and pc; RV64 zero/x0
+  (read-only), sp, gp, tp and pc. ABI roles record caller/callee preservation
+  and argument/result/return/frame/global roles. Only the logical r0/r1
+  aliases are `tracked`; untracked registers never receive invented live
+  values in the UI or execution state.
+- `pinRegister(profile, operand, physical)` and `validatePin` accept a pin only
+  when it names the selected profile's canonical full-width storage for that
+  logical input (portable r0/r1; AArch64 x0/x1; RV64 a0/x10 and a1/x11).
+  Partial aliases such as w0, wrong logical registers, unsupported remaps,
+  unknown/cross-profile names and reserved or read-only destinations are
+  rejected. `validatePinSet` additionally rejects duplicate storage pins.
+- `operandLabel`, `registerMeta` and `reservedSummary` publish compact labels
+  and metadata for the editor. `src/instructions.bv` delegates register naming
+  to `logicalRegisterSpec`, so listing, emission and the inspector share one
+  register source of truth.
+
+The reviewed facts come from Briev's `config/bad-registers.dbvl` portable map
+and ABI rows plus `config/abi/aapcs64.dbvl` and `config/abi/riscv64.dbvl`;
+these are static application metadata, not a claim that the compiler exposes a
+complete machine-readable register API.
+
 ## Decode today's values once
 
 The following are temporary input fixtures, never a project format.

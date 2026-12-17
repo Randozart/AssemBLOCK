@@ -42,9 +42,13 @@ last write, carry/overflow and definedness, halt, stop and total blocks).
 `index.rbv` stores `pc`, registers, width, interpretation, flag labels and
 `runRevision` as view state; a program edit or width/mode change resets
 execution, while non-semantic view changes (tracks, search, mode) leave
-readouts untouched. This keeps the Session inside the execution module while
-the current RBV/WASM backend's imported-struct handle issues
-(`GAP-2026-12-17-02`, GitHub #300) are unresolved.
+readouts untouched. The REG-001 register inspector is generated from
+`src/profiles.bv`; it shows target aliases, bit ranges, ABI roles and reserved
+locations as metadata, but only tracked logical r0/r1 carry live values.
+Untracked physical registers are never synthesised from the simulator. This
+keeps the Session inside the execution module while the current RBV/WASM
+backend's imported-struct handle issues (`GAP-2026-12-17-02`, GitHub #300) are
+unresolved.
 
 ## Backends and trust
 

@@ -1,0 +1,666 @@
+// REG-001: reviewed profile register banks, alias resolution, ABI roles and
+// pin checks. Profile 0 is the portable logical view; 1 is AArch64/AAPCS64;
+// 2 is RV64/LP64. Register facts are metadata until the simulator tracks a
+// live value; only r0/r1 aliases are marked `tracked`.
+import { starts_with, to_lower_str, to_string } from "std/string";
+import { Diagnostic } from "./program.bv";
+
+struct ProfileSpec {
+    id: Int;
+    name: String;
+    architecture: String;
+    abi: String;
+    known: Bool;
+};
+
+struct RegisterSpec {
+    profile: Int;
+    storageId: String;
+    canonical: String;
+    aliases: List<String>;
+    logical: Int;
+    bitLo: Int;
+    bitHi: Int;
+    access: String;
+    reserved: Bool;
+    destinationAllowed: Bool;
+    tracked: Bool;
+    preserved: String;
+    abi: String;
+};
+
+struct ResolvedRegister {
+    ok: Bool;
+    profile: Int;
+    operand: String;
+    name: String;
+    canonical: String;
+    storageId: String;
+    logical: Int;
+    bitLo: Int;
+    bitHi: Int;
+    access: String;
+    aliases: List<String>;
+    reserved: Bool;
+    destinationAllowed: Bool;
+    tracked: Bool;
+    preserved: String;
+    abi: String;
+    fault: String;
+    message: String;
+};
+
+struct RegisterPin {
+    operand: Int;
+    physical: String;
+};
+
+struct PinResult {
+    ok: Bool;
+    profile: Int;
+    operand: Int;
+    requested: String;
+    storageId: String;
+    canonical: String;
+    logical: Int;
+    bitLo: Int;
+    bitHi: Int;
+    fault: String;
+    message: String;
+};
+
+defn profileSpec(profile: Int) -> ProfileSpec {
+    when profile == 0 {
+        term ProfileSpec {
+            id: 0, name: "Portable", architecture: "logical", abi: "logical", known: true,
+        };
+    };
+    when profile == 1 {
+        term ProfileSpec {
+            id: 1, name: "AArch64", architecture: "aarch64", abi: "AAPCS64", known: true,
+        };
+    };
+    when profile == 2 {
+        term ProfileSpec {
+            id: 2, name: "RV64", architecture: "riscv64", abi: "LP64", known: true,
+        };
+    };
+    term ProfileSpec { id: profile, name: "Unknown", architecture: "unknown", abi: "unknown", known: false };
+};
+
+defn profileName(profile: Int) -> String {
+    term profileSpec(profile).name;
+};
+
+defn profileAbi(profile: Int) -> String {
+    term profileSpec(profile).abi;
+};
+
+defn emptyStrings() -> List<String> {
+    let items: List<String> = [];
+    term items;
+};
+
+defn alias1(a: String) -> List<String> {
+    let items: List<String> = [];
+    items <- a;
+    term items;
+};
+
+defn alias2(a: String, b: String) -> List<String> {
+    let items: List<String> = [];
+    items <- a;
+    items <- b;
+    term items;
+};
+
+defn listHasString(items: List<String>, value: String) -> Bool {
+    foreach item in items {
+        when item == value { term true; };
+    };
+    term false;
+};
+
+defn aliasContains(items: List<String>, value: String) -> Bool {
+    foreach i in 0..items::Length {
+        when items[i] == value { term true; };
+    };
+    term false;
+};
+
+defn parseSmallIndex(text: String) -> Int {
+    when text::Length == 0 || text::Length > 2 { term 0 - 1; };
+    let value: Int = 0;
+    foreach i in 0..text::Length {
+        let c: Int = byte_at(text, i);
+        when c < 48 || c > 57 { term 0 - 1; };
+        value = value * 10 + c - 48;
+    };
+    term value;
+};
+
+// ── Portable logical bank ─────────────────────────────────────────────────
+
+defn portableRegister(logical: Int) -> RegisterSpec {
+    let canonical: String = match logical { 0 => "r0", _ => "r1", };
+    term RegisterSpec {
+        profile: 0,
+        storageId: "portable." + canonical,
+        canonical: canonical,
+        aliases: emptyStrings(),
+        logical: logical,
+        bitLo: 0,
+        bitHi: 63,
+        access: "rw",
+        reserved: false,
+        destinationAllowed: true,
+        tracked: true,
+        preserved: "none",
+        abi: "logical input; width selected by calculator",
+    };
+};
+
+// ── AArch64 / AAPCS64 bank ────────────────────────────────────────────────
+
+defn aarch64Preserved(index: Int) -> String {
+    when index >= 19 && index <= 29 { term "callee"; };
+    when index == 18 || index == 30 { term "special"; };
+    term "caller";
+};
+
+defn aarch64Abi(index: Int) -> String {
+    when index == 0 { term "arg 0 / ret 0 · caller"; };
+    when index == 1 { term "arg 1 / ret 1 · caller"; };
+    when index >= 2 && index <= 7 { term "arg " + to_string(index) + " · caller"; };
+    when index == 8 { term "indirect result · caller"; };
+    when index >= 9 && index <= 15 { term "temporary · caller"; };
+    when index == 16 || index == 17 { term "IP temporary · caller"; };
+    when index == 18 { term "platform · reserved"; };
+    when index >= 19 && index <= 28 { term "saved · callee"; };
+    when index == 29 { term "frame pointer · callee"; };
+    when index == 30 { term "link register · special"; };
+    term "general register";
+};
+
+defn aarch64Register(index: Int) -> RegisterSpec {
+    let canonical: String = "x" + to_string(index);
+    let logical: Int = 0 - 1;
+    when index == 0 { logical = 0; };
+    when index == 1 { logical = 1; };
+    let reserved: Bool = index == 18;
+    let tracked: Bool = index <= 1;
+    term RegisterSpec {
+        profile: 1,
+        storageId: "aarch64.gpr." + to_string(index),
+        canonical: canonical,
+        aliases: alias1("w" + to_string(index)),
+        logical: logical,
+        bitLo: 0,
+        bitHi: 63,
+        access: "rw",
+        reserved: reserved,
+        destinationAllowed: !reserved,
+        tracked: tracked,
+        preserved: aarch64Preserved(index),
+        abi: aarch64Abi(index),
+    };
+};
+
+defn aarch64Special(storage: String, canonical: String, aliases: List<String>, access: String, preserved: String, abi: String) -> RegisterSpec {
+    term RegisterSpec {
+        profile: 1,
+        storageId: storage,
+        canonical: canonical,
+        aliases: aliases,
+        logical: 0 - 1,
+        bitLo: 0,
+        bitHi: 63,
+        access: access,
+        reserved: true,
+        destinationAllowed: false,
+        tracked: false,
+        preserved: preserved,
+        abi: abi,
+    };
+};
+
+defn aarch64Bank() -> List<RegisterSpec> {
+    let bank: List<RegisterSpec> = [];
+    foreach i in 0..31 { bank <- aarch64Register(i); };
+    bank <- aarch64Special("aarch64.sp", "sp", emptyStrings(), "rw", "callee", "stack pointer · 16B aligned");
+    bank <- aarch64Special("aarch64.zero", "xzr", alias1("wzr"), "ro", "special", "zero · read-only");
+    bank <- aarch64Special("aarch64.pc", "pc", emptyStrings(), "ro", "special", "program counter · read-only");
+    term bank;
+};
+
+// ── RV64 / LP64 bank ──────────────────────────────────────────────────────
+
+defn riscvCanonical(index: Int) -> String {
+    when index == 0 { term "zero"; };
+    when index == 1 { term "ra"; };
+    when index == 2 { term "sp"; };
+    when index == 3 { term "gp"; };
+    when index == 4 { term "tp"; };
+    when index == 5 { term "t0"; };
+    when index == 6 { term "t1"; };
+    when index == 7 { term "t2"; };
+    when index == 8 { term "s0"; };
+    when index == 9 { term "s1"; };
+    when index >= 10 && index <= 17 { term "a" + to_string(index - 10); };
+    when index >= 18 && index <= 27 { term "s" + to_string(index - 16); };
+    when index >= 28 && index <= 31 { term "t" + to_string(index - 25); };
+    term "x" + to_string(index);
+};
+
+defn riscvAliases(index: Int) -> List<String> {
+    when index == 8 { term alias2("x8", "fp"); };
+    term alias1("x" + to_string(index));
+};
+
+defn riscvReserved(index: Int) -> Bool {
+    when index == 0 || index == 2 || index == 3 || index == 4 { term true; };
+    term false;
+};
+
+defn riscvPreserved(index: Int) -> String {
+    when index == 0 || index == 1 || index == 2 || index == 3 || index == 4 { term "special"; };
+    when index == 8 || index == 9 || (index >= 18 && index <= 27) { term "callee"; };
+    term "caller";
+};
+
+defn riscvAbi(index: Int) -> String {
+    when index == 0 { term "zero · read-only"; };
+    when index == 1 { term "return address · special"; };
+    when index == 2 { term "stack pointer · special"; };
+    when index == 3 { term "global pointer · reserved"; };
+    when index == 4 { term "thread pointer · reserved"; };
+    when index >= 5 && index <= 7 { term "temporary · caller"; };
+    when index == 8 { term "frame / saved · callee"; };
+    when index == 9 { term "saved · callee"; };
+    when index == 10 { term "arg 0 / ret 0 · caller"; };
+    when index == 11 { term "arg 1 / ret 1 · caller"; };
+    when index >= 12 && index <= 17 { term "arg " + to_string(index - 10) + " · caller"; };
+    when index >= 18 && index <= 27 { term "saved · callee"; };
+    when index >= 28 && index <= 31 { term "temporary · caller"; };
+    term "general register";
+};
+
+defn riscvRegister(index: Int) -> RegisterSpec {
+    let canonical: String = riscvCanonical(index);
+    let logical: Int = 0 - 1;
+    when index == 10 { logical = 0; };
+    when index == 11 { logical = 1; };
+    let reserved: Bool = riscvReserved(index);
+    let access: String = match index { 0 => "ro", _ => "rw", };
+    let tracked: Bool = index == 10 || index == 11;
+    term RegisterSpec {
+        profile: 2,
+        storageId: "riscv64.gpr." + to_string(index),
+        canonical: canonical,
+        aliases: riscvAliases(index),
+        logical: logical,
+        bitLo: 0,
+        bitHi: 63,
+        access: access,
+        reserved: reserved,
+        destinationAllowed: !reserved,
+        tracked: tracked,
+        preserved: riscvPreserved(index),
+        abi: riscvAbi(index),
+    };
+};
+
+defn riscvSpecial(storage: String, canonical: String, access: String, abi: String) -> RegisterSpec {
+    term RegisterSpec {
+        profile: 2,
+        storageId: storage,
+        canonical: canonical,
+        aliases: emptyStrings(),
+        logical: 0 - 1,
+        bitLo: 0,
+        bitHi: 63,
+        access: access,
+        reserved: true,
+        destinationAllowed: false,
+        tracked: false,
+        preserved: "special",
+        abi: abi,
+    };
+};
+
+defn riscvBank() -> List<RegisterSpec> {
+    let bank: List<RegisterSpec> = [];
+    foreach i in 0..32 { bank <- riscvRegister(i); };
+    bank <- riscvSpecial("riscv64.pc", "pc", "ro", "program counter · read-only");
+    term bank;
+};
+
+// ── Bank and resolution API ───────────────────────────────────────────────
+
+defn bankRegisters(profile: Int) -> List<RegisterSpec> {
+    when profile == 0 {
+        let bank: List<RegisterSpec> = [];
+        bank <- portableRegister(0);
+        bank <- portableRegister(1);
+        term bank;
+    };
+    when profile == 1 { term aarch64Bank(); };
+    when profile == 2 { term riscvBank(); };
+    let empty: List<RegisterSpec> = [];
+    term empty;
+};
+
+defn emptyRegisterSpec(profile: Int) -> RegisterSpec {
+    term RegisterSpec {
+        profile: profile,
+        storageId: "",
+        canonical: "",
+        aliases: emptyStrings(),
+        logical: 0 - 1,
+        bitLo: 0,
+        bitHi: 0 - 1,
+        access: "none",
+        reserved: true,
+        destinationAllowed: false,
+        tracked: false,
+        preserved: "none",
+        abi: "",
+    };
+};
+
+defn specMatches(regSpec: RegisterSpec, name: String) -> Bool {
+    when regSpec.canonical == name { term true; };
+    term aliasContains(regSpec.aliases, name);
+};
+
+defn findSpec(profile: Int, name: String) -> RegisterSpec {
+    let bank: List<RegisterSpec> = bankRegisters(profile);
+    foreach i in 0..bank::Length {
+        when specMatches(bank[i], name) { term bank[i]; };
+    };
+    term emptyRegisterSpec(profile);
+};
+
+// Tracked logical lookups are on the editor hot path. Build only the two
+// descriptors directly instead of materialising the full 34-row target bank
+// on every keystroke/transaction.
+defn logicalRegisterSpec(profile: Int, logical: Int) -> RegisterSpec {
+    when logical != 0 && logical != 1 { term emptyRegisterSpec(profile); };
+    when profile == 0 { term portableRegister(logical); };
+    when profile == 1 { term aarch64Register(logical); };
+    when profile == 2 {
+        when logical == 0 { term riscvRegister(10); };
+        term riscvRegister(11);
+    };
+    term emptyRegisterSpec(profile);
+};
+
+defn findLogicalSpec(profile: Int, logical: Int) -> RegisterSpec {
+    term logicalRegisterSpec(profile, logical);
+};
+
+defn registerFault(profile: Int, operand: String, fault: String, message: String) -> ResolvedRegister {
+    term ResolvedRegister {
+        ok: false,
+        profile: profile,
+        operand: operand,
+        name: "",
+        canonical: "",
+        storageId: "",
+        logical: 0 - 1,
+        bitLo: 0,
+        bitHi: 0 - 1,
+        access: "none",
+        aliases: emptyStrings(),
+        reserved: true,
+        destinationAllowed: false,
+        tracked: false,
+        preserved: "none",
+        abi: "",
+        fault: fault,
+        message: message,
+    };
+};
+
+defn resolvedView(
+    requested: String,
+    name: String,
+    bitLo: Int,
+    bitHi: Int,
+    aliases: List<String>,
+    regSpec: RegisterSpec
+) -> ResolvedRegister {
+    term ResolvedRegister {
+        ok: true,
+        profile: regSpec.profile,
+        operand: requested,
+        name: name,
+        canonical: regSpec.canonical,
+        storageId: regSpec.storageId,
+        logical: regSpec.logical,
+        bitLo: bitLo,
+        bitHi: bitHi,
+        access: regSpec.access,
+        aliases: aliases,
+        reserved: regSpec.reserved,
+        destinationAllowed: regSpec.destinationAllowed,
+        tracked: regSpec.tracked,
+        preserved: regSpec.preserved,
+        abi: regSpec.abi,
+        fault: "",
+        message: "",
+    };
+};
+
+defn aliasesExcept(regSpec: RegisterSpec, requested: String) -> List<String> {
+    let names: List<String> = [];
+    when regSpec.canonical::Length > 0 && regSpec.canonical != requested { names <- regSpec.canonical; };
+    foreach i in 0..regSpec.aliases::Length {
+        let alias: String = regSpec.aliases[i];
+        when alias != requested && !listHasString(names, alias) { names <- alias; };
+    };
+    term names;
+};
+
+defn knownElsewhere(profile: Int, name: String) -> Bool {
+    foreach candidate in 0..3 {
+        when candidate != profile {
+            let regSpec: RegisterSpec = findSpec(candidate, name);
+            when regSpec.storageId::Length > 0 { term true; };
+        };
+    };
+    term false;
+};
+
+defn resolveRegister(profile: Int, operand: String) -> ResolvedRegister {
+    when !profileSpec(profile).known {
+        term registerFault(profile, operand, "unknown-profile", "The selected register profile is not defined.");
+    };
+    when operand::Length == 0 {
+        term registerFault(profile, operand, "unknown-register", "Register operand is empty.");
+    };
+    let lower: String = to_lower_str(operand);
+    // Logical input names always resolve to the profile's canonical tracked
+    // storage: r0 -> x0 on AArch64 and r0 -> a0 (x10) on RV64.
+    when lower == "r0" || lower == "r1" {
+        let logical: Int = match lower { "r0" => 0, _ => 1, };
+        let regSpec: RegisterSpec = findLogicalSpec(profile, logical);
+        when regSpec.storageId::Length == 0 {
+            term registerFault(profile, operand, "unknown-register", "Logical register r" + to_string(logical) + " is not mapped for this profile.");
+        };
+        term resolvedView(operand, regSpec.canonical, 0, 63, regSpec.aliases, regSpec);
+    };
+    // AArch64 wN aliases overlap xN on bits 0..31. They describe a real alias
+    // for inspection, but full-width operand pins reject them later.
+    when profile == 1 && starts_with(lower, "w") && lower::Length >= 2 {
+        let suffix: String = lower[1:lower::Length];
+        let index: Int = parseSmallIndex(suffix);
+        when lower == "wzr" {
+            let zero: RegisterSpec = findSpec(1, "xzr");
+            term resolvedView(operand, "wzr", 0, 31, alias1("xzr"), zero);
+        };
+        when index >= 0 && index <= 30 {
+            let full: RegisterSpec = findSpec(1, "x" + to_string(index));
+            term resolvedView(operand, lower, 0, 31, alias1(full.canonical), full);
+        };
+    };
+    let regSpec: RegisterSpec = findSpec(profile, lower);
+    when regSpec.storageId::Length > 0 {
+        term resolvedView(operand, lower, regSpec.bitLo, regSpec.bitHi, aliasesExcept(regSpec, lower), regSpec);
+    };
+    when knownElsewhere(profile, lower) {
+        term registerFault(
+            profile, operand, "profile-mismatch",
+            "Register " + operand + " is not part of " + profileName(profile) + "."
+        );
+    };
+    term registerFault(
+        profile, operand, "unknown-register",
+        "No register named " + operand + " exists in " + profileName(profile) + "."
+    );
+};
+
+// ── Inspector and operand-option helpers ──────────────────────────────────
+
+defn operandLabel(profile: Int, logical: Int) -> String {
+    let regSpec: RegisterSpec = logicalRegisterSpec(profile, logical);
+    when regSpec.storageId::Length == 0 { term ""; };
+    let suffix: String = "";
+    when regSpec.aliases::Length > 0 { suffix = " (" + regSpec.aliases[0] + ")"; };
+    term regSpec.canonical + suffix;
+};
+
+defn registerMeta(profile: Int, logical: Int) -> String {
+    let regSpec: RegisterSpec = logicalRegisterSpec(profile, logical);
+    when regSpec.storageId::Length == 0 { term ""; };
+    let alias: String = "";
+    when regSpec.aliases::Length > 0 { alias = regSpec.aliases[0] + " · "; };
+    term alias + "0–63 · " + regSpec.abi;
+};
+
+defn reservedSummary(profile: Int) -> String {
+    let profileInfo: ProfileSpec = profileSpec(profile);
+    when !profileInfo.known { term "Unknown register profile"; };
+    let names: String = "";
+    let bank: List<RegisterSpec> = bankRegisters(profile);
+    foreach i in 0..bank::Length {
+        when bank[i].reserved {
+            when names::Length > 0 { names = names + ", "; };
+            names = names + bank[i].canonical;
+        };
+    };
+    when names::Length == 0 {
+        term profileInfo.name + " · " + profileInfo.abi + " · no reserved locations";
+    };
+    term profileInfo.name + " · " + profileInfo.abi + " · reserved: " + names;
+};
+
+// ── Pin validation ────────────────────────────────────────────────────────
+
+defn pinFailure(profile: Int, operand: Int, physical: String, fault: String, message: String) -> PinResult {
+    term PinResult {
+        ok: false,
+        profile: profile,
+        operand: operand,
+        requested: physical,
+        storageId: "",
+        canonical: "",
+        logical: 0 - 1,
+        bitLo: 0,
+        bitHi: 0 - 1,
+        fault: fault,
+        message: message,
+    };
+};
+
+defn pinRegister(profile: Int, operand: Int, physical: String) -> PinResult {
+    when !profileSpec(profile).known {
+        term pinFailure(profile, operand, physical, "unknown-profile", "The selected register profile is not defined.");
+    };
+    when operand != 0 && operand != 1 {
+        term pinFailure(profile, operand, physical, "invalid-operand", "Only logical r0 and r1 can be pinned in this prototype.");
+    };
+    let selected: ResolvedRegister = resolveRegister(profile, physical);
+    when !selected.ok {
+        term pinFailure(profile, operand, physical, selected.fault, selected.message);
+    };
+    when selected.reserved || !selected.destinationAllowed || selected.access != "rw" {
+        term pinFailure(
+            profile, operand, physical, "reserved-destination",
+            "Cannot pin r" + to_string(operand) + " to reserved or read-only register " + selected.name + "."
+        );
+    };
+    let target: RegisterSpec = findLogicalSpec(profile, operand);
+    when target.storageId::Length == 0 {
+        term pinFailure(profile, operand, physical, "unknown-register", "The logical operand has no canonical target register.");
+    };
+    when selected.storageId != target.storageId {
+        when selected.logical >= 0 {
+            term pinFailure(
+                profile, operand, physical, "pin-conflict",
+                "Register " + selected.name + " already belongs to logical r" + to_string(selected.logical) + "."
+            );
+        };
+        term pinFailure(
+            profile, operand, physical, "unsupported-pin",
+            "Pinning r" + to_string(operand) + " to " + selected.name + " is not yet supported; use " + target.canonical + "."
+        );
+    };
+    when selected.bitLo != 0 || selected.bitHi != 63 {
+        term pinFailure(
+            profile, operand, physical, "partial-register-pin",
+            "Pin r" + to_string(operand) + " to the full-width " + target.canonical + " storage, not alias " + selected.name + "."
+        );
+    };
+    when selected.logical != operand {
+        term pinFailure(
+            profile, operand, physical, "pin-conflict",
+            "Register " + selected.name + " belongs to logical r" + to_string(selected.logical) + "."
+        );
+    };
+    term PinResult {
+        ok: true,
+        profile: profile,
+        operand: operand,
+        requested: physical,
+        storageId: target.storageId,
+        canonical: target.canonical,
+        logical: operand,
+        bitLo: 0,
+        bitHi: 63,
+        fault: "",
+        message: "",
+    };
+};
+
+defn validatePin(profile: Int, operand: Int, physical: String) -> List<Diagnostic> {
+    let errors: List<Diagnostic> = [];
+    let result: PinResult = pinRegister(profile, operand, physical);
+    when !result.ok {
+        errors <- Diagnostic { code: result.fault, message: result.message, subject: result.requested };
+    };
+    term errors;
+};
+
+defn validatePinSet(profile: Int, pins: List<RegisterPin>) -> List<Diagnostic> {
+    let errors: List<Diagnostic> = [];
+    foreach i in 0..pins::Length {
+        let current: PinResult = pinRegister(profile, pins[i].operand, pins[i].physical);
+        when !current.ok {
+            errors <- Diagnostic { code: current.fault, message: current.message, subject: current.requested };
+        };
+        when current.ok {
+            foreach j in 0..i {
+                let prior: PinResult = pinRegister(profile, pins[j].operand, pins[j].physical);
+                when prior.ok && prior.storageId == current.storageId {
+                    errors <- Diagnostic {
+                        code: "pin-conflict",
+                        message: "Pinned operands share storage " + current.storageId + ".",
+                        subject: pins[j].physical + " / " + current.requested,
+                    };
+                };
+            };
+        };
+    };
+    term errors;
+};

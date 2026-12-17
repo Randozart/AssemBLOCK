@@ -1,0 +1,228 @@
+// REG-001: profile register banks, storage identities, overlapping aliases,
+// reserved locations, ABI roles and pin validation. Expected facts are taken
+// from the reviewed profile contract, not derived from the UI.
+import { Diagnostic } from "../src/program.bv";
+import {
+    PinResult,
+    ProfileSpec,
+    RegisterPin,
+    RegisterSpec,
+    ResolvedRegister,
+    bankRegisters,
+    logicalRegisterSpec,
+    operandLabel,
+    pinRegister,
+    profileAbi,
+    profileName,
+    profileSpec,
+    registerMeta,
+    reservedSummary,
+    resolveRegister,
+    validatePin,
+    validatePinSet
+} from "../src/profiles.bv";
+
+defn hasError(errors: List<Diagnostic>, code: String) -> Bool {
+    foreach error in errors {
+        when error.code == code { term true; };
+    };
+    term false;
+};
+
+test profiles_publish_identity_and_abi {
+    let portable: ProfileSpec = profileSpec(0);
+    expect portable.known;
+    expect portable.name == "Portable";
+    expect portable.abi == "logical";
+    let arm: ProfileSpec = profileSpec(1);
+    expect arm.known;
+    expect arm.name == "AArch64";
+    expect arm.architecture == "aarch64";
+    expect arm.abi == "AAPCS64";
+    let rv: ProfileSpec = profileSpec(2);
+    expect rv.known;
+    expect rv.name == "RV64";
+    expect rv.architecture == "riscv64";
+    expect rv.abi == "LP64";
+    expect profileName(1) == "AArch64";
+    expect profileAbi(2) == "LP64";
+    expect profileSpec(3).known == false;
+    expect bankRegisters(0)::Length == 2;
+    expect bankRegisters(1)::Length == 34;
+    expect bankRegisters(2)::Length == 33;
+};
+
+test aliases_match_logical_inputs_and_bit_ranges {
+    let portable: ResolvedRegister = resolveRegister(0, "r0");
+    expect portable.ok;
+    expect portable.storageId == "portable.r0";
+    expect portable.logical == 0;
+    expect portable.tracked;
+    expect portable.aliases::Length == 0;
+
+    let arm: ResolvedRegister = resolveRegister(1, "x0");
+    expect arm.ok;
+    expect arm.storageId == "aarch64.gpr.0";
+    expect arm.canonical == "x0";
+    expect arm.logical == 0;
+    expect arm.bitLo == 0;
+    expect arm.bitHi == 63;
+    expect arm.access == "rw";
+    expect arm.aliases::Length == 1;
+    expect arm.aliases[0] == "w0";
+    expect arm.tracked;
+    expect arm.preserved == "caller";
+
+    let armLogical: ResolvedRegister = resolveRegister(1, "r0");
+    expect armLogical.ok;
+    expect armLogical.storageId == arm.storageId;
+    expect armLogical.canonical == "x0";
+    expect armLogical.logical == 0;
+
+    let w0: ResolvedRegister = resolveRegister(1, "w0");
+    expect w0.ok;
+    expect w0.storageId == arm.storageId;
+    expect w0.canonical == "x0";
+    expect w0.bitLo == 0;
+    expect w0.bitHi == 31;
+    expect w0.aliases[0] == "x0";
+    expect w0.logical == 0;
+
+    let rv: ResolvedRegister = resolveRegister(2, "a0");
+    expect rv.ok;
+    expect rv.storageId == "riscv64.gpr.10";
+    expect rv.canonical == "a0";
+    expect rv.logical == 0;
+    expect rv.bitLo == 0;
+    expect rv.bitHi == 63;
+    expect rv.aliases[0] == "x10";
+    expect rv.tracked;
+    expect rv.preserved == "caller";
+
+    let x10: ResolvedRegister = resolveRegister(2, "x10");
+    expect x10.ok;
+    expect x10.storageId == rv.storageId;
+    expect x10.canonical == "a0";
+    expect x10.aliases[0] == "a0";
+    expect x10.logical == 0;
+
+    let rvLogical: ResolvedRegister = resolveRegister(2, "r0");
+    expect rvLogical.ok;
+    expect rvLogical.canonical == "a0";
+    expect rvLogical.storageId == rv.storageId;
+    expect rvLogical.logical == 0;
+};
+
+test reserved_locations_and_abi_roles_are_metadata_only {
+    let zero: ResolvedRegister = resolveRegister(1, "xzr");
+    expect zero.ok;
+    expect zero.access == "ro";
+    expect zero.reserved;
+    expect zero.destinationAllowed == false;
+    expect zero.tracked == false;
+    expect zero.aliases[0] == "wzr";
+
+    let wzr: ResolvedRegister = resolveRegister(1, "wzr");
+    expect wzr.ok;
+    expect wzr.access == "ro";
+    expect wzr.reserved;
+    expect wzr.bitHi == 31;
+    expect wzr.aliases[0] == "xzr";
+
+    let armSp: ResolvedRegister = resolveRegister(1, "sp");
+    expect armSp.ok;
+    expect armSp.reserved;
+    expect armSp.destinationAllowed == false;
+    expect armSp.tracked == false;
+
+    let armPc: ResolvedRegister = resolveRegister(1, "pc");
+    expect armPc.ok;
+    expect armPc.access == "ro";
+    expect armPc.reserved;
+
+    let x19: ResolvedRegister = resolveRegister(1, "x19");
+    expect x19.ok;
+    expect x19.preserved == "callee";
+    expect x19.abi == "saved · callee";
+    expect x19.tracked == false;
+
+    let rvZero: ResolvedRegister = resolveRegister(2, "zero");
+    expect rvZero.ok;
+    expect rvZero.access == "ro";
+    expect rvZero.reserved;
+    expect rvZero.destinationAllowed == false;
+    expect rvZero.tracked == false;
+
+    let rvSp: ResolvedRegister = resolveRegister(2, "sp");
+    expect rvSp.reserved;
+    let fp: ResolvedRegister = resolveRegister(2, "fp");
+    expect fp.ok;
+    expect fp.storageId == "riscv64.gpr.8";
+    expect fp.canonical == "s0";
+    expect fp.aliases::Length == 2;
+    expect fp.aliases[0] == "s0";
+    expect fp.aliases[1] == "x8";
+    expect fp.preserved == "callee";
+
+    expect operandLabel(1, 0) == "x0 (w0)";
+    expect operandLabel(2, 0) == "a0 (x10)";
+    expect registerMeta(1, 0) == "w0 · 0–63 · arg 0 / ret 0 · caller";
+    expect reservedSummary(1) == "AArch64 · AAPCS64 · reserved: x18, sp, xzr, pc";
+    expect reservedSummary(2) == "RV64 · LP64 · reserved: zero, sp, gp, tp, pc";
+};
+
+test unknown_and_cross_profile_registers_fault {
+    expect resolveRegister(3, "x0").fault == "unknown-profile";
+    expect resolveRegister(1, "a0").ok == false;
+    expect resolveRegister(1, "a0").fault == "profile-mismatch";
+    expect resolveRegister(2, "x0").ok;
+    expect resolveRegister(2, "x0").canonical == "zero";
+    expect resolveRegister(1, "bogus").fault == "unknown-register";
+    expect resolveRegister(1, "").fault == "unknown-register";
+    expect resolveRegister(1, "w99").fault == "unknown-register";
+    expect logicalRegisterSpec(1, 2).storageId == "";
+};
+
+test pin_validation_rejects_invalid_conflicts_and_reserved_destinations {
+    expect validatePin(1, 0, "x0")::Length == 0;
+    expect validatePin(1, 1, "x1")::Length == 0;
+    expect validatePin(2, 0, "a0")::Length == 0;
+    expect validatePin(2, 0, "x10")::Length == 0;
+    expect validatePin(2, 1, "x11")::Length == 0;
+    expect validatePin(0, 0, "r0")::Length == 0;
+
+    expect hasError(validatePin(3, 0, "x0"), "unknown-profile");
+    expect hasError(validatePin(1, 2, "x0"), "invalid-operand");
+    expect hasError(validatePin(1, 0, "a0"), "profile-mismatch");
+    expect hasError(validatePin(1, 0, "bogus"), "unknown-register");
+    expect hasError(validatePin(1, 0, "w0"), "partial-register-pin");
+    expect hasError(validatePin(1, 0, "x1"), "pin-conflict");
+    expect hasError(validatePin(1, 0, "x5"), "unsupported-pin");
+    expect hasError(validatePin(1, 0, "sp"), "reserved-destination");
+    expect hasError(validatePin(1, 0, "xzr"), "reserved-destination");
+    expect hasError(validatePin(1, 0, "pc"), "reserved-destination");
+    expect hasError(validatePin(2, 0, "zero"), "reserved-destination");
+    expect hasError(validatePin(2, 0, "sp"), "reserved-destination");
+    expect hasError(validatePin(2, 0, "pc"), "reserved-destination");
+    expect hasError(validatePin(2, 0, "a1"), "pin-conflict");
+
+    let good: List<RegisterPin> = [];
+    good <- RegisterPin { operand: 0, physical: "x0" };
+    good <- RegisterPin { operand: 1, physical: "x1" };
+    expect validatePinSet(1, good)::Length == 0;
+
+    let conflict: List<RegisterPin> = [];
+    conflict <- RegisterPin { operand: 0, physical: "x0" };
+    conflict <- RegisterPin { operand: 1, physical: "x0" };
+    expect hasError(validatePinSet(1, conflict), "pin-conflict");
+
+    let reserved: List<RegisterPin> = [];
+    reserved <- RegisterPin { operand: 0, physical: "sp" };
+    expect hasError(validatePinSet(1, reserved), "reserved-destination");
+
+    let validPin: PinResult = pinRegister(2, 0, "x10");
+    expect validPin.ok;
+    expect validPin.storageId == "riscv64.gpr.10";
+    expect validPin.canonical == "a0";
+    expect validPin.logical == 0;
+};
