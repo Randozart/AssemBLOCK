@@ -89,29 +89,29 @@ A single string replacement encoded only the first newline. The RBV download bui
 
 ## 2026-12-18 00:00 CET · GAP-2026-12-17-07 · Webstack String → Int cast corrupts decimal values
 
-- **Classification:** Briev webstack cast-lane defect; worked around in SAVE-002 without changing Briev.
+- **Classification:** Briev webstack cast-lane defect; fixed in Briev, previously worked around in SAVE-002.
 - **Versions:** Briev source `ebfa36c74` with unrelated external backend edits preserved; pinned release `brievc` SHA-256 `3df3ececf927858526662f8cdfca9a30fee1c97b100db20cabe7056692b275e0`; Playwright Chromium on Linux x86-64.
 - **Affected:** SAVE-001 project decoding/validation and SAVE-002 storage math in the browser.
 - **Minimal shape:** a probe rendering `to_string(to_int("1")), … to_string(to_int("1000000000"))` in an RBV page produced `1,2,3,6,-1,-1,-1`; `"9"` and every multi-digit string tested returned `-1`. Native `brievc test` does not show the defect.
 - **Observed impact:** the first browser save accepted a project whose module ID was `"1000000000"` but whose `nextId` was only `"3"`; the second save failed with `number-range` while decoding the same canonical shape.
-- **Workaround:** `src/project.bv` and `src/storage.bv` use an explicit byte-wise `parseDecimalInt` for canonical decimal IDs and numbers; `index.rbv` uses `parseStatusInt` for its internal status snapshots. Do not call `to_int` on browser project data until the cast lane is fixed.
+- **Former workaround (removed 2026-12-18):** `src/project.bv` and `src/storage.bv` used an explicit byte-wise `parseDecimalInt` for canonical decimal IDs and numbers; `index.rbv` used `parseStatusInt` for its internal status snapshots.
 - **Closing regression:** webstack tests must parse `"0"`, `"9"`, `"10"`, `"65535"` and `"1000000001"` correctly under the browser cast, and SAVE-001/SAVE-002 validation must reject a `nextId` below the module high-water mark in WASM as well as native tests.
 - **Resolution (2026-12-18):** fixed in the Briev compiler branch `fix/webstack-project-persistence-gaps` (GAP-07 in `3e08704ca`, final head `793ad7ecb`). The portable cast lane now respects target `Int` width; `wasm32_parity::webstack_string_to_int_uses_target_width_bounds` covers `0`, `9`, `10`, `65535`, `1000000000`, signs and clamping. AssemBLOCK removed `parseDecimalInt` from `src/project.bv`/`src/storage.bv` and `parseStatusInt` from `index.rbv`; canonical-decimal validation still runs before `to_int`.
 
 ## 2026-12-18 00:00 CET · GAP-2026-12-17-08 · Webstack `std/json` parser crashes Chromium near 254 array entries
 
-- **Classification:** Briev webstack parser/runtime memory defect; blocks full-size browser project decode but is guarded in SAVE-002.
+- **Classification:** Briev webstack parser/runtime memory defect; fixed in Briev, previously guarded in SAVE-002.
 - **Versions:** same pinned `brievc` and Chromium environment as above.
 - **Affected:** `project.decode` inside browser autosave verification, recovery and paste import.
 - **Evidence:** with a generated canonical project containing `n` MOV instructions, browser boot/recovery was alive at `128`, `192`, `224`, `240` and `252` instructions and crashed at `254` and `256`. A standalone page calling only `json_parse` on a 22,290-byte, 256-instruction project crashed before returning. `project.encode` of 256 instructions returned `encoded 22290` successfully in the same harness, and the live UI could export a 512-instruction project.
 - **Why this matters:** the editor intentionally accepts 512 instructions, so unconditional debounced autosave or recovery decode could take down the tab even though the program is valid.
-- **Workaround:** `index.rbv` defines `MAX_BROWSER_PROJECT_BYTES = 16384` and checks it before browser `projectDecode`. Small drafts autosave, recover and import normally. A larger draft remains editable and exportable through `.assemblock` and `.bad`; autosave pauses with a visible **Large draft** notice and paste import returns a diagnostic rather than reaching the parser. Native `tests/project.bv` and `tests/storage.bv` keep the full contract and limits.
+- **Former workaround (removed 2026-12-18):** `index.rbv` defined `MAX_BROWSER_PROJECT_BYTES = 16384` and checked it before browser `projectDecode`. Larger drafts stayed editable and exportable, but autosave paused with a visible **Large draft** notice and paste import returned a diagnostic.
 - **Closing regression:** browser `json_parse` must round-trip a 512-instruction canonical project without a renderer crash; then remove the 16 KiB guard and test autosave/recovery/import at the 512-instruction UI limit.
 - **Resolution (2026-12-18):** fixed in the same compiler branch (GAP-08 in `3e08704ca`, with follow-up sret-pooling fixes). `wasm32_parity::webstack_json_parser_handles_512_instruction_project` passes, and the AssemBLOCK Chromium smoke now autosaves, reloads, exports, clears and paste-imports a full 512-instruction project. `MAX_BROWSER_PROJECT_BYTES`, the 16 KiB probe, the **Large draft** state and the import rejection were removed.
 
 ## 2026-12-18 00:00 CET · GAP-2026-12-17-09 · WASM transaction/struct ABI and namespace shapes in SAVE-002
 
-- **Classification:** Briev WASM lowering/transaction optimization constraints; worked around in SAVE-002 without changing Briev.
+- **Classification:** Briev WASM lowering/transaction optimization constraints; fixed in Briev, previously worked around in SAVE-002.
 - **Versions:** same pinned `brievc` and Chromium environment.
 - **Affected:** `src/storage.bv` and `index.rbv` integration.
 - **Observed failure shapes:**
@@ -120,7 +120,7 @@ A single string replacement encoded only the first newline. The RBV download bui
   - Reading `local_get(...)::Length` inside `boot_project` caused reload to stay on `main` instead of the stored `copy-1` active ID. Assigning the foreign fallback directly fixed active-copy restoration.
   - `import_project` initially did nothing in the browser when every state assignment was conditional; adding the unconditional user-visible `projectIoNotice = "Validating project…";` at the start retained the transaction and restored all branches.
   - `src/edits.bv` and `src/project.bv` both defined a private `oneError`; importing both in `index.rbv` failed with a shared-root-namespace conflict. The project helper was renamed `projectError`.
-- **Workaround/risk:** keep complex result/struct returns out of transactions, avoid field/length reads on freshly returned foreign strings in transactions, and give state-mutating transactions an unconditional observable write when needed. The pure storage boundary (`tests/storage.bv`) remains the behavioral oracle; browser tests verify the adapter.
+- **Former workaround/risk (removed 2026-12-18):** complex result/struct returns and foreign-string field/length reads were kept out of transactions, and state-mutating transactions carried an unconditional observable write when needed. The pure storage boundary (`tests/storage.bv`) remains the behavioral oracle; browser tests verify the adapter.
 - **Closing regression:** add compiler/WASM tests for transaction matches over imported `Result<Struct>` values, conditional-only transaction writes, `::Length` on foreign-returned strings, and match-tail struct returns; then simplify the primitive status snapshots.
 - **Resolution (2026-12-18):** fixed in the same compiler branch (GAP-09 in `3e08704ca`; the final hidden-call-prefix ordering fix is `ac9c94fb5`, docs head `793ad7ecb`). `wasm32_parity` passes 9/9 covering the transaction/struct shapes, `ir_skeleton` passes 3/3 (21 pinned fixtures), and the compiler quick gate passes 4593/4593 (`target/gate-results/20261218T132425Z-bd632184839e/manifest.json`). AssemBLOCK replaced the primitive status/snapshot adapters with typed `SaveAttempt`, `RecoveryAttempt` and `ImportAttempt` values consumed inside transactions, removed the unconditional "Validating project…" state write, assigns the stored active-copy ID directly in `boot_project`, and calls `autosave_now()` without snapshot re-encoding.
 - **Remaining separate limitation:** the shared-root namespace collision between two modules defining the same non-exported helper (`oneError` vs `projectError`) is not fixed by GAP-09; AssemBLOCK keeps the `projectError` rename and the compiler issue remains open as a module-qualified internal-symbol change.
