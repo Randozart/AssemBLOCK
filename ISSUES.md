@@ -44,7 +44,7 @@ A single string replacement encoded only the first newline. The RBV download bui
 - **Minimal shape:** (a) an RBV root state `let doc: Document` whose imported `Document` has list fields is stored as `i128` in `%State`, and a call `getRev(doc)` receives an `i128` where the callee expects a `ptr`, producing `apply_bitcast_invalid`; (b) a helper that builds a `Document` with a fresh `Instruction` ID and immediately passes it to another helper causes validation to observe an empty instruction ID (`[1][]`); reading the ID locally before the handoff avoids the loss. A dynamic `n as String` stored into a returned struct can also trap (`unreachable`), while `std/string.to_string(n)` survives.
 - **Attempted alternatives:** storing the Document directly in root state, delegating candidate validation to a shared `finalizeResult`, and allocating IDs with `as String`. None were retained.
 - **Workaround and risk:** AssemBLOCK stores the Document in a one-element `List<Document>`, uses `std/string.to_string` for dynamic IDs (including in `src/program.bv`), and inlines candidate validation in each `src/edits.bv` handler instead of passing the newly built Document to a helper. RUN-001 additionally keeps `Session` inside `src/execution.bv` and exposes a primitive-only `replayPrefix`/`ExecState` snapshot to `index.rbv`; revision reads use a pure `documentRevision()` helper. The workaround is covered by the full WASM test suite, but is brittle and should be removed once the compiler preserves these shapes.
-- **GitHub:** https://github.com/Randozart/briev-lang/issues/300 (comment 7813553803 records the RUN-001 Session/list-handle manifestations).
+- **GitHub:** https://github.com/Randozart/briev-lang/issues/300 (comment 7813553803 records the RUN-001 Session/list-handle manifestations; closed as completed 2026-12-18).
 - **Closing regression:** a WASM fixture must keep an imported struct root state intact when passed to a function, preserve dynamically allocated string fields across a freshly built struct/Result handoff, and round-trip `n as String` in a returned struct without a trap. Then AssemBLOCK can return to `let program: Document` and a shared finalize helper.
 
 ## 2026-12-17 19:30 CET · GAP-2026-12-17-03 · UI-001 Briev compiler and b-each findings
@@ -56,6 +56,8 @@ A single string replacement encoded only the first newline. The RBV download bui
 - **b-each object rows:** item projection works for `obj` rows but plain `struct` rows projected as a bare scalar and rendered every `b-text` as `true`. The canvas uses an `obj EditorRow`.
 - **Heap pressure in repeated edits:** deriving both target-profile sources on every edit exhausted the browser `WebHeap` allocation map around 425 instructions. The source pane only needs portable bytes and target previews are computed per visible row, so `deriveView` calls `emit(document, [])`; the UI now reaches 512 instructions and rejects the 513th with the declared limit notice.
 - **Closing regression:** once Briev fixes these shapes, add compiler tests for function-return struct/String field access inside txns, string item-trigger marshalling, and `List<struct>` b-each projection, then simplify the scalar snapshots and ordinal triggers.
+- **Recheck 2026-12-18 (Briev main `a7ef77c8a`):** plain `struct` b-each rows still render every `b-text` as `true`, and a String item trigger (`pickText(row.id)`) still does not update state while the Int-ordinal form does. Struct-return field access inside a txn now passes. Heap pressure was not re-probed.
+- **GitHub:** https://github.com/Randozart/briev-lang/issues/303
 
 
 ## 2026-12-17 22:00 CET · GAP-2026-12-17-04 · RBV `b-show` rejects boolean negation
@@ -66,6 +68,8 @@ A single string replacement encoded only the first newline. The RBV download bui
 - **Minimal shape:** a `b-show` directive using a negated root Bool such as `b-show="!exportAllowed"` fails `brievc build` with: `view expression '!exportAllowed' is unsupported (Phase 2 directives) — only field, field <op> <literal>, or a literal`.
 - **Workaround:** positive `b-show="exportAllowed"` for the allowed state, `b-hide="exportAllowed"` for the inverse, and explicit comparisons such as `exportAllowed == false` in `b-class` keep the same behavior. No derived boolean or conjunction is required.
 - **Closing regression:** `b-show` and `b-hide` should accept boolean negation and simple conjunctions such as `field && otherField`, with a compiler regression test and the same behavior in the browser. Then the calculator can drop the split visible/hidden spans.
+- **Recheck 2026-12-18 (Briev main `a7ef77c8a`):** `b-show="!flag"` still fails with the same `view expression` diagnostic.
+- **GitHub:** https://github.com/Randozart/briev-lang/issues/304
 
 
 ## 2026-12-17 22:31 CET · GAP-2026-12-17-05 · RBV b-each nested item containers and reserved `spec` identifier
@@ -76,6 +80,8 @@ A single string replacement encoded only the first newline. The RBV download bui
 - **b-each nested containers:** a b-each item whose wrapper `div` contained two nested `div` siblings (`regIdentity` and `regMaps`) generated a template containing only the first nested div and its bindings; the second container disappeared, so target aliases and chips never rendered. The same markup with `span` containers for the inner sections preserved both branches and all bindings. Keep a single item wrapper and avoid multiple nested `div` siblings inside a b-each template until this is fixed.
 - **Reserved identifier:** using `spec` as a local variable or function parameter failed to parse with `expected identifier, found 'spec'` (for example at `defn specMatches(spec: RegisterSpec, ...)`), with no indication that the word is reserved. Renaming to `regSpec` compiled and passed.
 - **Closing regression:** add compiler/view tests for multiple nested `div` siblings inside a b-each item template and for reserved-word diagnostics (or allow `spec` as an ordinary identifier). Then the inspector template can return to the clearer div-based structure if desired.
+- **Recheck 2026-12-18 (Briev main `a7ef77c8a`):** a second nested `div` sibling (`.desc`) is still omitted from b-each output, and `defn specMatches(spec: Int)` still fails with `expected identifier, found 'spec'`.
+- **GitHub:** nested-container loss https://github.com/Randozart/briev-lang/issues/305; reserved `spec` identifier https://github.com/Randozart/briev-lang/issues/306.
 
 
 ## 2026-12-17 23:02 CET · GAP-2026-12-17-06 · `reg` is a reserved identifier
@@ -86,6 +92,8 @@ A single string replacement encoded only the first newline. The RBV download bui
 - **Minimal shape:** declaring a struct field or local named `reg` fails with `invalid statement: 'reg' is reserved and cannot be used as a name`; the diagnostic is clear but the reserved list is not otherwise discoverable. Renaming the field to `regIndex` compiled and passed all tests.
 - **Workaround:** use `regIndex` (or another non-reserved name) for register indices in Briev data structures. The existing GAP-2026-12-17-05 records `spec`; `reg` joins the practical reserved-name list.
 - **Closing regression:** publish the reserved-word list or permit `reg` as a field/local name where unambiguous; add a parser test once changed.
+- **Recheck 2026-12-18 (Briev main `a7ef77c8a`):** `struct DecodedArg { reg: Int; }` still fails with `invalid statement: 'reg' is reserved and cannot be used as a name`.
+- **GitHub:** https://github.com/Randozart/briev-lang/issues/306 (combined with the reserved `spec` finding).
 
 ## 2026-12-18 00:00 CET · GAP-2026-12-17-07 · Webstack String → Int cast corrupts decimal values
 
@@ -124,3 +132,5 @@ A single string replacement encoded only the first newline. The RBV download bui
 - **Closing regression:** add compiler/WASM tests for transaction matches over imported `Result<Struct>` values, conditional-only transaction writes, `::Length` on foreign-returned strings, and match-tail struct returns; then simplify the primitive status snapshots.
 - **Resolution (2026-12-18):** fixed in the same compiler branch (GAP-09 in `3e08704ca`; the final hidden-call-prefix ordering fix is `ac9c94fb5`, docs head `793ad7ecb`). `wasm32_parity` passes 9/9 covering the transaction/struct shapes, `ir_skeleton` passes 3/3 (21 pinned fixtures), and the compiler quick gate passes 4593/4593 (`target/gate-results/20261218T132425Z-bd632184839e/manifest.json`). AssemBLOCK replaced the primitive status/snapshot adapters with typed `SaveAttempt`, `RecoveryAttempt` and `ImportAttempt` values consumed inside transactions, removed the unconditional "Validating project…" state write, assigns the stored active-copy ID directly in `boot_project`, and calls `autosave_now()` without snapshot re-encoding.
 - **Remaining separate limitation:** the shared-root namespace collision between two modules defining the same non-exported helper (`oneError` vs `projectError`) is not fixed by GAP-09; AssemBLOCK keeps the `projectError` rename and the compiler issue remains open as a module-qualified internal-symbol change.
+- **Recheck 2026-12-18 (Briev main `a7ef77c8a`):** two imported modules each defining `oneError` still fail with `import name 'oneError' conflicts ... one shared root namespace`.
+- **GitHub:** https://github.com/Randozart/briev-lang/issues/307
