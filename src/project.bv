@@ -3,7 +3,7 @@
 // decimal strings for machine-sized values. decode validates shape, IDs,
 // references, limits and paths before returning a candidate; it never mutates
 // caller state. The existing Document remains an in-memory adapter target.
-import { to_string } from "std/string";
+import { to_int, to_string } from "std/string";
 import { json_parse, json_stringify, JsonValue } from "std/json.bv";
 import {
     StringBuilder,
@@ -139,18 +139,6 @@ defn isSignedDecimal(text: String, maxDigits: Int) -> Bool {
         term isPositiveDecimal(body, maxDigits);
     };
     term isNonNegativeDecimal(text, maxDigits);
-};
-
-// Briev webstack's String -> Int cast returns -1 for values such as "9" and
-// multi-digit numbers (GAP-2026-12-17-07). Project numeric fields are already
-// canonical decimal strings, so parse them with an explicit byte loop.
-defn parseDecimalInt(text: String) -> Int {
-    let value: Int = 0;
-    foreach i in 0..text::Length {
-        let c: Int = byte_at(text, i);
-        when c >= 48 && c <= 57 { value = value * 10 + c - 48; };
-    };
-    term value;
 };
 
 defn fieldIndex(pairs: List<(String, JsonValue)>, key: String) -> Int {
@@ -353,7 +341,7 @@ defn parseSmallNonNegative(text: String, maximum: Int, path: String) -> Result<I
     when !isNonNegativeDecimal(text, 18) {
         term Err(projectError("invalid-number", "Expected a canonical non-negative decimal string.", path));
     };
-    let value: Int = parseDecimalInt(text);
+    let value: Int = to_int(text);
     when value < 0 || value > maximum {
         term Err(projectError("number-range", "Number is outside the supported range.", path));
     };
@@ -1433,11 +1421,11 @@ defn checkIdentitySet(project: Project, limits: ProjectLimits) -> Diagnostic {
         when hasString(seen, id) {
             term projectDiagnostic("duplicate-id", "Project identities must be unique across semantic objects.", paths[i]);
         };
-        let numericId: Int = parseDecimalInt(id);
+        let numericId: Int = to_int(id);
         when numericId > maximumId { maximumId = numericId; };
         seen <- id;
     };
-    let nextIdValue: Int = parseDecimalInt(project.nextId);
+    let nextIdValue: Int = to_int(project.nextId);
     when nextIdValue <= maximumId {
         term projectDiagnostic("invalid-next-id", "nextId must be greater than every numeric project id.", "$.nextId");
     };
@@ -1715,7 +1703,7 @@ defn projectToDocument(project: Project) -> Result<Document, List<Diagnostic>> {
             bodies <- module.bodies[bi];
         };
     };
-    let nextId: Int = parseDecimalInt(project.nextId);
+    let nextId: Int = to_int(project.nextId);
     term Ok(Document {
         revision: 0,
         nextId: nextId,

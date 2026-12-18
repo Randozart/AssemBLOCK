@@ -113,7 +113,7 @@ The Source panel's **Project I/O** disclosure offers **Export .assemblock**, **F
 
 Autosave is debounced: committed edits mark the session unsaved immediately and one generation is written after a short pause. Quota failure, denied storage and stale concurrent revisions set a visible **Unsaved** state, enable the unload warning and keep explicit export available; a stale writer never overwrites a newer index.
 
-**Temporary browser guard (GAP-2026-12-17-08):** Briev webstack's `std/json` parser currently crashes Chromium around 254 parsed array entries. `index.rbv` therefore limits browser `projectDecode` input to `MAX_BROWSER_PROJECT_BYTES` (16 KiB). Above that, autosave pauses with a visible **Large draft** notice and paste import is refused with a diagnostic, but the draft remains editable and `.assemblock`/`.bad` export remain available. Native SAVE-001/SAVE-002 tests retain the full 2 MiB project limit. Remove this guard after the Briev parser defect is fixed.
+**Browser boundary (verified 2026-12-18):** the webstack JSON parser now round-trips a full 512-instruction canonical project. Browser autosave, reload recovery and paste import run on the full editor limit without a byte guard or primitive snapshot adapter; the native SAVE-001/SAVE-002 contract keeps its 2 MiB project limit. `smoke.cjs` pins the 512-instruction autosave, reload, export, clear and paste-import path.
 
 ## Separation
 

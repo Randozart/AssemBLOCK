@@ -19,3 +19,7 @@ Added in-place operand drafts for portable instructions and a two-column registe
 ## 2026-12-18 00:00 CET
 
 Added SAVE-002 local persistence: debounced generation autosave with verified read-back, previous-generation recovery, stale-write conflict protection, quota/denial handling, independent `copy-N` forks and explicit `.assemblock` export/import in the Source panel. Project content stays separate from active-copy and view/session keys. Large browser drafts are guarded at 16 KiB until the Briev webstack JSON parser defect recorded in ISSUES.md is fixed; they remain editable and exportable.
+
+## 2026-12-18 14:30 CET
+
+Removed the browser workarounds for Briev GAP-2026-12-17-07/08/09 after the fixed compiler branch landed: project/storage decimal fields use `to_int` after canonical validation, the 16 KiB JSON-parser guard and **Large draft** state are gone, and transactions consume typed `SaveAttempt`/`RecoveryAttempt`/`ImportAttempt` values instead of primitive status snapshots. The 512-instruction browser autosave, reload, export and paste-import path is covered end to end.

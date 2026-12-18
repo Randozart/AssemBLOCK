@@ -849,18 +849,67 @@ async function uiWindow(page) {
     assert.equal(await count(), '512');
     assert.equal(await source(), fullSource);
 
-    // The large-draft guard keeps this browser session alive past the Briev
-    // JSON-parser cliff while retaining explicit project and .bad export.
+    // The full 512-instruction UI limit must autosave, reload, export and
+    // paste-import without the old JSON-parser guard or transaction snapshots.
     await page.waitForFunction(
-        () => (document.querySelector('.saveStrip')?.textContent || '').includes('Large draft'),
+        () => (document.querySelector('.saveStrip')?.textContent || '').includes('Saved'),
         undefined,
-        { timeout: 12000 }
+        { timeout: 30000 }
     );
-    assert.equal(
-        await page.getAttribute('#projectDownload', 'href').then(href => href.startsWith('data:application/json')),
-        true,
-        'a large draft must remain explicitly exportable when autosave is paused'
+    assert.equal(await count(), '512');
+    if (!(await page.locator('details.projectIO').evaluate(el => el.open))) {
+        await page.locator('details.projectIO summary').click();
+    }
+    const downloadPromise = page.waitForEvent('download');
+    await page.click('#projectDownload');
+    const downloaded = await downloadPromise;
+    assert.equal(downloaded.suggestedFilename(), 'project.assemblock');
+    const exported = readFileSync(await downloaded.path(), 'utf8');
+    const parsed = JSON.parse(exported);
+    assert.equal(parsed.modules[0].bodies[0].instructions.length, 512);
+
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await page.waitForFunction(
+        () => document.querySelector('article.source')?.getAttribute('data-model-count') === '512',
+        undefined,
+        { timeout: 30000 }
     );
+    assert.equal(await source(), fullSource);
+
+    if (!(await page.locator('details.projectIO').evaluate(el => el.open))) {
+        await page.locator('details.projectIO summary').click();
+    }
+    await click('clear');
+    await page.waitForFunction(
+        () => document.querySelector('article.source')?.getAttribute('data-model-count') === '0',
+        undefined,
+        { timeout: 15000 }
+    );
+    await page.fill('#importProject', exported);
+    await page.waitForTimeout(80);
+    await page.click('#importProjectBtn');
+    await page.waitForFunction(
+        () => {
+            const notice = document.querySelector('.ioNotice')?.textContent || '';
+            const count = document.querySelector('article.source')?.getAttribute('data-model-count');
+            return notice.includes('Project validated and imported') && count === '512';
+        },
+        undefined,
+        { timeout: 30000 }
+    );
+    assert.equal(await source(), fullSource);
+    await page.waitForFunction(
+        () => (document.querySelector('.saveStrip')?.textContent || '').includes('Saved'),
+        undefined,
+        { timeout: 30000 }
+    );
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await page.waitForFunction(
+        () => document.querySelector('article.source')?.getAttribute('data-model-count') === '512',
+        undefined,
+        { timeout: 30000 }
+    );
+    assert.equal(await source(), fullSource);
 
     // Portrait and desktop both keep rows inside the canvas without document
     // overflow.
@@ -1143,7 +1192,7 @@ async function autosaveAndProjectIO(page) {
 
     // Fork to a fresh namespace. Keep the original generation bytes to prove
     // that editing the fork never mutates the source project.
-    if (!(await page.locator('details.projectIO').getAttribute('open'))) {
+    if (!(await page.locator('details.projectIO').evaluate(el => el.open))) {
         await page.locator('details.projectIO summary').click();
     }
     const originalIndex = await readJson(indexFor('main'));
@@ -1180,7 +1229,7 @@ async function autosaveAndProjectIO(page) {
 
     // Explicit export, malformed/future rejection without mutation, then a
     // valid round-trip through the paste import boundary.
-    if (!(await page.locator('details.projectIO').getAttribute('open'))) {
+    if (!(await page.locator('details.projectIO').evaluate(el => el.open))) {
         await page.locator('details.projectIO summary').click();
     }
     const downloadPromise = page.waitForEvent('download');
@@ -1304,7 +1353,7 @@ async function recoveryConflictAndLayout(page) {
     );
 
     // The new status and project I/O controls must fit portrait and desktop.
-    if (!(await page.locator('details.projectIO').getAttribute('open'))) {
+    if (!(await page.locator('details.projectIO').evaluate(el => el.open))) {
         await page.locator('details.projectIO summary').click();
     }
     for (const width of [320, 390, 1280]) {

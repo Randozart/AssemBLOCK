@@ -41,7 +41,7 @@ Start here from a fresh checkout. The default assignment is **one verified packa
 - Keep portable mode first. A hidden target can still have authored source. Never erase overrides, unknown syntax, comments or unrelated project data to make a conversion succeed.
 - Distinguish preview, compiled output, measured execution and proof. Never equate passing examples with equivalence. Never use emulated time to claim target hardware speed.
 
-- Persist projects through `src/storage.bv` generations, never by adding storage fields to the portable `Project` JSON. Keep active-copy IDs and view preferences in separate keys. Until GAP-2026-12-17-08 is fixed, guard browser project decode at `MAX_BROWSER_PROJECT_BYTES` (16 KiB) and keep explicit export available for larger drafts.
+- Persist projects through `src/storage.bv` generations, never by adding storage fields to the portable `Project` JSON. Keep active-copy IDs and view preferences in separate keys. Browser project decode is expected to cover the full 512-instruction editor limit; do not add byte/size guards or primitive status snapshots around the typed project/storage helpers. Keep the 512-instruction browser autosave/import smoke green.
 - Native execution of user projects requires the isolation boundary in [execution](architecture/execution-model.md). Existing local fixture tests do not provide that boundary. Keep secrets, server details, logs and deployment handoffs private.
 
 ## Contract index

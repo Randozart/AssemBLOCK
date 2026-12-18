@@ -387,3 +387,19 @@ Evidence — portable label `save-002-autosave-independent-copies`; complete log
 Blockers — none in AssemBLOCK; browser autosave/import above 16 KiB remains intentionally guarded until the Briev `std/json` defect is fixed. The Briev checkout remains externally dirty and is preserved.
 
 Next — ACA-001 (`packages/foundation.md#aca-001`), *Make Academy use the shared project*.
+
+## SAVE-002 cleanup · done · 2026-12-18T14:40:00+01:00 · codex
+
+Baseline and plan — `a381ee2`; plan [save-002-remove-webstack-workarounds](../plans/2026-12-18-125321-save-002-remove-webstack-workarounds.md). Fixed compiler branch `fix/webstack-project-persistence-gaps` at `793ad7ecb` (quick gate 4593/4593; manifest `target/gate-results/20261218T132425Z-bd632184839e/manifest.json`; `wasm32_parity` 9/9; `ir_skeleton` 3/3; conformance sweep 1 passed).
+
+Changed files — `index.rbv`, `src/project.bv`, `src/storage.bv`, `smoke.cjs`, `ISSUES.md`, `README.md`, `CHANGES.md`, `docs/AGENT_GUIDE.md`, `docs/architecture/project-format.md`, `docs/implementation/PROGRESS.md` and this cleanup plan.
+
+Behavior — removed byte-wise `parseDecimalInt`/`parseStatusInt` in favour of `to_int` after canonical validation; removed `MAX_BROWSER_PROJECT_BYTES`, the 16 KiB autosave pause and **Large draft** state; replaced primitive snapshot/status adapters with typed `SaveAttempt`, `RecoveryAttempt` and `ImportAttempt` flow. The full 512-instruction browser path now autosaves, reloads, recovers, exports, clears and paste-imports without the old guard.
+
+Checks — 64/64 Briev tests across CORE-002, ISA-001, ISA-002, REG-001, SAVE-001, SAVE-002, EDIT-001, RUN-001, SRC-001 and UI-001; Chromium smoke passed including 512-instruction autosave/reload/import, 20 legacy fixtures with 38 QEMU target runs, five-instruction AArch64/RV64 checks, calculator/register/storage/recovery/conflict/layout checks; `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `git diff --check`, `praetor validate --warn --target src` and `--target docs` passed.
+
+Evidence — portable label `save-002-remove-webstack-workarounds`; full logs remain outside the checkout.
+
+Blockers — none in AssemBLOCK. The separate Briev shared-root namespace collision between identical private helper names remains open and is preserved via the `projectError` rename.
+
+Next — ACA-001 (`packages/foundation.md#aca-001`), *Make Academy use the shared project*.

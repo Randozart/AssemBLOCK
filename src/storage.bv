@@ -4,7 +4,7 @@
 // index; recovery verifies the current generation and falls back to the
 // previous verified copy. Project content stays in the SAVE-001 Project JSON;
 // no layout or session preferences are embedded in a generation.
-import { to_string } from "std/string";
+import { to_int, to_string } from "std/string";
 import { json_parse, json_stringify, JsonValue } from "std/json.bv";
 import {
     Body,
@@ -557,24 +557,13 @@ defn isDigitByte(value: Int) -> Bool {
     term value >= 48 && value <= 57;
 };
 
-// Explicit byte-wise parse avoids the webstack String -> Int cast defect
-// (GAP-2026-12-17-07). Callers validate canonical digits before using it.
-defn parseDecimalInt(text: String) -> Int {
-    let value: Int = 0;
-    foreach i in 0..text::Length {
-        let c: Int = byte_at(text, i);
-        when c >= 48 && c <= 57 { value = value * 10 + c - 48; };
-    };
-    term value;
-};
-
 defn parseGenerationSuffix(text: String) -> Int {
     when text::Length == 0 || text::Length > STORAGE_MAX_ID_DIGITS { term 0; };
     when byte_at(text, 0) < 49 || byte_at(text, 0) > 57 { term 0; };
     foreach i in 0..text::Length {
         when !isDigitByte(byte_at(text, i)) { term 0; };
     };
-    let value: Int = parseDecimalInt(text);
+    let value: Int = to_int(text);
     when value < 1 { term 0; };
     term value;
 };
@@ -716,7 +705,7 @@ defn projectFromDocumentStable(
     when moduleId::Length == 0 || moduleId::Length > STORAGE_MAX_ID_DIGITS {
         term Err([storageDiagnostic("invalid-module-id", "The project module id is not valid.")]);
     };
-    let moduleNumber: Int = parseDecimalInt(moduleId);
+    let moduleNumber: Int = to_int(moduleId);
     let nextNumber: Int = document.nextId;
     when nextNumber <= moduleNumber { nextNumber = moduleNumber + 1; };
     let modules: List<ProjectModule> = [];

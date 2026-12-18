@@ -97,12 +97,11 @@ shows a recovery notice and offers **Export copy**.
 - Project content and generation metadata live in project keys; active project
   ID and view/session preferences use separate keys. No layout state is
   embedded in a `.assemblock` file.
-- **Temporary browser limit:** Briev webstack's `std/json` parser currently
-  crashes around 254 parsed array entries. AssemBLOCK therefore guards
-  autosave and paste-import at 16 KiB. A larger draft remains fully editable
-  and can still be exported with **Export .assemblock** or **Download .bad**,
-  but autosave pauses with a visible **Large draft** notice until the compiler
-  defect recorded as GAP-2026-12-17-08 is fixed.
+- **Full browser limit:** the 512-instruction editor limit now autosaves,
+  reloads, recovers, exports and paste-imports through the browser JSON
+  parser without a separate size guard. The native SAVE-001/SAVE-002 contract
+  keeps its 2 MiB project limit. The browser path is exercised end to end in
+  `smoke.cjs` at 512 instructions.
 
 ## Verification
 

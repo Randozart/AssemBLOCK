@@ -1,8 +1,8 @@
 <head>
 <title>AssemBLOCK · Register lab</title>
 </head>
-import { to_lower_str, to_string } from "std/string.bv";
-import { is_ok, unwrap } from "std/result";
+import { to_int, to_lower_str, to_string } from "std/string.bv";
+import { is_ok } from "std/result";
 import { StringBuilder, append_char, append_str, into_string, new_builder } from "std/string_builder";
 import { local_get, local_set, local_remove } from "std/web/storage.bv";
 import { event_after, event_cancel, web_set_unload_warning } from "std/web/events.bv";
@@ -122,11 +122,6 @@ import {
     storageGet,
     storageSet
 } from "./src/storage.bv";
-
-// Briev webstack std/json currently crashes around 254 parsed array entries
-// (GAP-2026-12-17-08). Keep browser project decode below that cliff and leave
-// large drafts in the live editor with explicit export rather than crashing.
-const MAX_BROWSER_PROJECT_BYTES: Int = 16384;
 
 // UI-001: the typed Document is authoritative. The visible rows are a bounded
 // window over stable instruction IDs; no fixed-slot adapter remains.
@@ -920,9 +915,8 @@ txn drag_row(n: Int) [true][hand >= 0] {
 
 // ── SAVE-002: local generations, recovery and project exchange ─────────────
 // Browser storage is a thin adapter over the pure store in src/storage.bv.
-// Complex Result/struct values stay inside helper defns; transactions receive
-// only primitive status snapshots. This avoids a Briev WASM ABI lowering defect
-// for imported struct returns inside reactive transactions.
+// Transactions consume typed attempts and outcome structs directly; helper defns
+// keep project decode/encode and storage transforms outside the transaction body.
 defn project_data_url(text: String) -> String {
     let encodedUrl: StringBuilder = new_builder();
     encodedUrl = append_str(encodedUrl, "data:application/json;charset=utf-8,");
@@ -1016,158 +1010,106 @@ defn projectExportUrl(projectText: String) -> String {
     term project_data_url(projectText);
 };
 
-// Small status-string snapshots keep the transaction boundary primitive-only.
-// kind|number|flag|repair|message\n<project JSON>
-defn firstLine(text: String) -> String {
-    foreach i in 0..text::Length {
-        when byte_at(text, i) == 10 { term text[0:i]; };
-    };
-    term text;
+// Browser persistence adapters return typed outcomes; transactions consume
+// project and recovery structs directly rather than serializing them through
+// primitive status strings.
+struct SaveAttempt {
+    ok: Bool;
+    conflict: Bool;
+    generation: Int;
+    message: String;
 };
 
-defn afterFirstNewline(text: String) -> String {
-    foreach i in 0..text::Length {
-        when byte_at(text, i) == 10 { term text[i + 1:text::Length]; };
-    };
-    term "";
+struct RecoveryAttempt {
+    outcome: RecoveryOutcome;
+    repairFailed: Bool;
 };
 
-defn statusField(text: String, wanted: Int) -> String {
-    let line: String = firstLine(text);
-    let field: Int = 0;
-    let start: Int = 0;
-    foreach i in 0..line::Length {
-        when byte_at(line, i) == 124 {
-            when field == wanted { term line[start:i]; };
-            field += 1;
-            start = i + 1;
-        };
-    };
-    when field == wanted { term line[start:line::Length]; };
-    term "";
+struct ImportAttempt {
+    ok: Bool;
+    message: String;
+    moduleId: String;
+    moduleName: String;
+    profiles: List<String>;
+    fixtures: List<ProjectFixture>;
+    assets: List<ProjectAsset>;
 };
 
-defn allDigits(text: String) -> Bool {
-    when text::Length == 0 { term false; };
-    foreach i in 0..text::Length {
-        let c: Int = byte_at(text, i);
-        when c < 48 || c > 57 { term false; };
-    };
-    term true;
-};
-
-defn parseStatusInt(text: String) -> Int {
-    let value: Int = 0;
-    foreach i in 0..text::Length {
-        let c: Int = byte_at(text, i);
-        when c >= 48 && c <= 57 { value = value * 10 + c - 48; };
-    };
-    term value;
-};
-
-defn statusNumber(text: String) -> Int {
-    let part: String = statusField(text, 1);
-    when !allDigits(part) { term 0; };
-    term parseStatusInt(part);
-};
-
-defn statusKind(text: String) -> String {
-    term statusField(text, 0);
-};
-
-defn statusDetail(text: String) -> String {
-    term statusField(text, 1);
-};
-
-defn snapshotDocument(snapshot: String) -> Document {
-    let projectText: String = afterFirstNewline(snapshot);
-    let decoded: Result<Project, List<Diagnostic>> = projectDecode(projectText, defaultProjectLimits());
-    let document: Document = emptyDocument();
-    match decoded {
-        Ok(project) => {
-            let documentResult: Result<Document, List<Diagnostic>> = projectToDocument(project);
-            match documentResult {
-                Ok(inner) => { document = inner; },
-                Err(_) => {},
-            };
-        },
-        Err(_) => {},
-    };
-    term document;
-};
-
-defn snapshotProject(snapshot: String) -> Project {
-    let projectText: String = afterFirstNewline(snapshot);
-    let decoded: Result<Project, List<Diagnostic>> = projectDecode(projectText, defaultProjectLimits());
-    let built: Result<Project, List<Diagnostic>> =
-        projectFromDocumentStable(emptyDocument(), defaultModuleId(), "main", [], [], []);
-    let project: Project = match built {
-        Ok(emptyProject) => emptyProject,
-        Err(_) => Project {
-            schema: 1, nextId: "3", entry: "2", modules: [],
-            definitions: [], profiles: [], fixtures: [], assets: [],
-        },
-    };
-    match decoded {
-        Ok(inner) => { project = inner; },
-        Err(_) => {},
-    };
-    term project;
-};
-
-defn snapshotModuleId(snapshot: String) -> String {
-    let project: Project = snapshotProject(snapshot);
+defn moduleIdForProject(project: Project) -> String {
     when project.modules::Length == 0 { term defaultModuleId(); };
     term project.modules[0].id;
 };
 
-defn snapshotModuleName(snapshot: String) -> String {
-    let project: Project = snapshotProject(snapshot);
+defn moduleNameForProject(project: Project) -> String {
     when project.modules::Length == 0 { term "main"; };
     term project.modules[0].name;
 };
 
-defn snapshotProfiles(snapshot: String) -> List<String> {
-    term snapshotProject(snapshot).profiles;
-};
-
-defn snapshotFixtures(snapshot: String) -> List<ProjectFixture> {
-    term snapshotProject(snapshot).fixtures;
-};
-
-defn snapshotAssets(snapshot: String) -> List<ProjectAsset> {
-    term snapshotProject(snapshot).assets;
-};
-
-// Perform the staged browser write entirely behind a primitive status string.
-// The generation payload is written and read back through the recovery decoder
+// Perform the staged browser write and return the typed result. The
+// generation payload is written and read back through the recovery decoder
 // before the index pointer is replaced.
-defn autosaveAttempt(projectText: String, projectId: String, expectedGeneration: Int) -> String {
-    when projectText::Length == 0 { term "error|project-adapter"; };
-    when projectText::Length > MAX_BROWSER_PROJECT_BYTES {
-        term "error|large-draft-parser-limit";
+defn autosaveAttempt(projectText: String, projectId: String, expectedGeneration: Int) -> SaveAttempt {
+    when projectText::Length == 0 {
+        term SaveAttempt { ok: false, conflict: false, generation: 0, message: "project-adapter" };
     };
     let decoded: Result<Project, List<Diagnostic>> = projectDecode(projectText, defaultProjectLimits());
     let project: Project = match decoded {
         Ok(inner) => inner,
         Err(errors) => {
-            when errors::Length > 0 { term "error|" + errors[0].code; };
-            term "error|project-decode";
+            when errors::Length > 0 {
+                term SaveAttempt { ok: false, conflict: false, generation: 0, message: errors[0].code };
+            };
+            term SaveAttempt { ok: false, conflict: false, generation: 0, message: "project-decode" };
         },
     };
     let state: StorageState = browserIndexState(projectId);
     let outcome: SaveOutcome = save(state, projectId, project, expectedGeneration);
-    when outcome.conflict { term "conflict|" + to_string(outcome.generation); };
-    when !outcome.ok { term "error|" + outcome.message; };
+    when outcome.conflict {
+        term SaveAttempt {
+            ok: false,
+            conflict: true,
+            generation: outcome.generation,
+            message: outcome.message,
+        };
+    };
+    when !outcome.ok {
+        term SaveAttempt {
+            ok: false,
+            conflict: false,
+            generation: outcome.generation,
+            message: outcome.message,
+        };
+    };
     let genKey: String = generationKey(projectId, outcome.generation);
     let payload: String = storageGet(outcome.state, genKey, "");
-    when !local_set(genKey, payload) { term "error|quota-or-denied"; };
+    when !local_set(genKey, payload) {
+        term SaveAttempt {
+            ok: false,
+            conflict: false,
+            generation: outcome.generation,
+            message: "quota-or-denied",
+        };
+    };
     let readBack: String = local_get(genKey, "");
     let verified: Result<Project, List<Diagnostic>> = decodeProjectEnvelope(readBack, projectId, outcome.generation);
-    when !is_ok(verified) { term "error|verification-failed"; };
+    when !is_ok(verified) {
+        term SaveAttempt {
+            ok: false,
+            conflict: false,
+            generation: outcome.generation,
+            message: "verification-failed",
+        };
+    };
     let indexText: String = storageGet(outcome.state, indexKey(projectId), "");
-    when !local_set(indexKey(projectId), indexText) { term "error|index-write-failed"; };
-    term "ok|" + to_string(outcome.generation);
+    when !local_set(indexKey(projectId), indexText) {
+        term SaveAttempt {
+            ok: false,
+            conflict: false,
+            generation: outcome.generation,
+            message: "index-write-failed",
+        };
+    };
+    term SaveAttempt { ok: true, conflict: false, generation: outcome.generation, message: "" };
 };
 
 // Coalesce rapid edits: mark the session unsaved immediately, then encode and
@@ -1201,31 +1143,26 @@ txn autosave_now [true][count >= 0] {
     autosaveDetail = activeProjectId + " · next generation " + to_string(projectGeneration + 1);
     let projectText: String = currentProjectText();
     projectFileUrl = projectExportUrl(projectText);
-    let status: String = autosaveAttempt(projectText, activeProjectId, projectGeneration);
-    let kind: String = statusKind(status);
-    when kind == "ok" {
-        projectGeneration = statusNumber(status);
+    let attempt: SaveAttempt = autosaveAttempt(projectText, activeProjectId, projectGeneration);
+    when attempt.ok {
+        projectGeneration = attempt.generation;
         autosaveShort = "Saved";
         autosaveLabel = "Saved · generation " + to_string(projectGeneration);
         autosaveDetail = "Local autosave · " + activeProjectId + " · export available";
         autosaveDirty = false;
         web_set_unload_warning(false);
     };
-    when kind == "conflict" {
-        autosaveShort = "Conflict";
-        autosaveLabel = "Unsaved · revision conflict";
-        autosaveDetail = "Storage advanced to generation " + to_string(statusNumber(status))
-            + ". Export this copy, then reload or recover the stored project.";
-        autosaveDirty = true;
-        web_set_unload_warning(true);
-    };
-    when kind == "error" {
-        autosaveShort = "Unsaved";
-        autosaveLabel = "Unsaved · local write failed";
-        autosaveDetail = "Could not save (" + statusDetail(status) + "). Export your project to keep this copy.";
-        when statusDetail(status) == "large-draft-parser-limit" {
-            autosaveLabel = "Large draft · autosave paused";
-            autosaveDetail = "This draft exceeds the 16 KB browser save guard. Export .assemblock or .bad to keep it.";
+    when !attempt.ok {
+        when attempt.conflict {
+            autosaveShort = "Conflict";
+            autosaveLabel = "Unsaved · revision conflict";
+            autosaveDetail = "Storage advanced to generation " + to_string(attempt.generation)
+                + ". Export this copy, then reload or recover the stored project.";
+        };
+        when !attempt.conflict {
+            autosaveShort = "Unsaved";
+            autosaveLabel = "Unsaved · local write failed";
+            autosaveDetail = "Could not save (" + attempt.message + "). Export your project to keep this copy.";
         };
         autosaveDirty = true;
         web_set_unload_warning(true);
@@ -1233,32 +1170,21 @@ txn autosave_now [true][count >= 0] {
     term;
 };
 
-// Build a primitive recovery snapshot and persist a repaired index if the
-// previous verified copy had to be used.
-defn recoverSnapshot(projectId: String) -> String {
+// Run recovery and persist a repaired index if the previous verified copy had
+// to be used. The project and state stay typed instead of passing through JSON.
+defn recoveryAttempt(projectId: String) -> RecoveryAttempt {
     let state: StorageState = browserRecoveryState(projectId);
     let found: RecoveryOutcome = recover(state, projectId);
-    when !found.ok {
-        term "none|" + found.message + "\n";
-    };
     let repairFailed: Bool = false;
-    when found.recovered {
-        let repairedIndex: String = storageGet(found.state, indexKey(projectId), "");
-        when repairedIndex::Length > 0 {
-            when !local_set(indexKey(projectId), repairedIndex) { repairFailed = true; };
+    when found.ok {
+        when found.recovered {
+            let repairedIndex: String = storageGet(found.state, indexKey(projectId), "");
+            when repairedIndex::Length > 0 {
+                when !local_set(indexKey(projectId), repairedIndex) { repairFailed = true; };
+            };
         };
     };
-    let encoded: Result<String, List<Diagnostic>> = projectEncode(found.project);
-    let projectJson: String = match encoded {
-        Ok(inner) => inner,
-        Err(_) => "",
-    };
-    let recoveredFlag: String = "0";
-    when found.recovered { recoveredFlag = "1"; };
-    let repairFlag: String = "0";
-    when repairFailed { repairFlag = "1"; };
-    term "ok|" + to_string(found.generation) + "|" + recoveredFlag + "|" + repairFlag
-        + "|" + found.message + "\n" + projectJson;
+    term RecoveryAttempt { outcome: found, repairFailed: repairFailed };
 };
 
 // Load the active namespace, verify the current generation (falling back to the
@@ -1269,10 +1195,17 @@ txn recover_project(showFailure: Int) [true][count >= 0] {
         event_cancel(autosaveTimer);
         autosaveTimer = 0;
     };
-    let snapshot: String = recoverSnapshot(activeProjectId);
-    let kind: String = statusKind(snapshot);
-    when kind == "ok" {
-        documents = [snapshotDocument(snapshot)];
+    let attempt: RecoveryAttempt = recoveryAttempt(activeProjectId);
+    let found: RecoveryOutcome = attempt.outcome;
+    when found.ok {
+        let recoveredProject: Project = found.project;
+        let converted: Result<Document, List<Diagnostic>> = projectToDocument(recoveredProject);
+        let document: Document = emptyDocument();
+        match converted {
+            Ok(inner) => { document = inner; },
+            Err(_) => {},
+        };
+        documents = [document];
         history = historyNew();
         selectedId = "";
         slot = 0;
@@ -1282,26 +1215,25 @@ txn recover_project(showFailure: Int) [true][count >= 0] {
         dragOp = 0;
         dragId = "";
         dragRow = 0;
-        projectModuleId = snapshotModuleId(snapshot);
-        projectModuleName = snapshotModuleName(snapshot);
-        projectProfiles = snapshotProfiles(snapshot);
-        projectFixtures = snapshotFixtures(snapshot);
-        projectAssets = snapshotAssets(snapshot);
-        projectGeneration = statusNumber(snapshot);
-        let wasRecovered: Bool = statusField(snapshot, 2) == "1";
-        let repairFailed: Bool = statusField(snapshot, 3) == "1";
-        let message: String = statusField(snapshot, 4);
+        projectModuleId = defaultModuleId();
+        when recoveredProject.modules::Length > 0 { projectModuleId = recoveredProject.modules[0].id; };
+        projectModuleName = "main";
+        when recoveredProject.modules::Length > 0 { projectModuleName = recoveredProject.modules[0].name; };
+        projectProfiles = recoveredProject.profiles;
+        projectFixtures = recoveredProject.fixtures;
+        projectAssets = recoveredProject.assets;
+        projectGeneration = found.generation;
         reset_execution();
         sync_view(1);
         projectFileUrl = projectExportUrl(currentProjectText());
-        when wasRecovered {
-            recoveryNotice = message;
+        when found.recovered {
+            recoveryNotice = found.message;
             autosaveShort = "Recovered";
             autosaveLabel = "Recovered · generation " + to_string(projectGeneration);
             autosaveDetail = "Previous verified copy restored · export available";
             projectIoNotice = "Recovered generation " + to_string(projectGeneration) + " from local storage.";
         };
-        when !wasRecovered {
+        when !found.recovered {
             recoveryNotice = "";
             autosaveShort = "Saved";
             autosaveLabel = "Saved · generation " + to_string(projectGeneration);
@@ -1309,7 +1241,7 @@ txn recover_project(showFailure: Int) [true][count >= 0] {
             projectIoNotice = "";
         };
         autosaveDirty = false;
-        when repairFailed {
+        when attempt.repairFailed {
             autosaveShort = "Unsaved";
             autosaveLabel = "Recovered in memory · index repair failed";
             autosaveDetail = "The previous copy loaded, but local storage refused to repair its index. Export this project.";
@@ -1317,7 +1249,7 @@ txn recover_project(showFailure: Int) [true][count >= 0] {
         };
         web_set_unload_warning(autosaveDirty);
     };
-    when kind == "none" {
+    when !found.ok {
         autosaveShort = "Local draft";
         autosaveLabel = "Local draft";
         autosaveDetail = "No verified save yet · project export is available";
@@ -1335,41 +1267,67 @@ txn recover_project(showFailure: Int) [true][count >= 0] {
 };
 
 txn boot_project [true][count >= 0] {
-    // Use the fallback directly: taking ::Length of a foreign-returned String
-    // inside a transaction is another Briev WASM ABI weak spot.
-    activeProjectId = local_get(activeProjectKey(), "main");
+    let storedId: String = local_get(activeProjectKey(), "main");
+    when storedId::Length > 0 { activeProjectId = storedId; };
     recover_project(0);
     term;
 };
 
-// Validate an explicit import before returning a primitive snapshot. The
-// snapshot body is canonical project JSON, so the transaction can reuse the
-// same metadata/document helpers as recovery.
-defn importProjectSnapshot(text: String) -> String {
-    let snapshot: String = "err|Paste an exported project first.";
-    when text::Length > 0 && text::Length <= MAX_BROWSER_PROJECT_BYTES {
-        let decoded: Result<Project, List<Diagnostic>> = projectDecode(text, defaultProjectLimits());
-        match decoded {
-            Ok(project) => {
-                let encoded: Result<String, List<Diagnostic>> = projectEncode(project);
-                match encoded {
-                    Ok(projectText) => { snapshot = "ok\n" + projectText; },
-                    Err(errors) => {
-                        when errors::Length > 0 { snapshot = "err|" + errors[0].message; };
-                    },
-                };
-            },
-            Err(errors) => {
-                when errors::Length > 0 {
-                    snapshot = "err|" + errors[0].code + " · " + errors[0].message;
-                };
-            },
-        };
+// Validate a pasted project's metadata outside the transaction boundary. The
+// transaction adopts the returned metadata and gets the Document directly from
+// importDocument so no aggregate lives inside this temporary struct image.
+defn importFailed(message: String) -> ImportAttempt {
+    term ImportAttempt {
+        ok: false,
+        message: message,
+        moduleId: defaultModuleId(),
+        moduleName: "main",
+        profiles: [],
+        fixtures: [],
+        assets: [],
     };
-    when text::Length > MAX_BROWSER_PROJECT_BYTES {
-        snapshot = "err|Project exceeds the 16 KB browser import guard. This avoids a Briev JSON parser defect; export smaller drafts or use the desktop importer.";
+};
+
+defn importAttempt(text: String) -> ImportAttempt {
+    when text::Length == 0 { term importFailed("Paste an exported project first."); };
+    let decoded: Result<Project, List<Diagnostic>> = projectDecode(text, defaultProjectLimits());
+    let project: Project = match decoded {
+        Ok(inner) => inner,
+        Err(errors) => {
+            when errors::Length > 0 {
+                term importFailed(errors[0].code + " · " + errors[0].message);
+            };
+            term importFailed("project decode failed");
+        },
     };
-    term snapshot;
+    let converted: Result<Document, List<Diagnostic>> = projectToDocument(project);
+    when !is_ok(converted) { term importFailed("project conversion failed"); };
+    term ImportAttempt {
+        ok: true,
+        message: "",
+        moduleId: moduleIdForProject(project),
+        moduleName: moduleNameForProject(project),
+        profiles: project.profiles,
+        fixtures: project.fixtures,
+        assets: project.assets,
+    };
+};
+
+// Return the converted Document directly; keeping an aggregate Document inside
+// a returned metadata struct would hand the documents list a pointer into the
+// temporary struct image rather than a standalone document value.
+defn importDocument(text: String) -> Document {
+    let decoded: Result<Project, List<Diagnostic>> = projectDecode(text, defaultProjectLimits());
+    let project: Project = match decoded {
+        Ok(inner) => inner,
+        Err(_) => { term emptyDocument(); },
+    };
+    let converted: Result<Document, List<Diagnostic>> = projectToDocument(project);
+    let document: Document = match converted {
+        Ok(inner) => inner,
+        Err(_) => emptyDocument(),
+    };
+    term document;
 };
 
 // Explicit import validates the whole SAVE-001 project before touching live
@@ -1380,11 +1338,10 @@ txn import_project [true][count >= 0] {
         event_cancel(autosaveTimer);
         autosaveTimer = 0;
     };
-    projectIoNotice = "Validating project…";
-    let snapshot: String = importProjectSnapshot(importProjectText);
-    let kind: String = statusKind(snapshot);
-    when kind == "ok" {
-        documents = [snapshotDocument(snapshot)];
+    let attempt: ImportAttempt = importAttempt(importProjectText);
+    when attempt.ok {
+        let document: Document = importDocument(importProjectText);
+        documents = [document];
         history = historyNew();
         selectedId = "";
         slot = 0;
@@ -1394,19 +1351,19 @@ txn import_project [true][count >= 0] {
         dragOp = 0;
         dragId = "";
         dragRow = 0;
-        projectModuleId = snapshotModuleId(snapshot);
-        projectModuleName = snapshotModuleName(snapshot);
-        projectProfiles = snapshotProfiles(snapshot);
-        projectFixtures = snapshotFixtures(snapshot);
-        projectAssets = snapshotAssets(snapshot);
+        projectModuleId = attempt.moduleId;
+        projectModuleName = attempt.moduleName;
+        projectProfiles = attempt.profiles;
+        projectFixtures = attempt.fixtures;
+        projectAssets = attempt.assets;
         recoveryNotice = "";
         reset_execution();
         sync_view(1);
         autosave_now();
         projectIoNotice = "Project validated and imported. " + autosaveLabel + ".";
     };
-    when kind == "err" {
-        projectIoNotice = "Import rejected: " + statusDetail(snapshot);
+    when !attempt.ok {
+        projectIoNotice = "Import rejected: " + attempt.message;
     };
     term;
 };
@@ -1419,26 +1376,65 @@ defn nextForkId() -> String {
     term "";
 };
 
-defn forkAttempt(projectText: String, sourceId: String, targetId: String) -> String {
-    when projectText::Length == 0 { term "error|project-unavailable"; };
+defn forkAttempt(projectText: String, sourceId: String, targetId: String) -> SaveAttempt {
+    when projectText::Length == 0 {
+        term SaveAttempt { ok: false, conflict: false, generation: 0, message: "project-unavailable" };
+    };
     let decoded: Result<Project, List<Diagnostic>> = projectDecode(projectText, defaultProjectLimits());
     let project: Project = match decoded {
         Ok(inner) => inner,
-        Err(_) => { term "error|project-decode"; },
+        Err(_) => {
+            term SaveAttempt { ok: false, conflict: false, generation: 0, message: "project-decode" };
+        },
     };
     let outcome: SaveOutcome = forkProject(storageEmpty(), sourceId, targetId, project);
-    when outcome.conflict { term "conflict|" + to_string(outcome.generation); };
-    when !outcome.ok { term "error|" + outcome.message; };
+    when outcome.conflict {
+        term SaveAttempt {
+            ok: false,
+            conflict: true,
+            generation: outcome.generation,
+            message: outcome.message,
+        };
+    };
+    when !outcome.ok {
+        term SaveAttempt {
+            ok: false,
+            conflict: false,
+            generation: outcome.generation,
+            message: outcome.message,
+        };
+    };
     let targetKey: String = generationKey(targetId, outcome.generation);
     let payload: String = storageGet(outcome.state, targetKey, "");
-    when !local_set(targetKey, payload) { term "error|quota-or-denied"; };
+    when !local_set(targetKey, payload) {
+        term SaveAttempt {
+            ok: false,
+            conflict: false,
+            generation: outcome.generation,
+            message: "quota-or-denied",
+        };
+    };
     let readBack: String = local_get(targetKey, "");
     let verified: Result<Project, List<Diagnostic>> =
         decodeProjectEnvelope(readBack, targetId, outcome.generation);
-    when !is_ok(verified) { term "error|verification-failed"; };
+    when !is_ok(verified) {
+        term SaveAttempt {
+            ok: false,
+            conflict: false,
+            generation: outcome.generation,
+            message: "verification-failed",
+        };
+    };
     let targetIndex: String = storageGet(outcome.state, indexKey(targetId), "");
-    when !local_set(indexKey(targetId), targetIndex) { term "error|index-write-failed"; };
-    term "ok|" + to_string(outcome.generation);
+    when !local_set(indexKey(targetId), targetIndex) {
+        term SaveAttempt {
+            ok: false,
+            conflict: false,
+            generation: outcome.generation,
+            message: "index-write-failed",
+        };
+    };
+    term SaveAttempt { ok: true, conflict: false, generation: outcome.generation, message: "" };
 };
 
 // Fork saves the current project into a fresh namespace at generation 1. The
@@ -1455,11 +1451,10 @@ txn fork_current [true][count >= 0] {
         projectIoNotice = "Fork failed: no free copy name was available.";
     };
     when targetId != "" {
-        let status: String = forkAttempt(currentProjectText(), sourceId, targetId);
-        let kind: String = statusKind(status);
-        when kind == "ok" {
+        let attempt: SaveAttempt = forkAttempt(currentProjectText(), sourceId, targetId);
+        when attempt.ok {
             activeProjectId = targetId;
-            projectGeneration = statusNumber(status);
+            projectGeneration = attempt.generation;
             local_set(activeProjectKey(), targetId);
             recoveryNotice = "";
             autosaveShort = "Saved";
@@ -1470,8 +1465,8 @@ txn fork_current [true][count >= 0] {
             web_set_unload_warning(false);
             projectFileUrl = projectExportUrl(currentProjectText());
         };
-        when kind == "error" {
-            projectIoNotice = "Fork failed (" + statusDetail(status) + "). The original remains active and unchanged.";
+        when !attempt.ok {
+            projectIoNotice = "Fork failed (" + attempt.message + "). The original remains active and unchanged.";
         };
     };
     term;
