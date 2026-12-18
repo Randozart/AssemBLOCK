@@ -98,7 +98,7 @@ async function exercise(page) {
     await expectValue(6);
     await click('step');
     await expectValue(12);
-    assert.match(await page.innerText('.status'), /Delivered/);
+    assert.match(await page.innerText('.status'), /Executed 2 \/ 2/);
     assert.equal(await page.getAttribute('article.source', 'data-model-count'), '2');
     assert.equal(await page.getAttribute('article.source small', 'data-model-error'), '');
     const source = await page.textContent('#source');
@@ -119,8 +119,7 @@ async function exercise(page) {
     await expectValue(0);
     assert.equal(await page.locator('.row:visible').count(), 5);
     await click('academy');
-    await page.getByText('Double the shipment').waitFor();
-    assert.doesNotMatch(await page.innerText('.status'), /Delivered/);
+    await page.getByText('Load the parcel count').waitFor();
     await click('reset');
     await expectValue(0);
     await click('clear');
@@ -1376,6 +1375,238 @@ async function recoveryConflictAndLayout(page) {
     console.log('Passed truncated-generation recovery, conflict protection and project I/O layout checks');
 }
 
+async function academyCampaign(page) {
+    const click = id => page.click('#' + id);
+    const select = (id, value) => page.selectOption('#' + id, String(value));
+    const text = async sel => ((await page.textContent(sel)) || '').trim();
+    const waitTitle = title => page.waitForFunction(
+        t => ((document.querySelector('.academyContent h1')?.textContent) || '').trim() === t,
+        title,
+        { timeout: 15000 }
+    );
+    const waitStars = stars => page.waitForFunction(
+        v => ((document.querySelector('#academyStars')?.textContent) || '').trim() === v,
+        stars,
+        { timeout: 15000 }
+    );
+    const waitBest = best => page.waitForFunction(
+        v => ((document.querySelector('#academyBest')?.textContent) || '').trim() === v,
+        best,
+        { timeout: 15000 }
+    );
+    const waitNotice = part => page.waitForFunction(
+        p => ((document.querySelector('#academyNotice')?.textContent) || '').includes(p),
+        part,
+        { timeout: 15000 }
+    );
+    const waitInput = part => page.waitForFunction(
+        p => ((document.querySelector('#academyFixtureInput')?.textContent) || '').includes(p),
+        part,
+        { timeout: 15000 }
+    );
+    const waitValue = value => page.waitForFunction(
+        v => document.querySelector('#value')?.textContent === String(v),
+        value,
+        { timeout: 15000 }
+    );
+    const openProjectIO = async () => {
+        if (!(await page.locator('details.projectIO').evaluate(el => el.open))) {
+            await page.locator('details.projectIO summary').click();
+        }
+    };
+
+    await freshPage(page);
+    await waitTitle('Load the parcel count');
+    await page.waitForFunction(() => document.querySelector('#stage1')?.classList.contains('locked'), undefined, { timeout: 15000 });
+    assert(await page.locator('#stage2').evaluate(el => el.classList.contains('locked')));
+    assert.equal(await text('#academyStars'), '☆☆☆');
+    assert.equal(await text('#academyBest'), 'Best: not yet');
+    assert.equal(await page.locator('.criteria li').count(), 3);
+    assert.match(await text('#academyCriterion0'), /r0 is 6 on every input/);
+    assert.equal(await page.locator('.criteria li.met').count(), 0);
+
+    // Locked stages refuse until the previous best reaches the threshold.
+    await click('stage1');
+    await waitNotice('Earn 2 stars');
+    await waitTitle('Load the parcel count');
+    assert(await page.locator('#stage1').evaluate(el => el.classList.contains('locked')));
+
+    // A failing check is visible and does not save, award or unlock.
+    await click('checkAcademy');
+    await waitNotice('Not saved');
+    assert.equal(await text('#academyStars'), '☆☆☆');
+    assert.equal(await page.locator('.attemptBtn').count(), 0);
+    assert(await page.locator('#stage1').evaluate(el => el.classList.contains('locked')));
+
+    // MOV: the tray adds the first block; fixture input drives Step, and checks unlock Double.
+    await click('mov');
+    await page.waitForFunction(() => (document.querySelector('.saveStrip')?.textContent || '').includes('Saved'), undefined, { timeout: 15000 });
+    await waitValue(0);
+    await click('step');
+    await waitValue(6);
+    assert.match((await page.innerText('.status')).replace(/\s+/g, ' '), /Executed 1 \/ 1/);
+    await click('checkAcademy');
+    await waitStars('★★★');
+    await waitBest('Best: ★★★');
+    await waitNotice('Saved attempt #1');
+    await page.waitForFunction(() => !document.querySelector('#stage1')?.classList.contains('locked'), undefined, { timeout: 15000 });
+    assert.equal(await page.locator('.attemptBtn').count(), 1);
+    assert.equal(await text('#stage0 .stageCopy small'), '★★★');
+    assert.equal(await page.locator('.criteria li.met').count(), 3);
+
+    // Reload keeps the credited attempt and unlock. Capture this project as a later import probe.
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await waitTitle('Load the parcel count');
+    await waitBest('Best: ★★★');
+    await page.waitForFunction(() => !document.querySelector('#stage1')?.classList.contains('locked'), undefined, { timeout: 15000 });
+    assert.equal(await page.locator('.attemptBtn').count(), 1);
+    await openProjectIO();
+    const movDownload = page.waitForEvent('download');
+    await click('projectDownload');
+    const movDownloaded = await movDownload;
+    const movExport = readFileSync(await movDownloaded.path(), 'utf8');
+    assert.equal(JSON.parse(movExport).modules[0].bodies[0].instructions.length, 1);
+
+    // Double: the selected fixture is live input; constant 12 fails input 9.
+    await click('stage1');
+    await waitTitle('Double the shipment');
+    await waitInput('r0=6');
+    await waitValue(6);
+    await click('clear');
+    await click('mov');
+    await click('add');
+    await click('checkAcademy');
+    await waitStars('☆☆☆');
+    await page.waitForFunction(
+        () => (document.querySelector('#academyFailure')?.textContent || '').includes('nine'),
+        undefined,
+        { timeout: 15000 }
+    );
+    assert.match(await text('#academyFailure'), /expected r0=18; got r0=12/);
+    assert.equal(await page.locator('.attemptBtn').count(), 0);
+    assert(await page.locator('#stage2').evaluate(el => el.classList.contains('locked')));
+
+    // Build a 2-star solution in Developer; opening Developer alone awards nothing,
+    // returning to Academy rechecks, saves and unlocks Calculator.
+    await click('clear');
+    await click('openDeveloper');
+    await page.waitForFunction(() => {
+        const btn = document.querySelector('#returnAcademy');
+        return btn && btn.getBoundingClientRect().width > 0;
+    }, undefined, { timeout: 15000 });
+    assert.equal(await text('#academyBest'), 'Best: not yet');
+    assert.equal(await page.locator('.attemptBtn').count(), 0);
+    assert(await page.locator('#stage2').evaluate(el => el.classList.contains('locked')));
+    await click('clear');
+    await click('add');
+    await select('dst', 1);
+    await select('lhs', 1);
+    await select('rhs', 1);
+    await click('op14');
+    assert.match(await text('#source'), /and r1, r1, r1/);
+    await click('returnAcademy');
+    await waitTitle('Double the shipment');
+    await waitStars('★★☆');
+    await waitBest('Best: ★★☆');
+    await waitNotice('Saved attempt #1');
+    await page.waitForFunction(() => !document.querySelector('#stage2')?.classList.contains('locked'), undefined, { timeout: 15000 });
+    assert.equal(await page.locator('.attemptBtn').count(), 1);
+
+    // Reopen the 2-star copy, improve it to the single ADD and keep both attempts.
+    await page.locator('.attemptBtn').first().click();
+    await waitNotice('Reopened attempt #1');
+    assert.match(await text('#source'), /and r1, r1, r1/);
+    await click('clear');
+    await click('add');
+    await click('checkAcademy');
+    await waitStars('★★★');
+    await waitBest('Best: ★★★');
+    await waitNotice('Saved attempt #2');
+    assert.equal(await page.locator('.attemptBtn').count(), 2);
+    const attemptRows = (await page.locator('.attemptBtn').allInnerTexts()).map(t => t.replace(/\s+/g, ' '));
+    assert.match(attemptRows[0], /Attempt 1/);
+    assert.match(attemptRows[0], /2\/3/);
+    assert.match(attemptRows[1], /Attempt 2/);
+    assert.match(attemptRows[1], /3\/3/);
+    assert(await page.locator('.attemptBtn').nth(1).evaluate(el => el.classList.contains('best')));
+
+    // Fork copy has its own project namespace but never changes Academy best/attempts.
+    const bestBeforeFork = await text('#academyBest');
+    const attemptsBeforeFork = await page.locator('.attemptBtn').count();
+    await openProjectIO();
+    await click('forkProject');
+    await page.waitForFunction(() => (document.querySelector('.ioNotice')?.textContent || '').includes('Forked to copy-1'), undefined, { timeout: 15000 });
+    assert.equal(await page.evaluate(() => localStorage.getItem('assemblock:v1:active')), 'copy-1');
+    assert.equal(await text('#academyBest'), bestBeforeFork);
+    assert.equal(await page.locator('.attemptBtn').count(), attemptsBeforeFork);
+
+    // Calculator: build ADD r0,r0,r1 in Developer and return; width fixtures drive
+    // live values and carry/overflow flags.
+    await click('stage2');
+    await waitTitle('Word calculator: 255 + 1');
+    await waitInput('8-bit unsigned');
+    assert.equal(await text('#academyBest'), 'Best: not yet');
+    await click('clear');
+    await click('openDeveloper');
+    assert.equal(await text('#academyBest'), 'Best: not yet');
+    await click('clear');
+    await select('dst', 0);
+    await select('lhs', 0);
+    await select('rhs', 1);
+    await click('op12');
+    assert.match(await text('#source'), /add r0, r0, r1/);
+    assert.equal(await page.locator('.attemptBtn').count(), 0);
+    await click('returnAcademy');
+    await waitTitle('Word calculator: 255 + 1');
+    await waitStars('★★★');
+    await waitBest('Best: ★★★');
+    await waitNotice('Saved attempt #1');
+    await page.waitForFunction(() => (document.querySelector('.saveStrip')?.textContent || '').includes('Saved'), undefined, { timeout: 15000 });
+
+    await page.locator('.fixtureBtn').nth(1).click();
+    await waitInput('16-bit unsigned');
+    await waitValue(255);
+    await click('step');
+    await waitValue(256);
+    await page.locator('.fixtureBtn').nth(2).click();
+    await waitInput('8-bit signed');
+    await waitValue(127);
+    await click('step');
+    await waitValue(-128);
+    assert.match(await text('#carryFlag'), /0 · clear/);
+    assert.match(await text('#overflowFlag'), /1 · set/);
+
+    // Reload keeps every stage best and the selected Calculator stage.
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await waitTitle('Word calculator: 255 + 1');
+    await waitBest('Best: ★★★');
+    assert.equal(await page.locator('.attemptBtn').count(), 1);
+    assert.equal(await text('#stage0 .stageCopy small'), '★★★');
+    assert.equal(await text('#stage1 .stageCopy small'), '★★★');
+
+    // A fresh browser import of a correct project shows the provisional result but
+    // cannot award best stars or unlock a stage without an Academy check/attempt.
+    await freshPage(page);
+    await waitTitle('Load the parcel count');
+    await waitBest('Best: not yet');
+    await openProjectIO();
+    await page.fill('#importProject', movExport);
+    await page.waitForTimeout(80);
+    await click('importProjectBtn');
+    await page.waitForFunction(() => (document.querySelector('.ioNotice')?.textContent || '').includes('Project validated and imported'), undefined, { timeout: 15000 });
+    await waitStars('★★★');
+    assert.equal(await text('#academyBest'), 'Best: not yet');
+    assert(await page.locator('#stage1').evaluate(el => el.classList.contains('locked')));
+    assert.equal(await page.locator('.attemptBtn').count(), 0);
+    await page.evaluate(() => localStorage.setItem('assemblock:v1:academy:progress', '{"stars":3,"unlocked":true}'));
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await waitTitle('Load the parcel count');
+    await waitBest('Best: not yet');
+    assert(await page.locator('#stage1').evaluate(el => el.classList.contains('locked')));
+    assert.equal(await page.locator('.attemptBtn').count(), 0);
+    console.log('Passed Academy campaign, attempt history, stage locks, Developer return and import isolation');
+}
+
 async function main() {
     const browser = await chromium.launch();
     try {
@@ -1395,6 +1626,7 @@ async function main() {
         await autosaveAndProjectIO(page);
         await recoveryConflictAndLayout(page);
         await legacyBoundary(page, source);
+        await academyCampaign(page);
         for (const width of [320, 390, 768, 801, 1024, 1152, 1366]) {
             await page.setViewportSize({ width, height: 800 });
             assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));

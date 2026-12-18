@@ -17,7 +17,7 @@ Allowed states are queued, active, review, blocked and done. Transition from que
 | REG-001 | I | ISA-002 | done | [Profile register banks](packages/foundation.md#reg-001) |
 | SAVE-001 | I | UI-001 | done | [Portable project exchange](packages/foundation.md#save-001) |
 | SAVE-002 | I | SAVE-001 | done | [Autosave and independent copies](packages/foundation.md#save-002) |
-| ACA-001 | I | SAVE-002 ISA-002 | queued | [Make Academy use the shared project](packages/foundation.md#aca-001) |
+| ACA-001 | I | SAVE-002 ISA-002 | done | [Make Academy use the shared project](packages/foundation.md#aca-001) |
 | FLOW-001 | II | UI-001 | queued | [Labels and branches](packages/control.md#flow-001) |
 | FLOW-002 | II | FLOW-001 | queued | [Synchronized control-flow graph](packages/control.md#flow-002) |
 | DBG-001 | II | FLOW-001 | queued | [Breakpoints and deterministic stepping](packages/control.md#dbg-001) |

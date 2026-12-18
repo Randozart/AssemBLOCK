@@ -1,0 +1,212 @@
+// ACA-001: canonical assignment fixtures and the one-to-three-star evaluator.
+// Expected results are written from the assignment contract, independent of the
+// browser attempt store.
+import {
+    AcademyResult,
+    assignmentAt,
+    assignmentById,
+    assignmentCount,
+    academyVersion,
+    evaluateAttempt,
+    fixtureAt,
+    fixtureCountAt,
+    fixturesFor,
+    unlockStars
+} from "../src/academy.bv";
+import {
+    Body,
+    Definition,
+    Document,
+    Instruction
+} from "../src/program.bv";
+
+defn movIns(id: String, dst: Int, literal: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: 1, dst: dst, lhs: 0, rhs: 0, literal: literal,
+        overrideMask: 0, callTargetId: "", authored: "",
+    };
+};
+
+defn addIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: 2, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+        overrideMask: 0, callTargetId: "", authored: "",
+    };
+};
+
+defn andIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: 4, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+        overrideMask: 0, callTargetId: "", authored: "",
+    };
+};
+
+defn program(instructions: List<Instruction>) -> Document {
+    let bodies: List<Body> = [];
+    bodies <- Body {
+        id: "1", kind: "entry", name: "shipment", instructions: instructions,
+    };
+    let definitions: List<Definition> = [];
+    term Document {
+        revision: 0,
+        nextId: instructions::Length + 3,
+        entryBodyId: "1",
+        bodies: bodies,
+        definitions: definitions,
+    };
+};
+
+defn one(instruction: Instruction) -> Document {
+    let instructions: List<Instruction> = [];
+    instructions <- instruction;
+    term program(instructions);
+};
+
+defn two(first: Instruction, second: Instruction) -> Document {
+    let instructions: List<Instruction> = [];
+    instructions <- first;
+    instructions <- second;
+    term program(instructions);
+};
+
+defn three(first: Instruction, second: Instruction, third: Instruction) -> Document {
+    let instructions: List<Instruction> = [];
+    instructions <- first;
+    instructions <- second;
+    instructions <- third;
+    term program(instructions);
+};
+
+test catalog_has_three_versioned_assignments {
+    expect assignmentCount() == 3;
+    expect academyVersion() == 1;
+    expect unlockStars() == 2;
+    let first: String = assignmentAt(0).id;
+    let second: String = assignmentAt(1).id;
+    let third: String = assignmentAt(2).id;
+    expect first == "mov";
+    expect second == "double";
+    expect third == "calculator";
+    expect assignmentById("double").version == 1;
+    expect fixtureCountAt("mov", 1) == 2;
+    expect fixtureCountAt("double", 1) == 5;
+    expect fixtureCountAt("calculator", 1) == 4;
+    let nine = fixtureAt("double", 1, 1);
+    expect nine.name == "nine";
+    expect nine.r0 == 9;
+    expect nine.expectedR0 == 18;
+};
+
+test mov_assignment_uses_all_three_criteria {
+    let correct: AcademyResult = evaluateAttempt("mov", 1, one(movIns("2", 0, 6)));
+    expect correct.valid;
+    expect correct.stars == 3;
+    expect correct.fixtureTotal == 2;
+    expect correct.firstFailure == "";
+    expect correct.criteria[0].earned;
+    expect correct.criteria[1].earned;
+    expect correct.criteria[2].earned;
+
+    let wrong: AcademyResult = evaluateAttempt("mov", 1, one(movIns("2", 0, 9)));
+    expect wrong.stars == 0;
+    expect wrong.firstFailure != "";
+    expect wrong.fixtureName == "fresh registers";
+    expect wrong.expected == "r0=6";
+    expect wrong.actual == "r0=9";
+
+    let clobber: AcademyResult = evaluateAttempt(
+        "mov", 1, two(movIns("2", 0, 6), movIns("3", 1, 0))
+    );
+    expect clobber.stars == 1;
+    expect clobber.criteria[0].earned;
+    expect clobber.criteria[1].earned == false;
+    expect clobber.criteria[2].earned == false;
+
+    let noOp: AcademyResult = evaluateAttempt(
+        "mov", 1, two(andIns("2", 1, 1, 1), movIns("3", 0, 6))
+    );
+    expect noOp.stars == 2;
+    expect noOp.criteria[0].earned;
+    expect noOp.criteria[1].earned;
+    expect noOp.criteria[2].earned == false;
+    expect noOp.longestSteps == 2;
+};
+
+test double_assignment_varies_inputs_and_rejects_constant_twelve {
+    let addSelf: AcademyResult = evaluateAttempt(
+        "double", 1, one(addIns("2", 0, 0, 0))
+    );
+    expect addSelf.valid;
+    expect addSelf.stars == 3;
+    expect addSelf.fixtureTotal == 5;
+    expect addSelf.firstFailure == "";
+    expect addSelf.longestSteps == 1;
+
+    let hardcoded: AcademyResult = evaluateAttempt(
+        "double", 1, two(movIns("2", 0, 6), addIns("3", 0, 0, 0))
+    );
+    expect hardcoded.stars == 0;
+    expect hardcoded.fixtureName == "nine";
+    expect hardcoded.expected == "r0=18";
+    expect hardcoded.actual == "r0=12";
+    expect hardcoded.firstFailure != "";
+
+    let noOp: AcademyResult = evaluateAttempt(
+        "double", 1, two(andIns("2", 1, 1, 1), addIns("3", 0, 0, 0))
+    );
+    expect noOp.stars == 2;
+    expect noOp.criteria[0].earned;
+    expect noOp.criteria[1].earned;
+    expect noOp.criteria[2].earned == false;
+    expect noOp.longestSteps == 2;
+};
+
+test calculator_assignment_checks_widths_carry_and_overflow {
+    let addR1: AcademyResult = evaluateAttempt(
+        "calculator", 1, one(addIns("2", 0, 0, 1))
+    );
+    expect addR1.stars == 3;
+    expect addR1.fixtureTotal == 4;
+    expect addR1.firstFailure == "";
+
+    let wrong: AcademyResult = evaluateAttempt(
+        "calculator", 1, one(addIns("2", 0, 0, 0))
+    );
+    expect wrong.stars == 0;
+    expect wrong.fixtureName == "8-bit unsigned wrap";
+    expect wrong.expected == "r0=0, carry=set, overflow=clear";
+    expect wrong.actual == "r0=254, carry=set, overflow=clear";
+
+    let constants: AcademyResult = evaluateAttempt(
+        "calculator", 1,
+        three(movIns("2", 0, 255), movIns("3", 1, 1), addIns("4", 0, 0, 1))
+    );
+    expect constants.stars == 0;
+    expect constants.fixtureName == "8-bit signed overflow";
+    expect constants.firstFailure != "";
+
+    let noOp: AcademyResult = evaluateAttempt(
+        "calculator", 1, two(andIns("2", 1, 1, 1), addIns("3", 0, 0, 1))
+    );
+    expect noOp.stars == 2;
+    expect noOp.criteria[0].earned;
+    expect noOp.criteria[1].earned;
+    expect noOp.criteria[2].earned == false;
+};
+
+test version_and_unknown_assignments_cannot_award_stars {
+    let stale: AcademyResult = evaluateAttempt(
+        "double", 2, one(addIns("2", 0, 0, 0))
+    );
+    expect stale.stars == 0;
+    expect stale.valid == false;
+    expect stale.firstFailure != "";
+    expect stale.criteria[0].earned == false;
+    expect fixtureCountAt("double", 2) == 0;
+
+    let unknown: AcademyResult = evaluateAttempt(
+        "unknown", 1, one(addIns("2", 0, 0, 0))
+    );
+    expect unknown.stars == 0;
+    expect unknown.valid == false;
+};

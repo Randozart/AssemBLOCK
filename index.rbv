@@ -52,10 +52,28 @@ import {
 } from "./src/instructions.bv";
 import {
     ExecState,
+    Fixture,
     replayPrefix,
     runtimeFixture,
     starterLimits
 } from "./src/execution.bv";
+import {
+    AcademyAssignment,
+    AcademyCriterion,
+    AcademyFixture,
+    AcademyResult,
+    assignmentAt,
+    assignmentCount,
+    assignmentIndexById,
+    academyVersion,
+    evaluateAttempt,
+    expectedEffectText,
+    fixtureAt,
+    fixtureCountAt,
+    fixtureInputSummary,
+    maxAttempts,
+    unlockStars
+} from "./src/academy.bv";
 import {
     RegisterSpec,
     logicalRegisterSpec,
@@ -156,6 +174,29 @@ obj RegisterRow {
     showRv: Bool;
     rv: String;
     rvMeta: String;
+};
+
+// ACA-001: campaign rows. Attempts are rendered as separate saved copies;
+// fixture rows choose the input used by Academy's live simulator.
+obj AcademyFixtureRow {
+    id: String;
+    ordinal: Int;
+    label: String;
+    chosen: Bool;
+};
+
+obj AcademyAttemptRow {
+    id: String;
+    slot: Int;
+    label: String;
+    stars: String;
+    summary: String;
+    best: Bool;
+};
+
+struct AttemptStats {
+    bestStars: Int;
+    bestSlot: Int;
 };
 
 let modelCount: Int = 0;
@@ -285,6 +326,43 @@ let autosaveDetail: String = "No local save yet · project export is available";
 let autosaveDirty: Bool = false;
 let recoveryNotice: String = "";
 let autosaveTimer: Int = 0;
+
+// ACA-001: Academy campaign. Attempts and bests live in separate local keys
+// keyed by assignment version; portable project data never carries progress.
+let academyIndex: Int = 0;
+let academyFixtureIndex: Int = 0;
+let academyFixtureCount: Int = 0;
+let academy_fixture_rows: List<AcademyFixtureRow> = [];
+let academy_attempts: List<AcademyAttemptRow> = [];
+let academyAttemptCount: Int = 0;
+let academyHasAttempts: Bool = false;
+let academyHasFixtures: Bool = false;
+let academyEyebrow: String = "";
+let academyTitle: String = "";
+let academyPrompt: String = "";
+let academyHint: String = "";
+let academyNextRequirement: String = "";
+let academyStarsText: String = "☆☆☆";
+let academyBestText: String = "Best: not yet";
+let academyCriterion0: String = "";
+let academyCriterion1: String = "";
+let academyCriterion2: String = "";
+let academyCriterion0Met: Bool = false;
+let academyCriterion1Met: Bool = false;
+let academyCriterion2Met: Bool = false;
+let academyFailure: String = "";
+let academyNotice: String = "";
+let academyFixtureInput: String = "";
+let academyFixtureExpected: String = "";
+let academyCurrentStars: Int = 0;
+let academyBest0: Int = 0;
+let academyBest1: Int = 0;
+let academyBest2: Int = 0;
+let academyUnlocked1: Bool = false;
+let academyUnlocked2: Bool = false;
+let academyStars0: String = "☆☆☆";
+let academyStars1: String = "☆☆☆";
+let academyStars2: String = "☆☆☆";
 
 // Source comes from fixed templates, decimal operands and alphanumeric names.
 // Encode every line break and assembler # before binding the download URL.
@@ -642,7 +720,8 @@ txn reset_execution [true][pc >= 0] {
     otherHex = "00";
     otherBits = "00000000";
     runRevision = documentRevision();
-    refresh_calculator();
+    when mode == 0 { advance(0); };
+    when mode == 1 { refresh_calculator(); };
     term;
 };
 
@@ -1226,6 +1305,7 @@ txn recover_project(showFailure: Int) [true][count >= 0] {
         reset_execution();
         sync_view(1);
         projectFileUrl = projectExportUrl(currentProjectText());
+        when mode == 0 { refresh_academy_result(); };
         when found.recovered {
             recoveryNotice = found.message;
             autosaveShort = "Recovered";
@@ -1258,6 +1338,7 @@ txn recover_project(showFailure: Int) [true][count >= 0] {
         reset_execution();
         sync_view(1);
         projectFileUrl = projectExportUrl(currentProjectText());
+        when mode == 0 { refresh_academy_result(); };
         when showFailure == 1 {
             projectIoNotice = "No verified saved project was found for " + activeProjectId + ".";
         };
@@ -1266,10 +1347,366 @@ txn recover_project(showFailure: Int) [true][count >= 0] {
     term;
 };
 
+// ── ACA-001: Academy campaign ──────────────────────────────────────────────
+// Assignment fixtures and scoring live in src/academy.bv. This browser adapter
+// keeps only program snapshots under separate assignment-version keys and
+// derives every star by re-running the evaluator; no metric is stored.
+defn starText(stars: Int) -> String {
+    match stars {
+        3 => "★★★",
+        2 => "★★☆",
+        1 => "★☆☆",
+        _ => "☆☆☆",
+    };
+};
+
+defn academyAttemptKey(assignmentId: String, version: Int, seat: Int) -> String {
+    term "assemblock:v1:academy:" + assignmentId + ":v" + to_string(version)
+        + ":attempt:" + to_string(seat);
+};
+
+defn academySelectedKey() -> String {
+    term preferencesKey("academy-assignment");
+};
+
+defn attemptDocument(text: String) -> Result<Document, List<Diagnostic>> {
+    let decoded: Result<Project, List<Diagnostic>> = projectDecode(text, defaultProjectLimits());
+    let project: Project = match decoded {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    term projectToDocument(project);
+};
+
+defn attemptStats(assignmentId: String, version: Int) -> AttemptStats {
+    let bestStars: Int = 0;
+    let bestSlot: Int = 0;
+    foreach candidate in 1..(maxAttempts() + 1) {
+        let text: String = local_get(academyAttemptKey(assignmentId, version, candidate), "");
+        when text::Length > 0 {
+            let converted: Result<Document, List<Diagnostic>> = attemptDocument(text);
+            match converted {
+                Ok(document) => {
+                    let result: AcademyResult = evaluateAttempt(assignmentId, version, document);
+                    when result.stars > bestStars {
+                        bestStars = result.stars;
+                        bestSlot = candidate;
+                    };
+                },
+                Err(_) => {},
+            };
+        };
+    };
+    term AttemptStats { bestStars: bestStars, bestSlot: bestSlot };
+};
+
+defn buildAcademyFixtureRows(assignmentId: String, version: Int, selected: Int) -> List<AcademyFixtureRow> {
+    let rows: List<AcademyFixtureRow> = [];
+    let total: Int = fixtureCountAt(assignmentId, version);
+    foreach i in 0..total {
+        let f: AcademyFixture = fixtureAt(assignmentId, version, i);
+        rows <- AcademyFixtureRow {
+            id: "fixture-" + to_string(i),
+            ordinal: i,
+            label: f.name,
+            chosen: i == selected,
+        };
+    };
+    term rows;
+};
+
+defn buildAcademyAttemptRows(assignmentId: String, version: Int, bestSlot: Int) -> List<AcademyAttemptRow> {
+    let rows: List<AcademyAttemptRow> = [];
+    foreach candidate in 1..(maxAttempts() + 1) {
+        let text: String = local_get(academyAttemptKey(assignmentId, version, candidate), "");
+        when text::Length > 0 {
+            let converted: Result<Document, List<Diagnostic>> = attemptDocument(text);
+            match converted {
+                Ok(document) => {
+                    let result: AcademyResult = evaluateAttempt(assignmentId, version, document);
+                    let summary: String = to_string(result.stars) + "/3";
+                    when candidate == bestSlot { summary = "best · " + summary; };
+                    rows <- AcademyAttemptRow {
+                        id: "attempt-" + to_string(candidate),
+                        slot: candidate,
+                        label: "Attempt " + to_string(candidate),
+                        stars: starText(result.stars),
+                        summary: summary,
+                        best: candidate == bestSlot,
+                    };
+                },
+                Err(_) => {},
+            };
+        };
+    };
+    term rows;
+};
+
+defn savedAttemptSlot(assignmentId: String, version: Int, projectText: String) -> Int {
+    when projectText::Length == 0 { term 0; };
+    foreach candidate in 1..(maxAttempts() + 1) {
+        let saved: String = local_get(academyAttemptKey(assignmentId, version, candidate), "");
+        when saved == projectText { term candidate; };
+    };
+    term 0;
+};
+
+defn nextAttemptSlot(assignmentId: String, version: Int) -> Int {
+    foreach candidate in 1..(maxAttempts() + 1) {
+        let saved: String = local_get(academyAttemptKey(assignmentId, version, candidate), "");
+        when saved::Length == 0 { term candidate; };
+    };
+    term 0;
+};
+
+defn bestAttemptText(stars: Int) -> String {
+    when stars <= 0 { term "Best: not yet"; };
+    term "Best: " + starText(stars);
+};
+
+defn nextUnlockText(index: Int, bestStars: Int) -> String {
+    when index >= assignmentCount() - 1 { term "Final job in this campaign."; };
+    when bestStars >= unlockStars() { term "Next stage unlocked."; };
+    term "Earn " + to_string(unlockStars()) + " stars to unlock the next stage.";
+};
+
+txn sync_stage_map [true][count >= 0] {
+    academyStars0 = starText(academyBest0);
+    academyStars1 = starText(academyBest1);
+    academyStars2 = starText(academyBest2);
+    academyUnlocked1 = academyBest0 >= unlockStars();
+    academyUnlocked2 = academyBest1 >= unlockStars();
+    term;
+};
+
+txn refresh_academy_result [true][count >= 0] {
+    let current: AcademyAssignment = assignmentAt(academyIndex);
+    let result: AcademyResult = evaluateAttempt(current.id, current.version, documents[0]);
+    academyCurrentStars = result.stars;
+    academyStarsText = starText(result.stars);
+    let criteria: List<AcademyCriterion> = result.criteria;
+    when criteria::Length >= 3 {
+        academyCriterion0 = criteria[0].label;
+        academyCriterion0Met = criteria[0].earned;
+        academyCriterion1 = criteria[1].label;
+        academyCriterion1Met = criteria[1].earned;
+        academyCriterion2 = criteria[2].label;
+        academyCriterion2Met = criteria[2].earned;
+    };
+    academyFailure = result.firstFailure;
+    term;
+};
+
+txn sync_attempt_view [true][count >= 0] {
+    let current: AcademyAssignment = assignmentAt(academyIndex);
+    let stats: AttemptStats = attemptStats(current.id, current.version);
+    when academyIndex == 0 { academyBest0 = stats.bestStars; };
+    when academyIndex == 1 { academyBest1 = stats.bestStars; };
+    when academyIndex == 2 { academyBest2 = stats.bestStars; };
+    let rows: List<AcademyAttemptRow> = buildAcademyAttemptRows(
+        current.id, current.version, stats.bestSlot
+    );
+    academy_attempts = rows;
+    academyAttemptCount = rows::Length;
+    academyHasAttempts = academyAttemptCount > 0;
+    academyBestText = bestAttemptText(stats.bestStars);
+    academyNextRequirement = nextUnlockText(academyIndex, stats.bestStars);
+    sync_stage_map();
+    term;
+};
+
+txn sync_academy_stage [true][count >= 0] {
+    let current: AcademyAssignment = assignmentAt(academyIndex);
+    academyEyebrow = "Academy / " + to_string(academyIndex + 1) + " / " + current.category;
+    academyTitle = current.title;
+    academyPrompt = current.prompt;
+    academyHint = current.hint;
+    academyFixtureCount = fixtureCountAt(current.id, current.version);
+    when academyFixtureIndex >= academyFixtureCount { academyFixtureIndex = 0; };
+    academyHasFixtures = academyFixtureCount > 0;
+    let fixtures: List<AcademyFixtureRow> = buildAcademyFixtureRows(
+        current.id, current.version, academyFixtureIndex
+    );
+    academy_fixture_rows = fixtures;
+    let active: AcademyFixture = fixtureAt(current.id, current.version, academyFixtureIndex);
+    academyFixtureInput = fixtureInputSummary(active);
+    academyFixtureExpected = "Expected: " + expectedEffectText(active);
+    sync_attempt_view();
+    refresh_academy_result();
+    term;
+};
+
+txn sync_academy_progress [true][count >= 0] {
+    let version: Int = academyVersion();
+    let movStats: AttemptStats = attemptStats("mov", version);
+    let doubleStats: AttemptStats = attemptStats("double", version);
+    let calculatorStats: AttemptStats = attemptStats("calculator", version);
+    academyBest0 = movStats.bestStars;
+    academyBest1 = doubleStats.bestStars;
+    academyBest2 = calculatorStats.bestStars;
+    sync_stage_map();
+    let preferred: String = local_get(academySelectedKey(), "");
+    let chosen: Int = assignmentIndexById(preferred);
+    when chosen < 0 { chosen = 0; };
+    when chosen == 1 && !academyUnlocked1 { chosen = 0; };
+    when chosen == 2 && !academyUnlocked2 { chosen = 0; };
+    academyIndex = chosen;
+    academyFixtureIndex = 0;
+    sync_academy_stage();
+    advance(0);
+    term;
+};
+
+txn choose_assignment(n: Int) [true][count >= 0] {
+    when n >= 0 && n < assignmentCount() {
+        let unlocked: Bool = true;
+        when n == 1 { unlocked = academyUnlocked1; };
+        when n == 2 { unlocked = academyUnlocked2; };
+        when unlocked {
+            academyIndex = n;
+            academyFixtureIndex = 0;
+            let current: AcademyAssignment = assignmentAt(n);
+            local_set(academySelectedKey(), current.id);
+            sync_academy_stage();
+            advance(0);
+            academyNotice = "";
+        };
+        when !unlocked {
+            academyNotice = "Earn " + to_string(unlockStars())
+                + " stars in the previous job to unlock this stage.";
+        };
+    };
+    term;
+};
+
+txn select_academy_fixture(n: Int) [true][count >= 0] {
+    let current: AcademyAssignment = assignmentAt(academyIndex);
+    let total: Int = fixtureCountAt(current.id, current.version);
+    when n >= 0 && n < total {
+        academyFixtureIndex = n;
+        let rows: List<AcademyFixtureRow> = buildAcademyFixtureRows(
+            current.id, current.version, academyFixtureIndex
+        );
+        academy_fixture_rows = rows;
+        let active: AcademyFixture = fixtureAt(current.id, current.version, academyFixtureIndex);
+        academyFixtureInput = fixtureInputSummary(active);
+        academyFixtureExpected = "Expected: " + expectedEffectText(active);
+        advance(0);
+    };
+    term;
+};
+
+txn check_academy [true][count >= 0] {
+    refresh_academy_result();
+    let current: AcademyAssignment = assignmentAt(academyIndex);
+    let projectText: String = currentProjectText();
+    let savedSlot: Int = 0;
+    let alreadySaved: Int = 0;
+    when projectText::Length > 0 && academyCurrentStars > 0 {
+        alreadySaved = savedAttemptSlot(current.id, current.version, projectText);
+        when alreadySaved > 0 { savedSlot = alreadySaved; };
+        when alreadySaved == 0 {
+            let target: Int = nextAttemptSlot(current.id, current.version);
+            when target > 0 {
+                when local_set(academyAttemptKey(current.id, current.version, target), projectText) {
+                    savedSlot = target;
+                };
+            };
+        };
+    };
+    sync_attempt_view();
+    when savedSlot > 0 {
+        when alreadySaved > 0 {
+            academyNotice = "Attempt #" + to_string(savedSlot) + " already saved · "
+                + academyStarsText + " · " + academyBestText + ".";
+        };
+        when alreadySaved == 0 {
+            academyNotice = "Saved attempt #" + to_string(savedSlot) + " · "
+                + academyStarsText + " · " + academyBestText + ".";
+        };
+    };
+    when savedSlot == 0 {
+        when academyCurrentStars == 0 {
+            academyNotice = "Not saved · fix the failing fixture and check again.";
+        };
+        when academyCurrentStars > 0 {
+            academyNotice = "Check passed, but attempt history is full ("
+                + to_string(maxAttempts()) + "). Reopen an attempt to continue.";
+        };
+    };
+    term;
+};
+
+txn load_attempt(seat: Int) [true][count >= 0] {
+    let current: AcademyAssignment = assignmentAt(academyIndex);
+    let text: String = local_get(academyAttemptKey(current.id, current.version, seat), "");
+    when text::Length == 0 {
+        academyNotice = "That saved attempt is no longer available.";
+    };
+    when text::Length > 0 {
+        let decoded: Result<Project, List<Diagnostic>> = projectDecode(text, defaultProjectLimits());
+        match decoded {
+            Ok(project) => {
+                let converted: Result<Document, List<Diagnostic>> = projectToDocument(project);
+                match converted {
+                    Ok(document) => {
+                        documents = [document];
+                        history = historyNew();
+                        selectedId = "";
+                        slot = 0;
+                        editing = false;
+                        inserting = false;
+                        hand = 0;
+                        dragOp = 0;
+                        dragId = "";
+                        dragRow = 0;
+                        projectModuleId = defaultModuleId();
+                        when project.modules::Length > 0 {
+                            projectModuleId = project.modules[0].id;
+                        };
+                        projectModuleName = "main";
+                        when project.modules::Length > 0 {
+                            projectModuleName = project.modules[0].name;
+                        };
+                        projectProfiles = project.profiles;
+                        projectFixtures = project.fixtures;
+                        projectAssets = project.assets;
+                        recoveryNotice = "";
+                        reset_execution();
+                        sync_view(1);
+                        advance(0);
+                        queue_autosave();
+                        refresh_academy_result();
+                        sync_attempt_view();
+                        academyNotice = "Reopened attempt #" + to_string(seat)
+                            + " · " + academyStarsText + ".";
+                    },
+                    Err(_) => {
+                        academyNotice = "That saved attempt could not be loaded.";
+                    },
+                };
+            },
+            Err(_) => {
+                academyNotice = "That saved attempt could not be loaded.";
+            },
+        };
+    };
+    term;
+};
+
+txn return_to_academy [true][count >= 0] {
+    when mode == 1 {
+        open_lab(0);
+        check_academy();
+    };
+    term;
+};
+
 txn boot_project [true][count >= 0] {
     let storedId: String = local_get(activeProjectKey(), "main");
     when storedId::Length > 0 { activeProjectId = storedId; };
     recover_project(0);
+    sync_academy_progress();
     term;
 };
 
@@ -1361,6 +1798,10 @@ txn import_project [true][count >= 0] {
         sync_view(1);
         autosave_now();
         projectIoNotice = "Project validated and imported. " + autosaveLabel + ".";
+        when mode == 0 {
+            refresh_academy_result();
+            academyNotice = "Project imported · check to score; saved attempts and bests are unchanged.";
+        };
     };
     when !attempt.ok {
         projectIoNotice = "Import rejected: " + attempt.message;
@@ -1500,6 +1941,10 @@ txn commit_change(command: EditCommand, commitNotice: String, focusMode: Int) [t
                 reset_execution();
                 sync_view(1);
                 queue_autosave();
+                when mode == 0 {
+                    refresh_academy_result();
+                    academyNotice = "Program changed · check to rescore.";
+                };
             };
         },
         Err(errors) => {
@@ -1891,6 +2336,10 @@ txn edit(command: Int) [true][count >= 0] {
                 reset_execution();
                 sync_view(1);
                 queue_autosave();
+                when mode == 0 {
+                    refresh_academy_result();
+                    academyNotice = "Program changed · check to rescore.";
+                };
             },
             Err(errors) => {
                 when errors::Length > 0 { notice = errors[0].message; };
@@ -1915,6 +2364,10 @@ txn edit(command: Int) [true][count >= 0] {
                 reset_execution();
                 sync_view(1);
                 queue_autosave();
+                when mode == 0 {
+                    refresh_academy_result();
+                    academyNotice = "Program changed · check to rescore.";
+                };
             },
             Err(errors) => {
                 when errors::Length > 0 { notice = errors[0].message; };
@@ -1984,9 +2437,23 @@ txn advance(action: Int) [true][pc >= 0] {
     when action == 4 { target = 0 - 1; };
     when target < 0 && action != 4 { target = 0; };
     // The execution module replays ordered instruction IDs from the Document;
-    // no fixed slot array is involved.
+    // no fixed slot array is involved. Academy runs the selected assignment
+    // fixture input; Developer keeps the zero-initialised word calculator.
+    let runFixture: Fixture = runtimeFixture(width, signedness);
+    when mode == 0 {
+        let current: AcademyAssignment = assignmentAt(academyIndex);
+        let active: AcademyFixture = fixtureAt(
+            current.id, current.version, academyFixtureIndex
+        );
+        runFixture = Fixture {
+            r0: active.r0,
+            r1: active.r1,
+            width: active.width,
+            signedness: active.signedness,
+        };
+    };
     let state: ExecState = replayPrefix(
-        documents[0], runtimeFixture(width, signedness), starterLimits(), target
+        documents[0], runFixture, starterLimits(), target
     );
     pc = state.blockIndex;
     value = state.r0;
@@ -2046,6 +2513,7 @@ txn calculator_preset(kind: Int) [true][width >= 0] {
         commit_change(command, "", 0);
         reset_execution();
         sync_view(1);
+        when mode == 0 { refresh_academy_result(); };
         when kind == 0 { notice = "255 + 1 wraps to 0 at 8 bits · carry set."; };
         when kind == 1 { notice = "255 + 1 reaches 256 at 16 bits · no carry."; };
         when kind == 2 { notice = "Signed 127 + 1 overflows to -128 at 8 bits."; };
@@ -2059,15 +2527,51 @@ hold true { reside; };
 
 <header><div class="brand"><svg width="35" height="36" viewBox="0 0 32 32" fill="#ff8546" aria-hidden="true"><path d="M1 9L16 1L31 9L16 17Z M1 13L16 21L31 13V18L16 26L1 18Z M1 22L16 30L31 22V26L16 34L1 26Z"/></svg>Assem<b>BLOCK</b></div>
 <nav aria-label="Workspace">
-<button id="academy" b-on:click="open_lab(0)" b-class="{ 'chosen': mode == 0 }"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9L12 4L22 9L12 14Z M6 12V17L12 20L18 17V12 M22 9V16"/></svg> Academy</button>
+<button id="academy" b-on:click="return_to_academy" b-class="{ 'chosen': mode == 0 }"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9L12 4L22 9L12 14Z M6 12V17L12 20L18 17V12 M22 9V16"/></svg> Academy</button>
 <button id="dev" b-on:click="open_lab(1)" b-class="{ 'chosen': mode == 1 }"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 6L1 12L7 18M17 6L23 12L17 18M14 3L10 21"/></svg> Developer</button>
 </nav>
 <div class="local"><i></i><span b-text="autosaveShort"></span></div></header>
 <section class="brief">
-<div b-show="mode == 0">
-<div class="eyebrow">Academy &nbsp; / &nbsp; 01 &nbsp; · &nbsp; Register basics</div>
-<h1>Double the shipment</h1>
-<p>Load <b>6</b> into r0 with <b>MOV</b>. Use <em>ADD</em> to double it.<br/>Press <strong>Step</strong> twice to deliver <strong>12</strong> crates.</p>
+<div class="academyContent" b-show="mode == 0">
+<div class="eyebrow" b-text="academyEyebrow"></div>
+<h1 b-text="academyTitle"></h1>
+<p b-text="academyPrompt"></p>
+<p class="academyHint" b-text="academyHint"></p>
+<nav class="academyStages" aria-label="Academy stages">
+<button id="stage0" type="button" b-on:click="choose_assignment(0)" b-class="{ 'chosen': academyIndex == 0 }"><span class="stageNo">01</span><span class="stageCopy"><b>MOV</b><small b-text="academyStars0"></small></span></button>
+<button id="stage1" type="button" b-on:click="choose_assignment(1)" b-class="{ 'chosen': academyIndex == 1, 'locked': academyUnlocked1 == false }"><span class="stageNo">02</span><span class="stageCopy"><b>Double</b><small b-text="academyStars1"></small></span></button>
+<button id="stage2" type="button" b-on:click="choose_assignment(2)" b-class="{ 'chosen': academyIndex == 2, 'locked': academyUnlocked2 == false }"><span class="stageNo">03</span><span class="stageCopy"><b>Calculator</b><small b-text="academyStars2"></small></span></button>
+</nav>
+<div class="academyJob">
+<div class="jobHead"><b>Criteria</b><small b-text="academyNextRequirement"></small></div>
+<ul class="criteria">
+<li id="academyCriterion0" b-class="{ 'met': academyCriterion0Met }"><b b-text="academyCriterion0"></b></li>
+<li id="academyCriterion1" b-class="{ 'met': academyCriterion1Met }"><b b-text="academyCriterion1"></b></li>
+<li id="academyCriterion2" b-class="{ 'met': academyCriterion2Met }"><b b-text="academyCriterion2"></b></li>
+</ul>
+<div class="fixtureStrip" b-show="academyHasFixtures">
+<div class="jobHead"><b>Test inputs</b><small id="academyFixtureInput" b-text="academyFixtureInput"></small></div>
+<div class="fixtureButtons">
+<div b-each:fixture="academy_fixture_rows" b-key="fixture.id"><button type="button" class="fixtureBtn" b-class="{ 'chosen': fixture.chosen }" b-on:click="select_academy_fixture(fixture.ordinal)"><b b-text="fixture.label"></b></button></div>
+</div>
+<small id="academyFixtureExpected" b-text="academyFixtureExpected"></small>
+</div>
+<div class="academyResult" role="status">
+<div class="resultHead"><strong id="academyStars" b-text="academyStarsText"></strong><small id="academyBest" b-text="academyBestText"></small></div>
+<p id="academyFailure" b-show="academyFailure != ''" b-text="academyFailure"></p>
+<p id="academyNotice" b-text="academyNotice"></p>
+</div>
+<div class="academyActions">
+<button id="checkAcademy" type="button" b-on:click="check_academy">Check &amp; save attempt</button>
+<button id="openDeveloper" type="button" b-on:click="open_lab(1)">Open in Developer</button>
+</div>
+<div class="attempts" b-show="academyHasAttempts">
+<div class="jobHead"><b>Saved attempts</b><small>Separate copies · best stays until beaten</small></div>
+<div class="attemptList">
+<div b-each:attempt="academy_attempts" b-key="attempt.id"><button type="button" class="attemptBtn" b-class="{ 'best': attempt.best }" b-on:click="load_attempt(attempt.slot)"><b b-text="attempt.label"></b><span b-text="attempt.stars"></span><small b-text="attempt.summary"></small></button></div>
+</div>
+</div>
+</div>
 </div>
 <svg class="scene" aria-hidden="true" viewBox="0 0 360 112" shape-rendering="crispEdges">
 <defs>
@@ -2131,13 +2635,16 @@ hold true { reside; };
 <article class="editor">
 <div class="bar" b-show="mode == 1">
 <h2>Register lab</h2>
+<div class="barTools">
 <div class="chooser">
 <button id="targets" b-on:click="menu(1)">＋ Architecture</button>
 <div class="options" b-show="targetMenu">
 <button id="armToggle" b-on:click="track(1)"><span b-show="armVisible">Remove</span><span b-hide="armVisible">Add</span> AArch64</button>
 <button id="rvToggle" b-on:click="track(2)"><span b-show="rvVisible">Remove</span><span b-hide="rvVisible">Add</span> RV64</button>
 <button b-on:click="menu(0)">Close</button>
-</div></div></div>
+</div></div>
+<button id="returnAcademy" type="button" b-on:click="return_to_academy">← Academy</button>
+</div></div>
 <div class="label"><h2><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3H10V10H3ZM3 14H10V21H3ZM14 14H21V21H14ZM17 3V10M14 6H21"/></svg> Instructions</h2><small>Tap or drag to add</small></div>
 <div b-show="symbolic" class="feedback">Symbolic example · Clear to resume editing.</div>
 <div class="tray">
@@ -2267,8 +2774,7 @@ hold true { reside; };
 </section>
 <div class="other"><b>r1</b> <span b-text="other"></span><small>0x<span b-text="otherHex"></span></small></div>
 <div class="secondByte" b-show="mode == 1"><code b-text="otherBits"></code><small>Low byte</small></div>
-<div class="status" role="status">Executed <span b-text="pc"></span> / <span b-text="count"></span>
-<span b-show="mode == 0"><span b-show="finished"><span b-show="pc > 0"><b b-show="value == 12"> · Delivered ✓</b><span b-show="value != 12"> · Target 12</span></span></span></span></div>
+<div class="status" role="status">Executed <span b-text="pc"></span> / <span b-text="count"></span></div>
 </article>
 <article class="source" b-attr="data-model-count: modelCount"><span id="modelRevision" hidden b-attr="data-model-revision: revision"></span><div class="label"><h2><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 6L1 12L7 18M17 6L23 12L17 18M14 3L10 21"/></svg> Source</h2><small b-attr="data-model-error: modelError">shipment.bad</small></div>
 <a id="download" download="shipment.bad" b-attr="href: fileUrl" b-class="{ 'refused': exportAllowed == false }" b-on:click="attempt_export"><span b-show="exportAllowed">↓ Download .bad</span><span b-hide="exportAllowed">∅ Export refused</span></a>
@@ -2314,6 +2820,52 @@ small,.local,.legend,.status{font:13px var(--mono);color:var(--muted)}
 i{display:inline-block;width:7px;height:7px;margin:0 8px 1px 0;background:var(--mint);border-radius:50%;box-shadow:0 0 9px #67e9be55}
 .brief{position:relative;margin:24px 0;overflow:hidden;padding:24px 28px;background:linear-gradient(110deg,#242125,#211e21 55%,#33221f);border:1px solid #493630;border-radius:16px}
 .scene{position:absolute;width:49%;right:0;bottom:0;mask-image:linear-gradient(90deg,transparent,#000 26%)}
+.academyContent{position:relative;z-index:2;max-width:50%;display:grid;gap:8px}
+.academyHint{font:11px/1.35 var(--mono);color:#b8bfca;margin-top:-2px}
+.academyStages{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.academyStages button{justify-content:flex-start;text-align:left;min-height:44px;padding:6px 8px;background:#1a1d24;border:1px solid #3a414d;color:#e7ecf4;gap:6px}
+.academyStages button.chosen{background:#263b38;border-color:#4d9e88}
+.academyStages button.locked{opacity:.48}
+.academyStages button.locked .stageCopy b::after{content:" · locked";font-weight:400;color:#aeb8c3}
+.stageNo{font:700 11px var(--mono);color:var(--mint)}
+.stageCopy{display:grid;gap:1px;line-height:1.15}
+.stageCopy b{font:700 13px system-ui;color:#fff}
+.stageCopy small{font:12px var(--mono);color:#ffd17a;letter-spacing:1px}
+.academyJob{display:grid;gap:6px;padding:8px 10px;background:#17191ed9;border:1px solid #463a35;border-radius:10px}
+.jobHead{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+.jobHead b{font:700 12px system-ui;color:#fff;letter-spacing:.02em}
+.jobHead small{font:11px var(--mono);color:#aeb8c3;text-align:right}
+.criteria{list-style:none;margin:0;padding:0;display:grid;gap:4px}
+.criteria li{padding:4px 7px;background:#1d222a;border:1px solid #353d49;border-radius:6px}
+.criteria li.met{background:#14332c;border-color:#3d8b74}
+.criteria li b{display:block;font:600 11px system-ui;color:#eef2f7}
+.criteria li b::before{content:"○ "}
+.criteria li.met b::before{content:"✓ "}
+.fixtureStrip{display:grid;gap:5px}
+.fixtureButtons{display:flex;flex-wrap:wrap;gap:5px}
+.fixtureButtons>div{display:flex}
+.fixtureBtn{min-height:0;padding:4px 7px;background:#202731;border:1px solid #3a4655;color:#dfe7f0;text-align:left;font-size:11px}
+.fixtureBtn b{font:600 11px system-ui;color:#fff}
+.fixtureBtn.chosen{border-color:var(--mint);background:#163631}
+.academyResult{display:grid;gap:3px}
+.resultHead{display:flex;align-items:center;justify-content:space-between;gap:8px}
+#academyStars{font-size:20px;line-height:1;letter-spacing:2px;color:#ffd17a}
+#academyBest{font-size:11px;color:#d9dee7}
+#academyFailure{font:11px/1.4 var(--mono);color:#ffb089}
+#academyNotice{font:10px/1.4 var(--mono);color:var(--mint)}
+#academyNotice:empty{display:none}
+.academyActions{display:flex;gap:7px;flex-wrap:wrap}
+.academyActions button{min-height:34px;padding:5px 10px;font-size:12px;background:#2b303a;border:1px solid #444d5b;color:#fff}
+#checkAcademy{background:var(--accent);border-color:#ffa471;color:#22150d}
+.attempts{display:grid;gap:5px}
+.attemptList{display:grid;gap:4px;max-height:120px;overflow:auto}
+.attemptList>div{display:flex}
+.attemptBtn{width:100%;justify-content:flex-start;gap:8px;min-height:32px;padding:4px 8px;background:#1f242c;border:1px solid #343d49;color:#e4eaf2;text-align:left;font-size:12px}
+.attemptBtn.best{background:#2c271f;border-color:#a77e3e}
+.attemptBtn span{color:#ffd17a;letter-spacing:1px}
+.attemptBtn small{margin-left:auto;font-size:11px;color:#b2bbc6}
+.barTools{display:flex;align-items:center;gap:8px}
+#returnAcademy{background:#2b3039;border:1px solid #444d5b;color:#fff;min-height:33px;padding:5px 9px;font-size:12px}
 .eyebrow{font:600 12px var(--mono);letter-spacing:1px;text-transform:uppercase}
 h1{font-size:clamp(28px,3vw,38px);letter-spacing:-.04em;margin:7px 0}
 p{margin:0;line-height:1.55;color:#c7c8d0}
@@ -2415,6 +2967,15 @@ article{padding:16px}
 .slot{min-height:40px}
 .display{margin:10px 0;padding:10px 14px}
 #drop{margin:6px 0 12px}
+}
+@media(max-width:760px){
+.academyContent{max-width:100%}
+.brief .scene{display:none}
+.academyStages{gap:5px}
+.academyStages button{padding:5px 4px;min-height:42px;gap:4px}
+.stageCopy b{font-size:11px}
+.stageNo{font-size:9px}
+.academyJob{padding:8px}
 }
 @media(prefers-reduced-motion:reduce){button{transition:none}}
 .native,.other,.compact,.seam,.studio .brief,.studio .editor>.label:first-of-type,.studio .editor>.label:nth-child(2){display:none}

@@ -1,0 +1,438 @@
+// ACA-001: Academy assignment catalog, canonical fixtures and evaluator.
+// The evaluator is pure: a Document plus an assignment/version determines the
+// stars. Progress storage keeps only program snapshots; stars are always
+// recomputed from the program so imported or forged metadata cannot grant them.
+import { to_string } from "std/string";
+import { Document } from "./program.bv";
+import { unsignedText } from "./instructions.bv";
+import {
+    Fixture,
+    RunResult,
+    Session,
+    prepare,
+    run,
+    starterLimits
+} from "./execution.bv";
+
+const ACADEMY_VERSION: Int = 1;
+const ACADEMY_ASSIGNMENT_COUNT: Int = 3;
+const UNLOCK_STARS: Int = 2;
+const MAX_ATTEMPTS: Int = 8;
+
+struct AcademyAssignment {
+    id: String;
+    version: Int;
+    title: String;
+    category: String;
+    prompt: String;
+    hint: String;
+    criterion0: String;
+    criterion1: String;
+    criterion2: String;
+    compactSteps: Int;
+};
+
+struct AcademyFixture {
+    name: String;
+    r0: Int;
+    r1: Int;
+    width: Int;
+    signedness: Int;
+    expectedR0: Int;
+    expectedR1: Int;
+    checkFlags: Bool;
+    expectedCarry: Bool;
+    expectedOverflow: Bool;
+};
+
+struct AcademyCriterion {
+    id: String;
+    label: String;
+    earned: Bool;
+    detail: String;
+};
+
+struct AcademyResult {
+    assignmentId: String;
+    assignmentVersion: Int;
+    valid: Bool;
+    stars: Int;
+    criteria: List<AcademyCriterion>;
+    firstFailure: String;
+    fixtureName: String;
+    expected: String;
+    actual: String;
+    fixturePassed: Int;
+    fixtureTotal: Int;
+    longestSteps: Int;
+};
+
+defn academyVersion() -> Int { term ACADEMY_VERSION; };
+defn assignmentCount() -> Int { term ACADEMY_ASSIGNMENT_COUNT; };
+defn unlockStars() -> Int { term UNLOCK_STARS; };
+defn maxAttempts() -> Int { term MAX_ATTEMPTS; };
+
+defn emptyAssignment() -> AcademyAssignment {
+    term AcademyAssignment {
+        id: "",
+        version: 0,
+        title: "",
+        category: "",
+        prompt: "",
+        hint: "",
+        criterion0: "",
+        criterion1: "",
+        criterion2: "",
+        compactSteps: 0,
+    };
+};
+
+defn emptyFixture() -> AcademyFixture {
+    term AcademyFixture {
+        name: "", r0: 0, r1: 0, width: 32, signedness: 1,
+        expectedR0: 0, expectedR1: 0, checkFlags: false,
+        expectedCarry: false, expectedOverflow: false,
+    };
+};
+
+defn assignmentAt(index: Int) -> AcademyAssignment {
+    when index == 0 {
+        term AcademyAssignment {
+            id: "mov",
+            version: ACADEMY_VERSION,
+            title: "Load the parcel count",
+            category: "Register basics",
+            prompt: "Put 6 into r0 and leave r1 unchanged. The incoming registers vary, so MOV must replace only the destination.",
+            hint: "Add MOV with Write r0 and Literal 6. The first tray button inserts that block.",
+            criterion0: "r0 is 6 on every input",
+            criterion1: "r1 keeps its incoming value",
+            criterion2: "One instruction or fewer",
+            compactSteps: 1,
+        };
+    };
+    when index == 1 {
+        term AcademyAssignment {
+            id: "double",
+            version: ACADEMY_VERSION,
+            title: "Double the shipment",
+            category: "Register basics",
+            prompt: "The incoming count is in r0. Return twice that count in r0 without changing r1. Try input 6, then input 9; a hard-coded 12 fails the second case.",
+            hint: "ADD r0, r0, r0 reads r0 twice and writes the doubled value in one block. A shift solution also passes.",
+            criterion0: "r0 is twice the input on every test case",
+            criterion1: "r1 keeps its incoming value",
+            criterion2: "One instruction or fewer",
+            compactSteps: 1,
+        };
+    };
+    when index == 2 {
+        term AcademyAssignment {
+            id: "calculator",
+            version: ACADEMY_VERSION,
+            title: "Word calculator: 255 + 1",
+            category: "Bits and bytes",
+            prompt: "Add r1 to r0 at each requested width: 255 + 1 wraps to 0 at 8 bits, reaches 256 at 16 bits, and signed 127 + 1 overflows to -128.",
+            hint: "Use ADD r0, r0, r1. Choose a fixture to reset the live inputs and inspect carry and overflow.",
+            criterion0: "r0 and flags match every width case",
+            criterion1: "r1 keeps its incoming value",
+            criterion2: "One instruction or fewer",
+            compactSteps: 1,
+        };
+    };
+    term emptyAssignment();
+};
+
+defn assignmentById(id: String) -> AcademyAssignment {
+    when id == "mov" { term assignmentAt(0); };
+    when id == "double" { term assignmentAt(1); };
+    when id == "calculator" { term assignmentAt(2); };
+    term emptyAssignment();
+};
+
+defn assignmentIndexById(id: String) -> Int {
+    when id == "mov" { term 0; };
+    when id == "double" { term 1; };
+    when id == "calculator" { term 2; };
+    term 0 - 1;
+};
+
+defn makeFixture(
+    name: String,
+    r0: Int,
+    r1: Int,
+    width: Int,
+    signedness: Int,
+    expectedR0: Int,
+    expectedR1: Int,
+    checkFlags: Bool,
+    expectedCarry: Bool,
+    expectedOverflow: Bool
+) -> AcademyFixture {
+    term AcademyFixture {
+        name: name,
+        r0: r0,
+        r1: r1,
+        width: width,
+        signedness: signedness,
+        expectedR0: expectedR0,
+        expectedR1: expectedR1,
+        checkFlags: checkFlags,
+        expectedCarry: expectedCarry,
+        expectedOverflow: expectedOverflow,
+    };
+};
+
+defn movFixtures() -> List<AcademyFixture> {
+    let items: List<AcademyFixture> = [];
+    items <- makeFixture("fresh registers", 0, 0, 32, 1, 6, 0, false, false, false);
+    items <- makeFixture("overwrite r0", 99, -3, 32, 1, 6, -3, false, false, false);
+    term items;
+};
+
+defn doubleFixtures() -> List<AcademyFixture> {
+    let items: List<AcademyFixture> = [];
+    items <- makeFixture("six", 6, 4, 32, 1, 12, 4, false, false, false);
+    items <- makeFixture("nine", 9, 2, 32, 1, 18, 2, false, false, false);
+    items <- makeFixture("zero", 0, 9, 32, 1, 0, 9, false, false, false);
+    items <- makeFixture("seventeen", 17, -3, 32, 1, 34, -3, false, false, false);
+    items <- makeFixture("large", 65535, 1, 32, 1, 131070, 1, false, false, false);
+    term items;
+};
+
+defn calculatorFixtures() -> List<AcademyFixture> {
+    let items: List<AcademyFixture> = [];
+    items <- makeFixture("8-bit unsigned wrap", 255, 1, 8, 0, 0, 1, true, true, false);
+    items <- makeFixture("16-bit unsigned", 255, 1, 16, 0, 256, 1, true, false, false);
+    items <- makeFixture("8-bit signed overflow", 127, 1, 8, 1, 0 - 128, 1, true, false, true);
+    items <- makeFixture("8-bit zero", 0, 0, 8, 0, 0, 0, true, false, false);
+    term items;
+};
+
+defn fixturesFor(assignmentId: String, version: Int) -> List<AcademyFixture> {
+    let empty: List<AcademyFixture> = [];
+    when version != ACADEMY_VERSION { term empty; };
+    when assignmentId == "mov" { term movFixtures(); };
+    when assignmentId == "double" { term doubleFixtures(); };
+    when assignmentId == "calculator" { term calculatorFixtures(); };
+    term empty;
+};
+
+defn fixtureCountAt(assignmentId: String, version: Int) -> Int {
+    let items: List<AcademyFixture> = fixturesFor(assignmentId, version);
+    term items::Length;
+};
+
+defn fixtureAt(assignmentId: String, version: Int, index: Int) -> AcademyFixture {
+    let items: List<AcademyFixture> = fixturesFor(assignmentId, version);
+    when index < 0 || index >= items::Length { term emptyFixture(); };
+    term items[index];
+};
+
+defn widthModeText(width: Int, signedness: Int) -> String {
+    let mode: String = match signedness { 0 => "unsigned", _ => "signed" };
+    term to_string(width) + "-bit " + mode;
+};
+
+defn flagWord(defined: Bool, enabled: Bool) -> String {
+    when !defined { term "undefined"; };
+    when enabled { term "set"; };
+    term "clear";
+};
+
+defn fixtureInputSummary(f: AcademyFixture) -> String {
+    term "r0=" + to_string(f.r0) + ", r1=" + to_string(f.r1)
+        + " · " + widthModeText(f.width, f.signedness);
+};
+
+defn displayValue(value: Int, width: Int, signedness: Int) -> String {
+    when signedness == 0 { term unsignedText(value, width); };
+    term to_string(value);
+};
+
+defn expectedEffectText(f: AcademyFixture) -> String {
+    let text: String = "r0=" + displayValue(f.expectedR0, f.width, f.signedness);
+    when f.checkFlags {
+        text = text + ", carry=" + flagWord(true, f.expectedCarry)
+            + ", overflow=" + flagWord(true, f.expectedOverflow);
+    };
+    term text;
+};
+
+defn actualEffectText(outcome: RunResult, f: AcademyFixture) -> String {
+    when outcome.session.error::Length > 0 {
+        term "fault: " + outcome.session.error;
+    };
+    when outcome.stop != "halted" { term "stopped: " + outcome.stop; };
+    let text: String = "r0=" + displayValue(outcome.session.r0, outcome.session.width, outcome.session.signedness);
+    when f.checkFlags {
+        text = text + ", carry=" + flagWord(outcome.session.carryDefined, outcome.session.carry)
+            + ", overflow=" + flagWord(outcome.session.overflowDefined, outcome.session.overflow);
+    };
+    term text;
+};
+
+defn emptyCriterion(id: String, label: String, earned: Bool, detail: String) -> AcademyCriterion {
+    term AcademyCriterion { id: id, label: label, earned: earned, detail: detail };
+};
+
+defn failedResult(
+    assignmentId: String,
+    assignmentVersion: Int,
+    reason: String,
+    criterion0: String,
+    criterion1: String,
+    criterion2: String
+) -> AcademyResult {
+    let criteria: List<AcademyCriterion> = [];
+    criteria <- emptyCriterion("deliver", criterion0, false, reason);
+    criteria <- emptyCriterion("preserve", criterion1, false, "Available when the assignment passes.");
+    criteria <- emptyCriterion("compact", criterion2, false, "Available when the assignment passes.");
+    term AcademyResult {
+        assignmentId: assignmentId,
+        assignmentVersion: assignmentVersion,
+        valid: false,
+        stars: 0,
+        criteria: criteria,
+        firstFailure: reason,
+        fixtureName: "",
+        expected: "",
+        actual: "",
+        fixturePassed: 0,
+        fixtureTotal: 0,
+        longestSteps: 0,
+    };
+};
+
+defn evaluateAttempt(
+    assignmentId: String,
+    assignmentVersion: Int,
+    program: Document
+) -> AcademyResult {
+    let challenge: AcademyAssignment = assignmentById(assignmentId);
+    when challenge.id::Length == 0 {
+        term failedResult(
+            assignmentId, assignmentVersion, "Unknown assignment.",
+            "Correct on all fixtures", "r1 keeps its incoming value",
+            "One instruction or fewer"
+        );
+    };
+    when challenge.version != assignmentVersion {
+        term failedResult(
+            assignmentId, assignmentVersion,
+            "AcademyAssignment version " + to_string(assignmentVersion)
+                + " is not supported; current version is " + to_string(challenge.version) + ".",
+            challenge.criterion0, challenge.criterion1, challenge.criterion2
+        );
+    };
+    let fixtures: List<AcademyFixture> = fixturesFor(assignmentId, assignmentVersion);
+    let total: Int = fixtures::Length;
+    when total == 0 {
+        term failedResult(
+            assignmentId, assignmentVersion, "No canonical fixtures are defined.",
+            challenge.criterion0, challenge.criterion1, challenge.criterion2
+        );
+    };
+
+    let correct: Bool = true;
+    let preserveOk: Bool = true;
+    let compactOk: Bool = true;
+    let passed: Int = 0;
+    let longest: Int = 0;
+    let firstFailure: String = "";
+    let failureName: String = "";
+    let failureExpected: String = "";
+    let failureActual: String = "";
+    let preserveFailure: String = "";
+
+    foreach i in 0..total {
+        let f: AcademyFixture = fixtures[i];
+        let inputs: Fixture = Fixture {
+            r0: f.r0, r1: f.r1, width: f.width, signedness: f.signedness,
+        };
+        let session: Session = prepare(program, inputs, starterLimits());
+        let outcome: RunResult = run(session, 0, 0);
+        let expected: String = expectedEffectText(f);
+        let actual: String = actualEffectText(outcome, f);
+        let passedValues: Bool = outcome.session.error::Length == 0
+            && outcome.stop == "halted"
+            && outcome.session.r0 == f.expectedR0;
+        when f.checkFlags {
+            passedValues = passedValues
+                && outcome.session.carryDefined
+                && outcome.session.overflowDefined
+                && outcome.session.carry == f.expectedCarry
+                && outcome.session.overflow == f.expectedOverflow;
+        };
+        when passedValues { passed += 1; };
+        when !passedValues && firstFailure::Length == 0 {
+            correct = false;
+            failureName = f.name;
+            failureExpected = expected;
+            failureActual = actual;
+            firstFailure = f.name + " (" + fixtureInputSummary(f) + "): expected "
+                + expected + "; got " + actual;
+        };
+        when outcome.session.error::Length == 0 && outcome.stop == "halted" {
+            when outcome.session.r1 != f.expectedR1 {
+                preserveOk = false;
+                when preserveFailure::Length == 0 {
+                    preserveFailure = f.name + " (r1 " + to_string(f.r1)
+                        + " -> " + to_string(outcome.session.r1) + ")";
+                };
+            };
+            let steps: Int = outcome.session.stepsExecuted;
+            when steps > longest { longest = steps; };
+            when steps > challenge.compactSteps { compactOk = false; };
+        };
+        when outcome.session.error::Length > 0 || outcome.stop != "halted" {
+            preserveOk = false;
+            compactOk = false;
+        };
+    };
+    when passed < total { correct = false; };
+
+    let stars: Int = 0;
+    when correct {
+        stars = 1;
+        when preserveOk { stars += 1; };
+        when compactOk { stars += 1; };
+    };
+
+    let deliverDetail: String = firstFailure;
+    when correct { deliverDetail = "All " + to_string(total) + " fixtures pass."; };
+    let preserveDetail: String = "Earned when the assignment passes.";
+    when correct && preserveOk {
+        preserveDetail = "r1 kept its incoming value in all " + to_string(total) + " fixtures.";
+    };
+    when correct && !preserveOk {
+        preserveDetail = "r1 changed in " + preserveFailure + ".";
+    };
+    let compactDetail: String = "Earned when the assignment passes.";
+    when correct && compactOk {
+        compactDetail = "Longest run: " + to_string(longest)
+            + " instruction(s); budget " + to_string(challenge.compactSteps) + ".";
+    };
+    when correct && !compactOk {
+        compactDetail = "Longest run: " + to_string(longest)
+            + " instruction(s); budget " + to_string(challenge.compactSteps) + ".";
+    };
+
+    let criteria: List<AcademyCriterion> = [];
+    criteria <- emptyCriterion("deliver", challenge.criterion0, correct, deliverDetail);
+    criteria <- emptyCriterion("preserve", challenge.criterion1, correct && preserveOk, preserveDetail);
+    criteria <- emptyCriterion("compact", challenge.criterion2, correct && compactOk, compactDetail);
+
+    term AcademyResult {
+        assignmentId: assignmentId,
+        assignmentVersion: assignmentVersion,
+        valid: true,
+        stars: stars,
+        criteria: criteria,
+        firstFailure: firstFailure,
+        fixtureName: failureName,
+        expected: failureExpected,
+        actual: failureActual,
+        fixturePassed: passed,
+        fixtureTotal: total,
+        longestSteps: longest,
+    };
+};

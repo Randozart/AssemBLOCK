@@ -6,9 +6,25 @@ Run `make build` with a current Briev checkout in `../briev-lang` and its releas
 
 ## First delivery
 
-1. In Academy, tap **MOV r0, 6** and **ADD r0, r0, r0**. Desktop users can drag each button to the program. Keyboard users can tab to a button and press Enter.
-2. Press **Step** twice. Watch r0 change from zero to 6 to 12. **Back** replays one fewer instruction. Reset keeps the program.
-3. Switch to **Developer**. Use **＋ Architecture** to add AArch64, RV64 or both. Click an ADD block, then toggle its target cells (they are only shown while that architecture is enabled). The portable ADD remains visible while LSL or SLLI replaces the corresponding target instruction. Inspect the generated `site` in the source panel. Toggle again to restore automatic selection. Removing a track hides its preview and controls while preserving explicit overrides in the source.
+1. Academy opens on **MOV · Load the parcel count**. Tap **MOV r0, 6**, press **Step**, and choose **Check & save attempt**. All three criteria turn green, the job earns three stars, and **Double the shipment** unlocks.
+2. Select **Double the shipment**. Its six fixture supplies the live inputs, so pressing **Step** with `ADD r0, r0, r0` shows r0 change from 6 to 12. A hard-coded 12 (`MOV r0, 6` then `ADD`) fails the input-9 fixture. Solve it in one block for three stars; a two-star solution still unlocks the calculator stage.
+3. Select **Word calculator · 255 + 1**. Use **Open in Developer** to add `ADD r0, r0, r1`, then **Return to Academy** to recheck it. Pick the 16-bit and signed fixtures to see the live result change from 256 to overflowed −128 with carry and overflow flags.
+4. Saved attempts are separate copies. Reopen one, improve it, and check again: the old copy remains while the best score updates. **Fork copy** creates an independent project namespace without awarding or changing stars.
+5. In **Developer**, use **＋ Architecture** to add AArch64, RV64 or both. Click an ADD block, then toggle its target cells (they are only shown while that architecture is enabled). The portable ADD remains visible while LSL or SLLI replaces the corresponding target instruction. Inspect the generated `site` in the source panel. Toggle again to restore automatic selection. Removing a track hides its preview and controls while preserving explicit overrides in the source.
+
+## Academy campaign (ACA-001)
+
+Academy uses the same typed `Document`, editor commands, source emitter and execution module as Developer. Its campaign contains three versioned assignments in `src/academy.bv`:
+
+| Stage | Job | Fixtures / goal | Extra stars |
+|---|---|---|---|
+| 01 | MOV · Load the parcel count | `r0 = 6` for varied incoming values, `r1` unchanged | preserve `r1`, at most one instruction |
+| 02 | Double the shipment | `r0 = 2 × input` for 6, 9, 0, 17 and 65535; hard-coded 12 fails 9 | preserve `r1`, at most one instruction |
+| 03 | Word calculator · 255 + 1 | 8-bit unsigned wrap (0, carry), 16-bit 256, signed 8-bit −128 (overflow) | preserve `r1`, at most one instruction |
+
+Every check shows the current stars and best score. The first star requires every correctness fixture to pass; the second and third require correctness plus the job's remaining criteria. The first failing fixture shows its input, expected effect and actual effect. Two stars unlock the next stage, so a perfect score is not required to proceed and older jobs remain worth revisiting.
+
+The selected fixture drives Academy's live Step/Run inputs and flags. At most eight credited attempts per assignment/version are stored under separate `assemblock:v1:academy:<id>:v<version>:attempt:<slot>` keys as canonical project snapshots. No score is stored: listing or loading attempts re-evaluates the program. Imported projects and fake progress keys cannot award stars or unlock stages; only an Academy check/return records a credited attempt. Returning from Developer re-runs the evaluator on the shared program. Developer tools remain unrestricted and zero-initialised for its own word calculator.
 
 ## Register lab
 
@@ -19,15 +35,15 @@ Run `make build` with a current Briev checkout in `../briev-lang` and its releas
 - Adding AArch64 shows the generated bank row chips `x0`/`w0` (and `x1`/`w1`) with ABI/range metadata; adding RV64 shows `a0`/`x10` and `a1`/`x11`. Reserved-register summaries appear with the relevant track, while the operand pickers reflect the visible aliases.
 - Try MOV with Write r1 and literal 32769, then SEXTH with Write r0 and Read A r1. Run to get −32767. Compare one AArch64 instruction with two RV64 shifts. The original r0 readout shows the signed value at the selected width; its bit cells and hex show only the low byte.
 - To try symbolic allocation, clear the program, enter a literal and choose **cargo**. This fixed example doubles a symbolic value and returns it in r0. Clear to leave the example. General symbolic editing and arbitrary physical registers remain planned.
-- The simulator initializes both registers to zero. A caller of the exported function supplies those inputs. Use **Download .bad** to save the complete function, including any referenced definition.
+- Developer initializes both registers to zero; Academy runs the selected assignment fixture input. A caller of the exported function supplies those inputs. Use **Download .bad** to save the complete function, including any referenced definition.
 
 ### Word calculator (ISA-002)
 
 The Developer register panel has **Width** (8/16/32/64) and **Mode**
 (Unsigned/Signed) controls. Supported evaluation is 8-bit and 16-bit
-signed/unsigned plus 32-bit signed; the default remains 32-bit signed so
-Academy and existing fixtures behave exactly as before. Changing width or mode
-rewinds execution so an old result is never relabelled under a new
+signed/unsigned plus 32-bit signed; Developer defaults to 32-bit signed while
+Academy assignment fixtures select their own width and interpretation. Changing
+width or mode rewinds execution so an old result is never relabelled under a new
 interpretation.
 
 - **255 + 1 · 8** builds `MOV r0,255; MOV r1,1; ADD r0,r0,r1` and runs it:

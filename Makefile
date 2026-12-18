@@ -17,4 +17,5 @@ test: build
 	$(BRIEVC) test $(CURDIR)/tests/execution.bv
 	$(BRIEVC) test $(CURDIR)/tests/emit.bv
 	$(BRIEVC) test $(CURDIR)/tests/editor.bv
+	$(BRIEVC) test $(CURDIR)/tests/academy.bv
 	NODE_PATH=$(abspath $(BRIEV_ROOT))/node_modules BRIEVC=$(BRIEVC) node smoke.cjs

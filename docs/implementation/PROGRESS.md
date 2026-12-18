@@ -403,3 +403,21 @@ Evidence — portable label `save-002-remove-webstack-workarounds`; full logs re
 Blockers — none in AssemBLOCK. The separate Briev shared-root namespace collision between identical private helper names remains open and is preserved via the `projectError` rename.
 
 Next — ACA-001 (`packages/foundation.md#aca-001`), *Make Academy use the shared project*.
+
+## ACA-001 · active · 2026-12-18T16:40:00+01:00 · codex
+
+Baseline and plan — `841a5bd`; plan [aca-001-academy-shared-project](../plans/2026-12-18-163910-aca-001-academy-shared-project.md). Clean main tree after SAVE-002 workaround cleanup; compiler `briev-lang` merged main `db9e439a5` (release built; wasm32 parity 9/9).
+Scope — pure assignment evaluator in `src/academy.bv` for MOV, Double and Calculator; shared-Document Academy UI, visible criteria, fixture-driven live stepping, persisted attempts/bests by assignment version, 2-star stage thresholds, and Developer return/rescore.
+Checks — baseline not yet run for this package; focused tests and Chromium smoke to follow.
+Evidence — pending; private logs remain outside the checkout.
+Next — add `src/academy.bv` and its unit suite, then wire the campaign into `index.rbv` and browser smoke.
+
+## ACA-001 · done · 2026-12-18T17:10:00+01:00 · codex
+
+Baseline and plan — `841a5bd`; plan [aca-001-academy-shared-project](../plans/2026-12-18-163910-aca-001-academy-shared-project.md). Briev main `db9e439a5` (merged webstack fixes; release compiler built; quick gate 4593/4593 previously recorded).
+Changed files — `src/academy.bv`, `index.rbv`, `tests/academy.bv`, `Makefile`, `smoke.cjs`, `README.md`, `docs/architecture/project-format.md`, `docs/implementation/DEPENDENCIES.md`, `docs/implementation/PROGRESS.md` and the ACA-001 plan.
+Behavior — Academy now uses the shared typed Document/editor and has a three-stage versioned campaign: MOV load, Double the shipment on varied inputs, and Word calculator across widths/flags. Each job exposes three visible criteria, fixture-driven live Step/Run inputs, first-failing-fixture diagnostics, current stars and best stars. Two-star thresholds unlock the next stage. Credited attempts are separate canonical project snapshots under `assemblock:v1:academy:<assignment>/v<version>:attempt:<slot>` (max eight); no score is stored, so every read/list re-evaluates the program. Reopening an earlier attempt, improving it and checking again updates the best while retaining the older copy. Opening Developer awards nothing; returning to Academy rechecks and saves a distinct credited attempt. Fork copy keeps its project namespace and leaves attempts/bests unchanged. Project import and fake progress keys cannot award stars or unlock stages; Developer remains unrestricted.
+Checks — final review-tree `make test BRIEV_ROOT=/home/randozart/Desktop/Projects/briev-lang` passed **69/69 Briev tests** across 11 files (including `tests/academy.bv` 5/5) plus full Chromium smoke: Academy campaign/attempts/stage locks/Developer return/import isolation, 512-instruction autosave/import, fork/conflict/recovery/quota, 20 legacy fixtures with 38 QEMU target runs and five-instruction AArch64/RV64 checks. `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `git diff --check`, `praetor validate --warn --target src` and `--target docs` passed. Geometry probes at 320/390/768/1280 reported no horizontal overflow and no Academy content/scene overlap; screenshots captured to `/tmp/aca-*.png` (direct image inspection unavailable in this harness).
+Evidence — portable label `aca-001-academy-shared-project`; logs/screenshots remain outside the checkout.
+Blockers — none in AssemBLOCK. Older compiler workarounds GAP-2026-12-17-02..06 and the shared-root private-helper namespace collision remain tracked in `ISSUES.md`; this package introduced no new compiler gap.
+Next — FLOW-001 (`packages/control.md#flow-001`), *Labels and branches*.
