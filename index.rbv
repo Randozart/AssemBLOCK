@@ -2457,9 +2457,8 @@ txn drop_on_row(n: Int) [true][hand == 0] {
     dragOp = 0;
     dragId = "";
     dragRow = 0;
-    let handled: Int = 0;
-    when movingRow > 0 {
-        when validTarget == 1 && movingRow < n {
+    when {
+        movingRow > 0 && validTarget == 1 && movingRow < n => {
             // Dropping downward onto a row places the block after that row,
             // preserving the legacy slot-on-slot gesture.
             let afterId: String = "";
@@ -2470,29 +2469,32 @@ txn drop_on_row(n: Int) [true][hand == 0] {
                 beforeId: afterId,
             }));
             commit_change(command, "", 1);
-        };
-        when validTarget == 1 && movingRow > n {
+        },
+        movingRow > 0 && validTarget == 1 && movingRow > n => {
             let command: EditCommand = dispatch(MoveBefore(MoveGesture {
                 bodyId: documents[0].entryBodyId,
                 instructionId: movingId,
                 beforeId: targetId,
             }));
             commit_change(command, "", 1);
-        };
-        handled = 1;
-    };
-    when handled == 0 && commandHand > 0 && commandHand < 31 && op > 0 && validTarget == 1 {
-        let replacement: Instruction = instructionFromOp(op, callTargetForOp(documents[0], op));
-        let command: EditCommand = dispatch(ReplaceAt(ReplaceGesture {
-            bodyId: documents[0].entryBodyId,
-            instructionId: targetId,
-            instruction: replacement,
-        }));
-        commit_change(command, "", 0);
-        handled = 1;
-    };
-    when handled == 0 && commandHand > 0 && commandHand < 31 {
-        notice = "Check the operands before adding this instruction.";
+        },
+        movingRow > 0 => {},
+        commandHand > 0 && commandHand < 31 && op > 0 && validTarget == 1 => {
+            let replacement: Instruction = instructionFromOp(
+                op,
+                callTargetForOp(documents[0], op)
+            );
+            let command: EditCommand = dispatch(ReplaceAt(ReplaceGesture {
+                bodyId: documents[0].entryBodyId,
+                instructionId: targetId,
+                instruction: replacement,
+            }));
+            commit_change(command, "", 0);
+        },
+        commandHand > 0 && commandHand < 31 => {
+            notice = "Check the operands before adding this instruction.";
+        },
+        _ => {},
     };
     term;
 };
@@ -2510,35 +2512,39 @@ txn drop_before(n: Int) [true][hand == 0] {
     dragOp = 0;
     dragId = "";
     dragRow = 0;
-    let handled: Int = 0;
-    when movingRow > 0 {
-        when validTarget == 1 && movingRow != n {
+    when {
+        movingRow > 0 && validTarget == 1 && movingRow != n => {
             let command: EditCommand = dispatch(MoveBefore(MoveGesture {
                 bodyId: documents[0].entryBodyId,
                 instructionId: movingId,
                 beforeId: targetId,
             }));
             commit_change(command, "", 1);
-        };
-        handled = 1;
-    };
-    when handled == 0 && commandHand > 0 && commandHand < 31 && op > 0 && validTarget == 1 {
-        when withinInstructionLimit(count, 1) {
-            let inserted: Instruction = instructionFromOp(op, callTargetForOp(documents[0], op));
-            let command: EditCommand = dispatch(InsertAt(InsertGesture {
-                bodyId: documents[0].entryBodyId,
-                beforeId: targetId,
-                instruction: inserted,
-            }));
-            commit_change(command, "", 0);
-        };
-        when !withinInstructionLimit(count, 1) {
-            notice = "Instruction limit reached · 512 maximum.";
-        };
-        handled = 1;
-    };
-    when handled == 0 && commandHand > 0 && commandHand < 31 {
-        notice = "Check the operands before adding this instruction.";
+        },
+        movingRow > 0 => {},
+        commandHand > 0 && commandHand < 31 && op > 0 && validTarget == 1 => {
+            when {
+                withinInstructionLimit(count, 1) => {
+                    let inserted: Instruction = instructionFromOp(
+                        op,
+                        callTargetForOp(documents[0], op)
+                    );
+                    let command: EditCommand = dispatch(InsertAt(InsertGesture {
+                        bodyId: documents[0].entryBodyId,
+                        beforeId: targetId,
+                        instruction: inserted,
+                    }));
+                    commit_change(command, "", 0);
+                },
+                _ => {
+                    notice = "Instruction limit reached · 512 maximum.";
+                },
+            };
+        },
+        commandHand > 0 && commandHand < 31 => {
+            notice = "Check the operands before adding this instruction.";
+        },
+        _ => {},
     };
     term;
 };
@@ -2552,35 +2558,39 @@ txn drop_canvas [true][hand == 0] {
     dragOp = 0;
     dragId = "";
     dragRow = 0;
-    let handled: Int = 0;
-    when movingRow > 0 {
-        when movingRow != count {
+    when {
+        movingRow > 0 && movingRow != count => {
             let command: EditCommand = dispatch(MoveBefore(MoveGesture {
                 bodyId: documents[0].entryBodyId,
                 instructionId: movingId,
                 beforeId: "",
             }));
             commit_change(command, "Block moved to the end.", 1);
-        };
-        handled = 1;
-    };
-    when handled == 0 && commandHand > 0 && commandHand < 31 && op > 0 {
-        when withinInstructionLimit(count, 1) {
-            let inserted: Instruction = instructionFromOp(op, callTargetForOp(documents[0], op));
-            let command: EditCommand = dispatch(InsertAt(InsertGesture {
-                bodyId: documents[0].entryBodyId,
-                beforeId: "",
-                instruction: inserted,
-            }));
-            commit_change(command, "", 0);
-        };
-        when !withinInstructionLimit(count, 1) {
-            notice = "Instruction limit reached · 512 maximum.";
-        };
-        handled = 1;
-    };
-    when handled == 0 && commandHand > 0 && commandHand < 31 {
-        notice = "Check the operands before adding this instruction.";
+        },
+        movingRow > 0 => {},
+        commandHand > 0 && commandHand < 31 && op > 0 => {
+            when {
+                withinInstructionLimit(count, 1) => {
+                    let inserted: Instruction = instructionFromOp(
+                        op,
+                        callTargetForOp(documents[0], op)
+                    );
+                    let command: EditCommand = dispatch(InsertAt(InsertGesture {
+                        bodyId: documents[0].entryBodyId,
+                        beforeId: "",
+                        instruction: inserted,
+                    }));
+                    commit_change(command, "", 0);
+                },
+                _ => {
+                    notice = "Instruction limit reached · 512 maximum.";
+                },
+            };
+        },
+        commandHand > 0 && commandHand < 31 => {
+            notice = "Check the operands before adding this instruction.";
+        },
+        _ => {},
     };
     term;
 };
@@ -2698,277 +2708,304 @@ txn edit(command: Int) [true][count >= 0] {
     dragId = "";
     dragRow = 0;
     when cmd != 0 { notice = ""; };
-    let blockedSymbolic: Int = 0;
-    when symbolic && cmd != 4 && cmd != 5 && cmd != 6 && cmd != 0 { blockedSymbolic = 1; };
-    when blockedSymbolic == 1 { notice = "Clear to leave the symbolic example."; };
-    let handled: Int = 0;
-
-    // Apply the draft operand edit as a patch preserving the block identity.
-    when blockedSymbolic == 0 && handled == 0 && cmd == 46 && editing {
-        handled = 1;
-        let originalId: String = selectedId;
-        let activeIndex: Int = slotOfId(documents[0], originalId);
-        when activeIndex == 0 {
-            editing = false;
-            slot = 0;
-            selectedId = "";
-            notice = "The edited block is no longer in the program.";
-            sync_view(0);
-        };
-        when activeIndex > 0 {
-            let original: Int = instructionOpAt(documents[0], activeIndex);
-            let number: Int = original / 100;
-            when editKind == 1 && typed { number = parse_literal(editInput); };
-            let originalMask: Int = overrides(original);
-            let op: Int = block(editKind, editDst, editA, editB, number) + originalMask * 10000;
-            let opSpec: OpSpec = lookupByKind(editKind, 0);
-            let args: OpArgs = OpArgs {
-                dst: editDst, lhs: editA, rhs: editB, literal: number,
-                overrideMask: originalMask, supplied: opSpec.arity, profile: 0,
-            };
-            let errors: List<Diagnostic> = validate(opSpec, args);
-            when errors::Length > 0 {
-                op = 0;
-                when errors[0].code == "literal-range" { editError = "Use a decimal integer from 0 to 65535."; };
-                when errors[0].code == "invalid-override-inputs" { editError = "Shift overrides need matching inputs. Match A and B or remove the overrides first."; };
-                when errors[0].code != "literal-range" && errors[0].code != "invalid-override-inputs" { editError = errors[0].message; };
-            };
-            when op == original {
+    when {
+        // A symbolic sample is read-only except for Clear, Undo/Redo and the
+        // no-command path (which only refreshes the notice).
+        symbolic && cmd != 4 && cmd != 5 && cmd != 6 && cmd != 0 => {
+            notice = "Clear to leave the symbolic example.";
+        },
+        // Apply the draft operand edit as a patch preserving the block identity.
+        cmd == 46 && editing => {
+            let originalId: String = selectedId;
+            let activeIndex: Int = slotOfId(documents[0], originalId);
+            when activeIndex == 0 {
                 editing = false;
                 slot = 0;
                 selectedId = "";
+                notice = "The edited block is no longer in the program.";
                 sync_view(0);
             };
-            when op > 0 && op != original {
-                editing = false;
-                let replacement: Instruction = instructionFromOp(
-                    op,
-                    instructionCallTargetAt(documents[0], activeIndex)
-                );
-                let command: EditCommand = dispatch(PatchAt(PatchGesture {
-                    bodyId: documents[0].entryBodyId,
-                    instructionId: originalId,
-                    instruction: replacement,
-                }));
-                commit_change(command, "", 0);
-            };
-        };
-    };
-
-    // Make stack a definition: atomically replace the contiguous entry body
-    // with a call and append the extracted inline body + definition.
-    when blockedSymbolic == 0 && handled == 0 && cmd == 44 {
-        handled = 1;
-        let valid: Int = 0;
-        when stackIsPortable(documents[0]) && valid_name(draft) { valid = 1; };
-        when valid == 0 {
-            notice = "Use 1–20 letters or digits and a nonempty portable stack without overrides or calls.";
-        };
-        when valid == 1 {
-            let entry: Body = entryBodyOf(documents[0]);
-            let startId: String = entry.instructions[0].id;
-            let endId: String = entry.instructions[entry.instructions::Length - 1].id;
-            let command: EditCommand = Extract(ExtractCommand {
-                bodyId: documents[0].entryBodyId,
-                startId: startId,
-                endId: endId,
-                definitionName: "Block" + draft,
-                definitionId: "",
-                inlineBodyId: "",
-                callId: "",
-            });
-            commit_change(command, "Saved in the library. Clear keeps the definition.", 0);
-        };
-    };
-
-    // Clear replaces the entry body with an empty list, keeping definitions.
-    when blockedSymbolic == 0 && handled == 0 && cmd == 4 {
-        handled = 1;
-        when count > 0 {
-            let empty: List<Instruction> = [];
-            let command: EditCommand = Restore(RestoreCommand {
-                bodyId: documents[0].entryBodyId,
-                instructions: empty,
-            });
-            commit_change(command, "", 0);
-        };
-    };
-
-    // Symbolic cargo sample is a single restore command with authored text.
-    when blockedSymbolic == 0 && handled == 0 && cmd == 19 {
-        handled = 1;
-        when count > 0 { notice = "Clear first to load the symbolic example."; };
-        when count == 0 && imm < 0 { notice = "Use an integer from 0 to 65535."; };
-        when count == 0 && imm >= 0 {
-            let items: List<Instruction> = [];
-            items <- instructionWithAuthored(block(1, 1, 0, 0, imm), "let cargo = " + to_string(imm));
-            items <- instructionWithAuthored(block(2, 1, 1, 1, 0), "cargo += cargo");
-            items <- instructionWithAuthored(block(9, 0, 1, 0, 0), "r0 = cargo");
-            let command: EditCommand = Restore(RestoreCommand {
-                bodyId: documents[0].entryBodyId,
-                instructions: items,
-            });
-            commit_change(command, "Compiler allocates cargo. Clear to leave this sample.", 0);
-        };
-    };
-
-    when blockedSymbolic == 0 && handled == 0 && cmd == 5 {
-        handled = 1;
-        let outcome: Result<HistoryResult, List<Diagnostic>> = historyUndo(
-            documents[0],
-            documents[0].revision,
-            history
-        );
-        match outcome {
-            Ok(undoResult) => {
-                documents = [undoResult.result.document];
-                history = undoResult.history;
-                when slotOfId(documents[0], selectedId) == 0 && undoResult.result.focusId::Length > 0 {
-                    selectedId = undoResult.result.focusId;
+            when activeIndex > 0 {
+                let original: Int = instructionOpAt(documents[0], activeIndex);
+                let number: Int = original / 100;
+                when editKind == 1 && typed { number = parse_literal(editInput); };
+                let originalMask: Int = overrides(original);
+                let op: Int = block(editKind, editDst, editA, editB, number)
+                    + originalMask * 10000;
+                let opSpec: OpSpec = lookupByKind(editKind, 0);
+                let args: OpArgs = OpArgs {
+                    dst: editDst, lhs: editA, rhs: editB, literal: number,
+                    overrideMask: originalMask, supplied: opSpec.arity, profile: 0,
                 };
-                slot = slotOfId(documents[0], selectedId);
-                when slot == 0 { selectedId = ""; };
-                editing = false;
-                inserting = false;
-                reset_execution();
-                sync_view(1);
-                queue_autosave();
-                when mode == 0 {
-                    refresh_academy_result();
-                    academyNotice = "Program changed · check to rescore.";
+                let errors: List<Diagnostic> = validate(opSpec, args);
+                when errors::Length > 0 {
+                    op = 0;
+                    when errors[0].code == "literal-range" {
+                        editError = "Use a decimal integer from 0 to 65535.";
+                    };
+                    when errors[0].code == "invalid-override-inputs" {
+                        editError = "Shift overrides need matching inputs. Match A and B or remove the overrides first.";
+                    };
+                    when errors[0].code != "literal-range"
+                        && errors[0].code != "invalid-override-inputs" {
+                        editError = errors[0].message;
+                    };
                 };
-            },
-            Err(errors) => {
-                when errors::Length > 0 { notice = errors[0].message; };
-            },
-        };
-    };
-
-    when blockedSymbolic == 0 && handled == 0 && cmd == 6 {
-        handled = 1;
-        let outcome: Result<HistoryResult, List<Diagnostic>> = historyRedo(
-            documents[0],
-            documents[0].revision,
-            history
-        );
-        match outcome {
-            Ok(redoResult) => {
-                documents = [redoResult.result.document];
-                history = redoResult.history;
-                when slotOfId(documents[0], selectedId) == 0 && redoResult.result.focusId::Length > 0 {
-                    selectedId = redoResult.result.focusId;
+                when op == original {
+                    editing = false;
+                    slot = 0;
+                    selectedId = "";
+                    sync_view(0);
                 };
-                slot = slotOfId(documents[0], selectedId);
-                when slot == 0 { selectedId = ""; };
-                editing = false;
-                inserting = false;
-                reset_execution();
-                sync_view(1);
-                queue_autosave();
-                when mode == 0 {
-                    refresh_academy_result();
-                    academyNotice = "Program changed · check to rescore.";
-                };
-            },
-            Err(errors) => {
-                when errors::Length > 0 { notice = errors[0].message; };
-            },
-        };
-    };
-
-    let isPalette: Int = 0;
-    when cmd == 1 || cmd == 2 || cmd == 3
-        || (cmd >= 11 && cmd <= 18) || cmd == 28 || cmd == 45 { isPalette = 1; };
-    when blockedSymbolic == 0 && handled == 0 && isPalette == 1 {
-        handled = 1;
-        let op: Int = paletteOp(cmd);
-        when op == 0 {
-            when cmd == 11 { notice = "MOV needs a whole number from 0 to 65535."; };
-            when cmd == 45 { notice = "Define a block first."; };
-            when cmd != 11 && cmd != 45 { notice = "Check the operands before adding this instruction."; };
-        };
-        when op > 0 {
-            let active: Int = 0;
-            when mode == 1 && slot > 0 && selectedId::Length > 0 { active = 1; };
-            let targetId: String = selectedId;
-            let replacing: Int = 0;
-            when active == 1 && !inserting && slotOfId(documents[0], targetId) > 0 { replacing = 1; };
-            let beforeId: String = "";
-            when active == 1 && inserting { beforeId = selectedId; };
-            when replacing == 1 {
-                let replacement: Instruction = instructionFromOp(op, "");
-                let command: EditCommand = dispatch(ReplaceAt(ReplaceGesture {
-                    bodyId: documents[0].entryBodyId,
-                    instructionId: targetId,
-                    instruction: replacement,
-                }));
-                commit_change(command, "", 0);
-            };
-            when replacing == 0 {
-                when withinInstructionLimit(count, 1) {
-                    let inserted: Instruction = instructionFromOp(op, callTargetForOp(documents[0], op));
-                    let command: EditCommand = dispatch(InsertAt(InsertGesture {
+                when op > 0 && op != original {
+                    editing = false;
+                    let replacement: Instruction = instructionFromOp(
+                        op,
+                        instructionCallTargetAt(documents[0], activeIndex)
+                    );
+                    let command: EditCommand = dispatch(PatchAt(PatchGesture {
                         bodyId: documents[0].entryBodyId,
-                        beforeId: beforeId,
-                        instruction: inserted,
+                        instructionId: originalId,
+                        instruction: replacement,
                     }));
                     commit_change(command, "", 0);
                 };
-                when !withinInstructionLimit(count, 1) {
-                    notice = "Instruction limit reached · 512 maximum.";
-                };
             };
-        };
-    };
-
-    let isControl: Int = 0;
-    when cmd >= 60 && cmd <= 71 { isControl = 1; };
-    when blockedSymbolic == 0 && handled == 0 && isControl == 1 {
-        handled = 1;
-        let valid: Int = 1;
-        when cmd == 60 && !validLabelName(labelDraft) {
-            valid = 0;
-            notice = "Label names use 1–32 letters, digits or underscores.";
-        };
-        when cmd >= 61 {
-            let targetId: String = labelIdForName(entryBodyOf(documents[0]), targetDraft);
-            when targetId::Length == 0 {
-                valid = 0;
-                notice = "Create a matching target label first.";
+        },
+        // Make stack a definition: atomically replace the contiguous entry body
+        // with a call and append the extracted inline body + definition.
+        cmd == 44 => {
+            let valid: Int = 0;
+            when stackIsPortable(documents[0]) && valid_name(draft) { valid = 1; };
+            when valid == 0 {
+                notice = "Use 1–20 letters or digits and a nonempty portable stack without overrides or calls.";
             };
-        };
-        when valid == 1 {
-            let instruction: Instruction = controlInstruction(documents[0], cmd);
-            let active: Int = 0;
-            when mode == 1 && slot > 0 && selectedId::Length > 0 { active = 1; };
-            let replacing: Int = 0;
-            when active == 1 && !inserting && slotOfId(documents[0], selectedId) > 0 { replacing = 1; };
-            when replacing == 1 {
-                let command: EditCommand = dispatch(ReplaceAt(ReplaceGesture {
+            when valid == 1 {
+                let entry: Body = entryBodyOf(documents[0]);
+                let startId: String = entry.instructions[0].id;
+                let endId: String = entry.instructions[entry.instructions::Length - 1].id;
+                let command: EditCommand = Extract(ExtractCommand {
                     bodyId: documents[0].entryBodyId,
-                    instructionId: selectedId,
-                    instruction: instruction,
-                }));
+                    startId: startId,
+                    endId: endId,
+                    definitionName: "Block" + draft,
+                    definitionId: "",
+                    inlineBodyId: "",
+                    callId: "",
+                });
+                commit_change(command, "Saved in the library. Clear keeps the definition.", 0);
+            };
+        },
+        // Clear replaces the entry body with an empty list, keeping definitions.
+        cmd == 4 => {
+            when count > 0 {
+                let empty: List<Instruction> = [];
+                let command: EditCommand = Restore(RestoreCommand {
+                    bodyId: documents[0].entryBodyId,
+                    instructions: empty,
+                });
                 commit_change(command, "", 0);
             };
-            when replacing == 0 {
-                when withinInstructionLimit(count, 1) {
+        },
+        // Symbolic cargo sample is a single restore command with authored text.
+        cmd == 19 => {
+            when count > 0 {
+                notice = "Clear first to load the symbolic example.";
+            };
+            when count == 0 && imm < 0 {
+                notice = "Use an integer from 0 to 65535.";
+            };
+            when count == 0 && imm >= 0 {
+                let items: List<Instruction> = [];
+                items <- instructionWithAuthored(
+                    block(1, 1, 0, 0, imm),
+                    "let cargo = " + to_string(imm)
+                );
+                items <- instructionWithAuthored(block(2, 1, 1, 1, 0), "cargo += cargo");
+                items <- instructionWithAuthored(block(9, 0, 1, 0, 0), "r0 = cargo");
+                let command: EditCommand = Restore(RestoreCommand {
+                    bodyId: documents[0].entryBodyId,
+                    instructions: items,
+                });
+                commit_change(
+                    command,
+                    "Compiler allocates cargo. Clear to leave this sample.",
+                    0
+                );
+            };
+        },
+        cmd == 5 => {
+            let outcome: Result<HistoryResult, List<Diagnostic>> = historyUndo(
+                documents[0],
+                documents[0].revision,
+                history
+            );
+            match outcome {
+                Ok(undoResult) => {
+                    documents = [undoResult.result.document];
+                    history = undoResult.history;
+                    when slotOfId(documents[0], selectedId) == 0
+                        && undoResult.result.focusId::Length > 0 {
+                        selectedId = undoResult.result.focusId;
+                    };
+                    slot = slotOfId(documents[0], selectedId);
+                    when slot == 0 { selectedId = ""; };
+                    editing = false;
+                    inserting = false;
+                    reset_execution();
+                    sync_view(1);
+                    queue_autosave();
+                    when mode == 0 {
+                        refresh_academy_result();
+                        academyNotice = "Program changed · check to rescore.";
+                    };
+                },
+                Err(errors) => {
+                    when errors::Length > 0 { notice = errors[0].message; };
+                },
+            };
+        },
+        cmd == 6 => {
+            let outcome: Result<HistoryResult, List<Diagnostic>> = historyRedo(
+                documents[0],
+                documents[0].revision,
+                history
+            );
+            match outcome {
+                Ok(redoResult) => {
+                    documents = [redoResult.result.document];
+                    history = redoResult.history;
+                    when slotOfId(documents[0], selectedId) == 0
+                        && redoResult.result.focusId::Length > 0 {
+                        selectedId = redoResult.result.focusId;
+                    };
+                    slot = slotOfId(documents[0], selectedId);
+                    when slot == 0 { selectedId = ""; };
+                    editing = false;
+                    inserting = false;
+                    reset_execution();
+                    sync_view(1);
+                    queue_autosave();
+                    when mode == 0 {
+                        refresh_academy_result();
+                        academyNotice = "Program changed · check to rescore.";
+                    };
+                },
+                Err(errors) => {
+                    when errors::Length > 0 { notice = errors[0].message; };
+                },
+            };
+        },
+        cmd == 1 || cmd == 2 || cmd == 3
+            || (cmd >= 11 && cmd <= 18) || cmd == 28 || cmd == 45 => {
+            let op: Int = paletteOp(cmd);
+            when {
+                op == 0 => {
+                    when cmd == 11 {
+                        notice = "MOV needs a whole number from 0 to 65535.";
+                    };
+                    when cmd == 45 { notice = "Define a block first."; };
+                    when cmd != 11 && cmd != 45 {
+                        notice = "Check the operands before adding this instruction.";
+                    };
+                },
+                _ => {
+                    let active: Int = 0;
+                    when mode == 1 && slot > 0 && selectedId::Length > 0 { active = 1; };
+                    let targetId: String = selectedId;
+                    let replacing: Int = 0;
+                    when active == 1 && !inserting
+                        && slotOfId(documents[0], targetId) > 0 {
+                        replacing = 1;
+                    };
                     let beforeId: String = "";
                     when active == 1 && inserting { beforeId = selectedId; };
-                    let command: EditCommand = dispatch(InsertAt(InsertGesture {
-                        bodyId: documents[0].entryBodyId,
-                        beforeId: beforeId,
-                        instruction: instruction,
-                    }));
-                    commit_change(command, "", 0);
-                };
-                when !withinInstructionLimit(count, 1) {
-                    notice = "Instruction limit reached · 512 maximum.";
+                    when {
+                        replacing == 1 => {
+                            let replacement: Instruction = instructionFromOp(op, "");
+                            let command: EditCommand = dispatch(ReplaceAt(ReplaceGesture {
+                                bodyId: documents[0].entryBodyId,
+                                instructionId: targetId,
+                                instruction: replacement,
+                            }));
+                            commit_change(command, "", 0);
+                        },
+                        _ => {
+                            when {
+                                withinInstructionLimit(count, 1) => {
+                                    let inserted: Instruction = instructionFromOp(
+                                        op,
+                                        callTargetForOp(documents[0], op)
+                                    );
+                                    let command: EditCommand = dispatch(InsertAt(InsertGesture {
+                                        bodyId: documents[0].entryBodyId,
+                                        beforeId: beforeId,
+                                        instruction: inserted,
+                                    }));
+                                    commit_change(command, "", 0);
+                                },
+                                _ => {
+                                    notice = "Instruction limit reached · 512 maximum.";
+                                },
+                            };
+                        },
+                    };
+                },
+            };
+        },
+        cmd >= 60 && cmd <= 71 => {
+            let valid: Int = 1;
+            when cmd == 60 && !validLabelName(labelDraft) {
+                valid = 0;
+                notice = "Label names use 1–32 letters, digits or underscores.";
+            };
+            when cmd >= 61 {
+                let targetId: String = labelIdForName(entryBodyOf(documents[0]), targetDraft);
+                when targetId::Length == 0 {
+                    valid = 0;
+                    notice = "Create a matching target label first.";
                 };
             };
-        };
+            when valid == 1 {
+                let instruction: Instruction = controlInstruction(documents[0], cmd);
+                let active: Int = 0;
+                when mode == 1 && slot > 0 && selectedId::Length > 0 { active = 1; };
+                let replacing: Int = 0;
+                when active == 1 && !inserting
+                    && slotOfId(documents[0], selectedId) > 0 {
+                    replacing = 1;
+                };
+                when {
+                    replacing == 1 => {
+                        let command: EditCommand = dispatch(ReplaceAt(ReplaceGesture {
+                            bodyId: documents[0].entryBodyId,
+                            instructionId: selectedId,
+                            instruction: instruction,
+                        }));
+                        commit_change(command, "", 0);
+                    },
+                    _ => {
+                        when {
+                            withinInstructionLimit(count, 1) => {
+                                let beforeId: String = "";
+                                when active == 1 && inserting { beforeId = selectedId; };
+                                let command: EditCommand = dispatch(InsertAt(InsertGesture {
+                                    bodyId: documents[0].entryBodyId,
+                                    beforeId: beforeId,
+                                    instruction: instruction,
+                                }));
+                                commit_change(command, "", 0);
+                            },
+                            _ => {
+                                notice = "Instruction limit reached · 512 maximum.";
+                            },
+                        };
+                    },
+                };
+            };
+        },
+        _ => {},
     };
-
     term;
 };
 

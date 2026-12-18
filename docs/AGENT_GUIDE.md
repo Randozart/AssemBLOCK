@@ -56,8 +56,8 @@ Start here from a fresh checkout. The default assignment is **one verified packa
   literals. Keep one statement per line.
 - Use `match` for finite value dispatch (including guarded, range and `|`
   alternatives) and early-return `when` guards for validation. For ordered
-  predicate tables, prefer the compiler's multi-branch `when { ... }` form
-  once supported rather than a chain of flag-gated `when` statements.
+  predicate tables, use the compiler's multi-branch `when { cond => ..., _ => {} }`
+  form rather than a chain of flag-gated `when` statements.
 - `.editorconfig` supplies the same whitespace defaults to editors; the Node
   checker (`tools/check-format.cjs`) is the authoritative repository gate.
 

@@ -598,3 +598,16 @@ Evidence — portable label `mem-002-typed-reads-writes`; private logs remain ou
 Blockers — none in AssemBLOCK. External Briev checkout limitation recorded above.
 
 Next — `MEM-003` (`packages/memory.md#mem-003`), *Endianness and alignment*.
+
+
+## MULTI-BRANCH-WHEN · user-directed cleanup · done · 2026-12-18T23:38:34+01:00 · codex
+
+Plan — [adopt-multi-branch-when-cleanup](../plans/2026-12-18-233307-adopt-multi-branch-when-cleanup.md). Briev implementation refs: plan `a23447c93`, compiler/spec `3fe39a7c8`, backend test fix `c3565b6f5`, completed plan `65201050a`.
+
+Changed files — `index.rbv`, `docs/AGENT_GUIDE.md`, `docs/implementation/PROGRESS.md` and the plan.
+
+Behavior — replaced the `handled`/`blockedSymbolic` guard chains in `drop_on_row`, `drop_before`, `drop_canvas` and `edit` with ordered `when { ... }` tables. Active drags still outrank palette insertion, symbolic examples still allow only Clear/Undo/Redo/no-op, draft operand editing, extraction, clear, sample restore, history, palette and control-flow branches keep their validation and state updates. Nested limit checks now use the same first-match form; formatting gate remains green.
+
+Checks — `make test` passed with 6/6 format-checker tests, **100/100 Briev tests across 15 suites**, 20 legacy fixtures with 38 QEMU target runs, and all Chromium smoke cases; `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `git diff --check` and `praetor validate --warn` passed.
+
+Blockers — none in AssemBLOCK. Briev's concurrently modified unrelated paths remain outside these commits.
