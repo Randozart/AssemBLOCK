@@ -1,0 +1,231 @@
+// MEM-001: virtual address-space mapping, exact boundary lookup, unsigned
+// wraparound, permissions and use-after-unmap. All expected values are fixed
+// directly from the half-open [start, start + length) contract.
+import {
+    Diagnostic
+} from "../../src/program.bv";
+import {
+    AddressSpace,
+    Location,
+    Permissions,
+    Region,
+    addressFitsWidth,
+    addressLimit,
+    addressWidthSupported,
+    executablePermissions,
+    fullPermissions,
+    locate,
+    locateFor,
+    map,
+    newAddressSpace,
+    ramPermissions,
+    ramRegion,
+    ramRegionAligned,
+    readOnlyPermissions,
+    regionAllows,
+    regionContains,
+    unmap,
+    unsignedLess
+} from "../../src/memory.bv";
+
+defn emptyRegion() -> Region {
+    term Region {
+        id: "", name: "", kind: "ram", start: 0, length: 0,
+        permissions: ramPermissions(), alignment: 1,
+    };
+};
+
+defn mappedSpace(result: Result<AddressSpace, List<Diagnostic>>) -> AddressSpace {
+    term match result {
+        Ok(value) => value,
+        Err(_) => newAddressSpace("missing", 16),
+    };
+};
+
+defn mapError(result: Result<AddressSpace, List<Diagnostic>>) -> String {
+    term match result {
+        Ok(_) => "",
+        Err(errors) => match errors::Length { 0 => "", _ => errors[0].code },
+    };
+};
+
+defn foundLocation(result: Result<Location, List<Diagnostic>>) -> Location {
+    term match result {
+        Ok(value) => value,
+        Err(_) => Location { region: emptyRegion(), offset: 0 - 1, width: 0 },
+    };
+};
+
+defn locateError(result: Result<Location, List<Diagnostic>>) -> String {
+    term match result {
+        Ok(_) => "",
+        Err(errors) => match errors::Length { 0 => "", _ => errors[0].code },
+    };
+};
+
+test adjacent_regions_resolve_first_and_last_bytes_exactly {
+    let space: AddressSpace = newAddressSpace("ram", 16);
+    // Insert the higher region first to prove maps are stored in ascending order.
+    space = mappedSpace(map(space, ramRegion("high", "Upper", 4100, 8)));
+    space = mappedSpace(map(space, ramRegion("low", "Lower", 4096, 4)));
+    expect space.regions::Length == 2;
+    expect space.regions[0].id == "low";
+    expect space.regions[1].id == "high";
+
+    let first: Location = foundLocation(locate(space, 4096, 1));
+    expect first.region.id == "low";
+    expect first.offset == 0;
+    expect first.width == 1;
+    let last: Location = foundLocation(locate(space, 4099, 1));
+    expect last.region.id == "low";
+    expect last.offset == 3;
+
+    // The exact shared boundary belongs to the upper region (half-open).
+    let boundary: Location = foundLocation(locate(space, 4100, 1));
+    expect boundary.region.id == "high";
+    expect boundary.offset == 0;
+    let highLast: Location = foundLocation(locate(space, 4107, 1));
+    expect highLast.region.id == "high";
+    expect highLast.offset == 7;
+    expect locateError(locate(space, 4099, 2)) == "region-boundary";
+    expect locateError(locate(space, 4105, 4)) == "region-boundary";
+    expect locateError(locate(space, 4108, 1)) == "unmapped";
+    expect locateError(locate(space, 4095, 1)) == "unmapped";
+    expect locateError(locate(space, 4096, 0)) == "invalid-access-width";
+    expect locateError(locate(space, 70000, 1)) == "address-out-of-range";
+    expect locateError(locate(space, 65535, 2)) == "address-wrap";
+    let wide: Location = foundLocation(locate(space, 4100, 4));
+    expect wide.region.id == "high";
+    expect wide.offset == 0;
+};
+
+test map_rejects_overlap_zero_length_wrap_and_bad_alignment {
+    let base: AddressSpace = newAddressSpace("ram", 16);
+    let mapped: AddressSpace = mappedSpace(map(base, ramRegion("a", "A", 4096, 4)));
+    expect mapped.regions::Length == 1;
+    expect base.regions::Length == 0;
+
+    expect mapError(map(mapped, ramRegion("a", "duplicate", 8192, 1))) == "duplicate-region-id";
+    expect mapError(map(mapped, ramRegion("b", "overlap-left", 4094, 4))) == "region-overlap";
+    expect mapError(map(mapped, ramRegion("c", "overlap-inside", 4097, 2))) == "region-overlap";
+    expect mapError(map(mapped, ramRegion("d", "overlap-right", 4099, 4))) == "region-overlap";
+    expect mapError(map(mapped, ramRegion("e", "same-range", 4096, 4))) == "region-overlap";
+    expect mapError(map(mapped, ramRegion("f", "zero", 8192, 0))) == "zero-length";
+    expect mapError(map(mapped, ramRegion("g", "negative", 8192, 0 - 1))) == "invalid-length";
+    expect mapError(map(mapped, ramRegion("h", "wrap", 65530, 10))) == "address-wrap";
+    expect mapError(map(mapped, ramRegion("i", "too-high", 65536, 1))) == "address-out-of-range";
+    expect mapError(map(mapped, ramRegion("j", "negative-start", 0 - 1, 1))) == "address-out-of-range";
+    expect mapError(map(mapped, ramRegionAligned("k", "misaligned", 4098, 2, ramPermissions(), 4))) == "misaligned-region";
+    expect mapError(map(mapped, ramRegionAligned("l", "bad-align", 8192, 2, ramPermissions(), 3))) == "invalid-alignment";
+    expect mapError(map(mapped, ramRegionAligned("m", "zero-align", 8192, 2, ramPermissions(), 0))) == "invalid-alignment";
+    let rom: Region = Region {
+        id: "rom", name: "ROM", kind: "rom", start: 8192, length: 4,
+        permissions: readOnlyPermissions(), alignment: 1,
+    };
+    expect mapError(map(mapped, rom)) == "unsupported-region-kind";
+    let nameless: Region = ramRegion("", "nameless", 8192, 1);
+    expect mapError(map(mapped, nameless)) == "missing-region-id";
+    expect mapError(map(newAddressSpace("odd", 12), ramRegion("x", "x", 0, 1))) == "unsupported-address-width";
+
+    // Adjacent regions are allowed and the failed attempts left the input intact.
+    let adjacent: AddressSpace = mappedSpace(map(mapped, ramRegion("b", "B", 4100, 4)));
+    expect adjacent.regions::Length == 2;
+    expect mapped.regions::Length == 1;
+};
+
+test unsigned_32_bit_boundaries_and_wrap_checks {
+    expect addressWidthSupported(8);
+    expect addressWidthSupported(16);
+    expect addressWidthSupported(32);
+    expect addressWidthSupported(64) == false;
+    expect addressLimit(16) == 65536;
+    expect addressFitsWidth(32, 4294967295);
+    expect addressFitsWidth(32, 4294967296) == false;
+    expect addressFitsWidth(32, 0 - 1) == false;
+    expect addressFitsWidth(16, 65535);
+    expect addressFitsWidth(16, 65536) == false;
+    expect unsignedLess(1, 4294967295);
+    expect unsignedLess(4294967294, 4294967295);
+    expect unsignedLess(4294967295, 1) == false;
+
+    let space: AddressSpace = newAddressSpace("ram32", 32);
+    // Top bytes ending exactly at 2^32 are a valid half-open region.
+    space = mappedSpace(map(space, ramRegion("top", "Top", 4294967288, 8)));
+    // Below-top adjacent region crosses the signed 32-bit notation boundary.
+    space = mappedSpace(map(space, ramRegion("below", "Below", 4294967280, 8)));
+    expect space.regions::Length == 2;
+    let topFirst: Location = foundLocation(locate(space, 4294967288, 1));
+    expect topFirst.region.id == "top";
+    expect topFirst.offset == 0;
+    let topLast: Location = foundLocation(locate(space, 4294967295, 1));
+    expect topLast.region.id == "top";
+    expect topLast.offset == 7;
+    expect locateError(locate(space, 0, 1)) == "unmapped";
+    expect locateError(locate(space, 4294967295, 2)) == "address-wrap";
+    let belowLast: Location = foundLocation(locate(space, 4294967287, 1));
+    expect belowLast.region.id == "below";
+    expect belowLast.offset == 7;
+    expect locateError(locate(space, 4294967279, 1)) == "unmapped";
+
+    // Crossing 0x7fffffff -> 0x80000000 remains contiguous in unsigned order.
+    let middle: AddressSpace = mappedSpace(map(space, ramRegion("sign", "Sign boundary", 2147483647, 2)));
+    let beforeSign: Location = foundLocation(locate(middle, 2147483647, 1));
+    expect beforeSign.region.id == "sign";
+    expect beforeSign.offset == 0;
+    let afterSign: Location = foundLocation(locate(middle, 2147483648, 1));
+    expect afterSign.region.id == "sign";
+    expect afterSign.offset == 1;
+    expect locateError(locate(middle, 2147483648, 2)) == "region-boundary";
+
+    expect mapError(map(middle, ramRegion("wrap", "Wrap", 4294967288, 9))) == "address-wrap";
+    expect mapError(map(middle, ramRegion("overlap-top", "Overlap", 4294967286, 4))) == "region-overlap";
+};
+
+test permissions_and_locate_for_access_kinds {
+    let space: AddressSpace = newAddressSpace("perms", 16);
+    space = mappedSpace(map(space, ramRegionAligned("rw", "RW", 0, 8, ramPermissions(), 1)));
+    space = mappedSpace(map(space, ramRegionAligned("ro", "RO", 16, 8, readOnlyPermissions(), 1)));
+    space = mappedSpace(map(space, ramRegionAligned("exec", "Exec", 32, 8, executablePermissions(), 1)));
+    space = mappedSpace(map(space, ramRegionAligned("all", "All", 48, 8, fullPermissions(), 1)));
+
+    let readRw: Location = foundLocation(locateFor(space, 1, 2, "read"));
+    expect readRw.region.id == "rw";
+    expect readRw.offset == 1;
+    expect locateError(locateFor(space, 1, 2, "write")) == "";
+    expect locateError(locateFor(space, 1, 2, "execute")) == "permission-denied";
+    expect locateError(locateFor(space, 16, 1, "write")) == "permission-denied";
+    expect locateError(locateFor(space, 16, 1, "read")) == "";
+    expect locateError(locateFor(space, 32, 1, "execute")) == "";
+    expect locateError(locateFor(space, 32, 1, "write")) == "permission-denied";
+    expect locateError(locateFor(space, 48, 1, "execute")) == "";
+    expect locateError(locateFor(space, 48, 1, "write")) == "";
+    expect locateError(locateFor(space, 48, 1, "fetch")) == "invalid-access";
+    expect locateError(locateFor(space, 100, 1, "read")) == "unmapped";
+    expect locateError(locateFor(space, 7, 2, "read")) == "region-boundary";
+
+    let region: Region = ramRegionAligned("r", "R", 0, 1, ramPermissions(), 1);
+    expect regionAllows(region, "read");
+    expect regionAllows(region, "write");
+    expect regionAllows(region, "execute") == false;
+    expect regionContains(region, 0);
+    expect regionContains(region, 1) == false;
+};
+
+test unmap_removes_region_and_rejects_use_after_unmap {
+    let space: AddressSpace = newAddressSpace("ram", 16);
+    space = mappedSpace(map(space, ramRegion("low", "Low", 100, 4)));
+    space = mappedSpace(map(space, ramRegion("high", "High", 104, 4)));
+    expect space.regions::Length == 2;
+
+    let after: AddressSpace = mappedSpace(unmap(space, "low"));
+    expect after.regions::Length == 1;
+    expect after.regions[0].id == "high";
+    expect locateError(locate(after, 100, 1)) == "unmapped";
+    expect locateError(locate(after, 103, 1)) == "unmapped";
+    let remaining: Location = foundLocation(locate(after, 104, 1));
+    expect remaining.region.id == "high";
+    expect remaining.offset == 0;
+    expect mapError(unmap(after, "low")) == "missing-region";
+    // The original space still has both regions (pure immutable values).
+    expect space.regions::Length == 2;
+};

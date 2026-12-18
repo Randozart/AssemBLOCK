@@ -219,3 +219,18 @@ result after a program edit or revision change. The debug trace shows the last
 12 bounded events keyed by revision, cursor and instruction ID, with `r0`/`r1`
 before and after each executed unit. Breakpoints are session view state and are
 not written into `.assemblock` project content.
+
+## Memory address spaces (MEM-001)
+
+`src/memory.bv` is the first pure memory foundation behind the editor and
+simulator. It models explicit 8/16/32-bit virtual address spaces containing
+ordered, nonoverlapping RAM regions. Each region has a stable id, start,
+length, alignment and read/write/execute permissions; `map` returns a new
+space or a typed diagnostic, and `unmap` removes a region by id.
+
+`locate(space, address, width)` resolves a byte range to its region and exact
+offset, accepting the first and last byte of adjacent regions and rejecting
+zero width, out-of-range addresses, unsigned wraparound, region crossings and
+use after unmap. `locateFor` adds permission validation. Typed byte loads and
+stores (MEM-002), structure layout and the visual memory inspector arrive in
+later packages; this model is not yet wired into the browser canvas.

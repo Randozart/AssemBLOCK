@@ -1,0 +1,362 @@
+// MEM-001: typed virtual address spaces. Addresses are explicit-width unsigned
+// bit patterns carried in Briev's 32-bit Int; local helpers implement unsigned
+// ordering and half-open range membership without host pointers. Regions are
+// ordered and nonoverlapping. MEM-002 will add byte storage and typed accesses.
+import { is_ok } from "std/result";
+import { Diagnostic, makeDiagnostic } from "./program.bv";
+
+struct Permissions {
+    canRead: Bool;
+    canWrite: Bool;
+    canExecute: Bool;
+};
+
+struct Region {
+    id: String;
+    name: String;
+    kind: String;
+    start: Int;
+    length: Int;
+    permissions: Permissions;
+    alignment: Int;
+};
+
+struct Location {
+    region: Region;
+    offset: Int;
+    width: Int;
+};
+
+struct AddressSpace {
+    id: String;
+    addressWidth: Int;
+    regions: List<Region>;
+};
+
+defn memoryFault(code: String, message: String, subject: String) -> Diagnostic {
+    term makeDiagnostic(code, message, subject);
+};
+
+defn oneFault(code: String, message: String, subject: String) -> List<Diagnostic> {
+    let errors: List<Diagnostic> = [];
+    errors <- memoryFault(code, message, subject);
+    term errors;
+};
+
+defn permissions(canRead: Bool, canWrite: Bool, canExecute: Bool) -> Permissions {
+    term Permissions { canRead: canRead, canWrite: canWrite, canExecute: canExecute };
+};
+
+defn ramPermissions() -> Permissions {
+    term permissions(true, true, false);
+};
+
+defn readOnlyPermissions() -> Permissions {
+    term permissions(true, false, false);
+};
+
+defn executablePermissions() -> Permissions {
+    term permissions(true, false, true);
+};
+
+defn fullPermissions() -> Permissions {
+    term permissions(true, true, true);
+};
+
+defn newAddressSpace(id: String, addressWidth: Int) -> AddressSpace {
+    let regions: List<Region> = [];
+    term AddressSpace { id: id, addressWidth: addressWidth, regions: regions };
+};
+
+defn ramRegion(id: String, name: String, start: Int, length: Int) -> Region {
+    term Region {
+        id: id,
+        name: name,
+        kind: "ram",
+        start: start,
+        length: length,
+        permissions: ramPermissions(),
+        alignment: 1,
+    };
+};
+
+defn ramRegionAligned(
+    id: String,
+    name: String,
+    start: Int,
+    length: Int,
+    perms: Permissions,
+    alignment: Int
+) -> Region {
+    term Region {
+        id: id,
+        name: name,
+        kind: "ram",
+        start: start,
+        length: length,
+        permissions: perms,
+        alignment: alignment,
+    };
+};
+
+defn addressWidthSupported(width: Int) -> Bool {
+    term width == 8 || width == 16 || width == 32;
+};
+
+// Exclusive upper limit of an address width. Addresses are nonnegative
+// unsigned values in Briev's 64-bit Int carrier; no host pointer is exposed.
+defn addressLimit(width: Int) -> Int {
+    when width == 8 { term 256; };
+    when width == 16 { term 65536; };
+    when width == 32 { term 4294967296; };
+    term 0;
+};
+
+defn addressFitsWidth(width: Int, address: Int) -> Bool {
+    let limit: Int = addressLimit(width);
+    term address >= 0 && address < limit;
+};
+
+defn unsignedLess(a: Int, b: Int) -> Bool {
+    term a < b;
+};
+
+defn unsignedLessOrEqual(a: Int, b: Int) -> Bool {
+    term a <= b;
+};
+
+defn regionContains(region: Region, address: Int) -> Bool {
+    when address < region.start { term false; };
+    let offset: Int = address - region.start;
+    term offset < region.length;
+};
+
+defn regionsOverlap(first: Region, second: Region) -> Bool {
+    when regionContains(first, second.start) { term true; };
+    when regionContains(second, first.start) { term true; };
+    term false;
+};
+
+defn regionIdExists(regions: List<Region>, regionId: String) -> Bool {
+    foreach region in regions {
+        when region.id == regionId { term true; };
+    };
+    term false;
+};
+
+defn validAlignment(alignment: Int) -> Bool {
+    when alignment <= 0 { term false; };
+    term (alignment & (alignment - 1)) == 0;
+};
+
+defn insertSorted(regions: List<Region>, added: Region) -> List<Region> {
+    let result: List<Region> = [];
+    let inserted: Bool = false;
+    foreach region in regions {
+        when !inserted && unsignedLess(added.start, region.start) {
+            result <- added;
+            inserted = true;
+        };
+        result <- region;
+    };
+    when !inserted { result <- added; };
+    term result;
+};
+
+defn regionWraps(spaceWidth: Int, start: Int, length: Int) -> Bool {
+    let limit: Int = addressLimit(spaceWidth);
+    term start + length > limit;
+};
+
+// Map one RAM region into a new immutable space. Every validation and overlap
+// check runs before a new space is returned; failures leave the input value
+// untouched and produce typed diagnostics.
+defn map(space: AddressSpace, region: Region) -> Result<AddressSpace, List<Diagnostic>> {
+    when !addressWidthSupported(space.addressWidth) {
+        term Err(oneFault(
+            "unsupported-address-width",
+            "Address width must be 8, 16 or 32 bits.",
+            space.id
+        ));
+    };
+    when region.kind != "ram" {
+        term Err(oneFault(
+            "unsupported-region-kind",
+            "Only RAM regions can be mapped in the initial memory model.",
+            region.id
+        ));
+    };
+    when region.id::Length == 0 {
+        term Err(oneFault("missing-region-id", "A region needs a stable id.", region.name));
+    };
+    when regionIdExists(space.regions, region.id) {
+        term Err(oneFault(
+            "duplicate-region-id",
+            "A region with that id is already mapped.",
+            region.id
+        ));
+    };
+    when region.length == 0 {
+        term Err(oneFault("zero-length", "A region must contain at least one byte.", region.id));
+    };
+    when region.length < 0 {
+        term Err(oneFault("invalid-length", "A region length cannot be negative.", region.id));
+    };
+    when !validAlignment(region.alignment) {
+        term Err(oneFault(
+            "invalid-alignment",
+            "Region alignment must be a positive power of two.",
+            region.id
+        ));
+    };
+    let candidate: Region = region;
+    when !addressFitsWidth(space.addressWidth, candidate.start) {
+        term Err(oneFault(
+            "address-out-of-range",
+            "The region start does not fit the address-space width.",
+            region.id
+        ));
+    };
+    when candidate.start % candidate.alignment != 0 {
+        term Err(oneFault(
+            "misaligned-region",
+            "The region start is not aligned to its declared alignment.",
+            region.id
+        ));
+    };
+    when regionWraps(space.addressWidth, candidate.start, candidate.length) {
+        term Err(oneFault(
+            "address-wrap",
+            "The region would wrap past the end of its address space.",
+            region.id
+        ));
+    };
+    foreach existing in space.regions {
+        when regionsOverlap(existing, candidate) {
+            term Err(oneFault(
+                "region-overlap",
+                "The region overlaps an existing mapping.",
+                region.id
+            ));
+        };
+    };
+    let regions: List<Region> = insertSorted(space.regions, candidate);
+    term Ok(AddressSpace {
+        id: space.id,
+        addressWidth: space.addressWidth,
+        regions: regions,
+    });
+};
+
+// Remove a mapped region by stable id. A subsequent locate sees unmapped space.
+defn unmap(space: AddressSpace, regionId: String) -> Result<AddressSpace, List<Diagnostic>> {
+    let regions: List<Region> = [];
+    let found: Bool = false;
+    foreach region in space.regions {
+        when region.id == regionId { found = true; };
+        when region.id != regionId { regions <- region; };
+    };
+    when !found {
+        term Err(oneFault("missing-region", "No mapped region has the requested id.", regionId));
+    };
+    term Ok(AddressSpace {
+        id: space.id,
+        addressWidth: space.addressWidth,
+        regions: regions,
+    });
+};
+
+// Resolve a non-wrapping access to its region and byte offset. The whole access
+// must fit inside one region; zero width, wrap, unmapped and boundary-crossing
+// requests return typed faults without mutating anything.
+defn locate(space: AddressSpace, address: Int, width: Int) -> Result<Location, List<Diagnostic>> {
+    when !addressWidthSupported(space.addressWidth) {
+        term Err(oneFault(
+            "unsupported-address-width",
+            "Address width must be 8, 16 or 32 bits.",
+            space.id
+        ));
+    };
+    when width <= 0 {
+        term Err(oneFault(
+            "invalid-access-width",
+            "An access width must be a positive byte count.",
+            space.id
+        ));
+    };
+    let addressValue: Int = address;
+    when !addressFitsWidth(space.addressWidth, addressValue) {
+        term Err(oneFault(
+            "address-out-of-range",
+            "The address does not fit the address-space width.",
+            space.id
+        ));
+    };
+    let limit: Int = addressLimit(space.addressWidth);
+    when addressValue + width > limit {
+        term Err(oneFault(
+            "address-wrap",
+            "The access would wrap past the end of the address space.",
+            space.id
+        ));
+    };
+    let index: Int = 0 - 1;
+    foreach i in 0..space.regions::Length {
+        when regionContains(space.regions[i], addressValue) { index = i; };
+    };
+    when index < 0 {
+        term Err(oneFault("unmapped", "No mapped region contains the address.", space.id));
+    };
+    let region: Region = space.regions[index];
+    let offset: Int = addressValue - region.start;
+    when width > region.length - offset {
+        term Err(oneFault(
+            "region-boundary",
+            "The access crosses the end of its mapped region.",
+            region.id
+        ));
+    };
+    term Ok(Location { region: region, offset: offset, width: width });
+};
+
+defn validAccess(access: String) -> Bool {
+    term access == "read" || access == "write" || access == "execute";
+};
+
+defn regionAllows(region: Region, access: String) -> Bool {
+    when access == "read" { term region.permissions.canRead; };
+    when access == "write" { term region.permissions.canWrite; };
+    when access == "execute" { term region.permissions.canExecute; };
+    term false;
+};
+
+// Locate plus permission validation for a named access kind. MEM-002 reuses
+// this boundary before staging any byte reads or writes.
+defn locateFor(
+    space: AddressSpace,
+    address: Int,
+    width: Int,
+    access: String
+) -> Result<Location, List<Diagnostic>> {
+    when !validAccess(access) {
+        term Err(oneFault(
+            "invalid-access",
+            "Access kind must be read, write or execute.",
+            access
+        ));
+    };
+    let located: Result<Location, List<Diagnostic>> = locate(space, address, width);
+    match located {
+        Ok(location) => {
+            when !regionAllows(location.region, access) {
+                term Err(oneFault(
+                    "permission-denied",
+                    "The mapped region does not allow this access.",
+                    location.region.id
+                ));
+            };
+            term Ok(location);
+        },
+        Err(errors) => { term Err(errors); },
+    };
+};

@@ -534,3 +534,30 @@ Evidence — portable label `aca-002-number-guessing-campaign`; private logs rem
 Blockers — none in AssemBLOCK. External Briev checkout limitation recorded above.
 
 Next — `MEM-001` (`packages/memory.md#mem-001`), *Virtual address space*.
+
+
+## MEM-001 · active · 2026-12-18T21:03:18+01:00 · codex
+
+Baseline and plan — `779bcb554d28c7f9fe97f86217ca883c1f831f78`; clean `main`; plan [mem-001-virtual-address-space](../plans/2026-12-18-210318-mem-001-virtual-address-space.md).
+Scope — add `src/memory.bv` with RAM regions, explicit address-width unsigned arithmetic, permissions, map/locate/locateFor/unmap and typed diagnostics; add `tests/memory/address-space.bv` and wire it into `make test`; document the implemented contract.
+Checks — baseline ACA-002 gates passed; focused memory tests and final gates pending.
+Evidence — portable label `mem-001-virtual-address-space`; private logs remain outside the checkout.
+Blockers — none; sibling Briev checkout remains externally dirty and is not modified.
+Next — implement address-space mapping/lookup/unmapping, run focused tests, then document and run final gates.
+
+
+## MEM-001 · done · 2026-12-18T21:16:18+01:00 · codex
+
+Baseline and plan — `779bcb554d28c7f9fe97f86217ca883c1f831f78`; plan [mem-001-virtual-address-space](../plans/2026-12-18-210318-mem-001-virtual-address-space.md). Briev release binary SHA-256 `07b33918669cd9cc18e9b74ebcb9c679d304984eb4d9069420547426608d84c9`; sibling checkout remains externally dirty/stale and was not modified.
+
+Changed files — new `src/memory.bv`, new `tests/memory/address-space.bv`, `Makefile`, `README.md`, `docs/architecture/memory-model.md`, `docs/implementation/DEPENDENCIES.md`, `docs/implementation/PROGRESS.md` and the MEM-001 plan.
+
+Behavior — typed 8/16/32-bit virtual address spaces hold ordered nonoverlapping RAM regions with stable ids, names, start, positive length, power-of-two alignment and read/write/execute permissions. `map` returns a new immutable sorted space or typed diagnostics for unsupported width/kind, missing/duplicate id, zero/negative length, invalid alignment, out-of-range/misaligned start, wrap (including 32-bit top-of-space handling where a region ending exactly at 2^32 is valid) and overlap. `locate` resolves positive-width accesses through exact unsigned bounds and returns region/offset or faults for invalid width, out-of-range, wrap, unmapped and region-boundary crossings; `locateFor` adds read/write/execute permission validation and invalid-access checks. `unmap` removes only the named region; use-after-unmap returns `unmapped`, and rejected calls do not mutate the input space. Current toolchain Int is 64-bit, so addresses are directly validated as unsigned nonnegative values.
+
+Checks — final **`make test` passed**: **94/94 Briev tests across 14 suites** (new `tests/memory/address-space.bv` 5/5), 20 legacy fixtures with 38 QEMU AArch64/RV64 target runs, and all Chromium smoke cases including ACA-002, FLOW-002, DBG-001 and Academy layout. `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `git diff --check` and `praetor validate --warn` passed.
+
+Evidence — portable label `mem-001-virtual-address-space`; private logs remain outside the checkout. Final done-state queue/docs checks were rerun on this recorded tree.
+
+Blockers — none in AssemBLOCK. External Briev checkout limitation recorded above.
+
+Next — `MEM-002` (`packages/memory.md#mem-002`), *Typed reads and writes*.
