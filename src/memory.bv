@@ -1,7 +1,7 @@
-// MEM-001: typed virtual address spaces. Addresses are explicit-width unsigned
-// bit patterns carried in Briev's 32-bit Int; local helpers implement unsigned
-// ordering and half-open range membership without host pointers. Regions are
-// ordered and nonoverlapping. MEM-002 will add byte storage and typed accesses.
+// MEM-001 + MEM-002: typed virtual address spaces with sparse page storage.
+// Addresses are explicit-width unsigned values; regions are ordered and
+// nonoverlapping. Each 32-byte page carries an initialization mask; loads and
+// stores validate before publishing a new immutable space plus a typed delta.
 import { is_ok } from "std/result";
 import { Diagnostic, makeDiagnostic } from "./program.bv";
 
@@ -9,6 +9,12 @@ struct Permissions {
     canRead: Bool;
     canWrite: Bool;
     canExecute: Bool;
+};
+
+struct MemoryPage {
+    index: Int;
+    bytes: List<Int>;
+    initializedMask: Int;
 };
 
 struct Region {
@@ -19,6 +25,7 @@ struct Region {
     length: Int;
     permissions: Permissions;
     alignment: Int;
+    pages: List<MemoryPage>;
 };
 
 struct Location {
@@ -31,6 +38,27 @@ struct AddressSpace {
     id: String;
     addressWidth: Int;
     regions: List<Region>;
+};
+
+struct LoadedValue {
+    bits: Int;
+    value: Int;
+    width: Int;
+    signedness: Int;
+};
+
+struct MemoryDelta {
+    regionId: String;
+    address: Int;
+    width: Int;
+    beforeBytes: List<Int>;
+    beforeInitialized: List<Bool>;
+    afterBytes: List<Int>;
+};
+
+struct StoreResult {
+    space: AddressSpace;
+    delta: MemoryDelta;
 };
 
 defn memoryFault(code: String, message: String, subject: String) -> Diagnostic {
@@ -69,6 +97,7 @@ defn newAddressSpace(id: String, addressWidth: Int) -> AddressSpace {
 };
 
 defn ramRegion(id: String, name: String, start: Int, length: Int) -> Region {
+    let pages: List<MemoryPage> = [];
     term Region {
         id: id,
         name: name,
@@ -77,6 +106,7 @@ defn ramRegion(id: String, name: String, start: Int, length: Int) -> Region {
         length: length,
         permissions: ramPermissions(),
         alignment: 1,
+        pages: pages,
     };
 };
 
@@ -88,6 +118,7 @@ defn ramRegionAligned(
     perms: Permissions,
     alignment: Int
 ) -> Region {
+    let pages: List<MemoryPage> = [];
     term Region {
         id: id,
         name: name,
@@ -96,6 +127,7 @@ defn ramRegionAligned(
         length: length,
         permissions: perms,
         alignment: alignment,
+        pages: pages,
     };
 };
 
@@ -356,6 +388,262 @@ defn locateFor(
                 ));
             };
             term Ok(location);
+        },
+        Err(errors) => { term Err(errors); },
+    };
+};
+
+
+// --- MEM-002: sparse byte pages, typed loads and atomic stores ---
+
+defn typedAccessWidth(width: Int) -> Bool {
+    term width == 1 || width == 2 || width == 4;
+};
+
+defn validSignedness(signedness: Int) -> Bool {
+    term signedness == 0 || signedness == 1;
+};
+
+defn emptyPage(index: Int) -> MemoryPage {
+    let bytes: List<Int> = [];
+    foreach i in 0..32 { bytes <- 0; };
+    term MemoryPage { index: index, bytes: bytes, initializedMask: 0 };
+};
+
+defn pageAt(pages: List<MemoryPage>, pageIndex: Int) -> MemoryPage {
+    foreach page in pages {
+        when page.index == pageIndex { term page; };
+    };
+    term emptyPage(pageIndex);
+};
+
+defn pageIndexExists(pages: List<MemoryPage>, pageIndex: Int) -> Bool {
+    foreach page in pages {
+        when page.index == pageIndex { term true; };
+    };
+    term false;
+};
+
+defn replacePage(pages: List<MemoryPage>, replacement: MemoryPage) -> List<MemoryPage> {
+    let result: List<MemoryPage> = [];
+    foreach page in pages {
+        when page.index == replacement.index { result <- replacement; };
+        when page.index != replacement.index { result <- page; };
+    };
+    term result;
+};
+
+defn insertPageSorted(pages: List<MemoryPage>, added: MemoryPage) -> List<MemoryPage> {
+    let result: List<MemoryPage> = [];
+    let inserted: Bool = false;
+    foreach page in pages {
+        when !inserted && added.index < page.index {
+            result <- added;
+            inserted = true;
+        };
+        result <- page;
+    };
+    when !inserted { result <- added; };
+    term result;
+};
+
+defn upsertPage(pages: List<MemoryPage>, replacement: MemoryPage) -> List<MemoryPage> {
+    when pageIndexExists(pages, replacement.index) {
+        term replacePage(pages, replacement);
+    };
+    term insertPageSorted(pages, replacement);
+};
+
+defn pageByte(page: MemoryPage, slot: Int) -> Int {
+    when slot < 0 || slot >= page.bytes::Length { term 0; };
+    term page.bytes[slot];
+};
+
+defn pageByteInitialized(page: MemoryPage, slot: Int) -> Bool {
+    when slot < 0 || slot >= 32 { term false; };
+    term ((page.initializedMask >> slot) & 1) == 1;
+};
+
+defn pageWithByte(page: MemoryPage, slot: Int, value: Int) -> MemoryPage {
+    let bytes: List<Int> = [];
+    foreach i in 0..32 {
+        when i == slot { bytes <- value; };
+        when i != slot && i < page.bytes::Length { bytes <- page.bytes[i]; };
+        when i != slot && i >= page.bytes::Length { bytes <- 0; };
+    };
+    let mask: Int = page.initializedMask | (1 << slot);
+    term MemoryPage { index: page.index, bytes: bytes, initializedMask: mask };
+};
+
+defn regionWithPages(region: Region, pages: List<MemoryPage>) -> Region {
+    term Region {
+        id: region.id,
+        name: region.name,
+        kind: region.kind,
+        start: region.start,
+        length: region.length,
+        permissions: region.permissions,
+        alignment: region.alignment,
+        pages: pages,
+    };
+};
+
+defn replaceRegionById(regions: List<Region>, replacement: Region) -> List<Region> {
+    let result: List<Region> = [];
+    foreach region in regions {
+        when region.id == replacement.id { result <- replacement; };
+        when region.id != replacement.id { result <- region; };
+    };
+    term result;
+};
+
+defn validStoredBytes(values: List<Int>) -> Bool {
+    foreach value in values {
+        when value < 0 || value > 255 { term false; };
+    };
+    term true;
+};
+
+defn decodeLittleEndian(bytes: List<Int>) -> Int {
+    let bits: Int = 0;
+    foreach i in 0..bytes::Length {
+        bits = bits | (bytes[i] << (i * 8));
+    };
+    term bits;
+};
+
+defn signedValue(bits: Int, width: Int, signedness: Int) -> Int {
+    when signedness == 0 { term bits; };
+    let totalBits: Int = width * 8;
+    let signBit: Int = 1 << (totalBits - 1);
+    when (bits & signBit) == 0 { term bits; };
+    term bits - (1 << totalBits);
+};
+
+// Read 1, 2 or 4 initialized little-endian bytes. `bits` is always the raw
+// canonical value; `value` applies sign extension when requested. Every
+// requested byte is checked before the result is constructed.
+defn load(
+    space: AddressSpace,
+    address: Int,
+    width: Int,
+    signedness: Int
+) -> Result<LoadedValue, List<Diagnostic>> {
+    when !validSignedness(signedness) {
+        term Err(oneFault(
+            "invalid-signedness",
+            "Signedness must be 0 for unsigned or 1 for signed.",
+            space.id
+        ));
+    };
+    when width <= 0 {
+        term Err(oneFault(
+            "invalid-access-width",
+            "An access width must be a positive byte count.",
+            space.id
+        ));
+    };
+    when !typedAccessWidth(width) {
+        term Err(oneFault(
+            "unsupported-access-width",
+            "Typed memory accesses support one, two or four bytes.",
+            space.id
+        ));
+    };
+    let located: Result<Location, List<Diagnostic>> = locateFor(space, address, width, "read");
+    match located {
+        Ok(location) => {
+            let bytes: List<Int> = [];
+            foreach i in 0..width {
+                let offset: Int = location.offset + i;
+                let page: MemoryPage = pageAt(location.region.pages, offset / 32);
+                let slot: Int = offset % 32;
+                when !pageByteInitialized(page, slot) {
+                    term Err(oneFault(
+                        "uninitialized",
+                        "The requested bytes have not all been initialized.",
+                        location.region.id
+                    ));
+                };
+                bytes <- pageByte(page, slot);
+            };
+            let bits: Int = decodeLittleEndian(bytes);
+            term Ok(LoadedValue {
+                bits: bits,
+                value: signedValue(bits, width, signedness),
+                width: width,
+                signedness: signedness,
+            });
+        },
+        Err(errors) => { term Err(errors); },
+    };
+};
+
+// Validate every byte, locate with write permission and stage an immutable
+// replacement page for each touched byte. The input space is never changed;
+// failures return typed diagnostics without a delta, while success returns a
+// new space plus exact before/after byte state and initialization flags.
+defn store(
+    space: AddressSpace,
+    address: Int,
+    values: List<Int>
+) -> Result<StoreResult, List<Diagnostic>> {
+    let width: Int = values::Length;
+    when width <= 0 {
+        term Err(oneFault(
+            "invalid-access-width",
+            "A store needs at least one byte.",
+            space.id
+        ));
+    };
+    when !typedAccessWidth(width) {
+        term Err(oneFault(
+            "unsupported-access-width",
+            "Typed memory accesses support one, two or four bytes.",
+            space.id
+        ));
+    };
+    when !validStoredBytes(values) {
+        term Err(oneFault(
+            "invalid-byte",
+            "Every stored byte must be between 0 and 255.",
+            space.id
+        ));
+    };
+    let located: Result<Location, List<Diagnostic>> = locateFor(space, address, width, "write");
+    match located {
+        Ok(location) => {
+            let stagedPages: List<MemoryPage> = location.region.pages;
+            let beforeBytes: List<Int> = [];
+            let beforeInitialized: List<Bool> = [];
+            let afterBytes: List<Int> = [];
+            foreach i in 0..width {
+                let offset: Int = location.offset + i;
+                let pageIndex: Int = offset / 32;
+                let slot: Int = offset % 32;
+                let page: MemoryPage = pageAt(stagedPages, pageIndex);
+                beforeBytes <- pageByte(page, slot);
+                beforeInitialized <- pageByteInitialized(page, slot);
+                afterBytes <- values[i];
+                let updatedPage: MemoryPage = pageWithByte(page, slot, values[i]);
+                stagedPages = upsertPage(stagedPages, updatedPage);
+            };
+            let updatedRegion: Region = regionWithPages(location.region, stagedPages);
+            let nextRegions: List<Region> = replaceRegionById(space.regions, updatedRegion);
+            let nextSpace: AddressSpace = AddressSpace {
+                id: space.id,
+                addressWidth: space.addressWidth,
+                regions: nextRegions,
+            };
+            let delta: MemoryDelta = MemoryDelta {
+                regionId: location.region.id,
+                address: address,
+                width: width,
+                beforeBytes: beforeBytes,
+                beforeInitialized: beforeInitialized,
+                afterBytes: afterBytes,
+            };
+            term Ok(StoreResult { space: nextSpace, delta: delta });
         },
         Err(errors) => { term Err(errors); },
     };

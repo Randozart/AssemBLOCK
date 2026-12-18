@@ -21,4 +21,5 @@ test: build
 	$(BRIEVC) test $(CURDIR)/tests/editor.bv
 	$(BRIEVC) test $(CURDIR)/tests/academy.bv
 	$(BRIEVC) test $(CURDIR)/tests/memory/address-space.bv
+	$(BRIEVC) test $(CURDIR)/tests/memory/typed-access.bv
 	NODE_PATH=$(abspath $(BRIEV_ROOT))/node_modules BRIEVC=$(BRIEVC) node smoke.cjs

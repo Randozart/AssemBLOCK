@@ -220,7 +220,7 @@ result after a program edit or revision change. The debug trace shows the last
 before and after each executed unit. Breakpoints are session view state and are
 not written into `.assemblock` project content.
 
-## Memory address spaces (MEM-001)
+## Memory address spaces (MEM-001 + MEM-002)
 
 `src/memory.bv` is the first pure memory foundation behind the editor and
 simulator. It models explicit 8/16/32-bit virtual address spaces containing
@@ -231,6 +231,14 @@ space or a typed diagnostic, and `unmap` removes a region by id.
 `locate(space, address, width)` resolves a byte range to its region and exact
 offset, accepting the first and last byte of adjacent regions and rejecting
 zero width, out-of-range addresses, unsigned wraparound, region crossings and
-use after unmap. `locateFor` adds permission validation. Typed byte loads and
-stores (MEM-002), structure layout and the visual memory inspector arrive in
-later packages; this model is not yet wired into the browser canvas.
+use after unmap. `locateFor` adds permission validation.
+
+MEM-002 adds sparse 32-byte pages with per-byte initialization masks. `store`
+validates every byte, read/write permission and the complete boundary before
+returning a new immutable space plus a `MemoryDelta` with exact before/after
+bytes and initialization flags. `load` supports 1, 2 and 4-byte little-endian
+values, rejects any uninitialized byte, and returns both raw `bits` and an
+unsigned or sign-extended `value`. For example, writing byte `0x80` reads as
+`128` unsigned and `-128` signed. Structure layout, profile-selected byte
+order/alignment and the visual memory inspector remain later packages; this
+model is not yet wired into the browser canvas.

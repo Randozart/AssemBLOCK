@@ -19,7 +19,7 @@ Reference guest uses offsets 0, 2, 4, 5, 6, 7 and 8 with widths 2, 2, 1, 1, 1, 1
 
 A profile specifies growth direction, frame alignment, return mechanism and preserved registers. Check stack bounds on push, frame entry and return. Distinguish saved state from inferred views. Pools and arenas invalidate outstanding handles on release or reset. Track generation or equivalent evidence to catch stale handles. Device-backed memory must declare replay behavior before permitting reversal. See [memory packages](../implementation/packages/memory.md).
 
-## Current implementation (MEM-001, 2026-12-18)
+## Current implementation (MEM-001 + MEM-002, 2026-12-18)
 
 `src/memory.bv` is the first pure address-space implementation. Addresses are
 nonnegative unsigned values in Briev's `Int` carrier with explicit widths 8,
@@ -58,5 +58,32 @@ exposes the same predicate for later MEM-002 operations.
 `unmap(space, regionId) -> Result<AddressSpace, List<Diagnostic>>` removes only
 the named region and returns `missing-region` when absent. A locate after unmap
 returns `unmapped`, and the original space value still contains its prior
-mapping. Byte storage, initialization masks, typed loads/stores and layout
-belong to MEM-002 and later packages.
+mapping.
+
+MEM-002 stores bytes in sparse 32-byte `MemoryPage` records owned by each
+`Region`. A page has a region-relative `index`, a 32-entry `bytes` list and a
+32-bit `initializedMask`; absent pages and clear mask bits are uninitialized,
+not zero. Writes rebuild only the page and containing lists, so mapped and
+stored values remain immutable. Mapping preserves supplied pages and `unmap`
+removes the region together with its storage.
+
+`load(space, address, width, signedness) -> Result<LoadedValue,
+List<Diagnostic>>` accepts byte widths `1`, `2` and `4` and signedness `0`
+(unsigned) or `1` (signed). It locates the whole range with `"read"`
+permission, rejects any clear initialization bit as `uninitialized`, and
+decodes little-endian bytes into `LoadedValue.bits` (canonical raw value) and
+`LoadedValue.value` (the same value or sign-extended for signed reads).
+Invalid signedness, zero/unsupported widths, wrapping or mismatched ranges and
+permission faults reuse the typed diagnostic path. Storing byte `0x80` yields
+bits `128` with unsigned value `128` and signed value `-128`.
+
+`store(space, address, bytes) -> Result<StoreResult, List<Diagnostic>>` treats
+`bytes::Length` as width, accepts the same 1/2/4-byte widths, and requires each
+input byte in `0..255`. It validates width, bytes and `"write"` location before
+staging page replacements. Success returns a new `AddressSpace` and a
+`MemoryDelta` containing the region id, address, width, previous bytes,
+previous initialization flags and new bytes. A fault returns no delta and
+leaves the input space, its pages, neighbors and masks unchanged. Multi-byte
+decoding is explicitly little-endian until MEM-003 passes profile endianness
+and alignment policy through the access interface. Structure layout and the
+visual inspector remain later packages.

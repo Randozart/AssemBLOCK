@@ -1,0 +1,339 @@
+// MEM-002: sparse page storage, initialization masks, 1/2/4-byte
+// little-endian decoding, sign extension, signedness checks and atomic
+// before/after deltas. Expected values are computed directly from bytes.
+import { is_ok, unwrap } from "std/result";
+import { Diagnostic } from "../../src/program.bv";
+import {
+    AddressSpace,
+    LoadedValue,
+    StoreResult,
+    load,
+    map,
+    newAddressSpace,
+    ramPermissions,
+    ramRegion,
+    ramRegionAligned,
+    readOnlyPermissions,
+    store,
+    unmap
+} from "../../src/memory.bv";
+
+defn oneByte(a: Int) -> List<Int> {
+    let values: List<Int> = [];
+    values <- a;
+    term values;
+};
+
+defn twoBytes(a: Int, b: Int) -> List<Int> {
+    let values: List<Int> = [];
+    values <- a;
+    values <- b;
+    term values;
+};
+
+defn threeBytes(a: Int, b: Int, c: Int) -> List<Int> {
+    let values: List<Int> = [];
+    values <- a;
+    values <- b;
+    values <- c;
+    term values;
+};
+
+defn fourBytes(a: Int, b: Int, c: Int, d: Int) -> List<Int> {
+    let values: List<Int> = [];
+    values <- a;
+    values <- b;
+    values <- c;
+    values <- d;
+    term values;
+};
+
+defn emptyBytes() -> List<Int> {
+    let values: List<Int> = [];
+    term values;
+};
+
+defn loadFault(result: Result<LoadedValue, List<Diagnostic>>) -> String {
+    term match result {
+        Ok(_) => "",
+        Err(errors) => match errors::Length {
+            0 => "",
+            _ => errors[0].code,
+        },
+    };
+};
+
+defn storeFault(result: Result<StoreResult, List<Diagnostic>>) -> String {
+    term match result {
+        Ok(_) => "",
+        Err(errors) => match errors::Length {
+            0 => "",
+            _ => errors[0].code,
+        },
+    };
+};
+
+test store_byte_load_unsigned_and_signed_without_touching_neighbors {
+    let base: AddressSpace = newAddressSpace("ram", 16);
+    let mapped: Result<AddressSpace, List<Diagnostic>> = map(
+        base,
+        ramRegion("ram", "RAM", 4096, 8)
+    );
+    expect is_ok(mapped);
+    let space: AddressSpace = unwrap(mapped);
+    expect loadFault(load(space, 4097, 1, 0)) == "uninitialized";
+
+    let written: StoreResult = unwrap(store(space, 4097, oneByte(128)));
+    expect written.delta.regionId == "ram";
+    expect written.delta.address == 4097;
+    expect written.delta.width == 1;
+    expect written.delta.beforeBytes[0] == 0;
+    expect written.delta.beforeInitialized[0] == false;
+    expect written.delta.afterBytes[0] == 128;
+    expect written.space.regions[0].pages::Length == 1;
+    expect written.space.regions[0].pages[0].index == 0;
+    expect written.space.regions[0].pages[0].bytes[1] == 128;
+    expect written.space.regions[0].pages[0].initializedMask == 2;
+    space = written.space;
+
+    let unsigned: LoadedValue = unwrap(load(space, 4097, 1, 0));
+    expect unsigned.bits == 128;
+    expect unsigned.value == 128;
+    expect unsigned.width == 1;
+    expect unsigned.signedness == 0;
+
+    let signed: LoadedValue = unwrap(load(space, 4097, 1, 1));
+    expect signed.bits == 128;
+    expect signed.value == 0 - 128;
+    expect signed.signedness == 1;
+
+    // Neighbors remain uninitialized, not readable as zero.
+    expect loadFault(load(space, 4096, 1, 0)) == "uninitialized";
+    expect loadFault(load(space, 4098, 1, 0)) == "uninitialized";
+
+    // A written zero is initialized and distinct from an uninitialized byte.
+    let zeroed: StoreResult = unwrap(store(space, 4096, oneByte(0)));
+    space = zeroed.space;
+    let zero: LoadedValue = unwrap(load(space, 4096, 1, 0));
+    expect zero.bits == 0;
+    expect zero.value == 0;
+    let signedZero: LoadedValue = unwrap(load(space, 4096, 1, 1));
+    expect signedZero.value == 0;
+    expect unwrap(load(space, 4097, 1, 0)).value == 128;
+    expect space.regions[0].pages[0].initializedMask == 3;
+    expect loadFault(load(space, 4098, 1, 0)) == "uninitialized";
+};
+
+test little_endian_and_sign_extension_across_supported_widths {
+    let mapped: Result<AddressSpace, List<Diagnostic>> = map(
+        newAddressSpace("ram", 16),
+        ramRegion("ram", "RAM", 4096, 32)
+    );
+    let space: AddressSpace = unwrap(mapped);
+
+    let sixteen: StoreResult = unwrap(store(space, 4096, twoBytes(52, 18)));
+    space = sixteen.space;
+    let u16: LoadedValue = unwrap(load(space, 4096, 2, 0));
+    expect u16.bits == 4660;
+    expect u16.value == 4660;
+    expect u16.width == 2;
+    let s16: LoadedValue = unwrap(load(space, 4096, 2, 1));
+    expect s16.bits == 4660;
+    expect s16.value == 4660;
+
+    // 0x8000: raw 32768, signed -32768.
+    let top16: StoreResult = unwrap(store(space, 4100, twoBytes(0, 128)));
+    space = top16.space;
+    let raw16: LoadedValue = unwrap(load(space, 4100, 2, 0));
+    expect raw16.bits == 32768;
+    expect raw16.value == 32768;
+    let signed16: LoadedValue = unwrap(load(space, 4100, 2, 1));
+    expect signed16.value == 0 - 32768;
+
+    // 0xfffe: signed -2, raw 65534.
+    let minusTwo: StoreResult = unwrap(store(space, 4102, twoBytes(254, 255)));
+    space = minusTwo.space;
+    let s2: LoadedValue = unwrap(load(space, 4102, 2, 1));
+    expect s2.bits == 65534;
+    expect s2.value == 0 - 2;
+
+    // 0xffffffff: max unsigned 32-bit and signed -1.
+    let allOnes: StoreResult = unwrap(store(space, 4104, fourBytes(255, 255, 255, 255)));
+    space = allOnes.space;
+    let u32: LoadedValue = unwrap(load(space, 4104, 4, 0));
+    expect u32.bits == 4294967295;
+    expect u32.value == 4294967295;
+    expect u32.width == 4;
+    let s32: LoadedValue = unwrap(load(space, 4104, 4, 1));
+    expect s32.bits == 4294967295;
+    expect s32.value == 0 - 1;
+
+    // 0x80000000: min signed 32-bit, still representable as unsigned bits.
+    let minimum: StoreResult = unwrap(store(space, 4108, fourBytes(0, 0, 0, 128)));
+    space = minimum.space;
+    let minRaw: LoadedValue = unwrap(load(space, 4108, 4, 0));
+    expect minRaw.bits == 2147483648;
+    expect minRaw.value == 2147483648;
+    let minSigned: LoadedValue = unwrap(load(space, 4108, 4, 1));
+    expect minSigned.value == 0 - 2147483648;
+
+    // 0xfffffffe: signed -2.
+    let minusTwo32: StoreResult = unwrap(store(space, 4112, fourBytes(254, 255, 255, 255)));
+    space = minusTwo32.space;
+    let s32Two: LoadedValue = unwrap(load(space, 4112, 4, 1));
+    expect s32Two.bits == 4294967294;
+    expect s32Two.value == 0 - 2;
+};
+
+test initialization_masks_fault_partial_reads_and_page_crossing {
+    let mapped: Result<AddressSpace, List<Diagnostic>> = map(
+        newAddressSpace("ram", 16),
+        ramRegion("ram", "RAM", 4096, 64)
+    );
+    let space: AddressSpace = unwrap(mapped);
+
+    let onlyLow: StoreResult = unwrap(store(space, 4096, oneByte(128)));
+    expect loadFault(load(onlyLow.space, 4096, 4, 0)) == "uninitialized";
+
+    let onlyHigh: StoreResult = unwrap(store(onlyLow.space, 4099, oneByte(0)));
+    expect loadFault(load(onlyHigh.space, 4096, 4, 0)) == "uninitialized";
+
+    let middle: StoreResult = unwrap(store(onlyHigh.space, 4097, twoBytes(52, 18)));
+    let full: LoadedValue = unwrap(load(middle.space, 4096, 4, 0));
+    // Bytes 80 34 12 00 -> 0x00123480.
+    expect full.bits == 1193088;
+    expect full.value == 1193088;
+    expect middle.space.regions[0].pages[0].initializedMask == 15;
+
+    // Offset 30 crosses from page 0 (slots 30-31) to page 1 (slots 0-1).
+    let crossing: StoreResult = unwrap(store(middle.space, 4126, fourBytes(1, 2, 3, 4)));
+    let crossed: LoadedValue = unwrap(load(crossing.space, 4126, 4, 0));
+    expect crossed.bits == 67305985;
+    expect crossing.space.regions[0].pages::Length == 2;
+    expect crossing.space.regions[0].pages[0].index == 0;
+    expect crossing.space.regions[0].pages[1].index == 1;
+    expect crossing.space.regions[0].pages[0].initializedMask == (15 + (1 << 30) + (1 << 31));
+    expect crossing.space.regions[0].pages[1].initializedMask == 3;
+    expect loadFault(load(crossing.space, 4125, 1, 0)) == "uninitialized";
+    expect loadFault(load(crossing.space, 4130, 1, 0)) == "uninitialized";
+};
+
+test reject_invalid_accesses_without_mutating_space {
+    let first: Result<AddressSpace, List<Diagnostic>> = map(
+        newAddressSpace("mem", 16),
+        ramRegionAligned("rw", "RW", 4096, 8, ramPermissions(), 1)
+    );
+    let second: Result<AddressSpace, List<Diagnostic>> = map(
+        unwrap(first),
+        ramRegionAligned("ro", "RO", 4104, 8, readOnlyPermissions(), 1)
+    );
+    let space: AddressSpace = unwrap(second);
+
+    expect storeFault(store(space, 4096, emptyBytes())) == "invalid-access-width";
+    expect storeFault(store(space, 4096, threeBytes(1, 2, 3))) == "unsupported-access-width";
+    expect storeFault(store(space, 4096, oneByte(256))) == "invalid-byte";
+    expect storeFault(store(space, 4096, oneByte(0 - 1))) == "invalid-byte";
+    expect loadFault(load(space, 4096, 0, 0)) == "invalid-access-width";
+    expect loadFault(load(space, 4096, 3, 0)) == "unsupported-access-width";
+    expect loadFault(load(space, 4096, 1, 2)) == "invalid-signedness";
+    expect loadFault(load(space, 4096, 1, 0 - 1)) == "invalid-signedness";
+
+    expect storeFault(store(space, 4102, fourBytes(1, 2, 3, 4))) == "region-boundary";
+    expect loadFault(load(space, 4102, 4, 0)) == "region-boundary";
+    expect storeFault(store(space, 4104, oneByte(99))) == "permission-denied";
+    expect loadFault(load(space, 4104, 1, 0)) == "uninitialized";
+    expect storeFault(store(space, 0, oneByte(1))) == "unmapped";
+    expect loadFault(load(space, 0, 1, 0)) == "unmapped";
+    expect storeFault(store(space, 65534, fourBytes(1, 2, 3, 4))) == "address-wrap";
+    expect loadFault(load(space, 65534, 4, 0)) == "address-wrap";
+    expect storeFault(store(space, 65536, oneByte(1))) == "address-out-of-range";
+    expect loadFault(load(space, 65536, 1, 0)) == "address-out-of-range";
+
+    // Every rejected operation left both regions without allocated pages.
+    expect space.regions[0].pages::Length == 0;
+    expect space.regions[1].pages::Length == 0;
+
+    let committed: StoreResult = unwrap(store(space, 4096, fourBytes(9, 8, 7, 6)));
+    let snapshot: AddressSpace = committed.space;
+    expect storeFault(store(snapshot, 4102, fourBytes(1, 2, 3, 4))) == "region-boundary";
+    expect storeFault(store(snapshot, 4105, oneByte(99))) == "permission-denied";
+    expect storeFault(store(snapshot, 4096, threeBytes(1, 2, 3))) == "unsupported-access-width";
+    expect storeFault(store(snapshot, 4096, oneByte(256))) == "invalid-byte";
+
+    let intact: LoadedValue = unwrap(load(snapshot, 4096, 4, 0));
+    expect intact.bits == 101124105;
+    expect snapshot.regions[0].pages::Length == 1;
+    expect snapshot.regions[0].pages[0].initializedMask == 15;
+    expect snapshot.regions[1].pages::Length == 0;
+    expect loadFault(load(snapshot, 4100, 1, 0)) == "uninitialized";
+};
+
+test deltas_record_before_and_after_values_and_initialization {
+    let mapped: Result<AddressSpace, List<Diagnostic>> = map(
+        newAddressSpace("ram", 16),
+        ramRegion("ram", "RAM", 4096, 8)
+    );
+    let space: AddressSpace = unwrap(mapped);
+
+    let first: StoreResult = unwrap(store(space, 4096, fourBytes(1, 2, 3, 4)));
+    expect first.delta.address == 4096;
+    expect first.delta.width == 4;
+    expect first.delta.beforeBytes[0] == 0;
+    expect first.delta.beforeBytes[1] == 0;
+    expect first.delta.beforeBytes[2] == 0;
+    expect first.delta.beforeBytes[3] == 0;
+    expect first.delta.beforeInitialized[0] == false;
+    expect first.delta.beforeInitialized[1] == false;
+    expect first.delta.beforeInitialized[2] == false;
+    expect first.delta.beforeInitialized[3] == false;
+    expect first.delta.afterBytes[0] == 1;
+    expect first.delta.afterBytes[1] == 2;
+    expect first.delta.afterBytes[2] == 3;
+    expect first.delta.afterBytes[3] == 4;
+
+    let second: StoreResult = unwrap(store(first.space, 4097, twoBytes(9, 10)));
+    expect second.delta.beforeBytes[0] == 2;
+    expect second.delta.beforeBytes[1] == 3;
+    expect second.delta.beforeInitialized[0] == true;
+    expect second.delta.beforeInitialized[1] == true;
+    expect second.delta.afterBytes[0] == 9;
+    expect second.delta.afterBytes[1] == 10;
+
+    // The earlier space and the untouched bytes survive the rewrite.
+    let original: LoadedValue = unwrap(load(first.space, 4096, 4, 0));
+    expect original.bits == 67305985;
+    let updated: LoadedValue = unwrap(load(second.space, 4096, 4, 0));
+    expect updated.bits == 67766529;
+
+    let third: StoreResult = unwrap(store(second.space, 4100, oneByte(255)));
+    expect third.delta.beforeBytes[0] == 0;
+    expect third.delta.beforeInitialized[0] == false;
+    expect third.delta.afterBytes[0] == 255;
+    expect third.space.regions[0].pages[0].initializedMask == 31;
+};
+
+test unmap_clears_pages_and_remap_starts_uninitialized {
+    let mapped: Result<AddressSpace, List<Diagnostic>> = map(
+        newAddressSpace("ram", 16),
+        ramRegion("ram", "RAM", 4096, 8)
+    );
+    let space: AddressSpace = unwrap(mapped);
+    let written: StoreResult = unwrap(store(space, 4096, oneByte(77)));
+    let stored: AddressSpace = written.space;
+    expect stored.regions[0].pages::Length == 1;
+
+    let unmapped: AddressSpace = unwrap(unmap(stored, "ram"));
+    expect loadFault(load(unmapped, 4096, 1, 0)) == "unmapped";
+
+    let remappedResult: Result<AddressSpace, List<Diagnostic>> = map(
+        unmapped,
+        ramRegion("ram", "Fresh RAM", 4096, 8)
+    );
+    let remapped: AddressSpace = unwrap(remappedResult);
+    expect remapped.regions[0].pages::Length == 0;
+    expect loadFault(load(remapped, 4096, 1, 0)) == "uninitialized";
+
+    // The earlier value still owns its bytes unchanged.
+    expect unwrap(load(stored, 4096, 1, 0)).value == 77;
+    expect stored.regions[0].pages[0].initializedMask == 1;
+};

@@ -561,3 +561,40 @@ Evidence — portable label `mem-001-virtual-address-space`; private logs remain
 Blockers — none in AssemBLOCK. External Briev checkout limitation recorded above.
 
 Next — `MEM-002` (`packages/memory.md#mem-002`), *Typed reads and writes*.
+
+
+## MEM-002 · active · 2026-12-18T21:23:13+01:00 · codex
+
+Baseline and plan — `050a2de6e891ff648d8ba416e3dad4aaaf663165`; plan [mem-002-typed-reads-writes](../plans/2026-12-18-212145-mem-002-typed-reads-writes.md).
+Scope — complete sparse page-backed byte storage, initialized-mask checks, supported 1/2/4-byte little-endian reads/writes, signed extension, atomic failure and before/after deltas; add focused tests and documentation.
+Checks — focused implementation and verification pending.
+Evidence — portable label `mem-002-typed-reads-writes`; private logs remain outside the checkout.
+Blockers — none.
+Next — finish `src/memory.bv`, add `tests/memory/typed-access.bv` and update direct `Region` fixtures.
+
+
+## MEM-002 · review · 2026-12-18T21:26:50+01:00 · codex
+
+Baseline and plan — `050a2de6e891ff648d8ba416e3dad4aaaf663165`; plan [mem-002-typed-reads-writes](../plans/2026-12-18-212145-mem-002-typed-reads-writes.md).
+Scope — sparse 32-byte pages and initialization masks, 1/2/4-byte little-endian load/store, signed extension, atomic `MemoryDelta` publication, tests and documentation are implemented.
+Checks — focused `brievc check src/memory.bv`, MEM-001 suite 5/5 and new `typed-access.bv` 6/6 passed; full final gates pending.
+Evidence — portable label `mem-002-typed-reads-writes`; private logs remain outside the checkout.
+Blockers — none.
+Next — run full `make test`, queue/docs checks, syntax and diff validation before marking done and committing.
+
+
+## MEM-002 · done · 2026-12-18T21:31:34+01:00 · codex
+
+Baseline and plan — `050a2de6e891ff648d8ba416e3dad4aaaf663165`; plan [mem-002-typed-reads-writes](../plans/2026-12-18-212145-mem-002-typed-reads-writes.md). Observed Briev release binary SHA-256 `ae418b9b1cc75f045540297521b791b1a1db0600266474afba6533ca29cff0d2`; sibling checkout remains externally dirty/stale and was not modified.
+
+Changed files — `src/memory.bv`, new `tests/memory/typed-access.bv`, `Makefile`, `README.md`, `docs/architecture/memory-model.md`, `docs/implementation/DEPENDENCIES.md`, `docs/implementation/PROGRESS.md` and the MEM-002 plan.
+
+Behavior — RAM regions now own sparse 32-byte pages with per-byte initialization masks. `load(space, address, width, signedness)` supports 1/2/4-byte little-endian reads, rejects uninitialized requested bytes, returns raw `bits` and unsigned or sign-extended `value`, and rejects invalid signedness, widths, wrap/boundary, unmapped and permission faults. `store(space, address, bytes)` validates width, each byte in `0..255` and write permission before staging page replacements; success returns a new immutable space plus `MemoryDelta` with exact before/after bytes and initialization flags, while every failure leaves input pages, masks and neighbors untouched. `unmap` removes storage with the region; remapping begins uninitialized.
+
+Checks — focused `brievc check src/memory.bv` plus MEM-001 5/5 and MEM-002 6/6 passed. Final **`make test` passed**: **100/100 Briev tests across 15 suites**, 20 legacy fixtures with 38 QEMU target runs, and all Chromium smoke cases. The initial sandboxed run passed every Briev suite but could not launch Chromium; the unsandboxed rerun passed the full gate. `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `git diff --check` and `praetor validate --warn` passed.
+
+Evidence — portable label `mem-002-typed-reads-writes`; private logs remain outside the checkout. Final done-state queue/docs checks are rerun on the recorded tree.
+
+Blockers — none in AssemBLOCK. External Briev checkout limitation recorded above.
+
+Next — `MEM-003` (`packages/memory.md#mem-003`), *Endianness and alignment*.
