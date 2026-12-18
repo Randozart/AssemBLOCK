@@ -1,9 +1,18 @@
-// MEM-001 + MEM-002: typed virtual address spaces with sparse page storage.
+// MEM-001 + MEM-002 + MEM-003: typed virtual address spaces with sparse page storage,
 // Addresses are explicit-width unsigned values; regions are ordered and
 // nonoverlapping. Each 32-byte page carries an initialization mask; loads and
 // stores validate before publishing a new immutable space plus a typed delta.
 import { is_ok } from "std/result";
 import { Diagnostic, makeDiagnostic } from "./program.bv";
+import {
+    AccessProfile,
+    AccessPolicy,
+    AccessType,
+    accessPolicy,
+    accessProfile,
+    accessWidthSupported,
+    byteOrderSupported
+} from "./profiles.bv";
 
 struct Permissions {
     canRead: Bool;
@@ -399,7 +408,7 @@ defn locateFor(
 // --- MEM-002: sparse byte pages, typed loads and atomic stores ---
 
 defn typedAccessWidth(width: Int) -> Bool {
-    term width == 1 || width == 2 || width == 4;
+    term accessWidthSupported(width);
 };
 
 defn validSignedness(signedness: Int) -> Bool {
@@ -543,14 +552,98 @@ defn signedValue(bits: Int, width: Int, signedness: Int) -> Int {
     };
 };
 
-// Read 1, 2 or 4 initialized little-endian bytes. `bits` is always the raw
-// canonical value; `value` applies sign extension when requested. Every
-// requested byte is checked before the result is constructed.
-defn load(
+defn decodeBigEndian(bytes: List<Int>) -> Int {
+    let bits: Int = 0;
+    foreach i in 0..bytes::Length {
+        bits = (bits << 8) | (bytes[i] & 255);
+    };
+    term bits;
+};
+
+defn encodeLittleEndian(bits: Int, width: Int) -> List<Int> {
+    let bytes: List<Int> = [];
+    foreach i in 0..width {
+        bytes <- (bits >> (i * 8)) & 255;
+    };
+    term bytes;
+};
+
+defn encodeBigEndian(bits: Int, width: Int) -> List<Int> {
+    let bytes: List<Int> = [];
+    foreach i in 0..width {
+        let shift: Int = (width - 1 - i) * 8;
+        bytes <- (bits >> shift) & 255;
+    };
+    term bytes;
+};
+
+defn valueFitsWidth(bits: Int, width: Int) -> Bool {
+    let limit: Int = 1 << (width * 8);
+    term bits >= 0 && bits < limit;
+};
+
+defn hexDigitFor(value: Int) -> String {
+    term match value {
+        0 => "0", 1 => "1", 2 => "2", 3 => "3",
+        4 => "4", 5 => "5", 6 => "6", 7 => "7",
+        8 => "8", 9 => "9", 10 => "A", 11 => "B",
+        12 => "C", 13 => "D", 14 => "E", _ => "F",
+    };
+};
+
+defn bytesToHex(bytes: List<Int>) -> String {
+    let text: String = "";
+    foreach byteValue in bytes {
+        let value: Int = byteValue & 255;
+        text = text + hexDigitFor(value / 16) + hexDigitFor(value % 16);
+    };
+    term text;
+};
+
+// Encode a canonical raw value into memory-order bytes for the profile's byte
+// order. Values outside the selected width are rejected rather than masked.
+defn encodeForProfile(
+    bits: Int,
+    width: Int,
+    profile: AccessProfile
+) -> Result<List<Int>, List<Diagnostic>> {
+    when !byteOrderSupported(profile.byteOrder) {
+        term Err(oneFault(
+            "unknown-byte-order",
+            "Unknown byte order '" + profile.byteOrder + "'; use little or big.",
+            profile.name
+        ));
+    };
+    when !typedAccessWidth(width) {
+        term Err(oneFault(
+            "unsupported-access-width",
+            "Typed memory accesses support one, two or four bytes.",
+            profile.name
+        ));
+    };
+    when !valueFitsWidth(bits, width) {
+        term Err(oneFault(
+            "value-out-of-range",
+            "The value does not fit the selected access width.",
+            profile.name
+        ));
+    };
+    when profile.byteOrder == "big" {
+        term Ok(encodeBigEndian(bits, width));
+    };
+    term Ok(encodeLittleEndian(bits, width));
+};
+
+// Read 1, 2 or 4 initialized bytes using the explicit profile's order and
+// alignment policy. `bits` is always the raw canonical value; `value` applies
+// sign extension when requested. Every requested byte is checked before the
+// result is constructed and policy faults occur before locating the region.
+defn loadWithPolicy(
     space: AddressSpace,
     address: Int,
     width: Int,
-    signedness: Int
+    signedness: Int,
+    profile: AccessProfile
 ) -> Result<LoadedValue, List<Diagnostic>> {
     when !validSignedness(signedness) {
         term Err(oneFault(
@@ -566,12 +659,13 @@ defn load(
             space.id
         ));
     };
-    when !typedAccessWidth(width) {
-        term Err(oneFault(
-            "unsupported-access-width",
-            "Typed memory accesses support one, two or four bytes.",
-            space.id
-        ));
+    let policy: AccessPolicy = accessPolicy(
+        profile,
+        address,
+        AccessType { width: width, signedness: signedness }
+    );
+    when policy.fault::Length > 0 {
+        term Err(oneFault(policy.fault, policy.message, profile.name));
     };
     let located: Result<Location, List<Diagnostic>> = locateFor(space, address, width, "read");
     match located {
@@ -593,7 +687,10 @@ defn load(
                 };
                 bytes <- pageByte(page, slot);
             };
-            let bits: Int = decodeLittleEndian(bytes);
+            let bits: Int = match policy.byteOrder {
+                "big" => decodeBigEndian(bytes),
+                _ => decodeLittleEndian(bytes),
+            };
             term Ok(LoadedValue {
                 bits: bits,
                 value: signedValue(bits, width, signedness),
@@ -603,6 +700,17 @@ defn load(
         },
         Err(errors) => { term Err(errors); },
     };
+};
+
+// MEM-002-compatible default: portable logical profile, little-endian and
+// permissive alignment.
+defn load(
+    space: AddressSpace,
+    address: Int,
+    width: Int,
+    signedness: Int
+) -> Result<LoadedValue, List<Diagnostic>> {
+    term loadWithPolicy(space, address, width, signedness, accessProfile(0));
 };
 
 // Validate every byte, locate with write permission and stage an immutable
@@ -671,6 +779,65 @@ defn store(
             };
             term Ok(StoreResult { space: nextSpace, delta: delta });
         },
+        Err(errors) => { term Err(errors); },
+    };
+};
+
+// Store already-encoded memory-order bytes after enforcing the profile's
+// byte-order and alignment policy. Policy validation runs before locate/stage,
+// so faults leave the input space unchanged and return no delta.
+defn storeWithPolicy(
+    space: AddressSpace,
+    address: Int,
+    values: List<Int>,
+    profile: AccessProfile
+) -> Result<StoreResult, List<Diagnostic>> {
+    let width: Int = values::Length;
+    when width <= 0 {
+        term Err(oneFault(
+            "invalid-access-width",
+            "A store needs at least one byte.",
+            space.id
+        ));
+    };
+    let policy: AccessPolicy = accessPolicy(
+        profile,
+        address,
+        AccessType { width: width, signedness: 0 }
+    );
+    when policy.fault::Length > 0 {
+        term Err(oneFault(policy.fault, policy.message, profile.name));
+    };
+    term store(space, address, values);
+};
+
+// Encode a canonical raw value according to the profile byte order, then store
+// the resulting bytes atomically. `bits` must fit the selected width.
+defn storeValueWithPolicy(
+    space: AddressSpace,
+    address: Int,
+    bits: Int,
+    width: Int,
+    profile: AccessProfile
+) -> Result<StoreResult, List<Diagnostic>> {
+    when width <= 0 {
+        term Err(oneFault(
+            "invalid-access-width",
+            "A store needs at least one byte.",
+            space.id
+        ));
+    };
+    let policy: AccessPolicy = accessPolicy(
+        profile,
+        address,
+        AccessType { width: width, signedness: 0 }
+    );
+    when policy.fault::Length > 0 {
+        term Err(oneFault(policy.fault, policy.message, profile.name));
+    };
+    let encoded: Result<List<Int>, List<Diagnostic>> = encodeForProfile(bits, width, profile);
+    match encoded {
+        Ok(values) => { term store(space, address, values); },
         Err(errors) => { term Err(errors); },
     };
 };

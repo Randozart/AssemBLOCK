@@ -220,7 +220,7 @@ result after a program edit or revision change. The debug trace shows the last
 before and after each executed unit. Breakpoints are session view state and are
 not written into `.assemblock` project content.
 
-## Memory address spaces (MEM-001 + MEM-002)
+## Memory address spaces (MEM-001 + MEM-002 + MEM-003)
 
 `src/memory.bv` is the first pure memory foundation behind the editor and
 simulator. It models explicit 8/16/32-bit virtual address spaces containing
@@ -239,6 +239,21 @@ returning a new immutable space plus a `MemoryDelta` with exact before/after
 bytes and initialization flags. `load` supports 1, 2 and 4-byte little-endian
 values, rejects any uninitialized byte, and returns both raw `bits` and an
 unsigned or sign-extended `value`. For example, writing byte `0x80` reads as
-`128` unsigned and `-128` signed. Structure layout, profile-selected byte
-order/alignment and the visual memory inspector remain later packages; this
-model is not yet wired into the browser canvas.
+`128` unsigned and `-128` signed.
+
+MEM-003 adds explicit policy records in `src/profiles.bv`. Profile 0 is
+little-endian and permits unaligned accesses; AArch64 (1) and RV64 (2) are
+little-endian with strict natural alignment; unknown profiles carry unknown
+byte order. `byteOrderedProfile` derives explicit candidates such as
+big-endian without changing the register profiles. `accessPolicy(profile,
+address, type)` reports required alignment, signed/zero extension, whether the
+access is allowed, and a precise fault code/message.
+`loadWithPolicy`, `storeWithPolicy`, `storeValueWithPolicy` and
+`encodeForProfile` apply that policy while `load`/`store` remain the portable
+little-endian permissive defaults. `0x1234` encodes as bytes `34 12` (hex
+`3412`) little-endian and `12 34` (hex `1234`) big-endian; `bytesToHex` renders
+the byte list. Strict misalignment, unknown byte order, unsupported widths and
+out-of-range values fail before locating or staging pages, leaving bytes,
+initialization masks and deltas unchanged. Structure layout and the visual
+memory inspector remain later packages; this model is not yet wired into the
+browser canvas.

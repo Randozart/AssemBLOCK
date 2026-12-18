@@ -19,7 +19,7 @@ Reference guest uses offsets 0, 2, 4, 5, 6, 7 and 8 with widths 2, 2, 1, 1, 1, 1
 
 A profile specifies growth direction, frame alignment, return mechanism and preserved registers. Check stack bounds on push, frame entry and return. Distinguish saved state from inferred views. Pools and arenas invalidate outstanding handles on release or reset. Track generation or equivalent evidence to catch stale handles. Device-backed memory must declare replay behavior before permitting reversal. See [memory packages](../implementation/packages/memory.md).
 
-## Current implementation (MEM-001 + MEM-002, 2026-12-18)
+## Current implementation (MEM-001 + MEM-002 + MEM-003, 2026-12-19)
 
 `src/memory.bv` is the first pure address-space implementation. Addresses are
 nonnegative unsigned values in Briev's `Int` carrier with explicit widths 8,
@@ -77,13 +77,36 @@ Invalid signedness, zero/unsupported widths, wrapping or mismatched ranges and
 permission faults reuse the typed diagnostic path. Storing byte `0x80` yields
 bits `128` with unsigned value `128` and signed value `-128`.
 
+MEM-003 makes byte order and alignment profile policy explicit in
+`src/profiles.bv`. `accessProfile(profile)` maps Portable (0) to little-endian,
+permissive alignment; AArch64 (1) and RV64 (2) to little-endian, strict natural
+alignment; and unknown profiles to `unknown` byte order with strict alignment.
+`byteOrderedProfile(profile, order)` derives an explicit candidate (for
+example big-endian) without renumbering profiles, while
+`byteOrderSupported` accepts only `little` and `big`. `AccessType` carries
+width and signedness, and `accessPolicy(profile, address, type)` returns
+`AccessPolicy` with the required alignment (1, 2 or 4 bytes), `aligned`,
+extension mode (`zero` or `sign`), `allowed`, and a precise
+`fault`/`message`. Unknown byte order, unsupported width, invalid signedness
+and strict misalignment are rejected there before any storage lookup.
+
+`loadWithPolicy(space, address, width, signedness, profile)` and
+`storeWithPolicy(space, address, bytes, profile)` use that policy before
+locating or staging data. `storeValueWithPolicy(space, address, bits, width,
+profile)` and `encodeForProfile(bits, width, profile)` first reject a value
+outside the selected width as `value-out-of-range`, then encode canonical bits
+in profile order; `bytesToHex` renders bytes (`0x1234` is `3412` little and
+`1234` big). Loads decode in the profile order before sign/zero extension, so
+raw `bits` stays canonical and signed values match across byte orders.
+`load` and `store` remain backward-compatible wrappers over the Portable
+little-endian permissive policy. Faults return no delta and leave the input
+space, pages, masks and neighbors unchanged.
+
 `store(space, address, bytes) -> Result<StoreResult, List<Diagnostic>>` treats
 `bytes::Length` as width, accepts the same 1/2/4-byte widths, and requires each
 input byte in `0..255`. It validates width, bytes and `"write"` location before
 staging page replacements. Success returns a new `AddressSpace` and a
 `MemoryDelta` containing the region id, address, width, previous bytes,
 previous initialization flags and new bytes. A fault returns no delta and
-leaves the input space, its pages, neighbors and masks unchanged. Multi-byte
-decoding is explicitly little-endian until MEM-003 passes profile endianness
-and alignment policy through the access interface. Structure layout and the
-visual inspector remain later packages.
+leaves the input space, its pages, neighbors and masks unchanged. Structure
+layout and the visual inspector remain later packages.

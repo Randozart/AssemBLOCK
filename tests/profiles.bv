@@ -3,12 +3,20 @@
 // from the reviewed profile contract, not derived from the UI.
 import { Diagnostic } from "../src/program.bv";
 import {
+    AccessPolicy,
+    AccessProfile,
+    AccessType,
     PinResult,
     ProfileSpec,
     RegisterPin,
     RegisterSpec,
     ResolvedRegister,
+    accessPolicy,
+    accessProfile,
+    accessWidthSupported,
     bankRegisters,
+    byteOrderSupported,
+    byteOrderedProfile,
     logicalRegisterSpec,
     operandLabel,
     pinRegister,
@@ -16,6 +24,7 @@ import {
     profileName,
     profileSpec,
     registerMeta,
+    requiredAccessAlignment,
     reservedSummary,
     resolveRegister,
     validatePin,
@@ -225,4 +234,123 @@ test pin_validation_rejects_invalid_conflicts_and_reserved_destinations {
     expect validPin.storageId == "riscv64.gpr.10";
     expect validPin.canonical == "a0";
     expect validPin.logical == 0;
+};
+
+test access_profiles_publish_byte_order_and_alignment {
+    let portable: AccessProfile = accessProfile(0);
+    expect portable.id == 0;
+    expect portable.name == "Portable";
+    expect portable.byteOrder == "little";
+    expect portable.strictAlignment == false;
+
+    let arm: AccessProfile = accessProfile(1);
+    expect arm.name == "AArch64";
+    expect arm.byteOrder == "little";
+    expect arm.strictAlignment;
+
+    let rv: AccessProfile = accessProfile(2);
+    expect rv.name == "RV64";
+    expect rv.byteOrder == "little";
+    expect rv.strictAlignment;
+
+    let unknown: AccessProfile = accessProfile(9);
+    expect unknown.id == 9;
+    expect unknown.name == "Unknown";
+    expect unknown.byteOrder == "unknown";
+    expect unknown.strictAlignment;
+
+    let bigArm: AccessProfile = byteOrderedProfile(arm, "big");
+    expect bigArm.id == 1;
+    expect bigArm.name == "AArch64 (big)";
+    expect bigArm.byteOrder == "big";
+    expect bigArm.strictAlignment;
+
+    expect byteOrderSupported("little");
+    expect byteOrderSupported("big");
+    expect byteOrderSupported("middle") == false;
+    expect accessWidthSupported(1);
+    expect accessWidthSupported(2);
+    expect accessWidthSupported(4);
+    expect accessWidthSupported(3) == false;
+    expect accessWidthSupported(0) == false;
+    expect requiredAccessAlignment(1) == 1;
+    expect requiredAccessAlignment(2) == 2;
+    expect requiredAccessAlignment(4) == 4;
+    expect requiredAccessAlignment(3) == 0;
+};
+
+test access_policy_reports_alignment_extension_and_faults {
+    let unsignedWord: AccessType = AccessType { width: 4, signedness: 0 };
+    let signedWord: AccessType = AccessType { width: 4, signedness: 1 };
+    let permissive: AccessPolicy = accessPolicy(accessProfile(0), 4097, signedWord);
+    expect permissive.profileId == 0;
+    expect permissive.profileName == "Portable";
+    expect permissive.address == 4097;
+    expect permissive.byteOrder == "little";
+    expect permissive.width == 4;
+    expect permissive.signedness == 1;
+    expect permissive.requiredAlignment == 4;
+    expect permissive.aligned == false;
+    expect permissive.strictAlignment == false;
+    expect permissive.extension == "sign";
+    expect permissive.allowed;
+    expect permissive.fault == "";
+    expect permissive.message == "";
+
+    let unsignedPolicy: AccessPolicy = accessPolicy(accessProfile(0), 4096, unsignedWord);
+    expect unsignedPolicy.aligned;
+    expect unsignedPolicy.extension == "zero";
+    expect unsignedPolicy.allowed;
+
+    let misaligned: AccessPolicy = accessPolicy(accessProfile(1), 4097, signedWord);
+    expect misaligned.profileId == 1;
+    expect misaligned.strictAlignment;
+    expect misaligned.allowed == false;
+    expect misaligned.aligned == false;
+    expect misaligned.fault == "misaligned-access";
+    expect misaligned.message::Length > 0;
+
+    let aligned: AccessPolicy = accessPolicy(accessProfile(1), 4100, signedWord);
+    expect aligned.allowed;
+    expect aligned.fault == "";
+
+    let halfword: AccessPolicy = accessPolicy(
+        accessProfile(2),
+        4097,
+        AccessType { width: 2, signedness: 0 }
+    );
+    expect halfword.allowed == false;
+    expect halfword.fault == "misaligned-access";
+    expect halfword.requiredAlignment == 2;
+
+    let byte: AccessPolicy = accessPolicy(
+        accessProfile(2),
+        4097,
+        AccessType { width: 1, signedness: 0 }
+    );
+    expect byte.allowed;
+
+    let middle: AccessProfile = byteOrderedProfile(accessProfile(0), "middle");
+    let unknownOrder: AccessPolicy = accessPolicy(middle, 4096, signedWord);
+    expect unknownOrder.allowed == false;
+    expect unknownOrder.fault == "unknown-byte-order";
+    expect unknownOrder.message::Length > 0;
+
+    let badWidth: AccessPolicy = accessPolicy(
+        accessProfile(0),
+        4096,
+        AccessType { width: 3, signedness: 0 }
+    );
+    expect badWidth.allowed == false;
+    expect badWidth.fault == "unsupported-access-width";
+    expect badWidth.requiredAlignment == 0;
+
+    let badSignedness: AccessPolicy = accessPolicy(
+        accessProfile(0),
+        4096,
+        AccessType { width: 1, signedness: 2 }
+    );
+    expect badSignedness.allowed == false;
+    expect badSignedness.fault == "invalid-signedness";
+    expect badSignedness.extension == "unknown";
 };

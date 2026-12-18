@@ -1,0 +1,387 @@
+// MEM-003: explicit profile byte order and alignment policy with canonical
+// values, byte-order encoding/decoding, signed extension and atomic faults.
+import { is_ok, unwrap } from "std/result";
+import { Diagnostic } from "../../src/program.bv";
+import {
+    AccessProfile,
+    accessProfile,
+    byteOrderedProfile
+} from "../../src/profiles.bv";
+import {
+    AddressSpace,
+    LoadedValue,
+    StoreResult,
+    bytesToHex,
+    encodeForProfile,
+    loadWithPolicy,
+    map,
+    newAddressSpace,
+    ramRegion,
+    store,
+    storeValueWithPolicy,
+    storeWithPolicy
+} from "../../src/memory.bv";
+
+defn oneByte(a: Int) -> List<Int> {
+    let values: List<Int> = [];
+    values <- a;
+    term values;
+};
+
+defn twoBytes(a: Int, b: Int) -> List<Int> {
+    let values: List<Int> = [];
+    values <- a;
+    values <- b;
+    term values;
+};
+
+defn threeBytes(a: Int, b: Int, c: Int) -> List<Int> {
+    let values: List<Int> = [];
+    values <- a;
+    values <- b;
+    values <- c;
+    term values;
+};
+
+defn fourBytes(a: Int, b: Int, c: Int, d: Int) -> List<Int> {
+    let values: List<Int> = [];
+    values <- a;
+    values <- b;
+    values <- c;
+    values <- d;
+    term values;
+};
+
+defn emptyBytes() -> List<Int> {
+    let values: List<Int> = [];
+    term values;
+};
+
+defn loadFault(result: Result<LoadedValue, List<Diagnostic>>) -> String {
+    term match result {
+        Ok(_) => "",
+        Err(errors) => match errors::Length {
+            0 => "",
+            _ => errors[0].code,
+        },
+    };
+};
+
+defn storeFault(result: Result<StoreResult, List<Diagnostic>>) -> String {
+    term match result {
+        Ok(_) => "",
+        Err(errors) => match errors::Length {
+            0 => "",
+            _ => errors[0].code,
+        },
+    };
+};
+
+defn encodeFault(result: Result<List<Int>, List<Diagnostic>>) -> String {
+    term match result {
+        Ok(_) => "",
+        Err(errors) => match errors::Length {
+            0 => "",
+            _ => errors[0].code,
+        },
+    };
+};
+
+test encode_values_in_profile_byte_order {
+    let portable: AccessProfile = accessProfile(0);
+    let big: AccessProfile = byteOrderedProfile(portable, "big");
+
+    let littleHalf: List<Int> = unwrap(encodeForProfile(4660, 2, portable));
+    expect bytesToHex(littleHalf) == "3412";
+    expect littleHalf[0] == 52;
+    expect littleHalf[1] == 18;
+
+    let bigHalf: List<Int> = unwrap(encodeForProfile(4660, 2, big));
+    expect bytesToHex(bigHalf) == "1234";
+    expect bigHalf[0] == 18;
+    expect bigHalf[1] == 52;
+
+    let littleOne: List<Int> = unwrap(encodeForProfile(171, 1, portable));
+    let bigOne: List<Int> = unwrap(encodeForProfile(171, 1, big));
+    expect bytesToHex(littleOne) == "AB";
+    expect bytesToHex(bigOne) == "AB";
+
+    let littleWord: List<Int> = unwrap(encodeForProfile(305419896, 4, portable));
+    let bigWord: List<Int> = unwrap(encodeForProfile(305419896, 4, big));
+    expect bytesToHex(littleWord) == "78563412";
+    expect bytesToHex(bigWord) == "12345678";
+
+    let middle: AccessProfile = byteOrderedProfile(portable, "middle");
+    expect encodeFault(encodeForProfile(4660, 2, middle)) == "unknown-byte-order";
+    expect encodeFault(encodeForProfile(65536, 2, portable)) == "value-out-of-range";
+    expect encodeFault(encodeForProfile(0 - 1, 1, portable)) == "value-out-of-range";
+    expect encodeFault(encodeForProfile(1, 3, portable)) == "unsupported-access-width";
+};
+
+test round_trip_values_in_both_byte_orders {
+    let mapped: Result<AddressSpace, List<Diagnostic>> = map(
+        newAddressSpace("ram", 16),
+        ramRegion("ram", "RAM", 4096, 64)
+    );
+    expect is_ok(mapped);
+    let space: AddressSpace = unwrap(mapped);
+    let portable: AccessProfile = accessProfile(0);
+    let strict: AccessProfile = accessProfile(1);
+    let big: AccessProfile = byteOrderedProfile(portable, "big");
+    let bigStrict: AccessProfile = byteOrderedProfile(strict, "big");
+
+    let littleHalf: StoreResult = unwrap(storeValueWithPolicy(space, 4096, 4660, 2, portable));
+    space = littleHalf.space;
+    expect bytesToHex(littleHalf.delta.afterBytes) == "3412";
+    expect space.regions[0].pages[0].bytes[0] == 52;
+    expect space.regions[0].pages[0].bytes[1] == 18;
+    let littleRead: LoadedValue = unwrap(loadWithPolicy(space, 4096, 2, 0, portable));
+    expect littleRead.bits == 4660;
+    expect littleRead.value == 4660;
+    expect littleRead.width == 2;
+    expect littleRead.signedness == 0;
+
+    let bigHalf: StoreResult = unwrap(storeValueWithPolicy(space, 4100, 4660, 2, bigStrict));
+    space = bigHalf.space;
+    expect bytesToHex(bigHalf.delta.afterBytes) == "1234";
+    expect space.regions[0].pages[0].bytes[4] == 18;
+    expect space.regions[0].pages[0].bytes[5] == 52;
+    let bigRead: LoadedValue = unwrap(loadWithPolicy(space, 4100, 2, 0, bigStrict));
+    expect bigRead.bits == 4660;
+    expect bigRead.value == 4660;
+
+    let littleTop: StoreResult = unwrap(storeValueWithPolicy(space, 4104, 32768, 2, portable));
+    space = littleTop.space;
+    expect bytesToHex(littleTop.delta.afterBytes) == "0080";
+    let littleSigned: LoadedValue = unwrap(loadWithPolicy(space, 4104, 2, 1, portable));
+    expect littleSigned.bits == 32768;
+    expect littleSigned.value == 0 - 32768;
+
+    let bigTop: StoreResult = unwrap(storeValueWithPolicy(space, 4108, 32768, 2, bigStrict));
+    space = bigTop.space;
+    expect bytesToHex(bigTop.delta.afterBytes) == "8000";
+    let bigSigned: LoadedValue = unwrap(loadWithPolicy(space, 4108, 2, 1, bigStrict));
+    expect bigSigned.bits == 32768;
+    expect bigSigned.value == 0 - 32768;
+
+    let littleWord: StoreResult = unwrap(
+        storeValueWithPolicy(space, 4112, 305419896, 4, portable)
+    );
+    space = littleWord.space;
+    expect bytesToHex(littleWord.delta.afterBytes) == "78563412";
+    expect unwrap(loadWithPolicy(space, 4112, 4, 0, portable)).bits == 305419896;
+
+    let bigWord: StoreResult = unwrap(
+        storeValueWithPolicy(space, 4116, 305419896, 4, bigStrict)
+    );
+    space = bigWord.space;
+    expect bytesToHex(bigWord.delta.afterBytes) == "12345678";
+    expect unwrap(loadWithPolicy(space, 4116, 4, 0, bigStrict)).bits == 305419896;
+
+    let littleMinimum: StoreResult = unwrap(
+        storeValueWithPolicy(space, 4120, 2147483648, 4, portable)
+    );
+    space = littleMinimum.space;
+    expect bytesToHex(littleMinimum.delta.afterBytes) == "00000080";
+    let littleWordSigned: LoadedValue = unwrap(loadWithPolicy(space, 4120, 4, 1, portable));
+    expect littleWordSigned.bits == 2147483648;
+    expect littleWordSigned.value == 0 - 2147483648;
+
+    let bigMinimum: StoreResult = unwrap(
+        storeValueWithPolicy(space, 4124, 2147483648, 4, bigStrict)
+    );
+    space = bigMinimum.space;
+    expect bytesToHex(bigMinimum.delta.afterBytes) == "80000000";
+    let bigWordSigned: LoadedValue = unwrap(loadWithPolicy(space, 4124, 4, 1, bigStrict));
+    expect bigWordSigned.bits == 2147483648;
+    expect bigWordSigned.value == 0 - 2147483648;
+
+    let littleNegTwo: StoreResult = unwrap(
+        storeValueWithPolicy(space, 4128, 65534, 2, portable)
+    );
+    space = littleNegTwo.space;
+    expect bytesToHex(littleNegTwo.delta.afterBytes) == "FEFF";
+    let negTwoLittle: LoadedValue = unwrap(loadWithPolicy(space, 4128, 2, 1, portable));
+    expect negTwoLittle.bits == 65534;
+    expect negTwoLittle.value == 0 - 2;
+
+    let bigNegTwo: StoreResult = unwrap(
+        storeValueWithPolicy(space, 4132, 65534, 2, bigStrict)
+    );
+    space = bigNegTwo.space;
+    expect bytesToHex(bigNegTwo.delta.afterBytes) == "FFFE";
+    let negTwoBig: LoadedValue = unwrap(loadWithPolicy(space, 4132, 2, 1, bigStrict));
+    expect negTwoBig.bits == 65534;
+    expect negTwoBig.value == 0 - 2;
+
+    let rawBig: StoreResult = unwrap(
+        storeWithPolicy(space, 4140, twoBytes(18, 52), bigStrict)
+    );
+    space = rawBig.space;
+    expect bytesToHex(rawBig.delta.afterBytes) == "1234";
+    expect space.regions[0].pages[1].index == 1;
+    expect space.regions[0].pages[1].bytes[12] == 18;
+    expect space.regions[0].pages[1].bytes[13] == 52;
+    expect unwrap(loadWithPolicy(space, 4140, 2, 0, bigStrict)).bits == 4660;
+
+    let signedByte: StoreResult = unwrap(
+        storeValueWithPolicy(space, 4144, 255, 1, portable)
+    );
+    space = signedByte.space;
+    let signedByteRead: LoadedValue = unwrap(loadWithPolicy(space, 4144, 1, 1, portable));
+    expect signedByteRead.bits == 255;
+    expect signedByteRead.value == 0 - 1;
+};
+
+test permissive_profiles_allow_unaligned_access_without_touching_neighbors {
+    let mapped: Result<AddressSpace, List<Diagnostic>> = map(
+        newAddressSpace("ram", 16),
+        ramRegion("ram", "RAM", 4096, 8)
+    );
+    let space: AddressSpace = unwrap(mapped);
+    let portable: AccessProfile = accessProfile(0);
+    let big: AccessProfile = byteOrderedProfile(portable, "big");
+
+    let seeded: StoreResult = unwrap(
+        store(space, 4096, fourBytes(170, 187, 204, 221))
+    );
+    space = seeded.space;
+
+    let littleUnaligned: StoreResult = unwrap(
+        storeValueWithPolicy(space, 4097, 4660, 2, portable)
+    );
+    expect littleUnaligned.delta.address == 4097;
+    expect littleUnaligned.delta.beforeBytes[0] == 187;
+    expect littleUnaligned.delta.beforeBytes[1] == 204;
+    expect littleUnaligned.delta.beforeInitialized[0];
+    expect littleUnaligned.delta.beforeInitialized[1];
+    expect bytesToHex(littleUnaligned.delta.afterBytes) == "3412";
+    space = littleUnaligned.space;
+    expect space.regions[0].pages[0].bytes[0] == 170;
+    expect space.regions[0].pages[0].bytes[1] == 52;
+    expect space.regions[0].pages[0].bytes[2] == 18;
+    expect space.regions[0].pages[0].bytes[3] == 221;
+    expect space.regions[0].pages[0].initializedMask == 15;
+    expect unwrap(loadWithPolicy(space, 4097, 2, 0, portable)).bits == 4660;
+
+    let bigUnaligned: StoreResult = unwrap(
+        storeValueWithPolicy(space, 4097, 4660, 2, big)
+    );
+    expect bigUnaligned.delta.beforeBytes[0] == 52;
+    expect bigUnaligned.delta.beforeBytes[1] == 18;
+    expect bytesToHex(bigUnaligned.delta.afterBytes) == "1234";
+    space = bigUnaligned.space;
+    expect space.regions[0].pages[0].bytes[0] == 170;
+    expect space.regions[0].pages[0].bytes[1] == 18;
+    expect space.regions[0].pages[0].bytes[2] == 52;
+    expect space.regions[0].pages[0].bytes[3] == 221;
+    expect unwrap(loadWithPolicy(space, 4097, 2, 0, big)).bits == 4660;
+};
+
+test strict_alignment_and_unknown_order_fault_before_mutation {
+    let mapped: Result<AddressSpace, List<Diagnostic>> = map(
+        newAddressSpace("ram", 16),
+        ramRegion("ram", "RAM", 4096, 16)
+    );
+    let space: AddressSpace = unwrap(mapped);
+    let strict: AccessProfile = accessProfile(1);
+    let bigStrict: AccessProfile = byteOrderedProfile(strict, "big");
+    let unknownOrder: AccessProfile = byteOrderedProfile(accessProfile(0), "middle");
+    let unknownProfile: AccessProfile = accessProfile(99);
+
+    let seeded: StoreResult = unwrap(store(space, 4096, fourBytes(1, 2, 3, 4)));
+    let snapshot: AddressSpace = seeded.space;
+
+    expect storeFault(storeWithPolicy(snapshot, 4097, twoBytes(9, 9), strict))
+        == "misaligned-access";
+    expect storeFault(storeValueWithPolicy(snapshot, 4097, 4660, 2, strict))
+        == "misaligned-access";
+    expect loadFault(loadWithPolicy(snapshot, 4097, 2, 0, strict)) == "misaligned-access";
+    expect storeFault(storeWithPolicy(snapshot, 4097, twoBytes(9, 9), bigStrict))
+        == "misaligned-access";
+    expect loadFault(loadWithPolicy(snapshot, 4097, 2, 0, bigStrict)) == "misaligned-access";
+    expect storeFault(storeWithPolicy(snapshot, 4097, twoBytes(9, 9), unknownOrder))
+        == "unknown-byte-order";
+    expect storeFault(storeValueWithPolicy(snapshot, 4097, 4660, 2, unknownOrder))
+        == "unknown-byte-order";
+    expect loadFault(loadWithPolicy(snapshot, 4096, 2, 0, unknownOrder))
+        == "unknown-byte-order";
+    expect loadFault(loadWithPolicy(snapshot, 4096, 2, 0, unknownProfile))
+        == "unknown-byte-order";
+
+    expect snapshot.regions[0].pages::Length == 1;
+    expect snapshot.regions[0].pages[0].initializedMask == 15;
+    expect snapshot.regions[0].pages[0].bytes[0] == 1;
+    expect snapshot.regions[0].pages[0].bytes[1] == 2;
+    expect snapshot.regions[0].pages[0].bytes[2] == 3;
+    expect snapshot.regions[0].pages[0].bytes[3] == 4;
+    expect storeFault(storeWithPolicy(snapshot, 4096, twoBytes(9, 9), unknownOrder))
+        == "unknown-byte-order";
+
+    // Width-one accesses need no more than byte alignment even on strict profiles.
+    let strictByte: LoadedValue = unwrap(loadWithPolicy(snapshot, 4097, 1, 0, strict));
+    expect strictByte.bits == 2;
+
+    let aligned: StoreResult = unwrap(
+        storeValueWithPolicy(snapshot, 4096, 16909060, 4, strict)
+    );
+    expect bytesToHex(aligned.delta.afterBytes) == "04030201";
+    expect unwrap(loadWithPolicy(aligned.space, 4096, 4, 0, strict)).bits == 16909060;
+};
+
+test invalid_access_shapes_and_values_leave_space_unchanged {
+    let mapped: Result<AddressSpace, List<Diagnostic>> = map(
+        newAddressSpace("ram", 16),
+        ramRegion("ram", "RAM", 4096, 16)
+    );
+    let space: AddressSpace = unwrap(mapped);
+    let portable: AccessProfile = accessProfile(0);
+    let seeded: StoreResult = unwrap(store(space, 4096, fourBytes(10, 20, 30, 40)));
+    let snapshot: AddressSpace = seeded.space;
+
+    expect loadFault(loadWithPolicy(snapshot, 4096, 0, 0, portable))
+        == "invalid-access-width";
+    expect loadFault(loadWithPolicy(snapshot, 4096, 3, 0, portable))
+        == "unsupported-access-width";
+    expect loadFault(loadWithPolicy(snapshot, 4096, 1, 2, portable))
+        == "invalid-signedness";
+    expect loadFault(loadWithPolicy(snapshot, 4096, 1, 0 - 1, portable))
+        == "invalid-signedness";
+
+    expect storeFault(storeWithPolicy(snapshot, 4096, emptyBytes(), portable))
+        == "invalid-access-width";
+    expect storeFault(storeWithPolicy(snapshot, 4096, threeBytes(1, 2, 3), portable))
+        == "unsupported-access-width";
+    expect storeFault(storeWithPolicy(snapshot, 4096, oneByte(256), portable))
+        == "invalid-byte";
+    expect storeFault(storeWithPolicy(snapshot, 4096, oneByte(0 - 1), portable))
+        == "invalid-byte";
+
+    expect storeFault(storeValueWithPolicy(snapshot, 4096, 65536, 2, portable))
+        == "value-out-of-range";
+    expect storeFault(storeValueWithPolicy(snapshot, 4096, 0 - 1, 2, portable))
+        == "value-out-of-range";
+    expect storeFault(storeValueWithPolicy(snapshot, 4096, 1, 3, portable))
+        == "unsupported-access-width";
+    expect storeFault(storeValueWithPolicy(snapshot, 4096, 1, 0, portable))
+        == "invalid-access-width";
+
+    expect snapshot.regions[0].pages::Length == 1;
+    expect snapshot.regions[0].pages[0].initializedMask == 15;
+    expect snapshot.regions[0].pages[0].bytes[0] == 10;
+    expect snapshot.regions[0].pages[0].bytes[1] == 20;
+    expect snapshot.regions[0].pages[0].bytes[2] == 30;
+    expect snapshot.regions[0].pages[0].bytes[3] == 40;
+
+    let committed: StoreResult = unwrap(
+        storeValueWithPolicy(snapshot, 4100, 4660, 2, portable)
+    );
+    expect committed.delta.address == 4100;
+    expect committed.delta.width == 2;
+    expect committed.delta.beforeBytes[0] == 0;
+    expect committed.delta.beforeBytes[1] == 0;
+    expect committed.delta.beforeInitialized[0] == false;
+    expect committed.delta.beforeInitialized[1] == false;
+    expect committed.delta.afterBytes[0] == 52;
+    expect committed.delta.afterBytes[1] == 18;
+};

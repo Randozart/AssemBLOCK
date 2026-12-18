@@ -13,6 +13,34 @@ struct ProfileSpec {
     known: Bool;
 };
 
+struct AccessProfile {
+    id: Int;
+    name: String;
+    byteOrder: String;
+    strictAlignment: Bool;
+};
+
+struct AccessType {
+    width: Int;
+    signedness: Int;
+};
+
+struct AccessPolicy {
+    profileId: Int;
+    profileName: String;
+    address: Int;
+    byteOrder: String;
+    width: Int;
+    signedness: Int;
+    requiredAlignment: Int;
+    aligned: Bool;
+    strictAlignment: Bool;
+    extension: String;
+    allowed: Bool;
+    fault: String;
+    message: String;
+};
+
 struct RegisterSpec {
     profile: Int;
     storageId: String;
@@ -94,6 +122,129 @@ defn profileName(profile: Int) -> String {
 
 defn profileAbi(profile: Int) -> String {
     term profileSpec(profile).abi;
+};
+
+defn accessWidthSupported(width: Int) -> Bool {
+    term width == 1 || width == 2 || width == 4;
+};
+
+defn requiredAccessAlignment(width: Int) -> Int {
+    term match width {
+        1 => 1,
+        2 => 2,
+        4 => 4,
+        _ => 0,
+    };
+};
+
+defn byteOrderSupported(order: String) -> Bool {
+    term order == "little" || order == "big";
+};
+
+defn accessProfile(profile: Int) -> AccessProfile {
+    let profileInfo: ProfileSpec = profileSpec(profile);
+    when profile == 0 {
+        term AccessProfile {
+            id: 0, name: profileInfo.name, byteOrder: "little", strictAlignment: false,
+        };
+    };
+    when profile == 1 {
+        term AccessProfile {
+            id: 1, name: profileInfo.name, byteOrder: "little", strictAlignment: true,
+        };
+    };
+    when profile == 2 {
+        term AccessProfile {
+            id: 2, name: profileInfo.name, byteOrder: "little", strictAlignment: true,
+        };
+    };
+    term AccessProfile {
+        id: profile, name: profileInfo.name, byteOrder: "unknown", strictAlignment: true,
+    };
+};
+
+defn byteOrderedProfile(profile: AccessProfile, byteOrder: String) -> AccessProfile {
+    term AccessProfile {
+        id: profile.id,
+        name: profile.name + " (" + byteOrder + ")",
+        byteOrder: byteOrder,
+        strictAlignment: profile.strictAlignment,
+    };
+};
+
+defn makeAccessPolicy(
+    profile: AccessProfile,
+    kind: AccessType,
+    address: Int,
+    alignment: Int,
+    aligned: Bool,
+    extension: String,
+    allowed: Bool,
+    fault: String,
+    message: String
+) -> AccessPolicy {
+    term AccessPolicy {
+        profileId: profile.id,
+        profileName: profile.name,
+        address: address,
+        byteOrder: profile.byteOrder,
+        width: kind.width,
+        signedness: kind.signedness,
+        requiredAlignment: alignment,
+        aligned: aligned,
+        strictAlignment: profile.strictAlignment,
+        extension: extension,
+        allowed: allowed,
+        fault: fault,
+        message: message,
+    };
+};
+
+defn accessPolicy(
+    profile: AccessProfile,
+    address: Int,
+    kind: AccessType
+) -> AccessPolicy {
+    let alignment: Int = requiredAccessAlignment(kind.width);
+    let aligned: Bool = alignment > 0 && address % alignment == 0;
+    let extension: String = match kind.signedness {
+        0 => "zero",
+        1 => "sign",
+        _ => "unknown",
+    };
+    when !byteOrderSupported(profile.byteOrder) {
+        term makeAccessPolicy(
+            profile, kind, address, alignment, aligned, extension, false,
+            "unknown-byte-order",
+            "Unknown byte order '" + profile.byteOrder + "'; use little or big."
+        );
+    };
+    when !accessWidthSupported(kind.width) {
+        term makeAccessPolicy(
+            profile, kind, address, alignment, aligned, extension, false,
+            "unsupported-access-width",
+            "Typed memory accesses support one, two or four bytes."
+        );
+    };
+    when kind.signedness != 0 && kind.signedness != 1 {
+        term makeAccessPolicy(
+            profile, kind, address, alignment, aligned, extension, false,
+            "invalid-signedness",
+            "Signedness must be 0 for unsigned or 1 for signed."
+        );
+    };
+    when profile.strictAlignment && !aligned {
+        term makeAccessPolicy(
+            profile, kind, address, alignment, aligned, extension, false,
+            "misaligned-access",
+            "Strict profile '" + profile.name + "' requires "
+                + to_string(alignment) + "-byte alignment for a "
+                + to_string(kind.width) + "-byte access."
+        );
+    };
+    term makeAccessPolicy(
+        profile, kind, address, alignment, aligned, extension, true, "", ""
+    );
 };
 
 defn emptyStrings() -> List<String> {

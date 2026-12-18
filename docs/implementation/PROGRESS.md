@@ -611,3 +611,39 @@ Behavior — replaced the `handled`/`blockedSymbolic` guard chains in `drop_on_r
 Checks — `make test` passed with 6/6 format-checker tests, **100/100 Briev tests across 15 suites**, 20 legacy fixtures with 38 QEMU target runs, and all Chromium smoke cases; `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `git diff --check` and `praetor validate --warn` passed.
 
 Blockers — none in AssemBLOCK. Briev's concurrently modified unrelated paths remain outside these commits.
+
+
+## MEM-003 · active · 2026-12-18T23:50:34+01:00 · codex
+
+Baseline and plan — `5896241`; plan [mem-003-endianness-alignment](../plans/2026-12-18-235004-mem-003-endianness-alignment.md).
+Scope — add profile byte-order/alignment policy, policy-aware load/store/value encoding, big-endian decode, precise policy faults and focused fixtures while preserving MEM-002 default behavior.
+Checks — focused implementation and full gates pending.
+Evidence — portable label `mem-003-endianness-alignment`; private logs remain outside the checkout.
+Blockers — none.
+Next — extend `src/profiles.bv` and `src/memory.bv`, add `tests/memory/endianness-alignment.bv`, then run the full gate.
+
+## MEM-003 · review · 2026-12-19T00:54:29+01:00 · codex
+
+Baseline and plan — `5896241`; plan [mem-003-endianness-alignment](../plans/2026-12-18-235004-mem-003-endianness-alignment.md).
+Scope — explicit profile byte-order/alignment policy, policy-aware load/store/value encoding, big-endian decode, `bytesToHex` and atomic policy faults are implemented with focused tests and documentation.
+Checks — focused `brievc check src/profiles.bv` and `src/memory.bv`, `profiles` 7/7, MEM-001 5/5, MEM-002 6/6 and MEM-003 5/5 passed. Full `make test` passed 6/6 format tests, **107/107 Briev tests across 16 suites**, 20 legacy fixtures with 38 QEMU target runs, and all Chromium smoke cases. `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `git diff --check` and `praetor validate --warn` pending the done-state rerun.
+Evidence — portable label `mem-003-endianness-alignment`; private logs remain outside the checkout. Verification compiler: clean Briev `65201050a` worktree plus the guard-preserving when-table fix already present in the sibling working tree (binary SHA-256 `dce1ec3077ec7c9122ac2afcdb07a54c600687ad6c05fb331ae62784cab6b23e`); the sibling checkout was left untouched.
+Blockers — none in AssemBLOCK.
+Next — record done state and commit.
+
+
+## MEM-003 · done · 2026-12-19T00:54:29+01:00 · codex
+
+Baseline and plan — `5896241`; plan [mem-003-endianness-alignment](../plans/2026-12-18-235004-mem-003-endianness-alignment.md).
+
+Changed files — `src/profiles.bv`, `src/memory.bv`, `tests/profiles.bv`, new `tests/memory/endianness-alignment.bv`, `Makefile`, `README.md`, `docs/architecture/memory-model.md`, `docs/implementation/DEPENDENCIES.md`, `docs/implementation/PROGRESS.md` and the MEM-003 plan.
+
+Behavior — `AccessProfile` maps Portable to little-endian permissive alignment, AArch64/RV64 to little-endian strict natural alignment, and unknown profiles to unknown byte order with strict alignment; `byteOrderedProfile` derives explicit order candidates. `accessPolicy` reports required alignment, alignment state, extension, allowance and precise faults. `loadWithPolicy`, `storeWithPolicy`, `storeValueWithPolicy` and `encodeForProfile` enforce policy before locating or staging pages; `load`/`store` remain portable little-endian permissive defaults. `0x1234` encodes as bytes `34 12` little and `12 34` big, signed values extend after decode in either order, and unknown byte order, unsupported widths, invalid signedness, misalignment and out-of-range values fault without changing bytes, masks, pages or deltas.
+
+Checks — focused checks passed: `brievc check src/profiles.bv`, `brievc check src/memory.bv`, `profiles` 7/7, MEM-001 5/5, MEM-002 6/6 and MEM-003 5/5. Full `make test` passed: 6/6 format tests, **107/107 Briev tests across 16 suites**, 20 legacy fixtures with 38 QEMU target runs, and all Chromium smoke cases. `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `git diff --check` and `praetor validate --warn` passed.
+
+Evidence — portable label `mem-003-endianness-alignment`; private logs remain outside the checkout. Verification compiler: clean Briev `65201050a` worktree plus the guard-preserving when-table fix already present in the sibling working tree (binary SHA-256 `dce1ec3077ec7c9122ac2afcdb07a54c600687ad6c05fb331ae62784cab6b23e`); the sibling checkout was left untouched.
+
+Blockers — none in AssemBLOCK. External note: the sibling Briev checkout remains dirty and its shared binary is stale/broken for unrelated concurrent work; the verification compiler was built separately with the guard-preservation fix already present in that working tree.
+
+Next — `MEM-004` (`packages/memory.md#mem-004`), *Structure layout engine*.
