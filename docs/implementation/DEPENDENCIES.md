@@ -21,7 +21,7 @@ Allowed states are queued, active, review, blocked and done. Transition from que
 | FLOW-001 | II | UI-001 | done | [Labels and branches](packages/control.md#flow-001) |
 | FLOW-002 | II | FLOW-001 | done | [Synchronized control-flow graph](packages/control.md#flow-002) |
 | DBG-001 | II | FLOW-001 | done | [Breakpoints and deterministic stepping](packages/control.md#dbg-001) |
-| ACA-002 | II | ACA-001 FLOW-002 DBG-001 | queued | [Number guessing campaign](packages/control.md#aca-002) |
+| ACA-002 | II | ACA-001 FLOW-002 DBG-001 | done | [Number guessing campaign](packages/control.md#aca-002) |
 | MEM-001 | III | RUN-001 | queued | [Virtual address space](packages/memory.md#mem-001) |
 | MEM-002 | III | MEM-001 ISA-002 | queued | [Typed reads and writes](packages/memory.md#mem-002) |
 | MEM-003 | III | MEM-002 | queued | [Endianness and alignment](packages/memory.md#mem-003) |

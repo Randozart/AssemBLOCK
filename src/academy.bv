@@ -7,6 +7,7 @@ import { Document } from "./program.bv";
 import { unsignedText } from "./instructions.bv";
 import {
     Fixture,
+    Limits,
     RunResult,
     Session,
     prepare,
@@ -15,7 +16,7 @@ import {
 } from "./execution.bv";
 
 const ACADEMY_VERSION: Int = 1;
-const ACADEMY_ASSIGNMENT_COUNT: Int = 3;
+const ACADEMY_ASSIGNMENT_COUNT: Int = 4;
 const UNLOCK_STARS: Int = 2;
 const MAX_ATTEMPTS: Int = 8;
 
@@ -65,6 +66,17 @@ struct AcademyResult {
     fixturePassed: Int;
     fixtureTotal: Int;
     longestSteps: Int;
+};
+
+struct GuessTrace {
+    seed: Int;
+    secret: Int;
+    branches: List<String>;
+    verdicts: List<Int>;
+    finalBranch: String;
+    finalVerdict: Int;
+    terminal: String;
+    examined: Int;
 };
 
 defn academyVersion() -> Int { term ACADEMY_VERSION; };
@@ -138,6 +150,20 @@ defn assignmentAt(index: Int) -> AcademyAssignment {
             compactSteps: 1,
         };
     };
+    when index == 3 {
+        term AcademyAssignment {
+            id: "guess",
+            version: ACADEMY_VERSION,
+            title: "Number guessing: higher or lower",
+            category: "Control flow",
+            prompt: "A seeded secret waits in r1 and the current guess is in r0. Exit with r0 = 0 if the guess is low, 1 if it is exact, or 2 if it is high. The campaign replays low, high and exact guesses until the sequence terminates.",
+            hint: "Create done:, high: and low: labels first, then insert JLT r0,r1,low and JGT r0,r1,high before the handlers. Set the verdict with MOV and jump to done:. A runaway loop times out without losing the attempt.",
+            criterion0: "Low → 0, exact → 1, high → 2 on every seeded guess",
+            criterion1: "Every guess exits and r1 keeps the secret",
+            criterion2: "Classify a guess within 8 executed steps",
+            compactSteps: 8,
+        };
+    };
     term emptyAssignment();
 };
 
@@ -145,6 +171,7 @@ defn assignmentById(id: String) -> AcademyAssignment {
     when id == "mov" { term assignmentAt(0); };
     when id == "double" { term assignmentAt(1); };
     when id == "calculator" { term assignmentAt(2); };
+    when id == "guess" { term assignmentAt(3); };
     term emptyAssignment();
 };
 
@@ -152,6 +179,7 @@ defn assignmentIndexById(id: String) -> Int {
     when id == "mov" { term 0; };
     when id == "double" { term 1; };
     when id == "calculator" { term 2; };
+    when id == "guess" { term 3; };
     term 0 - 1;
 };
 
@@ -207,12 +235,90 @@ defn calculatorFixtures() -> List<AcademyFixture> {
     term items;
 };
 
+// ACA-002: deterministic seeded guessing. A guess sequence replays against the
+// secret until the first exact guess; the trace records each compared branch
+// and whether the campaign ended on exact or exhausted the supplied guesses.
+defn guessSecret(seed: Int) -> Int {
+    let mixed: Int = (seed * 37 + 11) % 50;
+    when mixed < 0 { mixed = 0 - mixed; };
+    term mixed + 1;
+};
+
+defn guessFixture(seed: Int, guesses: List<Int>) -> GuessTrace {
+    let secret: Int = guessSecret(seed);
+    let branches: List<String> = [];
+    let verdicts: List<Int> = [];
+    let finalBranch: String = "none";
+    let finalVerdict: Int = 0 - 1;
+    let terminal: String = "exhausted";
+    let examined: Int = 0;
+    let solved: Bool = false;
+    foreach guess in guesses {
+        when !solved {
+            let branch: String = "low";
+            let verdict: Int = 0;
+            when guess > secret { branch = "high"; verdict = 2; };
+            when guess == secret { branch = "exact"; verdict = 1; };
+            branches <- branch;
+            verdicts <- verdict;
+            finalBranch = branch;
+            finalVerdict = verdict;
+            examined += 1;
+            when branch == "exact" {
+                terminal = "exact";
+                solved = true;
+            };
+        };
+    };
+    term GuessTrace {
+        seed: seed,
+        secret: secret,
+        branches: branches,
+        verdicts: verdicts,
+        finalBranch: finalBranch,
+        finalVerdict: finalVerdict,
+        terminal: terminal,
+        examined: examined,
+    };
+};
+
+defn guessFixtureCase(seed: Int, guess: Int) -> AcademyFixture {
+    let guesses: List<Int> = [];
+    guesses <- guess;
+    let trace: GuessTrace = guessFixture(seed, guesses);
+    let name: String = "seed " + to_string(seed) + " · " + trace.finalBranch;
+    term makeFixture(
+        name, guess, trace.secret, 32, 1,
+        trace.finalVerdict, trace.secret, false, false, false
+    );
+};
+
+defn guessFixtures() -> List<AcademyFixture> {
+    let items: List<AcademyFixture> = [];
+    items <- guessFixtureCase(7, 9);
+    items <- guessFixtureCase(7, 21);
+    items <- guessFixtureCase(7, 42);
+    items <- guessFixtureCase(23, 4);
+    items <- guessFixtureCase(23, 30);
+    items <- guessFixtureCase(23, 13);
+    term items;
+};
+
+defn assignmentLimits(assignmentId: String) -> Limits {
+    let base: Limits = starterLimits();
+    when assignmentId == "guess" {
+        term Limits { runBudget: 4096, maxCallDepth: base.maxCallDepth };
+    };
+    term base;
+};
+
 defn fixturesFor(assignmentId: String, version: Int) -> List<AcademyFixture> {
     let empty: List<AcademyFixture> = [];
     when version != ACADEMY_VERSION { term empty; };
     when assignmentId == "mov" { term movFixtures(); };
     when assignmentId == "double" { term doubleFixtures(); };
     when assignmentId == "calculator" { term calculatorFixtures(); };
+    when assignmentId == "guess" { term guessFixtures(); };
     term empty;
 };
 
@@ -261,6 +367,7 @@ defn actualEffectText(outcome: RunResult, f: AcademyFixture) -> String {
     when outcome.session.error::Length > 0 {
         term "fault: " + outcome.session.error;
     };
+    when outcome.stop == "budget" { term "timeout: execution budget exhausted"; };
     when outcome.stop != "halted" { term "stopped: " + outcome.stop; };
     let text: String = "r0=" + displayValue(outcome.session.r0, outcome.session.width, outcome.session.signedness);
     when f.checkFlags {
@@ -348,7 +455,7 @@ defn evaluateAttempt(
         let inputs: Fixture = Fixture {
             r0: f.r0, r1: f.r1, width: f.width, signedness: f.signedness,
         };
-        let session: Session = prepare(program, inputs, starterLimits());
+        let session: Session = prepare(program, inputs, assignmentLimits(assignmentId));
         let outcome: RunResult = run(session, 0, 0);
         let expected: String = expectedEffectText(f);
         let actual: String = actualEffectText(outcome, f);

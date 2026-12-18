@@ -1,8 +1,11 @@
 // ACA-001: canonical assignment fixtures and the one-to-three-star evaluator.
 // Expected results are written from the assignment contract, independent of the
 // browser attempt store.
+import { contains } from "std/string";
 import {
+    AcademyFixture,
     AcademyResult,
+    GuessTrace,
     assignmentAt,
     assignmentById,
     assignmentCount,
@@ -11,6 +14,8 @@ import {
     fixtureAt,
     fixtureCountAt,
     fixturesFor,
+    guessFixture,
+    guessSecret,
     unlockStars
 } from "../src/academy.bv";
 import {
@@ -39,6 +44,27 @@ defn andIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
          id: id, kind: 4, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
          overrideMask: 0, symbol: "", authored: "",
      };
+};
+
+defn labelIns(id: String, name: String) -> Instruction {
+    term Instruction {
+        id: id, kind: 11, dst: 0, lhs: 0, rhs: 0, literal: 0,
+        overrideMask: 0, symbol: name, authored: "",
+    };
+};
+
+defn jumpIns(id: String, targetId: String) -> Instruction {
+    term Instruction {
+        id: id, kind: 12, dst: 0, lhs: 0, rhs: 0, literal: 0,
+        overrideMask: 0, symbol: targetId, authored: "",
+    };
+};
+
+defn branchIns(id: String, kind: Int, lhs: Int, rhs: Int, targetId: String) -> Instruction {
+    term Instruction {
+        id: id, kind: kind, dst: 0, lhs: lhs, rhs: rhs, literal: 0,
+        overrideMask: 0, symbol: targetId, authored: "",
+    };
 };
 
 defn program(instructions: List<Instruction>) -> Document {
@@ -77,24 +103,64 @@ defn three(first: Instruction, second: Instruction, third: Instruction) -> Docum
     term program(instructions);
 };
 
-test catalog_has_three_versioned_assignments {
-    expect assignmentCount() == 3;
+// The reference solution: branch low/high, set verdict 0/1/2, and leave via
+// the shared done label at the end of the body.
+defn decisionProgram() -> Document {
+    let instructions: List<Instruction> = [];
+    instructions <- branchIns("2", 15, 0, 1, "6");
+    instructions <- branchIns("3", 17, 0, 1, "9");
+    instructions <- movIns("4", 0, 1);
+    instructions <- jumpIns("5", "11");
+    instructions <- labelIns("6", "low");
+    instructions <- movIns("7", 0, 0);
+    instructions <- jumpIns("8", "11");
+    instructions <- labelIns("9", "high");
+    instructions <- movIns("10", 0, 2);
+    instructions <- labelIns("11", "done");
+    term program(instructions);
+};
+
+defn endlessLoopProgram() -> Document {
+    let instructions: List<Instruction> = [];
+    instructions <- labelIns("2", "spin");
+    instructions <- jumpIns("3", "2");
+    term program(instructions);
+};
+
+test catalog_has_four_versioned_assignments {
+    expect assignmentCount() == 4;
     expect academyVersion() == 1;
     expect unlockStars() == 2;
     let first: String = assignmentAt(0).id;
     let second: String = assignmentAt(1).id;
     let third: String = assignmentAt(2).id;
+    let fourth: String = assignmentAt(3).id;
     expect first == "mov";
     expect second == "double";
     expect third == "calculator";
+    expect fourth == "guess";
     expect assignmentById("double").version == 1;
     expect fixtureCountAt("mov", 1) == 2;
     expect fixtureCountAt("double", 1) == 5;
     expect fixtureCountAt("calculator", 1) == 4;
+    expect fixtureCountAt("guess", 1) == 6;
     let nine = fixtureAt("double", 1, 1);
     expect nine.name == "nine";
     expect nine.r0 == 9;
     expect nine.expectedR0 == 18;
+    let lowCase: AcademyFixture = fixtureAt("guess", 1, 0);
+    expect lowCase.name == "seed 7 · low";
+    expect lowCase.r0 == 9;
+    expect lowCase.r1 == 21;
+    expect lowCase.expectedR0 == 0;
+    let exactCase: AcademyFixture = fixtureAt("guess", 1, 1);
+    expect exactCase.name == "seed 7 · exact";
+    expect exactCase.r0 == 21;
+    expect exactCase.expectedR0 == 1;
+    let highCase: AcademyFixture = fixtureAt("guess", 1, 2);
+    expect highCase.name == "seed 7 · high";
+    expect highCase.r0 == 42;
+    expect highCase.expectedR0 == 2;
 };
 
 test mov_assignment_uses_all_three_criteria {
@@ -209,4 +275,72 @@ test version_and_unknown_assignments_cannot_award_stars {
     );
     expect unknown.stars == 0;
     expect unknown.valid == false;
+};
+
+test guess_fixture_replays_low_high_exact_and_terminal_status {
+    let guesses: List<Int> = [];
+    guesses <- 9;
+    guesses <- 42;
+    guesses <- 21;
+    guesses <- 3;
+    let solved: GuessTrace = guessFixture(7, guesses);
+    expect solved.seed == 7;
+    expect solved.secret == 21;
+    expect solved.branches::Length == 3;
+    expect solved.branches[0] == "low";
+    expect solved.branches[1] == "high";
+    expect solved.branches[2] == "exact";
+    expect solved.verdicts[0] == 0;
+    expect solved.verdicts[1] == 2;
+    expect solved.verdicts[2] == 1;
+    expect solved.finalBranch == "exact";
+    expect solved.finalVerdict == 1;
+    expect solved.terminal == "exact";
+    expect solved.examined == 3;
+
+    let missedGuesses: List<Int> = [];
+    missedGuesses <- 9;
+    missedGuesses <- 42;
+    let missed: GuessTrace = guessFixture(7, missedGuesses);
+    expect missed.secret == 21;
+    expect missed.branches::Length == 2;
+    expect missed.finalBranch == "high";
+    expect missed.finalVerdict == 2;
+    expect missed.terminal == "exhausted";
+    expect missed.examined == 2;
+
+    let noneGuesses: List<Int> = [];
+    let none: GuessTrace = guessFixture(12, noneGuesses);
+    expect none.secret == 6;
+    expect none.finalBranch == "none";
+    expect none.terminal == "exhausted";
+    expect none.examined == 0;
+    expect guessSecret(23) == 13;
+};
+
+test guess_assignment_scores_decision_program_and_times_out_safely {
+    let solved: AcademyResult = evaluateAttempt("guess", 1, decisionProgram());
+    expect solved.valid;
+    expect solved.stars == 3;
+    expect solved.fixtureTotal == 6;
+    expect solved.firstFailure == "";
+    expect solved.criteria[0].earned;
+    expect solved.criteria[1].earned;
+    expect solved.criteria[2].earned;
+    expect solved.longestSteps == 5;
+
+    let constant: AcademyResult = evaluateAttempt("guess", 1, one(movIns("2", 0, 1)));
+    expect constant.valid;
+    expect constant.stars == 0;
+    expect constant.fixtureName == "seed 7 · low";
+    expect constant.expected == "r0=0";
+    expect constant.actual == "r0=1";
+
+    let endless: AcademyResult = evaluateAttempt("guess", 1, endlessLoopProgram());
+    expect endless.valid;
+    expect endless.stars == 0;
+    expect endless.fixturePassed == 0;
+    expect endless.criteria[1].earned == false;
+    expect endless.criteria[2].earned == false;
+    expect contains(endless.firstFailure, "timeout");
 };

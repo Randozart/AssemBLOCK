@@ -1745,6 +1745,9 @@ async function debugBreakpoints(page) {
 async function academyCampaign(page) {
     const click = id => page.click('#' + id);
     const select = (id, value) => page.selectOption('#' + id, String(value));
+    const seam = async n => {
+        await page.locator('.row:visible').nth(n - 1).locator('.seam').click();
+    };
     const text = async sel => ((await page.textContent(sel)) || '').trim();
     const waitTitle = title => page.waitForFunction(
         t => ((document.querySelector('.academyContent h1')?.textContent) || '').trim() === t,
@@ -1786,6 +1789,42 @@ async function academyCampaign(page) {
     await waitTitle('Load the parcel count');
     await page.waitForFunction(() => document.querySelector('#stage1')?.classList.contains('locked'), undefined, { timeout: 15000 });
     assert(await page.locator('#stage2').evaluate(el => el.classList.contains('locked')));
+    assert(await page.locator('#stage3').evaluate(el => el.classList.contains('locked')));
+
+    // The stage strip is normal flow, not the centered header nav: it must not
+    // overlap the prompt/hint or the assignment card at any supported width.
+    for (const width of [320, 390, 768, 1024, 1280]) {
+        await page.setViewportSize({ width, height: 844 });
+        await page.waitForTimeout(80);
+        const geometry = await page.evaluate(() => {
+            const stageEl = document.querySelector('.academyStages');
+            const contentEl = document.querySelector('.academyContent');
+            const jobEl = document.querySelector('.academyJob');
+            if (!stageEl || !contentEl || !jobEl) return { missing: true };
+            const stage = stageEl.getBoundingClientRect();
+            const content = contentEl.getBoundingClientRect();
+            const job = jobEl.getBoundingClientRect();
+            const textEls = [...contentEl.children].filter(el => el.matches('.eyebrow,h1,p'));
+            const overlap = textEls.some(el => {
+                const r = el.getBoundingClientRect();
+                return stage.left < r.right - 1 && stage.right > r.left + 1
+                    && stage.top < r.bottom - 1 && stage.bottom > r.top + 1;
+            });
+            return {
+                missing: false,
+                overflow: document.documentElement.scrollWidth > innerWidth,
+                overlap,
+                inside: stage.left >= content.left - 1 && stage.right <= content.right + 1,
+                gap: job.top >= stage.bottom - 1,
+            };
+        });
+        assert.equal(geometry.missing, false, 'Academy layout missing at ' + width);
+        assert.equal(geometry.overflow, false, 'Academy overflow at ' + width);
+        assert.equal(geometry.overlap, false, 'Academy stages overlap text at ' + width);
+        assert.equal(geometry.inside, true, 'Academy stages outside content at ' + width);
+        assert.equal(geometry.gap, true, 'Academy job overlaps stages at ' + width);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
     assert.equal(await text('#academyStars'), '☆☆☆');
     assert.equal(await text('#academyBest'), 'Best: not yet');
     assert.equal(await page.locator('.criteria li').count(), 3);
@@ -1929,6 +1968,7 @@ async function academyCampaign(page) {
     await waitBest('Best: ★★★');
     await waitNotice('Saved attempt #1');
     await page.waitForFunction(() => (document.querySelector('.saveStrip')?.textContent || '').includes('Saved'), undefined, { timeout: 15000 });
+    await page.waitForFunction(() => !document.querySelector('#stage3')?.classList.contains('locked'), undefined, { timeout: 15000 });
 
     await page.locator('.fixtureBtn').nth(1).click();
     await waitInput('16-bit unsigned');
@@ -1950,6 +1990,132 @@ async function academyCampaign(page) {
     assert.equal(await page.locator('.attemptBtn').count(), 1);
     assert.equal(await text('#stage0 .stageCopy small'), '★★★');
     assert.equal(await text('#stage1 .stageCopy small'), '★★★');
+    assert.equal(await text('#stage2 .stageCopy small'), '★★★');
+    await page.waitForFunction(() => !document.querySelector('#stage3')?.classList.contains('locked'), undefined, { timeout: 15000 });
+
+    // ACA-002 Guess stage: build the comparison tree bottom-up through the
+    // control-flow seams, score it, replay low/exact/high fixtures, then prove
+    // a non-exiting loop times out without losing the saved attempt.
+    await click('stage3');
+    await waitTitle('Number guessing: higher or lower');
+    await waitInput('r0=9, r1=21');
+    assert.equal(await text('#academyBest'), 'Best: not yet');
+    assert.equal(await page.locator('.fixtureBtn').count(), 6);
+    const guessFixtures = (await page.locator('.fixtureBtn').allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim());
+    assert.match(guessFixtures[0], /seed 7 · low/);
+    assert.match(guessFixtures[1], /seed 7 · exact/);
+    assert.match(guessFixtures[2], /seed 7 · high/);
+
+    await click('clear');
+    await click('openDeveloper');
+    await page.waitForFunction(() => {
+        const btn = document.querySelector('#returnAcademy');
+        return btn && btn.getBoundingClientRect().width > 0;
+    }, undefined, { timeout: 15000 });
+    await click('clear');
+
+    // Build labels bottom-up, then handlers and the common decision block.
+    await page.fill('#labelDraft', 'done');
+    await click('op60');
+    await seam(1);
+    await page.fill('#labelDraft', 'high');
+    await click('op60');
+    await seam(1);
+    await page.fill('#labelDraft', 'low');
+    await click('op60');
+    await page.waitForFunction(
+        () => (document.querySelector('#source')?.textContent || '').includes('low:\nhigh:\ndone:'),
+        undefined,
+        { timeout: 5000 }
+    );
+    await seam(3);
+    await select('dst', 0);
+    await page.fill('#imm', '2');
+    await click('op11');
+    await seam(2);
+    await select('dst', 0);
+    await page.fill('#imm', '0');
+    await click('op11');
+    await seam(3);
+    await page.fill('#targetDraft', 'done');
+    await click('op61');
+    await seam(1);
+    await page.fill('#targetDraft', 'low');
+    await select('lhs', 0);
+    await select('rhs', 1);
+    await click('op64');
+    await seam(2);
+    await page.fill('#targetDraft', 'high');
+    await select('lhs', 0);
+    await select('rhs', 1);
+    await click('op66');
+    await seam(3);
+    await select('dst', 0);
+    await page.fill('#imm', '1');
+    await click('op11');
+    await seam(4);
+    await page.fill('#targetDraft', 'done');
+    await click('op61');
+    await page.waitForFunction(
+        () => (document.querySelector('#source')?.textContent || '').includes('jlt r0, r1, low'),
+        undefined,
+        { timeout: 5000 }
+    );
+    const guessSource = 'section .text\nglobal shipment\nshipment:\n    jlt r0, r1, low\n'
+        + '    jgt r0, r1, high\n    mov r0, 1\n    jmp done\nlow:\n    mov r0, 0\n'
+        + '    jmp done\nhigh:\n    mov r0, 2\ndone:\n    ret';
+    assert.equal(await text('#source'), guessSource);
+    await click('returnAcademy');
+    await waitTitle('Number guessing: higher or lower');
+    await waitStars('★★★');
+    await waitBest('Best: ★★★');
+    await waitNotice('Saved attempt #1');
+    assert.equal(await page.locator('.criteria li.met').count(), 3);
+
+    // Replay low, exact and high guesses against the seeded secret.
+    const guesses = [
+        { input: 'r0=9, r1=21', expected: 'r0=0', value: 0 },
+        { input: 'r0=21, r1=21', expected: 'r0=1', value: 1 },
+        { input: 'r0=42, r1=21', expected: 'r0=2', value: 2 },
+    ];
+    for (let i = 0; i < guesses.length; i++) {
+        await page.locator('.fixtureBtn').nth(i).click();
+        await waitInput(guesses[i].input);
+        assert.equal((await text('#academyFixtureExpected')).trim(), 'Expected: ' + guesses[i].expected);
+        await click('run');
+        await waitValue(guesses[i].value);
+    }
+
+    // A non-exiting loop hits the bounded guessing budget, keeps the program
+    // in the editor, and does not overwrite the saved best attempt.
+    await click('openDeveloper');
+    await page.waitForFunction(() => {
+        const btn = document.querySelector('#returnAcademy');
+        return btn && btn.getBoundingClientRect().width > 0;
+    }, undefined, { timeout: 15000 });
+    await click('clear');
+    await page.fill('#labelDraft', 'spin');
+    await click('op60');
+    await page.fill('#targetDraft', 'spin');
+    await click('op61');
+    await page.waitForFunction(
+        () => (document.querySelector('#source')?.textContent || '').includes('jmp spin'),
+        undefined,
+        { timeout: 5000 }
+    );
+    await click('returnAcademy');
+    await waitNotice('Not saved');
+    await page.waitForFunction(
+        () => (document.querySelector('#academyFailure')?.textContent || '').includes('timeout'),
+        undefined,
+        { timeout: 15000 }
+    );
+    assert.match(await text('#source'), /jmp spin/);
+    assert.equal(await text('#academyBest'), 'Best: ★★★');
+    assert.equal(await page.locator('.attemptBtn').count(), 1);
+    await page.locator('.attemptBtn').first().click();
+    await waitNotice('Reopened attempt #1');
+    assert.equal(await text('#source'), guessSource);
 
     // A fresh browser import of a correct project shows the provisional result but
     // cannot award best stars or unlock a stage without an Academy check/attempt.

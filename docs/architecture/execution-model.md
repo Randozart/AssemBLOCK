@@ -150,3 +150,15 @@ the run token, clears pending sessions and publishes no stale tick. Editing or
 replaying with a moved revision cancels the timer and clears the active run
 and trace through `reset_execution`; source breakpoints keep their stable IDs.
 The visible trace is bounded to the newest 12 events.
+
+## Academy guess evaluation and bounded timeout (ACA-002, 2026-12-18)
+
+`guessFixture(seed, guesses)` replays a seeded secret sequence and returns the
+expected low/exact/high branch trace, final branch and terminal status without
+touching the editor. `evaluateAttempt` evaluates each Academy fixture through
+`prepare`/`run`; for the `guess` assignment it uses a scoped 4,096-step
+`Limits.runBudget` instead of the general 100,000-step budget. A looping
+program therefore returns `RunResult.stop == "budget"` promptly, which is
+reported as `timeout: execution budget exhausted` and earns no stars. The
+evaluator is pure and `check_academy` stores only positive-star snapshots, so a
+timeout leaves the current program and the saved best attempt intact.

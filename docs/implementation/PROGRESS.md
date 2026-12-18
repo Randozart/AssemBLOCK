@@ -507,3 +507,30 @@ Evidence — portable label `dbg-001-breakpoints-deterministic-stepping`; privat
 Blockers — none in AssemBLOCK. External Briev checkout limitation recorded above.
 
 Next — `ACA-002` (`packages/control.md#aca-002`), *Number guessing campaign*.
+
+
+## ACA-002 · active · 2026-12-18T20:47:48+01:00 · codex
+
+Baseline and plan — `44a2ed001ae3536a7f73d4bf127d19579648d098`; plan [aca-002-number-guessing-campaign](../plans/2026-12-18-204748-aca-002-number-guessing-campaign.md).
+Scope — add the seeded number-guessing Academy assignment and trace fixtures, bounded timeout scoring, a fourth stage, lesson material and an Academy layout fix for the overlapping stage strip.
+Checks — focused implementation tests and geometry probes are in progress; full gates pending.
+Evidence — portable label `aca-002-number-guessing-campaign`; private logs remain outside the checkout.
+Blockers — none.
+Next — finish docs/queue records and run the full final gate.
+
+
+## ACA-002 · done · 2026-12-18T20:57:55+01:00 · codex
+
+Baseline and plan — `44a2ed001ae3536a7f73d4bf127d19579648d098`; plan [aca-002-number-guessing-campaign](../plans/2026-12-18-204748-aca-002-number-guessing-campaign.md). Briev release binary SHA-256 `07b33918669cd9cc18e9b74ebcb9c679d304984eb4d9069420547426608d84c9`; sibling checkout remains externally dirty/stale and was not modified.
+
+Changed files — `src/academy.bv`, `tests/academy.bv`, `index.rbv`, `smoke.cjs`, new `lessons/guess/README.md` and `lessons/guess/example.bad`, `README.md`, `docs/architecture/execution-model.md`, `docs/implementation/DEPENDENCIES.md`, `docs/implementation/PROGRESS.md` and the ACA-002 plan.
+
+Behavior — Academy now has a fourth **Guess · Number guessing: higher or lower** stage. `guessSecret(seed)` deterministically derives a secret from `((seed * 37 + 11) mod 50) + 1`; `guessFixture(seed, guesses)` returns expected low/exact/high branch traces, verdicts, final branch and `exact`/`exhausted` terminal status. Six fixtures cover seeds 7 (secret 21) and 23 (secret 13) across low/exact/high guesses. A reference decision tree scores 3 stars; low/high/exact verdicts are `r0=0/1/2`, `r1` is preserved, and each guess exits via a shared `done:` label within the 8-step compact budget. Guess evaluation uses a scoped 4,096-step run budget so an endless loop reports `timeout: execution budget exhausted`, awards no stars, leaves the program in the editor and does not overwrite the saved best. The fourth stage unlocks after two Calculator stars and persists/reloads its stars and unlock state. The Academy level strip no longer inherits the global centered `nav` absolute positioning: it is static flow with 4 columns (2 below 930 px), with a verified gap before the assignment card and no overlap with title/prompt/hint.
+
+Checks — final **`make test` passed**: **89/89 Briev tests across 13 suites** (`tests/academy.bv` 7/7 including guess trace and timeout tests), 20 legacy fixtures with 38 QEMU AArch64/RV64 target runs, all Chromium smoke cases including the new Guess build/replay/timeout flow and Academy geometry at 320/390/768/1024/1280 (plus FLOW-002 and DBG-001 cases). `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `git diff --check` and `praetor validate --warn` passed.
+
+Evidence — portable label `aca-002-number-guessing-campaign`; private logs remain outside the checkout. Final done-state queue/docs checks were rerun on this recorded tree.
+
+Blockers — none in AssemBLOCK. External Briev checkout limitation recorded above.
+
+Next — `MEM-001` (`packages/memory.md#mem-001`), *Virtual address space*.

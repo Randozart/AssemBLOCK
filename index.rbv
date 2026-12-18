@@ -446,11 +446,14 @@ let academyCurrentStars: Int = 0;
 let academyBest0: Int = 0;
 let academyBest1: Int = 0;
 let academyBest2: Int = 0;
+let academyBest3: Int = 0;
 let academyUnlocked1: Bool = false;
 let academyUnlocked2: Bool = false;
+let academyUnlocked3: Bool = false;
 let academyStars0: String = "☆☆☆";
 let academyStars1: String = "☆☆☆";
 let academyStars2: String = "☆☆☆";
+let academyStars3: String = "☆☆☆";
 
 // Source comes from fixed templates, decimal operands and alphanumeric names.
 // Encode every line break and assembler # before binding the download URL.
@@ -1945,8 +1948,10 @@ txn sync_stage_map [true][count >= 0] {
     academyStars0 = starText(academyBest0);
     academyStars1 = starText(academyBest1);
     academyStars2 = starText(academyBest2);
+    academyStars3 = starText(academyBest3);
     academyUnlocked1 = academyBest0 >= unlockStars();
     academyUnlocked2 = academyBest1 >= unlockStars();
+    academyUnlocked3 = academyBest2 >= unlockStars();
     term;
 };
 
@@ -1974,6 +1979,7 @@ txn sync_attempt_view [true][count >= 0] {
     when academyIndex == 0 { academyBest0 = stats.bestStars; };
     when academyIndex == 1 { academyBest1 = stats.bestStars; };
     when academyIndex == 2 { academyBest2 = stats.bestStars; };
+    when academyIndex == 3 { academyBest3 = stats.bestStars; };
     let rows: List<AcademyAttemptRow> = buildAcademyAttemptRows(
         current.id, current.version, stats.bestSlot
     );
@@ -2012,15 +2018,18 @@ txn sync_academy_progress [true][count >= 0] {
     let movStats: AttemptStats = attemptStats("mov", version);
     let doubleStats: AttemptStats = attemptStats("double", version);
     let calculatorStats: AttemptStats = attemptStats("calculator", version);
+    let guessStats: AttemptStats = attemptStats("guess", version);
     academyBest0 = movStats.bestStars;
     academyBest1 = doubleStats.bestStars;
     academyBest2 = calculatorStats.bestStars;
+    academyBest3 = guessStats.bestStars;
     sync_stage_map();
     let preferred: String = local_get(academySelectedKey(), "");
     let chosen: Int = assignmentIndexById(preferred);
     when chosen < 0 { chosen = 0; };
     when chosen == 1 && !academyUnlocked1 { chosen = 0; };
     when chosen == 2 && !academyUnlocked2 { chosen = 0; };
+    when chosen == 3 && !academyUnlocked3 { chosen = 0; };
     academyIndex = chosen;
     academyFixtureIndex = 0;
     sync_academy_stage();
@@ -2033,6 +2042,7 @@ txn choose_assignment(n: Int) [true][count >= 0] {
         let unlocked: Bool = true;
         when n == 1 { unlocked = academyUnlocked1; };
         when n == 2 { unlocked = academyUnlocked2; };
+        when n == 3 { unlocked = academyUnlocked3; };
         when unlocked {
             academyIndex = n;
             academyFixtureIndex = 0;
@@ -3333,6 +3343,7 @@ hold true { reside; };
 <button id="stage0" type="button" b-on:click="choose_assignment(0)" b-class="{ 'chosen': academyIndex == 0 }"><span class="stageNo">01</span><span class="stageCopy"><b>MOV</b><small b-text="academyStars0"></small></span></button>
 <button id="stage1" type="button" b-on:click="choose_assignment(1)" b-class="{ 'chosen': academyIndex == 1, 'locked': academyUnlocked1 == false }"><span class="stageNo">02</span><span class="stageCopy"><b>Double</b><small b-text="academyStars1"></small></span></button>
 <button id="stage2" type="button" b-on:click="choose_assignment(2)" b-class="{ 'chosen': academyIndex == 2, 'locked': academyUnlocked2 == false }"><span class="stageNo">03</span><span class="stageCopy"><b>Calculator</b><small b-text="academyStars2"></small></span></button>
+<button id="stage3" type="button" b-on:click="choose_assignment(3)" b-class="{ 'chosen': academyIndex == 3, 'locked': academyUnlocked3 == false }"><span class="stageNo">04</span><span class="stageCopy"><b>Guess</b><small b-text="academyStars3"></small></span></button>
 </nav>
 <div class="academyJob">
 <div class="jobHead"><b>Criteria</b><small b-text="academyNextRequirement"></small></div>
@@ -3684,7 +3695,8 @@ i{display:inline-block;width:7px;height:7px;margin:0 8px 1px 0;background:var(--
 .scene{position:absolute;width:49%;right:0;bottom:0;mask-image:linear-gradient(90deg,transparent,#000 26%)}
 .academyContent{position:relative;z-index:2;max-width:50%;display:grid;gap:8px}
 .academyHint{font:11px/1.35 var(--mono);color:#b8bfca;margin-top:-2px}
-.academyStages{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.academyStages{position:static;left:auto;transform:none;background:transparent;border:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.academyContent{min-width:0}
 .academyStages button{justify-content:flex-start;text-align:left;min-height:44px;padding:6px 8px;background:#1a1d24;border:1px solid #3a414d;color:#e7ecf4;gap:6px}
 .academyStages button.chosen{background:#263b38;border-color:#4d9e88}
 .academyStages button.locked{opacity:.48}
@@ -3778,6 +3790,7 @@ h2 svg{width:20px;height:20px}
 .source{flex:1;display:flex;flex-direction:column}
 pre{margin:14px 0 0;padding:14px 18px;flex:1;background:#111318;font:14px/1.6 var(--mono);color:#b4d7ec;border-radius:8px;user-select:all;overflow:auto}
 @media(max-width:930px){
+.academyStages{grid-template-columns:repeat(2,minmax(0,1fr))}
 .grid{grid-template-columns:1.2fr 1fr;gap:12px}
 article{padding:15px}
 .tray button{padding:10px}
