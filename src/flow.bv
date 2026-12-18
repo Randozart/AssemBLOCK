@@ -2,7 +2,7 @@
 // and explicit successor selection. The portable j-family mirrors Briev's
 // reviewed .bad core ISA so the same program lowers to AArch64 and RV64.
 import { is_ok } from "std/result";
-import { Body, Diagnostic, Instruction, makeDiagnostic } from "./program.bv";
+import { Body, Diagnostic, Instruction, findInstructionIndex, makeDiagnostic } from "./program.bv";
 import { canonicalBits } from "./instructions.bv";
 
 struct LabelBoundary {
@@ -47,6 +47,33 @@ struct FlowCursor {
 struct CompareResult {
     signedRelation: Int;
     unsignedRelation: Int;
+};
+
+struct GraphBlock {
+    blockId: String;
+    start: Int;
+    end: Int;
+    instructionIds: List<String>;
+    labelId: String;
+    labelName: String;
+    terminatorId: String;
+    reachable: Bool;
+};
+
+struct GraphEdge {
+    fromBlockId: String;
+    toBlockId: String;
+    fromBlockIndex: Int;
+    toBlockIndex: Int;
+    kind: String;
+    instructionId: String;
+    targetLabelId: String;
+};
+
+struct FlowGraph {
+    blocks: List<GraphBlock>;
+    edges: List<GraphEdge>;
+    diagnostics: List<Diagnostic>;
 };
 
 defn flowError(code: String, message: String, subject: String) -> Diagnostic {
@@ -369,4 +396,375 @@ defn validateBodyFlow(body: Body) -> List<Diagnostic> {
         };
     };
     term errors;
+};
+
+// ── FLOW-002: cycle-safe basic-block graph ────────────────────────────────
+
+defn intListContains(items: List<Int>, value: Int) -> Bool {
+    foreach item in items {
+        when item == value { term true; };
+    };
+    term false;
+};
+
+defn appendUniqueInt(items: List<Int>, value: Int) -> List<Int> {
+    when intListContains(items, value) { term items; };
+    let result: List<Int> = [];
+    foreach item in items { result <- item; };
+    result <- value;
+    term result;
+};
+
+defn isTerminatorKind(kind: Int) -> Bool {
+    term kind == 12 || (kind >= 13 && kind <= 22);
+};
+
+defn blockIndexByStart(blocks: List<GraphBlock>, start: Int) -> Int {
+    foreach i in 0..blocks::Length {
+        when blocks[i].start == start { term i; };
+    };
+    term 0 - 1;
+};
+
+defn blockIndexById(blocks: List<GraphBlock>, blockId: String) -> Int {
+    foreach i in 0..blocks::Length {
+        when blocks[i].blockId == blockId { term i; };
+    };
+    term 0 - 1;
+};
+
+defn blockContainsInstruction(block: GraphBlock, instructionId: String) -> Bool {
+    foreach id in block.instructionIds {
+        when id == instructionId { term true; };
+    };
+    term false;
+};
+
+defn blockIndexContaining(blocks: List<GraphBlock>, instructionId: String) -> Int {
+    foreach i in 0..blocks::Length {
+        when blockContainsInstruction(blocks[i], instructionId) { term i; };
+    };
+    term 0 - 1;
+};
+
+defn blockDisplay(graph: FlowGraph, blockId: String) -> String {
+    let index: Int = blockIndexById(graph.blocks, blockId);
+    when index < 0 { term blockId; };
+    let block: GraphBlock = graph.blocks[index];
+    when block.labelName::Length > 0 { term block.labelName; };
+    term "block " + block.blockId;
+};
+
+defn edgeDescription(graph: FlowGraph, edge: GraphEdge) -> String {
+    when edge.kind == "halt" { term "halt"; };
+    when edge.toBlockIndex < 0 { term "unresolved " + edge.targetLabelId; };
+    term edge.kind + " → " + blockDisplay(graph, edge.toBlockId);
+};
+
+defn graphSuccessorText(graph: FlowGraph, blockId: String) -> String {
+    let text: String = "";
+    foreach edge in graph.edges {
+        when edge.fromBlockId == blockId {
+            when text::Length > 0 { text = text + " · "; };
+            text = text + edgeDescription(graph, edge);
+        };
+    };
+    when text::Length == 0 { term "halt"; };
+    term text;
+};
+
+defn fallthroughDescription(graph: FlowGraph, blockId: String) -> String {
+    let found: Bool = false;
+    let text: String = "";
+    foreach edge in graph.edges {
+        when edge.fromBlockId == blockId && edge.kind == "fallthrough" {
+            found = true;
+            when edge.toBlockIndex < 0 { text = "halt"; };
+            when edge.toBlockIndex >= 0 { text = blockDisplay(graph, edge.toBlockId); };
+        };
+    };
+    when found { term text; };
+    foreach edge in graph.edges {
+        when edge.fromBlockId == blockId && edge.kind == "halt" { term "halt"; };
+    };
+    let blockIndex: Int = blockIndexById(graph.blocks, blockId);
+    when blockIndex >= 0 && graph.blocks[blockIndex].terminatorId::Length > 0 {
+        term "no fallthrough";
+    };
+    term "halt";
+};
+
+// Build basic blocks and typed successors from ordered source. Boundaries are
+// entry, label markers and the instruction after any branch terminator. The
+// reachability pass is bounded by the block count and uses visited indexes, so
+// self-loops and cycles always terminate.
+defn buildGraph(body: Body, labels: List<LabelBoundary>) -> FlowGraph {
+    let boundaries: List<Int> = [];
+    foreach i in 0..body.instructions::Length {
+        let instruction: Instruction = body.instructions[i];
+        when i == 0 { boundaries <- 0; };
+        when instruction.kind == 11 { boundaries = appendUniqueInt(boundaries, i); };
+        when i > 0 {
+            let previous: Instruction = body.instructions[i - 1];
+            when isTerminatorKind(previous.kind) { boundaries = appendUniqueInt(boundaries, i); };
+        };
+    };
+    let blocks: List<GraphBlock> = [];
+    foreach bi in 0..boundaries::Length {
+        let start: Int = boundaries[bi];
+        let end: Int = body.instructions::Length;
+        when bi + 1 < boundaries::Length { end = boundaries[bi + 1]; };
+        let instructionIds: List<String> = [];
+        foreach ii in start..end { instructionIds <- body.instructions[ii].id; };
+        let first: Instruction = body.instructions[start];
+        let last: Instruction = body.instructions[end - 1];
+        let labelId: String = "";
+        let labelName: String = "";
+        when first.kind == 11 {
+            labelId = first.id;
+            labelName = first.symbol;
+        };
+        let terminatorId: String = "";
+        when isTerminatorKind(last.kind) { terminatorId = last.id; };
+        blocks <- GraphBlock {
+            blockId: first.id,
+            start: start,
+            end: end,
+            instructionIds: instructionIds,
+            labelId: labelId,
+            labelName: labelName,
+            terminatorId: terminatorId,
+            reachable: false,
+        };
+    };
+    let edges: List<GraphEdge> = [];
+    let diagnostics: List<Diagnostic> = [];
+    foreach bi in 0..blocks::Length {
+        let block: GraphBlock = blocks[bi];
+        let last: Instruction = body.instructions[block.end - 1];
+        when last.kind == 12 {
+            let target: Int = labelBoundary(labels, last.symbol);
+            let targetIndex: Int = blockIndexByStart(blocks, target);
+            when targetIndex < 0 {
+                diagnostics <- flowError(
+                    "missing-label-target",
+                    "A jump target label does not exist in this body.",
+                    last.id
+                );
+                edges <- GraphEdge {
+                    fromBlockId: block.blockId, toBlockId: "",
+                    fromBlockIndex: bi, toBlockIndex: 0 - 1,
+                    kind: "unresolved", instructionId: last.id,
+                    targetLabelId: last.symbol,
+                };
+            };
+            when targetIndex >= 0 {
+                edges <- GraphEdge {
+                    fromBlockId: block.blockId,
+                    toBlockId: blocks[targetIndex].blockId,
+                    fromBlockIndex: bi,
+                    toBlockIndex: targetIndex,
+                    kind: "jump",
+                    instructionId: last.id,
+                    targetLabelId: last.symbol,
+                };
+            };
+        };
+        when last.kind != 12 {
+            when isConditionalKind(last.kind) {
+                let target: Int = labelBoundary(labels, last.symbol);
+                let targetIndex: Int = blockIndexByStart(blocks, target);
+                when targetIndex < 0 {
+                    diagnostics <- flowError(
+                        "missing-label-target",
+                        "A conditional branch target label does not exist in this body.",
+                        last.id
+                    );
+                    edges <- GraphEdge {
+                        fromBlockId: block.blockId, toBlockId: "",
+                        fromBlockIndex: bi, toBlockIndex: 0 - 1,
+                        kind: "unresolved", instructionId: last.id,
+                        targetLabelId: last.symbol,
+                    };
+                };
+                when targetIndex >= 0 {
+                    edges <- GraphEdge {
+                        fromBlockId: block.blockId,
+                        toBlockId: blocks[targetIndex].blockId,
+                        fromBlockIndex: bi,
+                        toBlockIndex: targetIndex,
+                        kind: "taken",
+                        instructionId: last.id,
+                        targetLabelId: last.symbol,
+                    };
+                };
+            };
+            when bi + 1 < blocks::Length {
+                edges <- GraphEdge {
+                    fromBlockId: block.blockId,
+                    toBlockId: blocks[bi + 1].blockId,
+                    fromBlockIndex: bi,
+                    toBlockIndex: bi + 1,
+                    kind: "fallthrough",
+                    instructionId: last.id,
+                    targetLabelId: "",
+                };
+            };
+            when bi + 1 >= blocks::Length {
+                edges <- GraphEdge {
+                    fromBlockId: block.blockId, toBlockId: "",
+                    fromBlockIndex: bi, toBlockIndex: 0 - 1,
+                    kind: "halt", instructionId: last.id,
+                    targetLabelId: "",
+                };
+            };
+        };
+    };
+    let reachableIndexes: List<Int> = [];
+    when blocks::Length > 0 { reachableIndexes <- 0; };
+    let changed: Bool = true;
+    foreach pass in 0..blocks::Length {
+        when changed {
+            changed = false;
+            foreach edge in edges {
+                when edge.toBlockIndex >= 0
+                    && intListContains(reachableIndexes, edge.fromBlockIndex)
+                    && !intListContains(reachableIndexes, edge.toBlockIndex) {
+                    reachableIndexes <- edge.toBlockIndex;
+                    changed = true;
+                };
+            };
+        };
+    };
+    let marked: List<GraphBlock> = [];
+    foreach i in 0..blocks::Length {
+        let block: GraphBlock = blocks[i];
+        marked <- GraphBlock {
+            blockId: block.blockId, start: block.start, end: block.end,
+            instructionIds: block.instructionIds, labelId: block.labelId,
+            labelName: block.labelName, terminatorId: block.terminatorId,
+            reachable: intListContains(reachableIndexes, i),
+        };
+    };
+    term FlowGraph { blocks: marked, edges: edges, diagnostics: diagnostics };
+};
+
+defn oneFlowError(code: String, message: String, subject: String) -> List<Diagnostic> {
+    let errors: List<Diagnostic> = [];
+    errors <- flowError(code, message, subject);
+    term errors;
+};
+
+// Translate a whole-block graph move into ordered instructions. A caller can
+// wrap the result in a Restore command so undo, autosave and validation stay on
+// the shared command boundary. Interior anchors are rejected because moving a
+// fragment would strand its label block.
+defn moveBlockInstructions(
+    body: Body,
+    blockId: String,
+    beforeBlockId: String
+) -> Result<List<Instruction>, List<Diagnostic>> {
+    let labelResult: Result<LabelMap, List<Diagnostic>> = resolveLabels(body);
+    let labels: List<LabelBoundary> = [];
+    match labelResult {
+        Ok(labelMap) => { labels = labelMap.labels; },
+        Err(errors) => { term Err(errors); },
+    };
+    let graph: FlowGraph = buildGraph(body, labels);
+    when graph.diagnostics::Length > 0 { term Err(graph.diagnostics); };
+    let sourceIndex: Int = blockIndexById(graph.blocks, blockId);
+    when sourceIndex < 0 {
+        when blockIndexContaining(graph.blocks, blockId) >= 0 {
+            term Err(oneFlowError(
+                "stranded-label",
+                "A graph move must begin at a block boundary; moving an interior instruction would strand its label.",
+                blockId
+            ));
+        };
+        term Err(oneFlowError("missing-block", "The graph block does not exist.", blockId));
+    };
+    let targetIndex: Int = graph.blocks::Length;
+    when beforeBlockId::Length > 0 {
+        targetIndex = blockIndexById(graph.blocks, beforeBlockId);
+        when targetIndex < 0 {
+            when blockIndexContaining(graph.blocks, beforeBlockId) >= 0 {
+                term Err(oneFlowError(
+                    "stranded-label",
+                    "A graph drop must target a block boundary; dropping inside a block would strand its label.",
+                    beforeBlockId
+                ));
+            };
+            term Err(oneFlowError("missing-block", "The graph move destination does not exist.", beforeBlockId));
+        };
+    };
+    let sourceBlock: GraphBlock = graph.blocks[sourceIndex];
+    when targetIndex == sourceIndex || targetIndex == sourceIndex + 1 {
+        term Ok(body.instructions);
+    };
+    let moving: List<Instruction> = [];
+    foreach i in sourceBlock.start..sourceBlock.end {
+        moving <- body.instructions[i];
+    };
+    let remaining: List<Instruction> = [];
+    foreach i in 0..body.instructions::Length {
+        when i < sourceBlock.start || i >= sourceBlock.end {
+            remaining <- body.instructions[i];
+        };
+    };
+    let insertAt: Int = remaining::Length;
+    when targetIndex < graph.blocks::Length {
+        let anchorId: String = graph.blocks[targetIndex].blockId;
+        insertAt = findInstructionIndex(remaining, anchorId);
+        when insertAt < 0 {
+            term Err(oneFlowError(
+                "missing-block",
+                "The graph move anchor is no longer in the body.",
+                anchorId
+            ));
+        };
+    };
+    let reordered: List<Instruction> = [];
+    foreach i in 0..remaining::Length {
+        when i == insertAt {
+            foreach instruction in moving { reordered <- instruction; };
+        };
+        reordered <- remaining[i];
+    };
+    when insertAt == remaining::Length {
+        foreach instruction in moving { reordered <- instruction; };
+    };
+    let candidateBody: Body = Body {
+        id: body.id, kind: body.kind, name: body.name, instructions: reordered,
+    };
+    let flowErrors: List<Diagnostic> = validateBodyFlow(candidateBody);
+    when flowErrors::Length > 0 { term Err(flowErrors); };
+    let candidateLabelsResult: Result<LabelMap, List<Diagnostic>> = resolveLabels(candidateBody);
+    let candidateLabels: List<LabelBoundary> = [];
+    match candidateLabelsResult {
+        Ok(labelMap) => { candidateLabels = labelMap.labels; },
+        Err(errors) => { term Err(errors); },
+    };
+    let candidateGraph: FlowGraph = buildGraph(candidateBody, candidateLabels);
+    when candidateGraph.diagnostics::Length > 0 { term Err(candidateGraph.diagnostics); };
+    foreach block in graph.blocks {
+        when block.labelId::Length > 0 {
+            when blockIndexById(candidateGraph.blocks, block.labelId) < 0 {
+                term Err(oneFlowError(
+                    "stranded-label",
+                    "The graph move would strand a label away from its block.",
+                    block.labelId
+                ));
+            };
+        };
+    };
+    term Ok(reordered);
+};
+
+defn labelIdForName(body: Body, name: String) -> String {
+    foreach instruction in body.instructions {
+        when instruction.kind == 11 && instruction.symbol == name {
+            term instruction.id;
+        };
+    };
+    term "";
 };

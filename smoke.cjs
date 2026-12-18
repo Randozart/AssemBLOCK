@@ -1382,6 +1382,187 @@ async function recoveryConflictAndLayout(page) {
     console.log('Passed truncated-generation recovery, conflict protection and project I/O layout checks');
 }
 
+// FLOW-002: build a countdown loop from the control palette, inspect the
+// cycle-safe basic-block graph, preview/apply a whole-block move and verify the
+// same terminator stays selected in Listing after the view round-trip.
+async function controlFlowGraph(page) {
+    const click = id => page.click('#' + id);
+    const select = (id, value) => page.selectOption('#' + id, String(value));
+    await freshPage(page);
+    await page.waitForFunction(
+        () => document.querySelector('#value')?.textContent === '0',
+        undefined,
+        { timeout: 15000 }
+    );
+    await click('dev');
+    await click('clear');
+
+    // Build: mov r0,3; mov r1,1; loop:; sub r0,r0,r1; jge r0,r1,loop; mov r1,7
+    await select('dst', 0);
+    await page.fill('#imm', '3');
+    await click('op11');
+    await select('dst', 1);
+    await page.fill('#imm', '1');
+    await click('op11');
+    await page.fill('#labelDraft', 'loop');
+    await click('op60');
+    await select('dst', 0);
+    await select('lhs', 0);
+    await select('rhs', 1);
+    await click('op13');
+
+    // A missing target is rejected with a visible diagnostic and no edit.
+    await page.fill('#targetDraft', 'missing');
+    await click('op67');
+    await page.waitForFunction(
+        () => (document.querySelector('.override .feedback')?.textContent || '').includes('Create a matching target label first'),
+        undefined,
+        { timeout: 5000 }
+    );
+    assert(!(await page.textContent('#source')).includes('jge'));
+
+    await page.fill('#targetDraft', 'loop');
+    await select('lhs', 0);
+    await select('rhs', 1);
+    await click('op67');
+    await select('dst', 1);
+    await page.fill('#imm', '7');
+    await click('op11');
+    await page.waitForFunction(
+        () => (document.querySelector('#source')?.textContent || '').includes('jge r0, r1, loop'),
+        undefined,
+        { timeout: 5000 }
+    );
+
+    // Select the loop terminator in Listing, then switch to Graph. The graph
+    // must be derived on demand and keep the same block selected.
+    const terminatorRow = page.locator('.row:visible', { hasText: 'jge r0, r1, loop' });
+    await terminatorRow.locator('.piece').click();
+    const terminatorId = await terminatorRow.locator('.rowId').textContent();
+    assert(terminatorId.length > 0);
+    await click('viewGraph');
+    await page.waitForFunction(
+        () => document.querySelectorAll('.graphBlock').length === 3,
+        undefined,
+        { timeout: 5000 }
+    );
+    assert(await page.locator('#graphCanvas').isVisible());
+    assert(await page.locator('#viewGraph').evaluate(el => el.classList.contains('chosen')));
+    assert.deepEqual(
+        await page.locator('.graphBlockId').allTextContents(),
+        ['2', '4', '7']
+    );
+    const reachable = await page.locator('.graphBlockFoot em').allTextContents();
+    assert.deepEqual(reachable.map(text => text.toLowerCase()), ['reachable', 'reachable', 'reachable']);
+    const loopGraph = page.locator('.graphBlock', { hasText: 'loop:' });
+    assert.equal(await loopGraph.evaluate(el => el.classList.contains('selectedBlock')), true);
+    assert.match(await loopGraph.innerText(), /taken → loop/);
+    assert.match(await loopGraph.innerText(), /fallthrough → block 7/);
+    assert.match(await page.locator('.graphBlock', { hasText: 'mov r1, 7' }).innerText(), /halt/);
+
+    // Select another block and return to the loop; selection is explicit and
+    // the self-loop does not stall traversal.
+    await page.locator('.graphBlock', { hasText: 'mov r1, 7' }).click();
+    await page.waitForFunction(
+        () => document.querySelector('.graphSelection strong')?.textContent === 'block 7',
+        undefined,
+        { timeout: 5000 }
+    );
+    await loopGraph.click();
+    await page.waitForFunction(
+        () => document.querySelector('.graphSelection strong')?.textContent === 'loop',
+        undefined,
+        { timeout: 5000 }
+    );
+
+    const beforeMove = await page.textContent('#source');
+    await click('graphDown');
+    await page.waitForFunction(
+        () => (document.querySelector('.graphPreview')?.textContent || '').includes('Fallthrough preview: block 7 → halt'),
+        undefined,
+        { timeout: 5000 }
+    );
+    assert.equal(await page.textContent('#source'), beforeMove);
+    assert(await page.locator('#graphApply').isVisible());
+    assert(await page.locator('#graphCancel').isVisible());
+    await click('graphCancel');
+    await page.waitForFunction(
+        () => !document.querySelector('#graphApply')?.offsetParent,
+        undefined,
+        { timeout: 5000 }
+    );
+    assert.equal(await page.textContent('#source'), beforeMove);
+
+    // Preview again, check the portrait graph stays inside the viewport, then
+    // apply through the shared edit/history path.
+    await click('graphDown');
+    await page.waitForFunction(
+        () => (document.querySelector('.graphPreview')?.textContent || '').includes('block 7 → halt'),
+        undefined,
+        { timeout: 5000 }
+    );
+    for (const width of [320, 390, 768]) {
+        await page.setViewportSize({ width, height: 844 });
+        await page.waitForTimeout(120);
+        const geometry = await page.evaluate(() => {
+            const bounds = [...document.querySelectorAll('#graphCanvas, .graphBlock, .graphActions, .viewSwitch')]
+                .filter(el => el.offsetParent)
+                .map(el => el.getBoundingClientRect());
+            return {
+                overflow: document.documentElement.scrollWidth > innerWidth,
+                outside: bounds.some(rect => rect.left < -1 || rect.right > innerWidth + 1),
+            };
+        });
+        assert.equal(geometry.overflow, false, 'graph document overflow at ' + width);
+        assert.equal(geometry.outside, false, 'graph controls outside viewport at ' + width);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await click('graphApply');
+    await page.waitForFunction(
+        () => document.querySelectorAll('.graphBlock').length === 2,
+        undefined,
+        { timeout: 5000 }
+    );
+    const movedSource = await page.textContent('#source');
+    assert.equal(
+        movedSource,
+        'section .text\nglobal shipment\nshipment:\n    mov r0, 3\n    mov r1, 1\n    mov r1, 7\nloop:\n    sub r0, r0, r1\n    jge r0, r1, loop\n    ret'
+    );
+    assert.equal(await page.getAttribute('article.source small', 'data-model-error'), '');
+    assert.equal(await page.locator('.graphBlock.selectedBlock .graphBlockHead b').textContent(), 'loop:');
+    assert.match(
+        await page.locator('.graphBlock', { hasText: 'loop:' }).innerText(),
+        /taken → loop[\s\S]*halt/
+    );
+
+    // Back to Listing: the moved loop's terminator keeps its identity and is
+    // reopened as the one selected row.
+    await click('viewListing');
+    await page.waitForFunction(
+        () => !document.querySelector('#graphCanvas')?.offsetParent,
+        undefined,
+        { timeout: 5000 }
+    );
+    const selectedRows = page.locator('.row.selectedRow');
+    assert.equal(await selectedRows.count(), 1);
+    assert.equal(await selectedRows.locator('.rowId').textContent(), terminatorId);
+    assert.match(await selectedRows.innerText(), /jge r0, r1, loop/);
+    assert(await page.locator('#viewListing').evaluate(el => el.classList.contains('chosen')));
+
+    // Undo restores the pre-move order through the same history boundary.
+    await click('undo');
+    await page.waitForFunction(
+        () => {
+            const source = document.querySelector('#source')?.textContent || '';
+            return source.includes('mov r1, 7\n    ret') && source.indexOf('loop:') < source.indexOf('sub r0');
+        },
+        undefined,
+        { timeout: 5000 }
+    );
+    assert.equal(await page.getAttribute('article.source small', 'data-model-error'), '');
+    console.log('Passed FLOW-002 control-flow graph, preview/apply, selection preservation and portrait checks');
+}
+
 async function academyCampaign(page) {
     const click = id => page.click('#' + id);
     const select = (id, value) => page.selectOption('#' + id, String(value));
@@ -1633,6 +1814,7 @@ async function main() {
         await autosaveAndProjectIO(page);
         await recoveryConflictAndLayout(page);
         await legacyBoundary(page, source);
+        await controlFlowGraph(page);
         await academyCampaign(page);
         for (const width of [320, 390, 768, 801, 1024, 1152, 1366]) {
             await page.setViewportSize({ width, height: 800 });

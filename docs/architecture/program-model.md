@@ -97,3 +97,38 @@ Inline definitions remain straight-line in FLOW-001. Control flow in an inline
 body is rejected explicitly with `inline-control-flow`; reusable-routine
 expansion (DEF-001) will own its label hygiene rather than inheriting entry
 boundaries.
+
+## Control-flow graph (FLOW-002, 2026-12-18)
+
+`buildGraph(body, labels) -> FlowGraph` is a pure projection of an ordered
+body and its resolved labels. `GraphBlock` carries a stable block ID (the
+first instruction's stable ID), start/end instruction boundaries, instruction
+IDs, optional label identity/name, optional terminator ID and reachability.
+`GraphEdge` carries block indexes/IDs, the controlling instruction ID, target
+label ID and a typed kind: `jump`, `taken`, `fallthrough`, `halt` or
+`unresolved`. `FlowGraph` returns the blocks, edges and diagnostics.
+
+Blocks begin at the entry, every label marker and the instruction after a
+branch terminator. A `jmp` has one jump successor or an unresolved edge; a
+conditional branch has a taken edge to its target and a fallthrough edge to
+the next block (or a halt edge at the end of the body); a non-branch last
+block falls through to the next block or halts. Reachability starts at block
+zero and runs a bounded fixed-point pass over block indexes, so self-loops and
+multi-block cycles terminate without recursive expansion. Missing targets and
+unreachable blocks remain visible as diagnostics or `unreachable` state.
+
+`moveBlockInstructions(body, blockId, beforeBlockId) -> Result<List<Instruction>,
+List<Diagnostic>>` translates a whole-block move into an ordered instruction
+list for the existing `Restore` command, preserving undo, history, autosave
+and execution invalidation. Missing blocks and interior anchors are rejected
+with `stranded-label` rather than splitting a label from its block; the
+candidate is revalidated before return. `fallthroughDescription(graph,
+blockId)` reports `block N`, `halt` or `no fallthrough` for the UI preview.
+
+The Developer **Listing / Graph** switch renders the graph from the same
+`Document`; it is not a second edit model. Selection remains the shared
+instruction ID: a graph block focuses its terminator when present, otherwise
+its first instruction, and switching back to Listing reopens that identity.
+`index.rbv` builds graph rows only while the Developer graph view is visible
+and previews a move by evaluating the candidate `Restore` without committing
+it.

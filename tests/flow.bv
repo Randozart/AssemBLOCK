@@ -11,10 +11,16 @@ import {
     Instruction
 } from "../src/program.bv";
 import {
+    FlowGraph,
     FlowResult,
     FlowState,
+    GraphBlock,
+    GraphEdge,
     LabelBoundary,
     LabelMap,
+    buildGraph,
+    fallthroughDescription,
+    moveBlockInstructions,
     nextPC,
     resolveLabels,
     validateBodyFlow
@@ -177,6 +183,45 @@ defn emptyProject() -> Project {
         definitions: definitions, profiles: profiles,
         fixtures: fixtures, assets: assets,
     };
+};
+
+defn emptyLabelMap() -> LabelMap {
+    let labels: List<LabelBoundary> = [];
+    term LabelMap { labels: labels };
+};
+
+defn emptyInstructions() -> List<Instruction> {
+    let instructions: List<Instruction> = [];
+    term instructions;
+};
+
+defn resolvedLabels(body: Body) -> List<LabelBoundary> {
+    let map: LabelMap = match resolveLabels(body) {
+        Ok(value) => value,
+        Err(_) => emptyLabelMap(),
+    };
+    term map.labels;
+};
+
+defn moveErrorCode(result: Result<List<Instruction>, List<Diagnostic>>) -> String {
+    term match result {
+        Ok(_) => "",
+        Err(errors) => match errors::Length { 0 => "", _ => errors[0].code },
+    };
+};
+
+defn graphEdge(graph: FlowGraph, fromBlockId: String, kind: String) -> GraphEdge {
+    foreach edge in graph.edges {
+        when edge.fromBlockId == fromBlockId && edge.kind == kind { term edge; };
+    };
+    term GraphEdge {
+        fromBlockId: "", toBlockId: "", fromBlockIndex: 0 - 1, toBlockIndex: 0 - 1,
+        kind: "", instructionId: "", targetLabelId: "",
+    };
+};
+
+defn candidateBodyFrom(instructions: List<Instruction>) -> Body {
+    term Body { id: "1", kind: "entry", name: "shipment", instructions: instructions };
 };
 
 test resolve_labels_maps_stable_identities_and_rejects_duplicates {
@@ -423,4 +468,118 @@ test project_exchange_round_trips_control_flow_and_rejects_bad_targets {
         badDoc, "main", [], [], []
     );
     expect match badBuilt { Ok(_) => false, Err(errors) => codeIn(errors, "missing-label-target") };
+};
+
+test graph_derives_blocks_typed_edges_and_cycle_reachability {
+    let doc: Document = countdownDocument();
+    let body: Body = doc.bodies[0];
+    let graph: FlowGraph = buildGraph(body, resolvedLabels(body));
+    expect graph.diagnostics::Length == 0;
+    expect graph.blocks::Length == 3;
+
+    let first: GraphBlock = graph.blocks[0];
+    expect first.blockId == "2";
+    expect first.start == 0;
+    expect first.end == 2;
+    expect first.labelId == "";
+    expect first.reachable;
+    let firstFall: GraphEdge = graphEdge(graph, "2", "fallthrough");
+    expect firstFall.toBlockId == "4";
+    expect firstFall.toBlockIndex == 1;
+
+    let loop: GraphBlock = graph.blocks[1];
+    expect loop.blockId == "4";
+    expect loop.start == 2;
+    expect loop.end == 5;
+    expect loop.labelId == "4";
+    expect loop.labelName == "loop";
+    expect loop.terminatorId == "6";
+    expect loop.reachable;
+    let taken: GraphEdge = graphEdge(graph, "4", "taken");
+    expect taken.toBlockId == "4";
+    expect taken.toBlockIndex == 1;
+    expect taken.instructionId == "6";
+    expect taken.targetLabelId == "4";
+    let loopFall: GraphEdge = graphEdge(graph, "4", "fallthrough");
+    expect loopFall.toBlockId == "7";
+
+    let lastBlock: GraphBlock = graph.blocks[2];
+    expect lastBlock.blockId == "7";
+    expect lastBlock.reachable;
+    let haltEdge: GraphEdge = graphEdge(graph, "7", "halt");
+    expect haltEdge.toBlockIndex == 0 - 1;
+    expect haltEdge.kind == "halt";
+};
+
+test graph_reports_unreachable_blocks_and_missing_targets {
+    let unreachableInstructions: List<Instruction> = [];
+    unreachableInstructions <- jmpIns("2", "4");
+    unreachableInstructions <- movIns("3", 0, 99);
+    unreachableInstructions <- labelIns("4", "done");
+    unreachableInstructions <- movIns("5", 0, 7);
+    let body: Body = candidateBodyFrom(unreachableInstructions);
+    let graph: FlowGraph = buildGraph(body, resolvedLabels(body));
+    expect graph.blocks::Length == 3;
+    expect graph.blocks[0].reachable;
+    expect graph.blocks[1].reachable == false;
+    expect graph.blocks[2].reachable;
+    let jump: GraphEdge = graphEdge(graph, "2", "jump");
+    expect jump.toBlockId == "4";
+
+    let missingInstructions: List<Instruction> = [];
+    missingInstructions <- branchIns("2", 13, 0, 1, "99");
+    let missingBody: Body = candidateBodyFrom(missingInstructions);
+    let missingGraph: FlowGraph = buildGraph(missingBody, []);
+    expect missingGraph.diagnostics::Length > 0;
+    expect missingGraph.diagnostics[0].code == "missing-label-target";
+    let unresolved: GraphEdge = graphEdge(missingGraph, "2", "unresolved");
+    expect unresolved.toBlockIndex == 0 - 1;
+    expect unresolved.targetLabelId == "99";
+};
+
+test block_move_previews_fallthrough_and_rejects_stranded_label {
+    let doc: Document = countdownDocument();
+    let body: Body = doc.bodies[0];
+    let beforeGraph: FlowGraph = buildGraph(body, resolvedLabels(body));
+    expect fallthroughDescription(beforeGraph, "4") == "block 7";
+
+    let moved: Result<List<Instruction>, List<Diagnostic>> = moveBlockInstructions(body, "4", "2");
+    let instructions: List<Instruction> = match moved {
+        Ok(value) => value,
+        Err(_) => emptyInstructions(),
+    };
+    expect instructions::Length == 6;
+    expect instructions[0].id == "4";
+    expect instructions[1].id == "5";
+    expect instructions[2].id == "6";
+    expect instructions[3].id == "2";
+    expect instructions[4].id == "3";
+    expect instructions[5].id == "7";
+
+    let candidate: Body = candidateBodyFrom(instructions);
+    let afterGraph: FlowGraph = buildGraph(candidate, resolvedLabels(candidate));
+    expect afterGraph.diagnostics::Length == 0;
+    expect afterGraph.blocks::Length == 2;
+    expect fallthroughDescription(afterGraph, "4") == "block 2";
+    expect afterGraph.blocks[0].reachable;
+    expect afterGraph.blocks[1].reachable;
+
+    let stranded: Result<List<Instruction>, List<Diagnostic>> = moveBlockInstructions(body, "5", "2");
+    expect moveErrorCode(stranded) == "stranded-label";
+    let interiorDrop: Result<List<Instruction>, List<Diagnostic>> = moveBlockInstructions(body, "4", "5");
+    expect moveErrorCode(interiorDrop) == "stranded-label";
+
+    // A conditional terminal block has no local fallthrough edge, but a
+    // not-taken branch still exits the body, so the preview reports halt.
+    let toEnd: Result<List<Instruction>, List<Diagnostic>> = moveBlockInstructions(body, "4", "");
+    let endInstructions: List<Instruction> = match toEnd {
+        Ok(value) => value,
+        Err(_) => emptyInstructions(),
+    };
+    let endBody: Body = candidateBodyFrom(endInstructions);
+    let endGraph: FlowGraph = buildGraph(endBody, resolvedLabels(endBody));
+    expect endGraph.diagnostics::Length == 0;
+    expect endGraph.blocks::Length == 2;
+    expect fallthroughDescription(endGraph, "4") == "halt";
+    expect endGraph.blocks[1].reachable;
 };

@@ -91,3 +91,23 @@ committed unit count and last unit; `back` deterministically replays
 `unitSteps - 1` units and `reset` replays zero, preserving exact state across
 loop iterations and both stepping units. Inline definitions remain straight-line
 and control flow inside them is rejected before execution.
+
+## Graph projection and replay (FLOW-002, 2026-12-18)
+
+The control-flow graph in `src/flow.bv` is a read-only projection of the same
+ordered `Document` and resolved label boundaries used by execution. It never
+owns PC, register, flag or history state. `buildGraph` traverses cycles with
+indexed fixed-point visits, so rendering a self-loop preserves the single
+self-successor without expanding it; `Session.run` still applies the real
+execution budget to an executing loop.
+
+Developer graph selection reuses `selectedId`: a block focuses its terminator
+when it has one, otherwise the block start, and switching views does not
+change the program or execution state. A block move is previewed by computing
+a candidate `Restore` and comparing `fallthroughDescription` before and after;
+the preview alone changes no revision, history, save or execution state.
+Applying the move goes through the shared command boundary and
+`commit_change`, so the revision advances once, traces are invalidated,
+execution rewinds, undo has the inverse and autosave queues normally. Moves
+that would strand a label or leave an interior anchor are rejected before
+publication and leave the live trace untouched.

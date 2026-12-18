@@ -19,7 +19,7 @@ Allowed states are queued, active, review, blocked and done. Transition from que
 | SAVE-002 | I | SAVE-001 | done | [Autosave and independent copies](packages/foundation.md#save-002) |
 | ACA-001 | I | SAVE-002 ISA-002 | done | [Make Academy use the shared project](packages/foundation.md#aca-001) |
 | FLOW-001 | II | UI-001 | done | [Labels and branches](packages/control.md#flow-001) |
-| FLOW-002 | II | FLOW-001 | queued | [Synchronized control-flow graph](packages/control.md#flow-002) |
+| FLOW-002 | II | FLOW-001 | done | [Synchronized control-flow graph](packages/control.md#flow-002) |
 | DBG-001 | II | FLOW-001 | queued | [Breakpoints and deterministic stepping](packages/control.md#dbg-001) |
 | ACA-002 | II | ACA-001 FLOW-002 DBG-001 | queued | [Number guessing campaign](packages/control.md#aca-002) |
 | MEM-001 | III | RUN-001 | queued | [Virtual address space](packages/memory.md#mem-001) |

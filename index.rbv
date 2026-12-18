@@ -58,6 +58,21 @@ import {
     starterLimits
 } from "./src/execution.bv";
 import {
+    FlowGraph,
+    GraphBlock,
+    LabelBoundary,
+    LabelMap,
+    blockDisplay,
+    blockIndexContaining,
+    buildGraph,
+    fallthroughDescription,
+    graphSuccessorText,
+    labelIdForName,
+    moveBlockInstructions,
+    resolveLabels,
+    validLabelName
+} from "./src/flow.bv";
+import {
     AcademyAssignment,
     AcademyCriterion,
     AcademyFixture,
@@ -161,6 +176,19 @@ obj EditorRow {
 
 // REG-001: generated register inspector rows. Only logical r0/r1 carry live
 // values; target aliases and ABI/reserved metadata come from src/profiles.bv.
+obj GraphRow {
+    id: String;
+    ordinal: Int;
+    label: String;
+    rangeText: String;
+    lines: String;
+    successors: String;
+    reachableText: String;
+    selected: Bool;
+    unreachable: Bool;
+    focusId: String;
+};
+
 obj RegisterRow {
     id: String;
     logical: Int;
@@ -276,6 +304,24 @@ let viewportHeight: Int = defaultViewportHeight();
 let rowOffset: String = "0px";
 let endOffset: String = "0px";
 let spacerHeight: String = "72px";
+let view: Int = 0;
+let graphVisible: Bool = false;
+let listingVisible: Bool = true;
+let showListingHead: Bool = false;
+let showListingActions: Bool = false;
+let showAppend: Bool = false;
+let showListingExit: Bool = false;
+let graph_rows: List<GraphRow> = [];
+let graphSelectedLabel: String = "Select a block";
+let graphCanMoveUp: Bool = false;
+let graphCanMoveDown: Bool = false;
+let graphPreviewText: String = "";
+let graphNotice: String = "";
+let graphPending: Int = 0;
+let graphPendingBlockId: String = "";
+let graphPendingBeforeId: String = "";
+let labelDraft: String = "loop";
+let targetDraft: String = "loop";
 
 let query: String = "";
 let showMove: Bool = true;
@@ -503,6 +549,54 @@ defn stackIsPortable(document: Document) -> Bool {
     term portable;
 };
 
+defn graphOfDocument(document: Document) -> FlowGraph {
+    let body: Body = entryBodyOf(document);
+    let labels: List<LabelBoundary> = [];
+    let resolved: Result<LabelMap, List<Diagnostic>> = resolveLabels(body);
+    match resolved {
+        Ok(labelMap) => { labels = labelMap.labels; },
+        Err(_) => {},
+    };
+    term buildGraph(body, labels);
+};
+
+defn buildGraphRows(document: Document, graph: FlowGraph, selectedId: String) -> List<GraphRow> {
+    let rows: List<GraphRow> = [];
+    foreach i in 0..graph.blocks::Length {
+        let block: GraphBlock = graph.blocks[i];
+        let lines: String = "";
+        foreach id in block.instructionIds {
+            let instruction: Instruction = instructionById(document, id);
+            when lines::Length > 0 { lines = lines + "\n"; };
+            lines = lines + instructionLine(document, instruction);
+        };
+        let label: String = "block " + block.blockId;
+        when block.labelName::Length > 0 { label = block.labelName + ":"; };
+        let selected: Bool = false;
+        foreach id in block.instructionIds {
+            when id == selectedId { selected = true; };
+        };
+        let reachableText: String = "unreachable";
+        when block.reachable { reachableText = "reachable"; };
+        let focusId: String = block.blockId;
+        when block.terminatorId::Length > 0 { focusId = block.terminatorId; };
+        let rangeText: String = "#" + to_string(block.start + 1) + "–#" + to_string(block.end);
+        rows <- GraphRow {
+            id: block.blockId,
+            ordinal: i + 1,
+            label: label,
+            rangeText: rangeText,
+            lines: lines,
+            successors: graphSuccessorText(graph, block.blockId),
+            reachableText: reachableText,
+            selected: selected,
+            unreachable: !block.reachable,
+            focusId: focusId,
+        };
+    };
+    term rows;
+};
+
 defn currentWindow(document: Document, scrollTop: Int, height: Int) -> EditorWindow {
     term window(orderIds(document), "", WindowViewport {
         scrollTop: scrollTop,
@@ -644,19 +738,25 @@ defn documentRevision() -> Int {
 // re-windows the current document after scroll, selection, track or pc changes.
 txn sync_view(fullDocument: Int) [true][count >= 0] {
     when fullDocument == 1 {
-        let view: DerivedView = deriveView(documents[0]);
-        count = view.count;
-        source = view.source;
-        bodySize = view.bodySize;
-        customName = view.customName;
-        symbolic = view.symbolic;
-        revision = view.revision;
-        modelCount = view.count;
-        modelError = view.modelError;
+        let derived: DerivedView = deriveView(documents[0]);
+        count = derived.count;
+        source = derived.source;
+        bodySize = derived.bodySize;
+        customName = derived.customName;
+        symbolic = derived.symbolic;
+        revision = derived.revision;
+        modelCount = derived.count;
+        modelError = derived.modelError;
         when exportAllowed { fileUrl = download_url(source); };
         when !exportAllowed { fileUrl = "#"; };
         limitCount = maxInstructions();
     };
+    graphVisible = mode == 1 && view == 1;
+    listingVisible = !graphVisible;
+    showListingHead = mode == 1 && !graphVisible;
+    showListingActions = mode == 1 && !graphVisible;
+    showAppend = count > 0 && !graphVisible;
+    showListingExit = mode == 1 && !graphVisible;
     let win: EditorWindow = currentWindow(documents[0], scrollOffset, viewportHeight);
     visible_rows = buildEditorRows(documents[0], win, selectedId, slot, pc, armVisible, rvVisible);
     register_rows = buildRegisterRows(value, other, lastWrite, armVisible, rvVisible);
@@ -671,7 +771,214 @@ txn sync_view(fullDocument: Int) [true][count >= 0] {
     rowOffset = to_string(win.topOffset) + "px";
     endOffset = to_string(count * rowHeight()) + "px";
     spacerHeight = to_string((count + 1) * rowHeight()) + "px";
+    when graphVisible {
+        let graph: FlowGraph = graphOfDocument(documents[0]);
+        graph_rows = buildGraphRows(documents[0], graph, selectedId);
+        let selectedIndex: Int = blockIndexContaining(graph.blocks, selectedId);
+        graphCanMoveUp = selectedIndex > 0;
+        graphCanMoveDown = selectedIndex >= 0 && selectedIndex + 1 < graph.blocks::Length;
+        let selectedText: String = "Select a block";
+        when selectedIndex >= 0 {
+            selectedText = blockDisplay(graph, graph.blocks[selectedIndex].blockId);
+        };
+        graphSelectedLabel = selectedText;
+        when graph.diagnostics::Length > 0 { graphNotice = graph.diagnostics[0].message; };
+        when graph.diagnostics::Length == 0 && graphPending == 0 { graphNotice = ""; };
+    };
     term;
+};
+
+txn set_view(target: Int) [true][view >= 0] {
+    when (target == 0 || target == 1) && view != target {
+        when target == 0 || mode == 1 {
+            view = target;
+            editing = false;
+            inserting = false;
+            editError = "";
+            graphPending = 0;
+            graphPendingBlockId = "";
+            graphPendingBeforeId = "";
+            graphPreviewText = "";
+            graphNotice = "";
+            when selectedId::Length > 0 {
+                let foundSlot: Int = slotOfId(documents[0], selectedId);
+                when foundSlot > 0 { slot = foundSlot; };
+            };
+            sync_view(0);
+        };
+    };
+    term;
+};
+
+txn select_graph_block(ordinal: Int) [true][graph_rows::Length >= 0] {
+    when ordinal > 0 && ordinal <= graph_rows::Length {
+        let row: GraphRow = graph_rows[ordinal - 1];
+        selectedId = row.focusId;
+        slot = slotOfId(documents[0], selectedId);
+        when slot == 0 {
+            selectedId = row.id;
+            slot = slotOfId(documents[0], selectedId);
+        };
+        editing = false;
+        inserting = false;
+        editError = "";
+        graphPending = 0;
+        graphPendingBlockId = "";
+        graphPendingBeforeId = "";
+        graphPreviewText = "";
+        graphNotice = "";
+        sync_view(0);
+    };
+    term;
+};
+
+txn preview_graph_move(direction: Int) [true][graphPending >= 0] {
+    graphNotice = "";
+    graphPreviewText = "";
+    graphPending = 0;
+    when view == 1 {
+        let body: Body = entryBodyOf(documents[0]);
+        let labels: List<LabelBoundary> = [];
+        let resolved: Result<LabelMap, List<Diagnostic>> = resolveLabels(body);
+        match resolved {
+            Ok(labelMap) => { labels = labelMap.labels; },
+            Err(_) => {},
+        };
+        let graph: FlowGraph = buildGraph(body, labels);
+        let selectedIndex: Int = blockIndexContaining(graph.blocks, selectedId);
+        when selectedIndex < 0 { graphNotice = "Select a graph block first."; };
+        when selectedIndex >= 0 {
+            let blockId: String = graph.blocks[selectedIndex].blockId;
+            let targetIndex: Int = 0 - 1;
+            when direction == 1 && selectedIndex > 0 { targetIndex = selectedIndex - 1; };
+            when direction == 2 && selectedIndex + 1 < graph.blocks::Length { targetIndex = selectedIndex + 2; };
+            when targetIndex < 0 && direction == 1 { graphNotice = "Already the first block."; };
+            when targetIndex < 0 && direction == 2 { graphNotice = "Already the last block."; };
+            when graphNotice::Length == 0 {
+                let beforeId: String = "";
+                when targetIndex >= 0 && targetIndex < graph.blocks::Length {
+                    beforeId = graph.blocks[targetIndex].blockId;
+                };
+                let moved: Result<List<Instruction>, List<Diagnostic>> = moveBlockInstructions(body, blockId, beforeId);
+                let reordered: List<Instruction> = [];
+                let moveError: String = "";
+                match moved {
+                    Ok(value) => { reordered = value; },
+                    Err(errors) => { when errors::Length > 0 { moveError = errors[0].message; }; },
+                };
+                when moveError::Length > 0 {
+                    graphNotice = moveError;
+                    graphPreviewText = moveError;
+                };
+                when moveError::Length == 0 {
+                    let command: EditCommand = Restore(RestoreCommand {
+                        bodyId: documents[0].entryBodyId,
+                        instructions: reordered,
+                    });
+                    let outcome: Result<EditResult, List<Diagnostic>> = apply(
+                        documents[0], documents[0].revision, command
+                    );
+                    let candidate: Document = documents[0];
+                    let applyError: String = "";
+                    match outcome {
+                        Ok(result) => { candidate = result.document; },
+                        Err(errors) => { when errors::Length > 0 { applyError = errors[0].message; }; },
+                    };
+                    when applyError::Length > 0 {
+                        graphNotice = applyError;
+                        graphPreviewText = applyError;
+                    };
+                    when applyError::Length == 0 {
+                        let candidateGraph: FlowGraph = graphOfDocument(candidate);
+                        let beforeText: String = fallthroughDescription(graph, blockId);
+                        let afterText: String = fallthroughDescription(candidateGraph, blockId);
+                        graphPending = direction;
+                        graphPendingBlockId = blockId;
+                        graphPendingBeforeId = beforeId;
+                        graphPreviewText = "Fallthrough preview: " + beforeText + " → " + afterText;
+                    };
+                };
+            };
+        };
+    };
+    term;
+};
+
+txn apply_graph_move [true][graphPending >= 0] {
+    when graphPending == 0 { graphNotice = "Preview a block move first."; };
+    when graphPending != 0 {
+        let body: Body = entryBodyOf(documents[0]);
+        let moved: Result<List<Instruction>, List<Diagnostic>> = moveBlockInstructions(
+            body, graphPendingBlockId, graphPendingBeforeId
+        );
+        let reordered: List<Instruction> = [];
+        let moveError: String = "";
+        match moved {
+            Ok(value) => { reordered = value; },
+            Err(errors) => { when errors::Length > 0 { moveError = errors[0].message; }; },
+        };
+        when moveError::Length > 0 {
+            graphNotice = moveError;
+            graphPreviewText = moveError;
+            graphPending = 0;
+        };
+        when moveError::Length == 0 {
+            let command: EditCommand = Restore(RestoreCommand {
+                bodyId: documents[0].entryBodyId,
+                instructions: reordered,
+            });
+            graphPending = 0;
+            graphPendingBlockId = "";
+            graphPendingBeforeId = "";
+            graphPreviewText = "";
+            graphNotice = "";
+            commit_change(command, "Graph move applied · fallthrough updated.", 0);
+        };
+    };
+    term;
+};
+
+txn cancel_graph_move [true][graphPending >= 0] {
+    graphPending = 0;
+    graphPendingBlockId = "";
+    graphPendingBeforeId = "";
+    graphPreviewText = "";
+    graphNotice = "";
+    term;
+};
+
+txn set_label_draft(text: String) [true][labelDraft == text] {
+    labelDraft = text;
+    term;
+};
+
+txn set_target_draft(text: String) [true][targetDraft == text] {
+    targetDraft = text;
+    term;
+};
+
+defn controlKind(command: Int) -> Int {
+    when command == 60 { term 11; };
+    when command == 61 { term 12; };
+    term command - 49;
+};
+
+defn controlInstruction(document: Document, command: Int) -> Instruction {
+    let body: Body = entryBodyOf(document);
+    let kind: Int = controlKind(command);
+    let symbol: String = "";
+    when command == 60 { symbol = labelDraft; };
+    when command >= 61 { symbol = labelIdForName(body, targetDraft); };
+    let lhs: Int = 0;
+    let rhs: Int = 0;
+    when kind >= 13 && kind <= 22 {
+        lhs = left;
+        rhs = right;
+    };
+    term Instruction {
+        id: "", kind: kind, dst: 0, lhs: lhs, rhs: rhs, literal: 0,
+        overrideMask: 0, symbol: symbol, authored: "",
+    };
 };
 
 defn flagText(defined: Bool, set: Bool) -> String {
@@ -1932,6 +2239,11 @@ txn commit_change(command: EditCommand, commitNotice: String, focusMode: Int) [t
                 dragId = "";
                 dragRow = 0;
                 slot = 0;
+                graphPending = 0;
+                graphPendingBlockId = "";
+                graphPendingBeforeId = "";
+                graphPreviewText = "";
+                graphNotice = "";
                 when prior::Length > 0 && slotOfId(documents[0], prior) == 0 { selectedId = ""; };
                 when selectedId::Length == 0 && result.focusId::Length > 0 { selectedId = result.focusId; };
                 when focusMode == 1 && result.focusId::Length > 0 {
@@ -2420,6 +2732,54 @@ txn edit(command: Int) [true][count >= 0] {
         };
     };
 
+    let isControl: Int = 0;
+    when cmd >= 60 && cmd <= 71 { isControl = 1; };
+    when blockedSymbolic == 0 && handled == 0 && isControl == 1 {
+        handled = 1;
+        let valid: Int = 1;
+        when cmd == 60 && !validLabelName(labelDraft) {
+            valid = 0;
+            notice = "Label names use 1–32 letters, digits or underscores.";
+        };
+        when cmd >= 61 {
+            let targetId: String = labelIdForName(entryBodyOf(documents[0]), targetDraft);
+            when targetId::Length == 0 {
+                valid = 0;
+                notice = "Create a matching target label first.";
+            };
+        };
+        when valid == 1 {
+            let instruction: Instruction = controlInstruction(documents[0], cmd);
+            let active: Int = 0;
+            when mode == 1 && slot > 0 && selectedId::Length > 0 { active = 1; };
+            let replacing: Int = 0;
+            when active == 1 && !inserting && slotOfId(documents[0], selectedId) > 0 { replacing = 1; };
+            when replacing == 1 {
+                let command: EditCommand = dispatch(ReplaceAt(ReplaceGesture {
+                    bodyId: documents[0].entryBodyId,
+                    instructionId: selectedId,
+                    instruction: instruction,
+                }));
+                commit_change(command, "", 0);
+            };
+            when replacing == 0 {
+                when withinInstructionLimit(count, 1) {
+                    let beforeId: String = "";
+                    when active == 1 && inserting { beforeId = selectedId; };
+                    let command: EditCommand = dispatch(InsertAt(InsertGesture {
+                        bodyId: documents[0].entryBodyId,
+                        beforeId: beforeId,
+                        instruction: instruction,
+                    }));
+                    commit_change(command, "", 0);
+                };
+                when !withinInstructionLimit(count, 1) {
+                    notice = "Instruction limit reached · 512 maximum.";
+                };
+            };
+        };
+    };
+
     term;
 };
 
@@ -2630,6 +2990,28 @@ hold true { reside; };
 <small>One reusable definition. Saving replaces the previous one.</small>
 </div>
 </details>
+<details open class="flowLibrary">
+<summary>Control flow · labels &amp; branches</summary>
+<div class="flowFields">
+<label>Label name <input id="labelDraft" type="text" value="loop" maxlength="32" spellcheck="false" b-bind:value="labelDraft" /></label>
+<label>Target label <input id="targetDraft" type="text" value="loop" maxlength="32" spellcheck="false" b-bind:value="targetDraft" /></label>
+</div>
+<div class="flowGrid">
+<button id="op60" type="button" b-on:click="edit(60)"><b>LABEL</b><span>begin block</span></button>
+<button id="op61" type="button" b-on:click="edit(61)"><b>JMP</b><span>always target</span></button>
+<button id="op62" type="button" b-on:click="edit(62)"><b>JZ</b><span>A == B</span></button>
+<button id="op63" type="button" b-on:click="edit(63)"><b>JNZ</b><span>A != B</span></button>
+<button id="op64" type="button" b-on:click="edit(64)"><b>JLT</b><span>signed A &lt; B</span></button>
+<button id="op65" type="button" b-on:click="edit(65)"><b>JLE</b><span>signed A &lt;= B</span></button>
+<button id="op66" type="button" b-on:click="edit(66)"><b>JGT</b><span>signed A &gt; B</span></button>
+<button id="op67" type="button" b-on:click="edit(67)"><b>JGE</b><span>signed A &gt;= B</span></button>
+<button id="op68" type="button" b-on:click="edit(68)"><b>JLO</b><span>unsigned A &lt; B</span></button>
+<button id="op69" type="button" b-on:click="edit(69)"><b>JLS</b><span>unsigned A &lt;= B</span></button>
+<button id="op70" type="button" b-on:click="edit(70)"><b>JHI</b><span>unsigned A &gt; B</span></button>
+<button id="op71" type="button" b-on:click="edit(71)"><b>JHS</b><span>unsigned A &gt;= B</span></button>
+</div>
+<small>Select a block to replace it, or leave unselected to append. Branches compare Read A and Read B, then use the target label.</small>
+</details>
 </article>
 
 <article class="editor">
@@ -2654,7 +3036,7 @@ hold true { reside; };
 </div>
 <div class="label"><h2><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6H21M8 12H21M8 18H21M3 6H4M3 12H4M3 18H4"/></svg> Program <small><span b-text="count"></span>/<span b-text="limitCount"></span></small></h2>
 <div class="tools"><button id="undo" b-on:click="edit(5)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5L3 11L9 17M3 11H15Q21 11 21 19"/></svg> Undo</button><button id="redo" aria-label="Redo" b-on:click="edit(6)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5L21 11L15 17M21 11H9Q3 11 3 19"/></svg></button><button id="clear" b-on:click="edit(4)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6H21M9 6V3H15V6M5 6L6 21H18L19 6M10 10V17M14 10V17"/></svg> Clear</button></div></div>
-<div class="actions" b-show="mode == 1">
+<div class="actions" b-show="showListingActions">
 <div b-show="slot == 0">Select a block to edit it · Use + to insert</div>
 <div b-show="slot > 0"><div class="tools">
 <strong><span b-show="inserting">Insert before</span><span b-hide="inserting">Block</span> #<span b-text="slot"></span></strong>
@@ -2665,6 +3047,19 @@ hold true { reside; };
 <button id="delete" b-on:click="delete_selected">Delete</button>
 <button id="cancel" b-on:click="focus_line(0)">Cancel</button>
 </div></div></div>
+<div class="actions graphActions" b-show="graphVisible">
+<div class="graphActionMain">
+<div class="graphSelection"><small>Selected block</small><strong b-text="graphSelectedLabel"></strong></div>
+<div class="tools graphMoveTools">
+<button id="graphUp" type="button" b-class="{ 'canMove': graphCanMoveUp }" b-on:click="preview_graph_move(1)">↑ Preview move</button>
+<button id="graphDown" type="button" b-class="{ 'canMove': graphCanMoveDown }" b-on:click="preview_graph_move(2)">↓ Preview move</button>
+<button id="graphApply" type="button" b-show="graphPending != 0" b-on:click="apply_graph_move">Apply move</button>
+<button id="graphCancel" type="button" b-show="graphPending != 0" b-on:click="cancel_graph_move">Cancel</button>
+</div>
+</div>
+<div class="graphPreview" role="status" b-show="graphPreviewText != ''" b-text="graphPreviewText"></div>
+<div class="feedback" aria-live="polite" b-show="graphNotice != ''" b-text="graphNotice"></div>
+</div>
 <div class="operandPanel" b-show="editing">
 <div class="fieldRow">
 <strong b-text="editLabel"></strong>
@@ -2679,10 +3074,28 @@ hold true { reside; };
 <section id="drop" b-on:pointerup="drop_canvas" b-on:scroll="viewport_scroll(document.getElementById('drop').scrollTop, document.getElementById('drop').clientHeight)" b-class="{ 'ready': hand > 0 }">
 <span id="dropTop" class="scrollAnchor"></span>
 <div class="programHead" b-show="mode == 1">
-<div class="tracks"><strong>Portable</strong><strong b-show="armVisible">AArch64</strong><strong b-show="rvVisible">RV64</strong></div>
-<div class="entry">◆ &nbsp; shipment</div>
+<div class="viewSwitch" role="tablist" aria-label="Program view">
+<button id="viewListing" type="button" role="tab" b-class="{ 'chosen': listingVisible }" b-on:click="set_view(0)">Listing</button>
+<button id="viewGraph" type="button" role="tab" b-class="{ 'chosen': graphVisible }" b-on:click="set_view(1)">Graph</button>
 </div>
-<div class="virtualSpace" b-style="height: spacerHeight">
+<div class="tracks" b-show="listingVisible"><strong>Portable</strong><strong b-show="armVisible">AArch64</strong><strong b-show="rvVisible">RV64</strong></div>
+<div class="entry" b-show="listingVisible">◆ &nbsp; shipment</div>
+</div>
+<section id="graphCanvas" class="graphCanvas" b-show="graphVisible" aria-label="Control-flow graph">
+<div class="graphIntro"><b>Basic blocks</b><small>Tap a block to select it. Preview a move before applying; labels and branches stay attached to their block.</small></div>
+<div class="graphRows" b-show="count > 0">
+<div b-each:row="graph_rows" b-key="row.id">
+<button type="button" class="graphBlock" b-class="{ 'selectedBlock': row.selected, 'unreachableBlock': row.unreachable }" b-on:click="select_graph_block(row.ordinal)">
+<span class="graphBlockId" hidden b-text="row.id"></span>
+<span class="graphBlockHead"><span class="graphOrdinal">#<span b-text="row.ordinal"></span></span><b b-text="row.label"></b><small b-text="row.rangeText"></small></span>
+<code class="graphLines" b-text="row.lines"></code>
+<span class="graphBlockFoot"><em b-text="row.reachableText"></em><span class="graphSucc"><small>successors</small> <span b-text="row.successors"></span></span></span>
+</button>
+</div>
+</div>
+<div class="graphEmpty" b-show="count == 0">Add instructions in Listing or use the Control flow library, then return here to see the graph.</div>
+</section>
+<div class="virtualSpace" b-show="listingVisible" b-style="height: spacerHeight">
 <div class="virtualRows" b-style="top: rowOffset">
 <div b-each:row="visible_rows" b-key="row.id">
 <div class="row" b-class="{ 'next': row.nextRow, 'selectedRow': row.selected }">
@@ -2696,10 +3109,10 @@ hold true { reside; };
 </div>
 <div class="empty dropEmpty" b-show="count == 0">＋ &nbsp; Drop a block here</div>
 </div>
-<div class="empty appendZone" b-show="count > 0" b-style="top: endOffset">＋ &nbsp; Drop here to append</div>
+<div class="empty appendZone" b-show="showAppend" b-style="top: endOffset">＋ &nbsp; Drop here to append</div>
 <div id="dropEnd" class="scrollAnchor" b-style="top: endOffset"></div>
 </div>
-<div class="exit" b-show="mode == 1"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5V15H4M9 10L4 15L9 20"/></svg> ret <small>Fixed exit</small></div>
+<div class="exit" b-show="showListingExit"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5V15H4M9 10L4 15L9 20"/></svg> ret <small>Fixed exit</small></div>
 </section>
 <div class="controls"><button id="back" b-on:click="advance(5)">← Back</button><button id="reset" b-on:click="advance(0)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10A8 8 0 1 1 5 17M4 4V10H10"/></svg> Reset</button><button id="step" b-on:click="advance(1)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5L15 12L5 19ZM19 5V19"/></svg> Step</button><button id="run" b-on:click="advance(4)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4L20 12L6 20Z"/></svg> Run</button></div>
 <section class="override" b-show="mode == 1">
@@ -3277,5 +3690,66 @@ summary{font-size:17px;font-weight:650;cursor:pointer}
 .projectIO{padding:7px 8px}
 .ioActions a,.ioActions button{flex:1 1 auto}
 .importLabel textarea{min-height:64px}
+}
+
+/* FLOW-002: view switch, graph projection and whole-block move previews */
+.viewSwitch{display:inline-flex;align-items:center;gap:4px;width:fit-content;max-width:100%;margin:0 0 12px;padding:3px;background:#0f1318;border:1px solid #303a46;border-radius:9px}
+.viewSwitch button{min-height:30px;padding:4px 13px;border:1px solid transparent;border-radius:6px;background:transparent;color:#abb7c5;font:600 12px var(--mono)}
+.viewSwitch button.chosen{color:#0b211c;background:var(--mint);border-color:#9ffbdf;box-shadow:none}
+.flowLibrary{border-top:1px solid var(--line);margin-top:16px;padding-top:14px}
+.flowLibrary summary{font:650 14px system-ui;color:#dce8f1;cursor:pointer}
+.flowFields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;margin:10px 0}
+.flowFields label{display:grid;gap:4px;min-width:0;font:10px system-ui;letter-spacing:.04em;text-transform:uppercase;color:#93a1b0}
+.flowFields input{width:100%;min-width:0;padding:7px 8px;color:#f7f7fc;background:#101217;border:1px solid #393d49;border-radius:6px;font:12px var(--mono)}
+.flowGrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin:8px 0}
+.flowGrid button{display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:1px;min-height:36px;padding:5px 7px;border:1px solid #385385;border-radius:6px;background:#233657;color:#d9ecff;text-align:left;white-space:normal}
+.flowGrid button b{font:700 11px var(--mono);color:#9ed8ff}
+.flowGrid button span{font:10px/1.2 system-ui;color:#cfd7e3}
+.flowGrid button:hover{border-color:#68e0bd;filter:brightness(1.15)}
+.flowLibrary>small{display:block;margin:4px 0 2px;font:10px/1.4 var(--mono);color:#9da8b5}
+.graphCanvas{display:grid;gap:10px;max-width:760px;margin:0 auto;min-width:0}
+.graphIntro{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 10px;padding:2px 0 6px}
+.graphIntro b{font:700 14px system-ui;color:#fff}
+.graphIntro small{font:11px/1.45 system-ui;color:#9ba8b6}
+.graphRows{display:grid;gap:10px}
+.graphRows>div{min-width:0}
+.graphBlock{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;align-items:stretch;justify-content:stretch;width:100%;min-width:0;min-height:0;padding:11px;text-align:left;color:#e7edf5;background:#151b22;border:1px solid #344453;border-radius:9px;box-shadow:none;white-space:normal}
+.graphBlock:hover{border-color:#5b8aa0;filter:none}
+.graphBlock.selectedBlock{border-color:#ff985d;background:#201b1a;box-shadow:0 0 0 1px #ff985d66}
+.graphBlock.unreachableBlock{border-style:dashed;border-color:#59606c;background:#121419;color:#aeb3bd}
+.graphBlockHead{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+.graphBlockHead b{font:700 13px var(--mono);color:#9ff3dc;overflow-wrap:anywhere}
+.graphBlockHead small{margin-left:auto;font:10px var(--mono);color:#919dab}
+.graphOrdinal{font:700 10px var(--mono);color:#ffbe8d;background:#2c211b;border:1px solid #604333;border-radius:4px;padding:2px 5px}
+.graphLines{display:block;min-width:0;margin:0;padding:8px 9px;background:#0b0f14;border:1px solid #27333d;border-radius:6px;color:#cce6f4;font:12px/1.45 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;text-align:left}
+.graphBlockFoot{display:flex;flex-wrap:wrap;align-items:flex-start;justify-content:space-between;gap:5px 10px;min-width:0}
+.graphBlockFoot em{font:700 9px system-ui;letter-spacing:.08em;text-transform:uppercase;color:#ffd08a;background:#33261a;border:1px solid #6e4e2f;border-radius:999px;padding:2px 6px}
+.unreachableBlock .graphBlockFoot em{color:#d5dae1;background:#252930;border-color:#4a515d}
+.graphSucc{display:flex;flex-wrap:wrap;align-items:baseline;gap:5px;min-width:0;font:11px/1.4 var(--mono);color:#b7e8f2}
+.graphSucc small{font:9px system-ui;letter-spacing:.06em;text-transform:uppercase;color:#8f9fae}
+.graphSucc>span{overflow-wrap:anywhere}
+.graphEmpty{padding:18px;border:1px dashed #46515f;border-radius:8px;color:#aab4c2;font:12px/1.5 var(--mono);text-align:center}
+.actions.graphActions{display:grid;gap:7px;padding:10px 20px;align-content:center}
+.graphActionMain{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;min-width:0}
+.graphSelection{display:flex;flex-wrap:wrap;align-items:baseline;gap:5px;min-width:0}
+.graphSelection small{font:9px system-ui;letter-spacing:.08em;text-transform:uppercase;color:#95a1b0}
+.graphSelection strong{font:700 13px var(--mono);color:var(--mint);overflow-wrap:anywhere}
+.graphMoveTools{display:flex;flex-wrap:wrap;gap:5px;min-width:0}
+.graphMoveTools button{min-height:32px;border:1px solid #3b4654;background:#252b34;color:#dfe7f0}
+.graphMoveTools button.canMove{border-color:#4d9e88;color:#a6f3df;background:#17342f}
+#graphApply{background:var(--mint);border-color:#9ffbdf;color:#10221d}
+#graphCancel{background:#2b303a}
+.graphPreview{padding:8px 10px;border:1px solid #346c5f;border-radius:7px;background:#122a26;color:#b2f2e2;font:11px/1.45 var(--mono);overflow-wrap:anywhere}
+@media(max-width:740px){
+.viewSwitch{display:flex;width:100%;margin-bottom:8px}
+.viewSwitch button{flex:1}
+.graphCanvas{gap:8px}
+.graphBlock{padding:9px}
+.graphIntro small{font-size:10px}
+.flowFields{grid-template-columns:1fr}
+.actions.graphActions{padding:9px 10px}
+.graphSelection{flex:1 1 100%}
+.graphMoveTools{width:100%}
+.graphMoveTools button{flex:1 1 42%}
 }
 </style>

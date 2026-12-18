@@ -453,3 +453,30 @@ Checks — review-state `make test` passed 77/77 Briev tests across 12 suites, 2
 Evidence — portable label `flow-001-labels-branches`; private logs remain outside the checkout. Briev release binary SHA-256 `07b33918669cd9cc18e9b74ebcb9c679d304984eb4d9069420547426608d84c9`; the sibling checkout has unrelated dirty work and freshness reports stale, which is recorded as an external toolchain limitation and was not modified.
 Blockers — none in AssemBLOCK.
 Next — FLOW-002 (`packages/control.md#flow-002`), *Synchronized control-flow graph*.
+
+
+## FLOW-002 · active · 2026-12-18T18:53:16+01:00 · codex
+
+Baseline and plan — `9f12a6da844a0652ce3a4bdc1fede2c874d8e383`; clean `main`; plan [flow-002-control-flow-graph](../plans/2026-12-18-185316-flow-002-control-flow-graph.md).
+Scope — add `buildGraph(body, labels)`, basic blocks, typed successors, iterative reachability and block-move translation to `src/flow.bv`; add Developer Listing/Graph views, selection preservation, fallthrough preview/apply and compact label/branch controls to `index.rbv`; extend tests and smoke.
+Checks — FLOW-001 and existing suites are the baseline; graph tests, browser loop edit and final gates pending.
+Evidence — portable label `flow-002-control-flow-graph`; private logs remain outside the checkout.
+Blockers — none; the sibling Briev checkout remains externally dirty and is not modified.
+Next — implement graph derivation and validated block moves, then the Developer graph UI and focused verification.
+
+
+## FLOW-002 · done · 2026-12-18T19:39:32+01:00 · codex
+
+Baseline and plan — `9f12a6da844a0652ce3a4bdc1fede2c874d8e383`; plan [flow-002-control-flow-graph](../plans/2026-12-18-185316-flow-002-control-flow-graph.md). Briev release binary SHA-256 `07b33918669cd9cc18e9b74ebcb9c679d304984eb4d9069420547426608d84c9`; sibling checkout remains externally dirty and was not modified.
+
+Changed files — `src/flow.bv`, `tests/flow.bv`, `index.rbv`, `smoke.cjs`, `docs/architecture/program-model.md`, `docs/architecture/execution-model.md`, `README.md`, `docs/implementation/DEPENDENCIES.md`, `docs/implementation/PROGRESS.md` and the FLOW-002 plan.
+
+Behavior — `buildGraph(body, labels) -> FlowGraph` derives basic blocks from entry, label markers and post-terminator boundaries; `GraphBlock`/`GraphEdge` expose stable IDs, ranges, labels, terminators, typed successors (`jump`, `taken`, `fallthrough`, `halt`, `unresolved`), diagnostics and bounded fixed-point reachability. `moveBlockInstructions` translates a whole-block move into a `Restore` candidate, revalidates it and rejects interior anchors with `stranded-label`. Developer has Listing/Graph views, bounded graph rows, a compact LABEL/JMP/JZ–JHS control library with validated label/target fields, and preview/apply/cancel block moves through the shared edit/history/autosave boundary. Graph selection reuses the instruction ID, a block focuses its terminator when present, and switching views reopens the same instruction; preview alone changes no revision/execution state and applying resets execution and preserves undo.
+
+Checks — `make build`; **80/80 Briev tests across 12 suites** (FLOW-002 graph tests make `tests/flow.bv` 11/11); unmodified Chromium smoke including the new FLOW-002 countdown build, missing-target rejection, typed successors/reachability/self-loop, preview/cancel/apply, exact moved source, ID selection round-trip, undo and 320/390/768 portrait geometry; 20 legacy fixtures with 38 QEMU target runs; five-instruction and countdown AArch64/RV64 target runs; `node docs/implementation/check.cjs --test`; `node --check smoke.cjs`; `git diff --check`; `praetor validate --warn` passed. Two full runs during a shared-host load spike above 100 hit only browser/QEMU timeouts; a temporary timeout-only copy passed every assertion under that load and the unmodified smoke suite passed when load dropped, with no assertions relaxed in the repository.
+
+Evidence — portable label `flow-002-control-flow-graph`; private logs remain outside the checkout. Final done-state queue/docs checks were rerun on this recorded tree.
+
+Blockers — none in AssemBLOCK. The external Briev checkout remains dirty/stale and was not rebuilt or modified; the pinned release binary above is recorded as a toolchain limitation.
+
+Next — `DBG-001` (`packages/control.md#dbg-001`), *Breakpoints and deterministic stepping*.

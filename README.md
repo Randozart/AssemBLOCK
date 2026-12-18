@@ -146,6 +146,32 @@ taken branch and its fallthrough as explicit successors, returns a resumable
 `budget` stop for an infinite loop, and rewinds loop iterations deterministically.
 Portable source shows `jge r0, r1, loop`; AArch64 shows `cmp x0, x1` then
 `b.ge loop`; RV64 shows `bge a0, a1, loop`. The Developer palette and graph
-controls for creating these blocks arrive in FLOW-002; branch programs can
-already be exchanged through the v1 project format and exercised by the test
-suite. The 512-instruction editor/autosave path remains pinned.
+controls for creating and rearranging these blocks are described below.
+Branch programs can also be exchanged through the v1 project format and
+exercised by the test suite. The 512-instruction editor/autosave path remains
+pinned.
+
+## Control-flow graph (FLOW-002)
+
+In Developer, the program header switches between **Listing** and **Graph**.
+Graph derives basic blocks from the entry, label markers and instructions
+after a terminator. Each block shows its label and instruction range, source
+lines, whether it is reachable and its typed successors (`jump`, `taken`,
+`fallthrough`, `halt` or `unresolved`). Self-loops and multi-block cycles are
+traversed by bounded block-identity visits, so they render without recursion.
+
+The **Control flow** library uses the same Write/Read A/Read B/Literal strip
+and explicit Label and Target fields to append or replace `LABEL`, `JMP` and
+`JZ`, `JNZ`, `JLT`, `JLE`, `JGT`, `JGE`, `JLO`, `JLS`, `JHI`, `JHS`. Invalid
+label names and missing targets are rejected with a visible notice. A label's
+identity is its instruction ID, so moving a block carries its label and
+branches keep their target.
+
+Select a block in Graph, use **↑ Preview move** or **↓ Preview move** to see
+the fallthrough change, then **Apply move** or **Cancel**. Preview evaluates a
+candidate through the same edit boundary without changing the program;
+applying commits one `Restore` command, so revision/undo/autosave apply and
+execution rewinds. Switching views preserves the selected instruction ID: a
+graph block focuses its terminator when it has one, and returning to Listing
+reopens that same instruction. A move that would split a labeled block is
+rejected with `stranded-label`.
