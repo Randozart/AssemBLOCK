@@ -132,3 +132,15 @@ its first instruction, and switching back to Listing reopens that identity.
 `index.rbv` builds graph rows only while the Developer graph view is visible
 and previews a move by evaluating the candidate `Restore` without committing
 it.
+
+## Breakpoint identity (DBG-001, 2026-12-18)
+
+A source breakpoint is view/session state identified by a stable instruction
+ID, never by a row ordinal, slot or label name. Toggling a breakpoint stores
+only `Breakpoint { instructionId }`; listing and graph projections mark the
+owning block from that identity. The ID is not embedded in project v1 content.
+If an edit or undo deletes the target, the ID remains visible as
+`Unresolved breakpoints: …` and `resume` returns `stop == "unresolved"` with no
+partial execution until the stale breakpoint is cleared. Moving or patching
+an instruction preserves its ID and therefore its breakpoint; this is distinct
+from execution state, which is reset on a semantic edit.

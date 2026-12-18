@@ -175,3 +175,27 @@ execution rewinds. Switching views preserves the selected instruction ID: a
 graph block focuses its terminator when it has one, and returning to Listing
 reopens that same instruction. A move that would split a labeled block is
 rejected with `stranded-label`.
+
+## Breakpoints and deterministic stepping (DBG-001)
+
+Select a source instruction in Developer and press **● Breakpoint**. The row
+gets a gutter dot and the owning graph block shows a breakpoint badge. A
+breakpoint refers to the instruction's stable ID across edits; if that
+instruction is deleted, the debug bar marks it **Unresolved** and refuses to
+run until **Clear breakpoints** removes the stale target.
+
+**Run** executes straight-line programs immediately and runs control-flow
+programs in bounded timer slices until a breakpoint, halt, fault or explicit
+Pause/Cancel. Clicking **Run** at a breakpoint continues past that visit;
+**Step** executes exactly the next source unit, so a learner can pause before a
+repeated branch, step once across the taken edge, then Run again to stop at
+the branch's next visit. **Back** and **Reset** use the exact committed-unit
+cursor (`unitSteps`), not the visible block index, so stepping remains
+deterministic after loops jump backwards.
+
+While a looping run is active, **Pause** cancels the pending slice and keeps
+the cursor; **Cancel run** clears pending work and cannot publish a stale
+result after a program edit or revision change. The debug trace shows the last
+12 bounded events keyed by revision, cursor and instruction ID, with `r0`/`r1`
+before and after each executed unit. Breakpoints are session view state and are
+not written into `.assemblock` project content.

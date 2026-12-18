@@ -111,3 +111,42 @@ Applying the move goes through the shared command boundary and
 execution rewinds, undo has the inverse and autosave queues normally. Moves
 that would strand a label or leave an interior anchor are rejected before
 publication and leave the live trace untouched.
+
+## Breakpoints and deterministic stepping (DBG-001, 2026-12-18)
+
+`src/debug.bv` defines the pure debugger contract:
+`Breakpoint { instructionId }`, `DebugLimits { maxUnits, maxEvents }`,
+`DebugEvent`, `DebugResult` and `DebugRun`. `resume(session, breakpoints,
+limits)` validates every breakpoint ID against the current session's source
+blocks before executing anything. Empty, deleted or unknown IDs become
+`unresolved`; the run stops before execution and never retargets the old row.
+The session revision and JSON-compatible event key
+`revision:cursor:instructionId` keep trace entries attributable to the
+program revision and stable instruction identity.
+
+For each resolved source unit, `resume` checks the breakpoint before
+executing. A match returns `stop == "breakpoint"`, `hitId` and the unchanged
+cursor, so the branch or instruction has not partially run. Otherwise it
+commits one ordered `step(session, 0)` and appends a `DebugEvent` carrying the
+unit cursor, revision, instruction ID, before/after `r0`/`r1`, last write,
+next block and stop/error. `maxUnits` and `maxEvents` independently bound the
+loop, returning `budget` when either is reached. Halted and faulted sessions
+return terminal `halted`/`fault` stops with no execution. `appendDebugEvents`
+keeps the newest bounded tail, and `beginDebugRun`/`cancelDebugRun`/
+`canPublishDebug` model a run token and revision freshness; a cancelled or
+stale run cannot publish pending state.
+
+`ExecState` now exposes `unitSteps` (exact committed units) alongside
+`blockIndex`. `sessionAt(document, fixture, limits, units)` reconstructs the
+same deterministic cursor across loops and `execStateFromSession` publishes
+it through the shared execution view. Developer Step and Back use unit counts,
+so a taken backward branch does not make a later step replay the wrong prefix.
+
+In the browser, control-flow programs run in bounded 128-unit timer slices
+using `event_after`; straight-line programs keep the synchronous completion
+used by legacy fixtures. Pause cancels the pending timer while keeping the
+current cursor and session, Run resumes from `unitSteps`, and Cancel increments
+the run token, clears pending sessions and publishes no stale tick. Editing or
+replaying with a moved revision cancels the timer and clears the active run
+and trace through `reset_execution`; source breakpoints keep their stable IDs.
+The visible trace is bounded to the newest 12 events.

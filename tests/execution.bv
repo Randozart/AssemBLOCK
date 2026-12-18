@@ -17,15 +17,19 @@ import {
     apply
 } from "../src/edits.bv";
 import {
+    ExecState,
     RunResult,
     Session,
     StepResult,
     back,
     calculatorFixture,
+    execStateFromSession,
     prepare,
+    replayPrefix,
     reset,
     revisionMatches,
     run,
+    sessionAt,
     starterFixture,
     starterLimits,
     step
@@ -255,6 +259,19 @@ test budget_stop_is_resumable_and_revision_invalidates_history {
     let result: EditResult = appliedPatch(edited);
     expect result.changed;
     expect revisionMatches(session, result.document) == false;
+};
+
+test exact_unit_prefix_exposes_cursor_and_session_at {
+    let doc: Document = entryDocument(program100());
+    let state: ExecState = replayPrefix(doc, starterFixture(), starterLimits(), 5);
+    expect state.unitSteps == 5;
+    expect state.blockIndex == 5;
+    expect state.r0 == 4;
+    let session: Session = sessionAt(doc, starterFixture(), starterLimits(), 5);
+    expect session.unitSteps == 5;
+    expect session.blockIndex == 5;
+    expect session.r0 == 4;
+    expect execStateFromSession(session).unitSteps == 5;
 };
 
 

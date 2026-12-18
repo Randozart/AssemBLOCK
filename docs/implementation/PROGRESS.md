@@ -480,3 +480,30 @@ Evidence — portable label `flow-002-control-flow-graph`; private logs remain o
 Blockers — none in AssemBLOCK. The external Briev checkout remains dirty/stale and was not rebuilt or modified; the pinned release binary above is recorded as a toolchain limitation.
 
 Next — `DBG-001` (`packages/control.md#dbg-001`), *Breakpoints and deterministic stepping*.
+
+
+## DBG-001 · active · 2026-12-18T20:06:46+01:00 · codex
+
+Baseline and plan — `409c972d875a4441cf1191d4054ab9c3104f39e2`; clean `main`; plan [dbg-001-breakpoints-deterministic-stepping](../plans/2026-12-18-200646-dbg-001-breakpoints-deterministic-stepping.md).
+Scope — add `src/debug.bv` with bounded source breakpoints, deterministic resume, event keys and cancellation guards; expose exact unit cursor/session replay from `src/execution.bv`; add Developer breakpoint/trace/pause/cancel UI and smoke coverage.
+Checks — existing FLOW-001/FLOW-002 and legacy suites are the baseline; focused debugger tests and gates pending.
+Evidence — portable label `dbg-001-breakpoints-deterministic-stepping`; private logs remain outside the checkout.
+Blockers — none; sibling Briev checkout remains externally dirty and is not modified.
+Next — implement the pure debugger model and execution cursor helpers, then wire the Developer controls and run focused checks.
+
+
+## DBG-001 · done · 2026-12-18T20:33:59+01:00 · codex
+
+Baseline and plan — `409c972d875a4441cf1191d4054ab9c3104f39e2`; plan [dbg-001-breakpoints-deterministic-stepping](../plans/2026-12-18-200646-dbg-001-breakpoints-deterministic-stepping.md). Briev release binary SHA-256 `07b33918669cd9cc18e9b74ebcb9c679d304984eb4d9069420547426608d84c9`; sibling checkout remains externally dirty/stale and was not modified.
+
+Changed files — new `src/debug.bv`, new `tests/debug.bv`; `src/execution.bv`, `tests/execution.bv`, `index.rbv`, `Makefile`, `smoke.cjs`, `docs/architecture/execution-model.md`, `docs/architecture/program-model.md`, `README.md`, `docs/implementation/DEPENDENCIES.md`, `docs/implementation/PROGRESS.md` and the DBG-001 plan.
+
+Behavior — `Breakpoint { instructionId }` addresses a stable source ID, not a row. `resume(session, breakpoints, limits) -> DebugResult` validates targets against current session blocks (deleted/unknown IDs stop as `unresolved` with no partial execution), checks breakpoints before each source unit, and returns ordered `DebugEvent` records keyed by `revision:cursor:instructionId` with before/after registers and next block. `maxUnits`/`maxEvents` independently bound the run (`budget`), and halted/faulted sessions return terminal stops. `ExecState.unitSteps`, `sessionAt` and `execStateFromSession` make Step/Back exact across backward branches. Developer adds selected-instruction breakpoint toggle, listing/graph indicators, unresolved notice, bounded 12-row event trace, and Pause/Cancel. Control-flow runs use chunked `event_after` ticks with revision checks; pause keeps the cursor, cancel clears pending sessions, and edits cancel timers/clear trace while retaining breakpoint IDs so deleted targets stay unresolved. Straight-line runs remain synchronous for legacy fixture compatibility.
+
+Checks — final **`make test` passed**: **87/87 Briev tests across 13 suites** (`tests/debug.bv` 6/6, `tests/execution.bv` 8/8, `tests/flow.bv` 11/11), unmodified Chromium smoke including the new DBG-001 breakpoint/step/resume, pause/cancel and stale-edit case, 20 legacy fixtures with 38 QEMU AArch64/RV64 target runs, five-instruction/countdown target checks, 512-instruction autosave and portrait checks. `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `git diff --check` and `praetor validate --warn` passed. A temporary timeout-only run was also used while shared-host load exceeded 100; no repository assertion or timeout was relaxed. The final unmodified suite passed when load eased.
+
+Evidence — portable label `dbg-001-breakpoints-deterministic-stepping`; private logs remain outside the checkout. Final done-state queue/docs checks were rerun on this recorded tree.
+
+Blockers — none in AssemBLOCK. External Briev checkout limitation recorded above.
+
+Next — `ACA-002` (`packages/control.md#aca-002`), *Number guessing campaign*.

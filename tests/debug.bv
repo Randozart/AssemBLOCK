@@ -1,0 +1,277 @@
+// DBG-001: source breakpoints, bounded event streams, deterministic loop
+// resume, unresolved deleted targets and stale/cancelled-run guards. Expected
+// loop positions and register values are fixed independently of debug.bv.
+import {
+    Body,
+    Definition,
+    Document,
+    Instruction
+} from "../src/program.bv";
+import {
+    ExecState,
+    Fixture,
+    Limits,
+    Session,
+    StepResult,
+    execStateFromSession,
+    prepare,
+    sessionAt,
+    starterFixture,
+    starterLimits,
+    step
+} from "../src/execution.bv";
+import {
+    Breakpoint,
+    DebugLimits,
+    DebugEvent,
+    DebugResult,
+    DebugRun,
+    appendDebugEvents,
+    beginDebugRun,
+    canPublishDebug,
+    cancelDebugRun,
+    debugEventIsCurrent,
+    debugEventSummary,
+    resume
+} from "../src/debug.bv";
+
+defn movIns(id: String, dst: Int, literal: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: 1, dst: dst, lhs: 0, rhs: 0, literal: literal,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
+defn subIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: 3, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
+defn labelIns(id: String, name: String) -> Instruction {
+    term Instruction {
+        id: id, kind: 11, dst: 0, lhs: 0, rhs: 0, literal: 0,
+        overrideMask: 0, symbol: name, authored: "",
+    };
+};
+
+defn jumpIns(id: String, target: String) -> Instruction {
+    term Instruction {
+        id: id, kind: 12, dst: 0, lhs: 0, rhs: 0, literal: 0,
+        overrideMask: 0, symbol: target, authored: "",
+    };
+};
+
+defn branchIns(id: String, kind: Int, lhs: Int, rhs: Int, target: String) -> Instruction {
+    term Instruction {
+        id: id, kind: kind, dst: 0, lhs: lhs, rhs: rhs, literal: 0,
+        overrideMask: 0, symbol: target, authored: "",
+    };
+};
+
+defn documentFrom(instructions: List<Instruction>, revision: Int) -> Document {
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "1", kind: "entry", name: "shipment", instructions: instructions };
+    let definitions: List<Definition> = [];
+    term Document {
+        revision: revision, nextId: 50, entryBodyId: "1",
+        bodies: bodies, definitions: definitions,
+    };
+};
+
+defn countdownDocument() -> Document {
+    let instructions: List<Instruction> = [];
+    instructions <- movIns("2", 0, 3);
+    instructions <- movIns("3", 1, 1);
+    instructions <- labelIns("4", "loop");
+    instructions <- subIns("5", 0, 0, 1);
+    instructions <- branchIns("6", 18, 0, 1, "4");
+    instructions <- movIns("7", 1, 7);
+    term documentFrom(instructions, 3);
+};
+
+defn infiniteLoopDocument() -> Document {
+    let instructions: List<Instruction> = [];
+    instructions <- labelIns("2", "loop");
+    instructions <- jumpIns("3", "2");
+    term documentFrom(instructions, 5);
+};
+
+defn breakpointOn(id: String) -> List<Breakpoint> {
+    let items: List<Breakpoint> = [];
+    items <- Breakpoint { instructionId: id };
+    term items;
+};
+
+defn emptyBreakpoints() -> List<Breakpoint> {
+    let items: List<Breakpoint> = [];
+    term items;
+};
+
+test breakpoint_pauses_before_repeated_branch_then_next_visit {
+    let doc: Document = countdownDocument();
+    let bp: List<Breakpoint> = breakpointOn("6");
+    let limits: DebugLimits = DebugLimits { maxUnits: 100, maxEvents: 100 };
+    let start: Session = prepare(doc, starterFixture(), starterLimits());
+
+    let first: DebugResult = resume(start, bp, limits);
+    expect first.stop == "breakpoint";
+    expect first.hitId == "6";
+    expect first.events::Length == 4;
+    expect first.events[0].instructionId == "2";
+    expect first.events[3].instructionId == "5";
+    expect first.session.unitSteps == 4;
+    expect first.session.blockIndex == 4;
+    expect first.revision == 3;
+
+    // Step once executes the branch before it stops again; the taken edge
+    // returns to the loop label, whose source index is two.
+    let stepped: StepResult = step(first.session, 0);
+    expect stepped.stop == "";
+    expect stepped.session.unitSteps == 5;
+    expect stepped.session.blockIndex == 2;
+    expect stepped.session.r0 == 2;
+
+    let second: DebugResult = resume(stepped.session, bp, limits);
+    expect second.stop == "breakpoint";
+    expect second.hitId == "6";
+    expect second.events::Length == 2;
+    expect second.session.unitSteps == 7;
+    expect second.session.blockIndex == 4;
+    expect second.events[0].instructionId == "4";
+    expect second.events[1].instructionId == "5";
+    expect second.events[0].key == "3:6:4";
+    expect second.events[1].key == "3:7:5";
+};
+
+test resume_bounds_units_and_events_on_infinite_loop {
+    let doc: Document = infiniteLoopDocument();
+    let session: Session = prepare(doc, starterFixture(), starterLimits());
+    let bp: List<Breakpoint> = emptyBreakpoints();
+    let unitBound: DebugResult = resume(session, bp, DebugLimits { maxUnits: 5, maxEvents: 100 });
+    expect unitBound.stop == "budget";
+    expect unitBound.events::Length == 5;
+    expect unitBound.session.unitSteps == 5;
+
+    let eventBound: DebugResult = resume(session, bp, DebugLimits { maxUnits: 100, maxEvents: 2 });
+    expect eventBound.stop == "budget";
+    expect eventBound.events::Length == 2;
+    expect eventBound.session.unitSteps == 2;
+
+    let emptyEventBound: DebugResult = resume(session, bp, DebugLimits { maxUnits: 100, maxEvents: 0 });
+    expect emptyEventBound.stop == "budget";
+    expect emptyEventBound.events::Length == 0;
+    expect emptyEventBound.session.unitSteps == 0;
+
+    let halted: DebugResult = resume(unitBound.session, bp, DebugLimits { maxUnits: 100, maxEvents: 100 });
+    expect halted.stop == "budget";
+    expect halted.session.unitSteps == 105;
+};
+
+test deleted_breakpoint_target_is_unresolved_without_execution {
+    let doc: Document = countdownDocument();
+    let session: Session = prepare(doc, starterFixture(), starterLimits());
+    let missing: DebugResult = resume(
+        session, breakpointOn("999"), DebugLimits { maxUnits: 100, maxEvents: 100 }
+    );
+    expect missing.stop == "unresolved";
+    expect missing.unresolved::Length == 1;
+    expect missing.unresolved[0] == "999";
+    expect missing.events::Length == 0;
+    expect missing.session.unitSteps == 0;
+
+    // An edited body no longer contains the former branch identity.
+    let shortened: List<Instruction> = [];
+    shortened <- movIns("2", 0, 3);
+    shortened <- movIns("3", 1, 1);
+    let edited: Document = documentFrom(shortened, 4);
+    let afterEdit: Session = prepare(edited, starterFixture(), starterLimits());
+    let deleted: DebugResult = resume(
+        afterEdit, breakpointOn("6"), DebugLimits { maxUnits: 100, maxEvents: 100 }
+    );
+    expect deleted.stop == "unresolved";
+    expect deleted.unresolved[0] == "6";
+    expect deleted.session.unitSteps == 0;
+};
+
+test event_keys_revision_bounds_and_summary {
+    let instructions: List<Instruction> = [];
+    instructions <- movIns("2", 0, 6);
+    instructions <- movIns("3", 1, 1);
+    instructions <- subIns("4", 0, 0, 1);
+    let doc: Document = documentFrom(instructions, 3);
+    let session: Session = prepare(doc, starterFixture(), starterLimits());
+    let result: DebugResult = resume(
+        session, emptyBreakpoints(), DebugLimits { maxUnits: 20, maxEvents: 20 }
+    );
+    expect result.stop == "halted";
+    expect result.events::Length == 3;
+    expect result.events[0].key == "3:1:2";
+    expect result.events[1].key == "3:2:3";
+    expect result.events[2].key == "3:3:4";
+    expect result.events[0].revision == 3;
+    expect result.events[0].r0Before == 0;
+    expect result.events[0].r0 == 6;
+    expect debugEventSummary(result.events[0]) == "unit 1 · rev 3 · 2 · r0 0→6 · r1 0→0";
+
+    let bounded: List<DebugEvent> = appendDebugEvents(result.events, emptyEvents(), 2);
+    expect bounded::Length == 2;
+    expect bounded[0].key == "3:2:3";
+    expect bounded[1].key == "3:3:4";
+
+    let emptyEvents: List<DebugEvent> = [];
+    let more: List<DebugEvent> = appendDebugEvents(bounded, result.events, 3);
+    expect more::Length == 3;
+    expect more[0].key == "3:1:2";
+    expect more[1].key == "3:2:3";
+    expect more[2].key == "3:3:4";
+};
+
+defn emptyEvents() -> List<DebugEvent> {
+    let items: List<DebugEvent> = [];
+    term items;
+};
+
+test cancel_and_revision_guards_block_stale_publish {
+    let doc: Document = countdownDocument();
+    let session: Session = prepare(doc, starterFixture(), starterLimits());
+    let run: DebugRun = beginDebugRun(session, 9);
+    expect canPublishDebug(run, doc);
+    let cancelled: DebugRun = cancelDebugRun(run);
+    expect !cancelled.cancelled == false;
+    expect canPublishDebug(cancelled, doc) == false;
+
+    let edited: Document = documentFrom(doc.bodies[0].instructions, 4);
+    expect canPublishDebug(run, edited) == false;
+
+    let result: DebugResult = resume(
+        session, emptyBreakpoints(), DebugLimits { maxUnits: 1, maxEvents: 1 }
+    );
+    expect debugEventIsCurrent(result.events[0], doc);
+    expect debugEventIsCurrent(result.events[0], edited) == false;
+};
+
+test exact_session_cursor_survives_taken_branch {
+    let doc: Document = countdownDocument();
+    let fixture: Fixture = starterFixture();
+    let limits: Limits = starterLimits();
+    let atFour: Session = sessionAt(doc, fixture, limits, 4);
+    expect atFour.unitSteps == 4;
+    expect atFour.blockIndex == 4;
+    let atSeven: Session = sessionAt(doc, fixture, limits, 7);
+    expect atSeven.unitSteps == 7;
+    expect atSeven.blockIndex == 4;
+    expect atSeven.r0 == 1;
+    let state: ExecState = execStateFromSession(atSeven);
+    expect state.unitSteps == 7;
+    expect state.blockIndex == 4;
+    expect state.r0 == 1;
+
+    // SessionAt is deterministic and agrees with explicit stepping.
+    let atZero: Session = sessionAt(doc, fixture, limits, 0);
+    expect atZero.unitSteps == 0;
+    let atThree: Session = sessionAt(doc, fixture, limits, 3);
+    expect atThree.unitSteps == 3;
+    expect atThree.blockIndex == 3;
+};

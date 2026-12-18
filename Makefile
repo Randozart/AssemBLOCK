@@ -16,6 +16,7 @@ test: build
 	$(BRIEVC) test $(CURDIR)/tests/edits.bv
 	$(BRIEVC) test $(CURDIR)/tests/execution.bv
 	$(BRIEVC) test $(CURDIR)/tests/flow.bv
+	$(BRIEVC) test $(CURDIR)/tests/debug.bv
 	$(BRIEVC) test $(CURDIR)/tests/emit.bv
 	$(BRIEVC) test $(CURDIR)/tests/editor.bv
 	$(BRIEVC) test $(CURDIR)/tests/academy.bv

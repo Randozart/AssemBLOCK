@@ -1,0 +1,256 @@
+// DBG-001: bounded source debugger. A breakpoint targets a stable entry
+// instruction ID; resume validates every target against the session, checks
+// breakpoints before executing a source unit, emits keyed events and stops for
+// breakpoint, halt, fault, unresolved target or budget. Pause/cancel are
+// modeled by DebugRun plus the UI's timer ownership.
+import { to_string } from "std/string";
+import { Document } from "./program.bv";
+import {
+    ExecBlock,
+    Session,
+    StepResult,
+    step
+} from "./execution.bv";
+
+struct Breakpoint {
+    instructionId: String;
+};
+
+struct DebugLimits {
+    maxUnits: Int;
+    maxEvents: Int;
+};
+
+struct DebugEvent {
+    key: String;
+    sequence: Int;
+    cursor: Int;
+    revision: Int;
+    instructionId: String;
+    blockIndex: Int;
+    nextBlockIndex: Int;
+    op: Int;
+    callPath: String;
+    depth: Int;
+    isCall: Bool;
+    r0Before: Int;
+    r1Before: Int;
+    r0: Int;
+    r1: Int;
+    lastWrite: Int;
+    stop: String;
+    error: String;
+};
+
+struct DebugResult {
+    session: Session;
+    events: List<DebugEvent>;
+    stop: String;
+    hitId: String;
+    unresolved: List<String>;
+    executed: Int;
+    revision: Int;
+};
+
+struct DebugRun {
+    revision: Int;
+    runId: Int;
+    cancelled: Bool;
+};
+
+defn breakpointContains(breakpoints: List<Breakpoint>, instructionId: String) -> Bool {
+    foreach breakpoint in breakpoints {
+        when breakpoint.instructionId == instructionId { term true; };
+    };
+    term false;
+};
+
+defn stringListContains(items: List<String>, value: String) -> Bool {
+    foreach item in items {
+        when item == value { term true; };
+    };
+    term false;
+};
+
+defn sessionHasBlock(session: Session, instructionId: String) -> Bool {
+    foreach block in session.blocks {
+        when block.blockId == instructionId { term true; };
+    };
+    term false;
+};
+
+// A target is resolved only when a current session block carries that stable
+// source identity. Deleted or renamed-to-new-ID targets are never retargeted.
+defn unresolvedBreakpoints(session: Session, breakpoints: List<Breakpoint>) -> List<String> {
+    let unresolved: List<String> = [];
+    foreach breakpoint in breakpoints {
+        let id: String = breakpoint.instructionId;
+        let missing: Bool = id::Length == 0 || !sessionHasBlock(session, id);
+        when missing && !stringListContains(unresolved, id) { unresolved <- id; };
+    };
+    term unresolved;
+};
+
+defn debugEvent(
+    before: Session,
+    outcome: StepResult,
+    sequence: Int
+) -> DebugEvent {
+    let cursor: Int = before.unitSteps + 1;
+    let instructionId: String = outcome.eventInstructionId;
+    let key: String = to_string(before.revision) + ":" + to_string(cursor) + ":" + instructionId;
+    term DebugEvent {
+        key: key,
+        sequence: sequence,
+        cursor: cursor,
+        revision: before.revision,
+        instructionId: instructionId,
+        blockIndex: before.blockIndex,
+        nextBlockIndex: outcome.eventBlockIndex,
+        op: outcome.eventOp,
+        callPath: outcome.eventCallPath,
+        depth: outcome.eventDepth,
+        isCall: outcome.eventIsCall,
+        r0Before: before.r0,
+        r1Before: before.r1,
+        r0: outcome.eventR0,
+        r1: outcome.eventR1,
+        lastWrite: outcome.eventLastWrite,
+        stop: outcome.stop,
+        error: outcome.error,
+    };
+};
+
+// Resume from an exact session cursor. Breakpoints are checked before a unit
+// executes so hidden state cannot advance at a stop. Both unit and event
+// budgets are bounded, and an unresolved target rejects the run before any
+// partial execution.
+defn resume(
+    session: Session,
+    breakpoints: List<Breakpoint>,
+    limits: DebugLimits
+) -> DebugResult {
+    let unresolved: List<String> = unresolvedBreakpoints(session, breakpoints);
+    when unresolved::Length > 0 {
+        let emptyEvents: List<DebugEvent> = [];
+        term DebugResult {
+            session: session,
+            events: emptyEvents,
+            stop: "unresolved",
+            hitId: "",
+            unresolved: unresolved,
+            executed: 0,
+            revision: session.revision,
+        };
+    };
+    when session.halted {
+        let emptyEvents: List<DebugEvent> = [];
+        let stop: String = match session.error::Length { 0 => "halted", _ => "fault" };
+        term DebugResult {
+            session: session,
+            events: emptyEvents,
+            stop: stop,
+            hitId: "",
+            unresolved: [],
+            executed: 0,
+            revision: session.revision,
+        };
+    };
+    let maxUnits: Int = limits.maxUnits;
+    when maxUnits < 0 { maxUnits = 0; };
+    let maxEvents: Int = limits.maxEvents;
+    when maxEvents < 0 { maxEvents = 0; };
+    let current: Session = session;
+    let events: List<DebugEvent> = [];
+    let stop: String = "";
+    let hitId: String = "";
+    let sequence: Int = 0;
+    foreach i in 0..maxUnits {
+        when stop::Length == 0 && events::Length < maxEvents {
+            when current.halted {
+                stop = match current.error::Length { 0 => "halted", _ => "fault" };
+            };
+            when stop::Length == 0 {
+                when current.blockIndex < 0 || current.blockIndex >= current.blocks::Length {
+                    stop = "fault";
+                };
+                when stop::Length == 0 {
+                    let block: ExecBlock = current.blocks[current.blockIndex];
+                    when breakpointContains(breakpoints, block.blockId) {
+                        stop = "breakpoint";
+                        hitId = block.blockId;
+                    };
+                    when stop::Length == 0 {
+                        let before: Session = current;
+                        let outcome: StepResult = step(current, 0);
+                        sequence += 1;
+                        events <- debugEvent(before, outcome, sequence);
+                        current = outcome.session;
+                        when outcome.stop == "fault" { stop = "fault"; };
+                        when outcome.stop == "halted" { stop = "halted"; };
+                    };
+                };
+            };
+        };
+    };
+    when stop::Length == 0 {
+        when current.halted {
+            stop = match current.error::Length { 0 => "halted", _ => "fault" };
+        };
+    };
+    when stop::Length == 0 { stop = "budget"; };
+    term DebugResult {
+        session: current,
+        events: events,
+        stop: stop,
+        hitId: hitId,
+        unresolved: [],
+        executed: events::Length,
+        revision: current.revision,
+    };
+};
+
+// Keep the most recent `limit` events across bounded resume calls.
+defn appendDebugEvents(
+    existing: List<DebugEvent>,
+    incoming: List<DebugEvent>,
+    limit: Int
+) -> List<DebugEvent> {
+    let combined: List<DebugEvent> = [];
+    foreach event in existing { combined <- event; };
+    foreach event in incoming { combined <- event; };
+    let max: Int = limit;
+    when max < 0 { max = 0; };
+    let start: Int = combined::Length - max;
+    when start < 0 { start = 0; };
+    let bounded: List<DebugEvent> = [];
+    foreach i in 0..combined::Length {
+        when i >= start { bounded <- combined[i]; };
+    };
+    term bounded;
+};
+
+defn debugEventSummary(event: DebugEvent) -> String {
+    term "unit " + to_string(event.cursor)
+        + " · rev " + to_string(event.revision)
+        + " · " + event.instructionId
+        + " · r0 " + to_string(event.r0Before) + "→" + to_string(event.r0)
+        + " · r1 " + to_string(event.r1Before) + "→" + to_string(event.r1);
+};
+
+defn beginDebugRun(session: Session, runId: Int) -> DebugRun {
+    term DebugRun { revision: session.revision, runId: runId, cancelled: false };
+};
+
+defn cancelDebugRun(run: DebugRun) -> DebugRun {
+    term DebugRun { revision: run.revision, runId: run.runId, cancelled: true };
+};
+
+// A cancelled run or one whose document revision moved cannot publish.
+defn canPublishDebug(run: DebugRun, document: Document) -> Bool {
+    term !run.cancelled && run.revision == document.revision;
+};
+
+defn debugEventIsCurrent(event: DebugEvent, document: Document) -> Bool {
+    term event.revision == document.revision;
+};

@@ -1563,6 +1563,185 @@ async function controlFlowGraph(page) {
     console.log('Passed FLOW-002 control-flow graph, preview/apply, selection preservation and portrait checks');
 }
 
+// DBG-001: stable-ID breakpoints on a loop branch, exact step/resume, bounded
+// trace, unresolved deleted targets, pause/cancel and edit-during-run safety.
+async function debugBreakpoints(page) {
+    const click = id => page.click('#' + id);
+    const select = (id, value) => page.selectOption('#' + id, String(value));
+    const status = () => page.textContent('#debugStatus');
+    const waitStatus = text => page.waitForFunction(
+        expected => (document.querySelector('#debugStatus')?.textContent || '').includes(expected),
+        text,
+        { timeout: 15000 }
+    );
+    await freshPage(page);
+    await page.waitForFunction(
+        () => document.querySelector('#value')?.textContent === '0',
+        undefined,
+        { timeout: 15000 }
+    );
+    await click('dev');
+    await click('clear');
+
+    // Build a countdown loop with a tail instruction so the branch repeats.
+    await select('dst', 0);
+    await page.fill('#imm', '3');
+    await click('op11');
+    await select('dst', 1);
+    await page.fill('#imm', '1');
+    await click('op11');
+    await page.fill('#labelDraft', 'loop');
+    await click('op60');
+    await select('dst', 0);
+    await select('lhs', 0);
+    await select('rhs', 1);
+    await click('op13');
+    await page.fill('#targetDraft', 'loop');
+    await select('lhs', 0);
+    await select('rhs', 1);
+    await click('op67');
+    await select('dst', 1);
+    await page.fill('#imm', '7');
+    await click('op11');
+    await page.waitForFunction(
+        () => (document.querySelector('#source')?.textContent || '').includes('jge r0, r1, loop'),
+        undefined,
+        { timeout: 5000 }
+    );
+
+    const terminator = page.locator('.row:visible', { hasText: 'jge r0, r1, loop' });
+    await terminator.locator('.piece').click();
+    const terminatorId = await terminator.locator('.rowId').textContent();
+    await click('toggleBreakpoint');
+    await page.waitForFunction(
+        () => document.querySelector('#toggleBreakpoint')?.classList.contains('chosen'),
+        undefined,
+        { timeout: 5000 }
+    );
+    assert(await terminator.locator('.breakGutter').isVisible());
+
+    // The graph projection marks the block that owns the breakpoint.
+    await click('viewGraph');
+    await page.waitForFunction(() => document.querySelectorAll('.graphBlock').length === 3, undefined, { timeout: 5000 });
+    assert.equal(await page.locator('.graphBlock.breakpointBlock').count(), 1);
+    assert(await page.locator('.graphBlock.breakpointBlock .breakBadge').isVisible());
+    await click('viewListing');
+
+    // Run must pause before executing the breakpointed branch.
+    await click('run');
+    await waitStatus('Breakpoint · ' + terminatorId);
+    assert.match(await page.locator('.status').innerText(), /Executed 4 \/ 6/);
+    assert.equal(await page.textContent('#value'), '2');
+    assert.match(await page.textContent('#debugNotice'), /Step once/);
+    assert.equal(await page.locator('.traceList li').count(), 4);
+    assert.match(await page.locator('.traceList li').first().innerText(), /^unit 1 · rev \d+ · \d+ · r0 0→3/);
+
+    // Step once executes the branch and follows the taken edge to `loop:`.
+    await click('step');
+    await waitStatus('Stepped · cursor 5');
+    assert.match(await page.locator('.status').innerText(), /Executed 2 \/ 6/);
+    assert.match(await page.locator('.row.next .piece').innerText(), /loop:/);
+    assert.equal(await page.locator('.traceList li').count(), 5);
+
+    // Resume stops at the next visit without executing the branch again.
+    await click('run');
+    await waitStatus('Breakpoint · ' + terminatorId);
+    assert.match(await page.locator('.status').innerText(), /Executed 4 \/ 6/);
+    assert.equal(await page.locator('.traceList li').count(), 7);
+    assert.match(await page.locator('.traceList li').last().innerText(), /^unit 7 · /);
+
+    // Deleting the target leaves its ID unresolved and blocks execution until
+    // the stale breakpoint is cleared.
+    await click('clear');
+    await page.waitForFunction(
+        id => (document.querySelector('#debugUnresolved')?.textContent || '').includes(id),
+        terminatorId,
+        { timeout: 5000 }
+    );
+    assert.match(await page.textContent('#debugUnresolved'), /Unresolved breakpoints:/);
+    await select('dst', 0);
+    await page.fill('#imm', '4');
+    await click('op11');
+    await click('run');
+    await waitStatus('Unresolved breakpoint · ' + terminatorId);
+    assert.match(await page.textContent('#debugNotice'), /Remove the stale breakpoint/);
+    assert.equal(await page.locator('.traceList li').count(), 0);
+    await click('clearBreakpoints');
+    await page.waitForFunction(
+        () => !(document.querySelector('#debugUnresolved')?.textContent || '').length,
+        undefined,
+        { timeout: 5000 }
+    );
+    await click('run');
+    await waitStatus('Halted · cursor 1');
+    assert.equal(await page.textContent('#value'), '4');
+
+    // An endless loop runs in bounded timer slices: Pause keeps the cursor,
+    // Run resumes, Cancel stops pending work, and trace stays bounded.
+    await click('clear');
+    await page.fill('#labelDraft', 'spin');
+    await click('op60');
+    await page.fill('#targetDraft', 'spin');
+    await click('op61');
+    await page.waitForFunction(
+        () => (document.querySelector('#source')?.textContent || '').includes('jmp spin'),
+        undefined,
+        { timeout: 5000 }
+    );
+    await click('run');
+    await page.waitForFunction(
+        () => document.querySelector('#pauseRun')?.offsetParent !== null,
+        undefined,
+        { timeout: 15000 }
+    );
+    assert.match(await status(), /^Running/);
+    for (const width of [320, 390, 768]) {
+        await page.setViewportSize({ width, height: 844 });
+        await page.waitForTimeout(120);
+        const geometry = await page.evaluate(() => {
+            const bounds = [...document.querySelectorAll('#debugBar, .debugActions button, .traceList, .traceList li')]
+                .filter(el => el.offsetParent)
+                .map(el => el.getBoundingClientRect());
+            return {
+                overflow: document.documentElement.scrollWidth > innerWidth,
+                outside: bounds.some(rect => rect.left < -1 || rect.right > innerWidth + 1),
+            };
+        });
+        assert.equal(geometry.overflow, false, 'debug document overflow at ' + width);
+        assert.equal(geometry.outside, false, 'debug controls outside viewport at ' + width);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await click('pauseRun');
+    await waitStatus('Paused');
+    const paused = await status();
+    await page.waitForTimeout(160);
+    assert.equal(await status(), paused);
+    assert.equal(await page.locator('#pauseRun').isVisible(), false);
+    assert(await page.locator('.traceList li').count() <= 12);
+
+    await click('run');
+    await waitStatus('Running');
+    await click('cancelRun');
+    await waitStatus('Cancelled');
+    const cancelled = await status();
+    await page.waitForTimeout(160);
+    assert.equal(await status(), cancelled);
+    assert.equal(await page.locator('#pauseRun').isVisible(), false);
+    assert(await page.locator('.traceList li').count() <= 12);
+
+    // An edit while a loop run is scheduled cancels the timer and publishes no
+    // stale cursor/event state.
+    await click('run');
+    await waitStatus('Running');
+    await click('clear');
+    await waitStatus('Ready');
+    await page.waitForTimeout(220);
+    assert.equal(await status(), 'Ready');
+    assert.equal(await page.locator('#pauseRun').isVisible(), false);
+    assert.equal(await page.locator('.traceList li').count(), 0);
+    console.log('Passed DBG-001 breakpoint stepping, bounded trace, pause/cancel and stale-edit checks');
+}
+
 async function academyCampaign(page) {
     const click = id => page.click('#' + id);
     const select = (id, value) => page.selectOption('#' + id, String(value));
@@ -1815,6 +1994,7 @@ async function main() {
         await recoveryConflictAndLayout(page);
         await legacyBoundary(page, source);
         await controlFlowGraph(page);
+        await debugBreakpoints(page);
         await academyCampaign(page);
         for (const width of [320, 390, 768, 801, 1024, 1152, 1366]) {
             await page.setViewportSize({ width, height: 800 });

@@ -53,8 +53,11 @@ import {
 import {
     ExecState,
     Fixture,
+    Session,
+    execStateFromSession,
     replayPrefix,
     runtimeFixture,
+    sessionAt,
     starterLimits
 } from "./src/execution.bv";
 import {
@@ -64,6 +67,7 @@ import {
     LabelMap,
     blockDisplay,
     blockIndexContaining,
+    bodyHasControl,
     buildGraph,
     fallthroughDescription,
     graphSuccessorText,
@@ -72,6 +76,16 @@ import {
     resolveLabels,
     validLabelName
 } from "./src/flow.bv";
+import {
+    Breakpoint,
+    DebugEvent,
+    DebugLimits,
+    DebugResult,
+    appendDebugEvents,
+    breakpointContains,
+    debugEventSummary,
+    resume
+} from "./src/debug.bv";
 import {
     AcademyAssignment,
     AcademyCriterion,
@@ -172,6 +186,7 @@ obj EditorRow {
     canShift: Bool;
     lslOn: Bool;
     slliOn: Bool;
+    breakpoint: Bool;
 };
 
 // REG-001: generated register inspector rows. Only logical r0/r1 carry live
@@ -187,6 +202,12 @@ obj GraphRow {
     selected: Bool;
     unreachable: Bool;
     focusId: String;
+    breakpoint: Bool;
+};
+
+obj DebugTraceRow {
+    id: String;
+    summary: String;
 };
 
 obj RegisterRow {
@@ -261,6 +282,7 @@ let dragRow: Int = 0;
 let count: Int = 0;
 let limitCount: Int = maxInstructions();
 let pc: Int = 0;
+let executed: Int = 0;
 let value: Int = 0;
 let other: Int = 0;
 let source: String = "section .text\nglobal shipment\nshipment:\n    ret";
@@ -322,6 +344,26 @@ let graphPendingBlockId: String = "";
 let graphPendingBeforeId: String = "";
 let labelDraft: String = "loop";
 let targetDraft: String = "loop";
+
+// DBG-001: source breakpoints and the bounded debug session. Breakpoints keep
+// stable instruction IDs; the active cursor is `executed` (unitSteps), while
+// `pc` remains the current block index shown by the listing arrow.
+let breakpoints: List<Breakpoint> = [];
+let selectedHasBreakpoint: Bool = false;
+let hasBreakpoints: Bool = false;
+let debug_unresolved_text: String = "";
+let debug_events: List<DebugEvent> = [];
+let debug_trace: List<DebugTraceRow> = [];
+let hasDebugTrace: Bool = false;
+let debug_sessions: List<Session> = [];
+let debug_timer: Int = 0;
+let debug_running: Bool = false;
+let debug_paused: Bool = false;
+let debug_run_revision: Int = 0;
+let debug_run_id: Int = 0;
+let debug_stop_reason: String = "";
+let debug_status_text: String = "Ready";
+let debug_notice: String = "";
 
 let query: String = "";
 let showMove: Bool = true;
@@ -560,7 +602,89 @@ defn graphOfDocument(document: Document) -> FlowGraph {
     term buildGraph(body, labels);
 };
 
-defn buildGraphRows(document: Document, graph: FlowGraph, selectedId: String) -> List<GraphRow> {
+defn stringInList(items: List<String>, value: String) -> Bool {
+    foreach item in items {
+        when item == value { term true; };
+    };
+    term false;
+};
+
+defn breakpointIndex(items: List<Breakpoint>, instructionId: String) -> Int {
+    foreach i in 0..items::Length {
+        when items[i].instructionId == instructionId { term i; };
+    };
+    term 0 - 1;
+};
+
+defn removeBreakpoint(items: List<Breakpoint>, instructionId: String) -> List<Breakpoint> {
+    let kept: List<Breakpoint> = [];
+    foreach item in items {
+        when item.instructionId != instructionId { kept <- item; };
+    };
+    term kept;
+};
+
+defn emptyBreakpoints() -> List<Breakpoint> {
+    let items: List<Breakpoint> = [];
+    term items;
+};
+
+defn unresolvedBreakpointText(document: Document, breakpoints: List<Breakpoint>) -> String {
+    let body: Body = entryBodyOf(document);
+    let missing: List<String> = [];
+    foreach breakpoint in breakpoints {
+        let id: String = breakpoint.instructionId;
+        let absent: Bool = id::Length == 0 || findInstructionIndex(body.instructions, id) < 0;
+        when absent && !stringInList(missing, id) { missing <- id; };
+    };
+    let text: String = "";
+    foreach id in missing {
+        when text::Length > 0 { text = text + ", "; };
+        text = text + id;
+    };
+    when text::Length > 0 { text = "Unresolved breakpoints: " + text; };
+    term text;
+};
+
+defn buildDebugTrace(events: List<DebugEvent>) -> List<DebugTraceRow> {
+    let rows: List<DebugTraceRow> = [];
+    foreach event in events {
+        rows <- DebugTraceRow { id: event.key, summary: debugEventSummary(event) };
+    };
+    term rows;
+};
+
+defn debugEventsAtOrBefore(events: List<DebugEvent>, maxCursor: Int) -> List<DebugEvent> {
+    let kept: List<DebugEvent> = [];
+    foreach event in events {
+        when event.cursor <= maxCursor { kept <- event; };
+    };
+    term kept;
+};
+
+defn executionFixture() -> Fixture {
+    let runFixture: Fixture = runtimeFixture(width, signedness);
+    when mode == 0 {
+        let current: AcademyAssignment = assignmentAt(academyIndex);
+        let active: AcademyFixture = fixtureAt(
+            current.id, current.version, academyFixtureIndex
+        );
+        runFixture = Fixture {
+            r0: active.r0,
+            r1: active.r1,
+            width: active.width,
+            signedness: active.signedness,
+        };
+    };
+    term runFixture;
+};
+
+defn buildGraphRows(
+    document: Document,
+    graph: FlowGraph,
+    selectedId: String,
+    breakpoints: List<Breakpoint>
+) -> List<GraphRow> {
     let rows: List<GraphRow> = [];
     foreach i in 0..graph.blocks::Length {
         let block: GraphBlock = graph.blocks[i];
@@ -580,6 +704,10 @@ defn buildGraphRows(document: Document, graph: FlowGraph, selectedId: String) ->
         when block.reachable { reachableText = "reachable"; };
         let focusId: String = block.blockId;
         when block.terminatorId::Length > 0 { focusId = block.terminatorId; };
+        let hasBreakpoint: Bool = false;
+        foreach id in block.instructionIds {
+            when breakpointContains(breakpoints, id) { hasBreakpoint = true; };
+        };
         let rangeText: String = "#" + to_string(block.start + 1) + "–#" + to_string(block.end);
         rows <- GraphRow {
             id: block.blockId,
@@ -592,6 +720,7 @@ defn buildGraphRows(document: Document, graph: FlowGraph, selectedId: String) ->
             selected: selected,
             unreachable: !block.reachable,
             focusId: focusId,
+            breakpoint: hasBreakpoint,
         };
     };
     term rows;
@@ -613,7 +742,8 @@ defn buildEditorRows(
     activeSlot: Int,
     programCounter: Int,
     showAArch64: Bool,
-    showRV64: Bool
+    showRV64: Bool,
+    breakpoints: List<Breakpoint>
 ) -> List<EditorRow> {
     let rows: List<EditorRow> = [];
     let body: Body = entryBodyOf(document);
@@ -636,6 +766,7 @@ defn buildEditorRows(
                 canShift: canShiftInstruction(instruction),
                 lslOn: mask >= 2,
                 slliOn: mask % 2 == 1,
+                breakpoint: breakpointContains(breakpoints, instruction.id),
             };
         };
     };
@@ -757,8 +888,14 @@ txn sync_view(fullDocument: Int) [true][count >= 0] {
     showListingActions = mode == 1 && !graphVisible;
     showAppend = count > 0 && !graphVisible;
     showListingExit = mode == 1 && !graphVisible;
+    selectedHasBreakpoint = selectedId::Length > 0 && breakpointContains(breakpoints, selectedId);
+    hasBreakpoints = breakpoints::Length > 0;
+    debug_unresolved_text = unresolvedBreakpointText(documents[0], breakpoints);
+    hasDebugTrace = debug_trace::Length > 0;
     let win: EditorWindow = currentWindow(documents[0], scrollOffset, viewportHeight);
-    visible_rows = buildEditorRows(documents[0], win, selectedId, slot, pc, armVisible, rvVisible);
+    visible_rows = buildEditorRows(
+        documents[0], win, selectedId, slot, pc, armVisible, rvVisible, breakpoints
+    );
     register_rows = buildRegisterRows(value, other, lastWrite, armVisible, rvVisible);
     operandLabel0 = profileOperandLabel(0, armVisible, rvVisible);
     operandLabel1 = profileOperandLabel(1, armVisible, rvVisible);
@@ -773,7 +910,7 @@ txn sync_view(fullDocument: Int) [true][count >= 0] {
     spacerHeight = to_string((count + 1) * rowHeight()) + "px";
     when graphVisible {
         let graph: FlowGraph = graphOfDocument(documents[0]);
-        graph_rows = buildGraphRows(documents[0], graph, selectedId);
+        graph_rows = buildGraphRows(documents[0], graph, selectedId, breakpoints);
         let selectedIndex: Int = blockIndexContaining(graph.blocks, selectedId);
         graphCanMoveUp = selectedIndex > 0;
         graphCanMoveDown = selectedIndex >= 0 && selectedIndex + 1 < graph.blocks::Length;
@@ -1008,7 +1145,23 @@ txn refresh_calculator [true][width >= 0] {
 
 // A program edit invalidates execution history without changing view choices.
 txn reset_execution [true][pc >= 0] {
+    when debug_timer != 0 {
+        event_cancel(debug_timer);
+        debug_timer = 0;
+    };
+    debug_run_id += 1;
+    debug_running = false;
+    debug_paused = false;
+    debug_sessions = [];
+    debug_events = [];
+    debug_trace = [];
+    hasDebugTrace = false;
+    debug_stop_reason = "";
+    debug_status_text = "Ready";
+    debug_notice = "";
+    debug_run_revision = documentRevision();
     pc = 0;
+    executed = 0;
     value = 0;
     other = 0;
     lastWrite = 0 - 1;
@@ -1212,6 +1365,17 @@ defn digit(n: Int) -> String {
     };
 }
 txn open_lab(n: Int) [true][mode == n] {
+    when debug_timer != 0 {
+        event_cancel(debug_timer);
+        debug_timer = 0;
+    };
+    debug_run_id += 1;
+    debug_running = false;
+    debug_paused = false;
+    debug_sessions = [];
+    debug_stop_reason = "";
+    debug_status_text = "Ready";
+    debug_notice = "";
     mode = n;
     editing = false;
     slot = 0;
@@ -2783,47 +2947,18 @@ txn edit(command: Int) [true][count >= 0] {
     term;
 };
 
-txn advance(action: Int) [true][pc >= 0] {
-    // View changes never touch pc/runRevision. Program edits reset them in
-    // `edit`; a stale revision is also caught here and rewound.
-    when runRevision != documentRevision() {
-        pc = 0;
-        runRevision = documents[0].revision;
-    };
-    let target: Int = pc;
-    when action == 0 { target = 0; };
-    when action == 5 { target = pc - 1; };
-    when action == 1 { target = pc + 1; };
-    when action == 4 { target = 0 - 1; };
-    when target < 0 && action != 4 { target = 0; };
-    // The execution module replays ordered instruction IDs from the Document;
-    // no fixed slot array is involved. Academy runs the selected assignment
-    // fixture input; Developer keeps the zero-initialised word calculator.
-    let runFixture: Fixture = runtimeFixture(width, signedness);
-    when mode == 0 {
-        let current: AcademyAssignment = assignmentAt(academyIndex);
-        let active: AcademyFixture = fixtureAt(
-            current.id, current.version, academyFixtureIndex
-        );
-        runFixture = Fixture {
-            r0: active.r0,
-            r1: active.r1,
-            width: active.width,
-            signedness: active.signedness,
-        };
-    };
-    let state: ExecState = replayPrefix(
-        documents[0], runFixture, starterLimits(), target
-    );
+// Publish one primitive execution snapshot without changing document state.
+// `executed` is the exact deterministic unit cursor even when a loop makes
+// blockIndex jump backwards.
+txn publish_exec_state(state: ExecState) [true][pc >= 0] {
     pc = state.blockIndex;
+    executed = state.unitSteps;
     value = state.r0;
     other = state.r1;
     lastWrite = state.lastWrite;
     finished = state.halted;
     carryLabel = flagText(state.carryDefined, state.carry);
     overflowLabel = flagText(state.overflowDefined, state.overflow);
-    when action == 4 && state.stop == "budget" { notice = "Budget reached · Step or Run to continue."; };
-    when state.stop == "fault" { notice = state.error; };
     let low: Int = other & 255;
     otherHex = digit(low / 16) + digit(low % 16);
     otherBits = "";
@@ -2844,7 +2979,304 @@ txn advance(action: Int) [true][pc >= 0] {
     refresh_calculator();
     sync_view(0);
     term;
-}
+};
+
+txn toggle_breakpoint [true][pc >= 0] {
+    when selectedId::Length == 0 {
+        notice = "Select an instruction to set a breakpoint.";
+    };
+    when selectedId::Length > 0 {
+        let had: Bool = breakpointContains(breakpoints, selectedId);
+        when had {
+            breakpoints = removeBreakpoint(breakpoints, selectedId);
+            notice = "Breakpoint removed · " + selectedId;
+        };
+        when !had {
+            breakpoints <- Breakpoint { instructionId: selectedId };
+            notice = "Breakpoint set · " + selectedId;
+        };
+        sync_view(0);
+    };
+    term;
+};
+
+txn clear_breakpoints [true][pc >= 0] {
+    breakpoints = emptyBreakpoints();
+    debug_unresolved_text = "";
+    notice = "Breakpoints cleared.";
+    sync_view(0);
+    term;
+};
+
+txn pause_debug [true][pc >= 0] {
+    when debug_running {
+        when debug_timer != 0 {
+            event_cancel(debug_timer);
+            debug_timer = 0;
+        };
+        debug_running = false;
+        debug_paused = true;
+        debug_stop_reason = "paused";
+        debug_status_text = "Paused · cursor " + to_string(executed);
+        debug_notice = "Paused before the next unit. Run resumes from this cursor.";
+        sync_view(0);
+    };
+    term;
+};
+
+txn cancel_debug [true][pc >= 0] {
+    when debug_timer != 0 {
+        event_cancel(debug_timer);
+        debug_timer = 0;
+    };
+    debug_run_id += 1;
+    debug_running = false;
+    debug_paused = false;
+    debug_sessions = [];
+    debug_stop_reason = "cancelled";
+    debug_status_text = "Cancelled · cursor " + to_string(executed);
+    debug_notice = "Stopped. No pending debug result was published.";
+    sync_view(0);
+    term;
+};
+
+// Apply one bounded debug result. Continue scheduling only while the caller is
+// draining an asynchronous run and resume returned `budget`; every other stop
+// is terminal for the current run and publishes an explicit status.
+txn apply_debug_result(result: DebugResult, continueRun: Bool) [true][pc >= 0] {
+    let state: ExecState = execStateFromSession(result.session);
+    debug_sessions = [result.session];
+    debug_events = appendDebugEvents(debug_events, result.events, 12);
+    debug_trace = buildDebugTrace(debug_events);
+    hasDebugTrace = debug_trace::Length > 0;
+    debug_run_revision = result.revision;
+    debug_stop_reason = result.stop;
+    let keepRunning: Bool = continueRun && result.stop == "budget";
+    when keepRunning {
+        debug_running = true;
+        debug_paused = false;
+        debug_status_text = "Running · cursor " + to_string(result.session.unitSteps);
+        debug_notice = "";
+        publish_exec_state(state);
+        debug_timer = event_after("assemblock_debug_tick", 0);
+    };
+    when !keepRunning {
+        debug_running = false;
+        debug_notice = "";
+        when result.stop == "breakpoint" {
+            debug_paused = false;
+            debug_status_text = "Breakpoint · " + result.hitId;
+            debug_notice = "Paused before " + result.hitId + " · Step once, then Run to continue.";
+        };
+        when result.stop == "halted" {
+            debug_paused = false;
+            debug_status_text = "Halted · cursor " + to_string(result.session.unitSteps);
+        };
+        when result.stop == "fault" {
+            debug_paused = false;
+            debug_status_text = "Fault · cursor " + to_string(result.session.unitSteps);
+            debug_notice = match result.session.error::Length {
+                0 => "Execution fault.",
+                _ => result.session.error,
+            };
+        };
+        when result.stop == "unresolved" {
+            debug_paused = false;
+            let firstMissing: String = match result.unresolved::Length {
+                0 => "breakpoint",
+                _ => result.unresolved[0],
+            };
+            debug_status_text = "Unresolved breakpoint · " + firstMissing;
+            debug_notice = "Remove the stale breakpoint before resuming.";
+        };
+        when result.stop == "budget" {
+            debug_paused = true;
+            debug_status_text = "Budget · cursor " + to_string(result.session.unitSteps);
+            debug_notice = "Slice reached its limit. Run to continue.";
+        };
+        publish_exec_state(state);
+    };
+    term;
+};
+
+txn debug_tick [true][pc >= 0] {
+    debug_timer = 0;
+    when debug_running {
+        let currentRevision: Int = documentRevision();
+        let stillCurrent: Bool = debug_run_revision == currentRevision && debug_sessions::Length > 0;
+        when stillCurrent {
+            let result: DebugResult = resume(
+                debug_sessions[0], breakpoints, DebugLimits { maxUnits: 128, maxEvents: 128 }
+            );
+            let valid: Bool = result.revision == currentRevision;
+            when valid { apply_debug_result(result, true); };
+            when !valid {
+                debug_run_id += 1;
+                debug_running = false;
+                debug_paused = false;
+                debug_sessions = [];
+                debug_stop_reason = "cancelled";
+                debug_status_text = "Cancelled · program changed";
+                debug_notice = "No stale debug result was published.";
+                sync_view(0);
+            };
+        };
+        when !stillCurrent {
+            debug_run_id += 1;
+            debug_running = false;
+            debug_paused = false;
+            debug_sessions = [];
+            debug_stop_reason = "cancelled";
+            debug_status_text = "Cancelled · program changed";
+            debug_notice = "No stale debug result was published.";
+            sync_view(0);
+        };
+    };
+    term;
+};
+
+txn begin_or_resume_debug [true][pc >= 0] {
+    when !debug_running {
+        when debug_timer != 0 {
+            event_cancel(debug_timer);
+            debug_timer = 0;
+        };
+        let base: Session = sessionAt(
+            documents[0], executionFixture(), starterLimits(), executed
+        );
+        // Pressing Run after a breakpoint continues past the current visit;
+        // an explicit Step already advanced the cursor and does not enter here.
+        when debug_stop_reason == "breakpoint" && !base.halted {
+            let one: DebugResult = resume(
+                base, emptyBreakpoints(), DebugLimits { maxUnits: 1, maxEvents: 1 }
+            );
+            debug_events = appendDebugEvents(debug_events, one.events, 12);
+            debug_trace = buildDebugTrace(debug_events);
+            base = one.session;
+        };
+        when base.halted {
+            let state: ExecState = execStateFromSession(base);
+            debug_running = false;
+            debug_paused = false;
+            debug_sessions = [base];
+            debug_stop_reason = match base.error::Length { 0 => "halted", _ => "fault" };
+            debug_status_text = match base.error::Length {
+                0 => "Halted · cursor " + to_string(base.unitSteps),
+                _ => "Fault · " + base.error,
+            };
+            debug_notice = "";
+            when base.error::Length > 0 { notice = base.error; };
+            publish_exec_state(state);
+        };
+        when !base.halted {
+            debug_run_id += 1;
+            debug_run_revision = documentRevision();
+            debug_sessions = [base];
+            debug_stop_reason = "running";
+            debug_notice = "";
+            debug_paused = false;
+            let hasControl: Bool = bodyHasControl(entryBodyOf(documents[0]));
+            when hasControl {
+                debug_running = true;
+                debug_status_text = "Running · cursor " + to_string(base.unitSteps);
+                publish_exec_state(execStateFromSession(base));
+                debug_timer = event_after("assemblock_debug_tick", 0);
+            };
+            when !hasControl {
+                debug_running = false;
+                let result: DebugResult = resume(
+                    base, breakpoints, DebugLimits { maxUnits: 100000, maxEvents: 4096 }
+                );
+                apply_debug_result(result, false);
+            };
+        };
+    };
+    term;
+};
+
+txn advance(action: Int) [true][pc >= 0] {
+    // View changes never touch pc/runRevision. Program edits reset them in
+    // `edit`; a stale revision is also caught here and rewound.
+    when runRevision != documentRevision() {
+        when debug_timer != 0 {
+            event_cancel(debug_timer);
+            debug_timer = 0;
+        };
+        debug_run_id += 1;
+        debug_running = false;
+        debug_paused = false;
+        debug_sessions = [];
+        debug_events = [];
+        debug_trace = [];
+        hasDebugTrace = false;
+        debug_stop_reason = "";
+        debug_status_text = "Ready";
+        debug_notice = "";
+        pc = 0;
+        executed = 0;
+        runRevision = documents[0].revision;
+    };
+    when action == 4 { begin_or_resume_debug(); };
+    when action != 4 {
+        when debug_timer != 0 {
+            event_cancel(debug_timer);
+            debug_timer = 0;
+        };
+        debug_run_id += 1;
+        debug_running = false;
+        debug_paused = false;
+        debug_sessions = [];
+        debug_stop_reason = "";
+        debug_notice = "";
+        let fixture: Fixture = executionFixture();
+        when action == 1 {
+            let base: Session = sessionAt(
+                documents[0], fixture, starterLimits(), executed
+            );
+            when base.halted {
+                let state: ExecState = execStateFromSession(base);
+                debug_status_text = match base.error::Length {
+                    0 => "Halted · cursor " + to_string(base.unitSteps),
+                    _ => "Fault · " + base.error,
+                };
+                when base.error::Length > 0 { notice = base.error; };
+                publish_exec_state(state);
+            };
+            when !base.halted {
+                let result: DebugResult = resume(
+                    base, emptyBreakpoints(), DebugLimits { maxUnits: 1, maxEvents: 1 }
+                );
+                debug_events = appendDebugEvents(debug_events, result.events, 12);
+                debug_trace = buildDebugTrace(debug_events);
+                debug_status_text = "Stepped · cursor " + to_string(result.session.unitSteps);
+                when result.stop == "fault" { notice = result.session.error; };
+                publish_exec_state(execStateFromSession(result.session));
+            };
+        };
+        when action == 0 {
+            let state: ExecState = replayPrefix(
+                documents[0], fixture, starterLimits(), 0
+            );
+            debug_events = [];
+            debug_trace = [];
+            hasDebugTrace = false;
+            debug_status_text = "Ready";
+            publish_exec_state(state);
+        };
+        when action == 5 {
+            let target: Int = executed - 1;
+            when target < 0 { target = 0; };
+            let state: ExecState = replayPrefix(
+                documents[0], fixture, starterLimits(), target
+            );
+            debug_events = debugEventsAtOrBefore(debug_events, target);
+            debug_trace = buildDebugTrace(debug_events);
+            debug_status_text = "Back · cursor " + to_string(state.unitSteps);
+            publish_exec_state(state);
+        };
+    };
+    term;
+};
 
 // Calculator presets replace the program with MOV/MOV/ADD, select the word
 // interpretation and run immediately. The fixture itself stays zero-initialised;
@@ -2883,7 +3315,7 @@ txn calculator_preset(kind: Int) [true][width >= 0] {
 };
 hold true { reside; };
 <view>
-<main b-class="{ 'studio': mode == 1 }" b-window:load="boot_project" b-window:assemblock_autosave="autosave_from_timer" b-window:pointerup="cancel_drag" b-window:pointercancel="cancel_drag" b-window:blur="cancel_drag">
+<main b-class="{ 'studio': mode == 1 }" b-window:load="boot_project" b-window:assemblock_autosave="autosave_from_timer" b-window:assemblock_debug_tick="debug_tick" b-window:pointerup="cancel_drag" b-window:pointercancel="cancel_drag" b-window:blur="cancel_drag">
 
 <header><div class="brand"><svg width="35" height="36" viewBox="0 0 32 32" fill="#ff8546" aria-hidden="true"><path d="M1 9L16 1L31 9L16 17Z M1 13L16 21L31 13V18L16 26L1 18Z M1 22L16 30L31 22V26L16 34L1 26Z"/></svg>Assem<b>BLOCK</b></div>
 <nav aria-label="Workspace">
@@ -3085,9 +3517,9 @@ hold true { reside; };
 <div class="graphIntro"><b>Basic blocks</b><small>Tap a block to select it. Preview a move before applying; labels and branches stay attached to their block.</small></div>
 <div class="graphRows" b-show="count > 0">
 <div b-each:row="graph_rows" b-key="row.id">
-<button type="button" class="graphBlock" b-class="{ 'selectedBlock': row.selected, 'unreachableBlock': row.unreachable }" b-on:click="select_graph_block(row.ordinal)">
+<button type="button" class="graphBlock" b-class="{ 'selectedBlock': row.selected, 'unreachableBlock': row.unreachable, 'breakpointBlock': row.breakpoint }" b-on:click="select_graph_block(row.ordinal)">
 <span class="graphBlockId" hidden b-text="row.id"></span>
-<span class="graphBlockHead"><span class="graphOrdinal">#<span b-text="row.ordinal"></span></span><b b-text="row.label"></b><small b-text="row.rangeText"></small></span>
+<span class="graphBlockHead"><span class="graphOrdinal">#<span b-text="row.ordinal"></span></span><b b-text="row.label"></b><small b-text="row.rangeText"></small><span class="breakBadge" b-show="row.breakpoint">● breakpoint</span></span>
 <code class="graphLines" b-text="row.lines"></code>
 <span class="graphBlockFoot"><em b-text="row.reachableText"></em><span class="graphSucc"><small>successors</small> <span b-text="row.successors"></span></span></span>
 </button>
@@ -3102,7 +3534,7 @@ hold true { reside; };
 <span class="rowId" hidden b-text="row.id"></span>
 <small class="rowNo" b-text="row.n"></small>
 <button class="seam" aria-label="Insert before block" b-on:pointerup="drop_before(row.n)" b-on:click="select_seam(row.n)">+</button>
-<button type="reset" form="numberForm" class="piece" b-class="{ 'moveBlock': row.color == 1, 'mathBlock': row.color == 2, 'userBlock': row.color == 3 }" b-on:pointerdown="drag_row(row.n)" b-on:pointerup="drop_on_row(row.n)" b-on:click="select_row(row.n)"><code b-text="row.line"></code></button>
+<button type="reset" form="numberForm" class="piece" b-class="{ 'moveBlock': row.color == 1, 'mathBlock': row.color == 2, 'userBlock': row.color == 3, 'breakpointRow': row.breakpoint }" b-on:pointerdown="drag_row(row.n)" b-on:pointerup="drop_on_row(row.n)" b-on:click="select_row(row.n)"><span class="breakGutter" b-show="row.breakpoint" aria-label="Breakpoint set">●</span><code b-text="row.line"></code></button>
 <button class="native targetCell armOverride" b-show="row.showArm" b-class="{ 'chosen': row.lslOn, 'canShift': row.canShift }" b-on:click="toggle_arm(row.n)" b-text="row.arm"></button>
 <button class="native targetCell rvOverride" b-show="row.showRv" b-class="{ 'chosen': row.slliOn, 'canShift': row.canShift }" b-on:click="toggle_rv(row.n)" b-text="row.rv"></button>
 </div>
@@ -3117,6 +3549,23 @@ hold true { reside; };
 <div class="controls"><button id="back" b-on:click="advance(5)">← Back</button><button id="reset" b-on:click="advance(0)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10A8 8 0 1 1 5 17M4 4V10H10"/></svg> Reset</button><button id="step" b-on:click="advance(1)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5L15 12L5 19ZM19 5V19"/></svg> Step</button><button id="run" b-on:click="advance(4)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4L20 12L6 20Z"/></svg> Run</button></div>
 <section class="override" b-show="mode == 1">
 <div class="overrideHint">Target cells toggle ADD-self overrides.</div>
+<div class="debugBar" id="debugBar" aria-label="Debug controls">
+<div class="debugBarHead"><strong><span class="debugDot" b-class="{ 'running': debug_running }"></span> Debug</strong><span class="debugStatus" id="debugStatus" b-text="debug_status_text"></span></div>
+<div class="debugActions">
+<button id="toggleBreakpoint" type="button" b-class="{ 'chosen': selectedHasBreakpoint }" b-on:click="toggle_breakpoint">● Breakpoint</button>
+<button id="clearBreakpoints" type="button" b-show="hasBreakpoints" b-on:click="clear_breakpoints">Clear breakpoints</button>
+<button id="pauseRun" type="button" b-show="debug_running" b-on:click="pause_debug">Pause</button>
+<button id="cancelRun" type="button" b-show="debug_running" b-on:click="cancel_debug">Cancel run</button>
+</div>
+<div class="debugUnresolved" id="debugUnresolved" b-show="debug_unresolved_text != ''" b-text="debug_unresolved_text"></div>
+<div class="debugNotice" id="debugNotice" b-show="debug_notice != ''" b-text="debug_notice"></div>
+<div class="debugTrace" id="debugTrace" b-show="hasDebugTrace">
+<div class="traceHead"><b>Event stream</b><small>last 12 · keyed by revision, cursor and ID</small></div>
+<ol class="traceList">
+<li b-each:row="debug_trace" b-key="row.id" b-text="row.summary"></li>
+</ol>
+</div>
+</div>
 <div class="feedback" role="status" b-text="notice"></div>
 </section>
 
@@ -3751,5 +4200,34 @@ summary{font-size:17px;font-weight:650;cursor:pointer}
 .graphSelection{flex:1 1 100%}
 .graphMoveTools{width:100%}
 .graphMoveTools button{flex:1 1 42%}
+}
+
+/* DBG-001: source breakpoints, debug controls and bounded event trace */
+.breakGutter{flex:none;color:#ff7a59;font:700 11px var(--mono);margin-right:5px;text-shadow:0 0 7px #ff7a5988}
+.breakBadge{font:700 9px var(--mono);letter-spacing:.05em;text-transform:uppercase;color:#ffb09a;background:#38201b;border:1px solid #7c4439;border-radius:999px;padding:2px 5px}
+.graphBlock.breakpointBlock{border-color:#8f4c3d}
+.debugBar{display:grid;gap:7px;min-width:0;margin:4px 0 12px;padding:9px 10px;border:1px solid #2f3a45;border-radius:8px;background:#12171d}
+.debugBarHead{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;min-width:0}
+.debugBarHead strong{display:flex;align-items:center;gap:6px;font:700 11px var(--mono);letter-spacing:.04em;text-transform:uppercase;color:#dbe7f1}
+.debugDot{display:inline-block;width:7px;height:7px;border-radius:50%;background:#62707d}
+.debugDot.running{background:var(--accent);box-shadow:0 0 8px #ff8a4c88}
+.debugStatus{font:10px/1.4 var(--mono);color:#92a0af;overflow-wrap:anywhere}
+.debugActions{display:flex;flex-wrap:wrap;gap:5px;min-width:0}
+.debugActions button{min-height:30px;padding:4px 8px;border:1px solid #3a4654;border-radius:6px;background:#232a33;color:#dce6ef;font:600 11px var(--mono);white-space:normal}
+.debugActions button.chosen{border-color:#a85b48;background:#3a241f;color:#ffc1ad}
+#pauseRun{border-color:#4d9e88;color:#a6f3df}
+#cancelRun{border-color:#7b4e46;color:#ffc1b0}
+.debugUnresolved,.debugNotice{padding:5px 7px;border:1px solid #6a4c2e;border-radius:6px;background:#2a1e15;color:#ffc489;font:10px/1.45 var(--mono);overflow-wrap:anywhere}
+.debugUnresolved{border-color:#7b4e46;background:#2a1817;color:#ffb4a8}
+.debugTrace{min-width:0;border-top:1px solid #29333e;padding-top:6px}
+.traceHead{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:6px;margin-bottom:4px}
+.traceHead b{font:700 10px var(--mono);color:#c9d7e3}
+.traceHead small{font:9px var(--mono);color:#7f8d9b}
+.traceList{list-style:none;margin:0;padding:0;display:grid;gap:2px;max-height:104px;overflow:auto;scrollbar-width:thin}
+.traceList li{font:10px/1.4 var(--mono);color:#b9d9e6;overflow-wrap:anywhere;padding:3px 5px;background:#0d1217;border:1px solid #202c36;border-radius:4px}
+@media(max-width:740px){
+.debugBar{padding:8px}
+.debugActions button{flex:1 1 auto}
+.traceList{max-height:88px}
 }
 </style>

@@ -121,6 +121,7 @@ struct ExecState {
     r1: Int;
     lastWrite: Int;
     stepsExecuted: Int;
+    unitSteps: Int;
     halted: Bool;
     stop: String;
     error: String;
@@ -810,56 +811,81 @@ defn revisionMatches(session: Session, document: Document) -> Bool {
     term session.revision == document.revision;
 };
 
+// Publishable cursor snapshot: unitSteps is the exact number of committed
+// execution units, distinct from blockIndex once a branch jumps backwards.
+defn execStateFromSession(session: Session) -> ExecState {
+    let stop: String = match session.halted {
+        true => match session.error::Length { 0 => "halted", _ => "fault" },
+        false => "",
+    };
+    term ExecState {
+        revision: session.revision,
+        blockIndex: session.blockIndex,
+        totalBlocks: session.blocks::Length,
+        width: session.width,
+        signedness: session.signedness,
+        carry: session.carry,
+        overflow: session.overflow,
+        carryDefined: session.carryDefined,
+        overflowDefined: session.overflowDefined,
+        r0: session.r0,
+        r1: session.r1,
+        lastWrite: session.lastWrite,
+        stepsExecuted: session.stepsExecuted,
+        unitSteps: session.unitSteps,
+        halted: session.halted,
+        stop: stop,
+        error: session.error,
+    };
+};
+
+defn execStateWithStop(state: ExecState, stop: String) -> ExecState {
+    term ExecState {
+        revision: state.revision,
+        blockIndex: state.blockIndex,
+        totalBlocks: state.totalBlocks,
+        width: state.width,
+        signedness: state.signedness,
+        carry: state.carry,
+        overflow: state.overflow,
+        carryDefined: state.carryDefined,
+        overflowDefined: state.overflowDefined,
+        r0: state.r0,
+        r1: state.r1,
+        lastWrite: state.lastWrite,
+        stepsExecuted: state.stepsExecuted,
+        unitSteps: state.unitSteps,
+        halted: state.halted,
+        stop: stop,
+        error: state.error,
+    };
+};
+
+// Reconstruct the exact deterministic session after `units` committed source
+// units. `replayUnits` stops early on a halt or fault; zero units yields the
+// initial session (or preserves a preparation fault).
+defn sessionAt(document: Document, fixture: Fixture, limits: Limits, units: Int) -> Session {
+    let prepared: Session = prepare(document, fixture, limits);
+    when prepared.halted { term prepared; };
+    when units <= 0 { term initialSession(prepared); };
+    term replayUnits(prepared, 0, units);
+};
+
 // Replay to an exact unit count and return a primitive snapshot for RBV.
 // `blocks < 0` runs to halt (or the session budget); `blocks == 0` resets.
 defn replayPrefix(document: Document, fixture: Fixture, limits: Limits, blocks: Int) -> ExecState {
     let prepared: Session = prepare(document, fixture, limits);
     when blocks == 0 {
         let resetSession: Session = initialSession(prepared);
-        let stop: String = match resetSession.halted {
-            true => match resetSession.error::Length { 0 => "halted", _ => "fault" },
-            false => "",
-        };
-        term ExecState {
-            revision: resetSession.revision,
-            blockIndex: resetSession.blockIndex,
-            totalBlocks: resetSession.blocks::Length,
-            width: resetSession.width,
-            signedness: resetSession.signedness,
-            carry: resetSession.carry,
-            overflow: resetSession.overflow,
-            carryDefined: resetSession.carryDefined,
-            overflowDefined: resetSession.overflowDefined,
-            r0: resetSession.r0,
-            r1: resetSession.r1,
-            lastWrite: resetSession.lastWrite,
-            stepsExecuted: resetSession.stepsExecuted,
-            halted: resetSession.halted,
-            stop: stop,
-            error: resetSession.error,
-        };
+        term execStateFromSession(resetSession);
     };
     let budget: Int = blocks;
     when budget < 0 { budget = 0; };
     let outcome: RunResult = run(prepared, 0, budget);
-    let stop: String = outcome.stop;
-    when budget > 0 && stop == "budget" { stop = "prefix"; };
-    term ExecState {
-        revision: outcome.session.revision,
-        blockIndex: outcome.session.blockIndex,
-        totalBlocks: outcome.session.blocks::Length,
-        width: outcome.session.width,
-        signedness: outcome.session.signedness,
-        carry: outcome.session.carry,
-        overflow: outcome.session.overflow,
-        carryDefined: outcome.session.carryDefined,
-        overflowDefined: outcome.session.overflowDefined,
-        r0: outcome.session.r0,
-        r1: outcome.session.r1,
-        lastWrite: outcome.session.lastWrite,
-        stepsExecuted: outcome.session.stepsExecuted,
-        halted: outcome.session.halted,
-        stop: stop,
-        error: outcome.session.error,
+    let state: ExecState = execStateFromSession(outcome.session);
+    let stop: String = match budget > 0 && state.stop == "budget" {
+        true => "prefix",
+        false => state.stop,
     };
+    term execStateWithStop(state, stop);
 };
