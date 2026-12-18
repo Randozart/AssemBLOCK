@@ -63,6 +63,13 @@ ecall`;
 
 // SRC-001: the five-instruction golden program must match the real AArch64
 // and RV64 compiler outputs, not only the preview catalogue.
+function verifyControlFlowTargets() {
+    const source = 'section .text\nglobal shipment\nshipment:\n    mov r0, 3\n    mov r1, 1\nloop:\n    sub r0, r0, r1\n    jge r0, r1, loop\n    ret';
+    checkTarget(source, 'aarch64', 0);
+    checkTarget(source, 'riscv64', 0);
+    console.log('Passed countdown control-flow target runs on AArch64 and RV64');
+}
+
 function verifyFiveInstructionTargets() {
     const source = 'section .text\nglobal shipment\nshipment:\n    mov r0, 6\n    add r0, r0, r0\n    mov r1, 9\n    sub r0, r0, r1\n    sexth r0, r0\n    ret';
     const expected = {
@@ -1635,6 +1642,7 @@ async function main() {
         checkTarget(source, 'aarch64', 12);
         checkTarget(source, 'riscv64', 12);
         verifyFiveInstructionTargets();
+        verifyControlFlowTargets();
         console.log('Passed portrait editor and shipment.bad on AArch64 and RV64');
     } finally {
         await browser.close();

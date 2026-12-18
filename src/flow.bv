@@ -1,0 +1,372 @@
+// FLOW-001: stable label boundaries, portable compare-and-branch validation
+// and explicit successor selection. The portable j-family mirrors Briev's
+// reviewed .bad core ISA so the same program lowers to AArch64 and RV64.
+import { is_ok } from "std/result";
+import { Body, Diagnostic, Instruction, makeDiagnostic } from "./program.bv";
+import { canonicalBits } from "./instructions.bv";
+
+struct LabelBoundary {
+    labelId: String;
+    name: String;
+    boundary: Int;
+};
+
+struct LabelMap {
+    labels: List<LabelBoundary>;
+};
+
+struct LabelScan {
+    labels: List<LabelBoundary>;
+    errors: List<Diagnostic>;
+};
+
+struct FlowState {
+    pc: Int;
+    instructionCount: Int;
+    r0: Int;
+    r1: Int;
+    width: Int;
+    labels: List<LabelBoundary>;
+};
+
+struct FlowResult {
+    ok: Bool;
+    halted: Bool;
+    nextPC: Int;
+    fault: String;
+};
+
+struct FlowCursor {
+    pc: Int;
+    instructionCount: Int;
+    r0: Int;
+    r1: Int;
+    width: Int;
+};
+
+struct CompareResult {
+    signedRelation: Int;
+    unsignedRelation: Int;
+};
+
+defn flowError(code: String, message: String, subject: String) -> Diagnostic {
+    term makeDiagnostic(code, message, subject);
+};
+
+defn isControlKind(kind: Int) -> Bool {
+    term kind >= 11 && kind <= 22;
+};
+
+defn isLabelKind(kind: Int) -> Bool {
+    term kind == 11;
+};
+
+defn isJumpKind(kind: Int) -> Bool {
+    term kind == 12;
+};
+
+defn isConditionalKind(kind: Int) -> Bool {
+    term kind >= 13 && kind <= 22;
+};
+
+defn isBranchKind(kind: Int) -> Bool {
+    term kind == 12 || (kind >= 13 && kind <= 22);
+};
+
+defn bodyHasControl(body: Body) -> Bool {
+    foreach instruction in body.instructions {
+        when isControlKind(instruction.kind) { term true; };
+    };
+    term false;
+};
+
+defn validLabelName(name: String) -> Bool {
+    when name::Length < 1 || name::Length > 32 { term false; };
+    let first: Int = byte_at(name, 0);
+    let firstOk: Bool = (first >= 65 && first <= 90)
+        || (first >= 97 && first <= 122) || first == 95;
+    when !firstOk { term false; };
+    foreach i in 1..name::Length {
+        let c: Int = byte_at(name, i);
+        let ok: Bool = (c >= 65 && c <= 90) || (c >= 97 && c <= 122)
+            || (c >= 48 && c <= 57) || c == 95;
+        when !ok { term false; };
+    };
+    term true;
+};
+
+defn labelWithName(labels: List<LabelBoundary>, name: String) -> Bool {
+    foreach label in labels {
+        when label.name == name { term true; };
+    };
+    term false;
+};
+
+defn scanLabels(body: Body) -> LabelScan {
+    let labels: List<LabelBoundary> = [];
+    let errors: List<Diagnostic> = [];
+    foreach i in 0..body.instructions::Length {
+        let instruction: Instruction = body.instructions[i];
+        when instruction.kind == 11 {
+            let nameOk: Bool = validLabelName(instruction.symbol);
+            when !nameOk {
+                errors <- flowError(
+                    "invalid-label",
+                    "Label names must be 1-32 ASCII letters, digits or underscores and start with a letter or underscore.",
+                    instruction.id
+                );
+            };
+            when nameOk && labelWithName(labels, instruction.symbol) {
+                errors <- flowError(
+                    "duplicate-label",
+                    "Each label name must be unique within its body.",
+                    instruction.symbol
+                );
+            };
+            when nameOk && !labelWithName(labels, instruction.symbol) {
+                labels <- LabelBoundary {
+                    labelId: instruction.id,
+                    name: instruction.symbol,
+                    boundary: i,
+                };
+            };
+        };
+    };
+    term LabelScan { labels: labels, errors: errors };
+};
+
+// Return the stable label-to-boundary map for one body. Duplicate symbols and
+// invalid names fail here, before any edit or execution can publish state.
+defn resolveLabels(body: Body) -> Result<LabelMap, List<Diagnostic>> {
+    let scan: LabelScan = scanLabels(body);
+    when scan.errors::Length > 0 { term Err(scan.errors); };
+    term Ok(LabelMap { labels: scan.labels });
+};
+
+defn labelIndex(labels: List<LabelBoundary>, labelId: String) -> Int {
+    foreach i in 0..labels::Length {
+        when labels[i].labelId == labelId { term i; };
+    };
+    term 0 - 1;
+};
+
+defn labelBoundary(labels: List<LabelBoundary>, labelId: String) -> Int {
+    let index: Int = labelIndex(labels, labelId);
+    when index < 0 { term 0 - 1; };
+    term labels[index].boundary;
+};
+
+defn labelNameForId(labels: List<LabelBoundary>, labelId: String) -> String {
+    let index: Int = labelIndex(labels, labelId);
+    when index < 0 { term ""; };
+    term labels[index].name;
+};
+
+defn labelNameInBody(body: Body, labelId: String) -> String {
+    let scan: LabelScan = scanLabels(body);
+    term labelNameForId(scan.labels, labelId);
+};
+
+// Compare canonical fixed-width bit patterns. Signed comparison uses the
+// canonical signed value; unsigned comparison orders the raw pattern, where a
+// set high bit is greater than a clear high bit.
+defn compareRelations(a: Int, b: Int, width: Int) -> CompareResult {
+    let canonicalA: Int = canonicalBits(a, width);
+    let canonicalB: Int = canonicalBits(b, width);
+    let signedRelation: Int = 0;
+    when canonicalA < canonicalB { signedRelation = 0 - 1; };
+    when canonicalA > canonicalB { signedRelation = 1; };
+    let unsignedRelation: Int = signedRelation;
+    let aNegative: Bool = canonicalA < 0;
+    let bNegative: Bool = canonicalB < 0;
+    when aNegative && !bNegative { unsignedRelation = 1; };
+    when !aNegative && bNegative { unsignedRelation = 0 - 1; };
+    term CompareResult {
+        signedRelation: signedRelation,
+        unsignedRelation: unsignedRelation,
+    };
+};
+
+defn branchTaken(kind: Int, comparison: CompareResult) -> Bool {
+    let s: Int = comparison.signedRelation;
+    let u: Int = comparison.unsignedRelation;
+    when kind == 13 { term s == 0; };
+    when kind == 14 { term s != 0; };
+    when kind == 15 { term s < 0; };
+    when kind == 16 { term s <= 0; };
+    when kind == 17 { term s > 0; };
+    when kind == 18 { term s >= 0; };
+    when kind == 19 { term u < 0; };
+    when kind == 20 { term u <= 0; };
+    when kind == 21 { term u > 0; };
+    when kind == 22 { term u >= 0; };
+    term false;
+};
+
+defn registerValue(state: FlowState, logical: Int) -> Int {
+    when logical == 0 { term state.r0; };
+    term state.r1;
+};
+
+defn cursorValue(cursor: FlowCursor, logical: Int) -> Int {
+    when logical == 0 { term cursor.r0; };
+    term cursor.r1;
+};
+
+defn nextPCResolved(cursor: FlowCursor, kind: Int, lhs: Int, rhs: Int, target: Int) -> FlowResult {
+    when cursor.pc < 0 || cursor.pc >= cursor.instructionCount {
+        term FlowResult {
+            ok: false,
+            halted: true,
+            nextPC: cursor.pc,
+            fault: "pc-out-of-range",
+        };
+    };
+    when isJumpKind(kind) {
+        when target < 0 {
+            term FlowResult {
+                ok: false, halted: false, nextPC: cursor.pc, fault: "missing-label-target",
+            };
+        };
+        term FlowResult { ok: true, halted: false, nextPC: target, fault: "" };
+    };
+    when isConditionalKind(kind) {
+        let a: Int = cursorValue(cursor, lhs);
+        let b: Int = cursorValue(cursor, rhs);
+        let comparison: CompareResult = compareRelations(a, b, cursor.width);
+        when branchTaken(kind, comparison) {
+            when target < 0 {
+                term FlowResult {
+                    ok: false, halted: false, nextPC: cursor.pc, fault: "missing-label-target",
+                };
+            };
+            term FlowResult { ok: true, halted: false, nextPC: target, fault: "" };
+        };
+    };
+    let next: Int = cursor.pc + 1;
+    let done: Bool = next >= cursor.instructionCount;
+    term FlowResult { ok: true, halted: done, nextPC: next, fault: "" };
+};
+
+// Select the explicit next boundary for one instruction. A conditional branch
+// has exactly two successors: the resolved label boundary when taken and
+// pc + 1 when not taken. Falling past the body halts.
+defn nextPCFields(state: FlowState, kind: Int, lhs: Int, rhs: Int, targetLabelId: String) -> FlowResult {
+    let target: Int = 0;
+    when isBranchKind(kind) {
+        target = labelBoundary(state.labels, targetLabelId);
+        when target < 0 {
+            term FlowResult {
+                ok: false,
+                halted: false,
+                nextPC: state.pc,
+                fault: "missing-label-target",
+            };
+        };
+    };
+    let cursor: FlowCursor = FlowCursor {
+        pc: state.pc,
+        instructionCount: state.instructionCount,
+        r0: state.r0,
+        r1: state.r1,
+        width: state.width,
+    };
+    term nextPCResolved(cursor, kind, lhs, rhs, target);
+};
+
+defn nextPC(state: FlowState, instruction: Instruction) -> FlowResult {
+    term nextPCFields(
+        state,
+        instruction.kind,
+        instruction.lhs,
+        instruction.rhs,
+        instruction.symbol
+    );
+};
+
+defn hasUnexpectedFields(instruction: Instruction) -> Bool {
+    term instruction.dst != 0 || instruction.literal != 0
+        || instruction.overrideMask != 0;
+};
+
+defn validateControlShape(instruction: Instruction) -> List<Diagnostic> {
+    let errors: List<Diagnostic> = [];
+    when instruction.kind == 11 {
+        when !validLabelName(instruction.symbol) {
+            errors <- flowError("invalid-label-name", "A label needs a valid name.", instruction.id);
+        };
+        when hasUnexpectedFields(instruction) || instruction.lhs != 0 || instruction.rhs != 0 {
+            errors <- flowError("invalid-label-shape", "A label marker cannot carry operands.", instruction.id);
+        };
+    };
+    when instruction.kind == 12 {
+        when instruction.symbol::Length == 0 {
+            errors <- flowError("missing-label-target", "JMP needs a target label.", instruction.id);
+        };
+        when hasUnexpectedFields(instruction) || instruction.lhs != 0 || instruction.rhs != 0 {
+            errors <- flowError("invalid-branch-shape", "JMP may only carry a target label.", instruction.id);
+        };
+    };
+    when instruction.kind >= 13 && instruction.kind <= 22 {
+        when instruction.symbol::Length == 0 {
+            errors <- flowError("missing-label-target", "A conditional branch needs a target label.", instruction.id);
+        };
+        when hasUnexpectedFields(instruction)
+            || instruction.lhs < 0 || instruction.lhs > 1
+            || instruction.rhs < 0 || instruction.rhs > 1 {
+            errors <- flowError(
+                "invalid-branch-shape",
+                "A compare-and-branch needs register A, register B and a target label.",
+                instruction.id
+            );
+        };
+    };
+    when instruction.kind < 10 {
+        when instruction.symbol::Length > 0 {
+            errors <- flowError(
+                "unexpected-symbol-operand",
+                "This operation cannot carry a symbol operand.",
+                instruction.id
+            );
+        };
+    };
+    term errors;
+};
+
+// Validate every body before publication or execution. FLOW-001 executes
+// control flow in the entry body; inline bodies remain straight-line until
+// reusable-routine expansion owns label hygiene.
+defn validateBodyFlow(body: Body) -> List<Diagnostic> {
+    let errors: List<Diagnostic> = [];
+    let hasControl: Bool = false;
+    foreach instruction in body.instructions {
+        when isControlKind(instruction.kind) { hasControl = true; };
+    };
+    // The common straight-line path performs no per-instruction allocation.
+    when !hasControl { term errors; };
+    when body.kind == "inline" && hasControl {
+        errors <- flowError(
+            "inline-control-flow",
+            "Control flow inside reusable definitions is not supported yet.",
+            body.id
+        );
+        term errors;
+    };
+    let scan: LabelScan = scanLabels(body);
+    foreach error in scan.errors { errors <- error; };
+    foreach instruction in body.instructions {
+        let shapeErrors: List<Diagnostic> = validateControlShape(instruction);
+        foreach error in shapeErrors { errors <- error; };
+        when (instruction.kind == 12 || (instruction.kind >= 13 && instruction.kind <= 22))
+            && instruction.symbol::Length > 0 {
+            when labelBoundary(scan.labels, instruction.symbol) < 0 {
+                errors <- flowError(
+                    "missing-label-target",
+                    "A branch target label does not exist in this body.",
+                    instruction.symbol
+                );
+            };
+        };
+    };
+    term errors;
+};

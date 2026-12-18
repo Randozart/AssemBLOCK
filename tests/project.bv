@@ -78,9 +78,9 @@ defn assetBlock(path: String, digest: String, size: String) -> String {
 defn projectWithAsset(path: String, digest: String, size: String) -> Project {
     let instructions: List<Instruction> = [];
     instructions <- Instruction {
-        id: "3", kind: 1, dst: 0, lhs: 0, rhs: 0, literal: 6,
-        overrideMask: 0, callTargetId: "", authored: "",
-    };
+          id: "3", kind: 1, dst: 0, lhs: 0, rhs: 0, literal: 6,
+          overrideMask: 0, symbol: "", authored: "",
+      };
     let bodies: List<Body> = [];
     bodies <- Body { id: "2", kind: "entry", name: "shipment", instructions: instructions };
     let modules: List<ProjectModule> = [];
@@ -168,21 +168,21 @@ test long_project_restores_more_than_four_instructions {
 
 test round_trips_rich_v1_extensions {
     let ins0: Instruction = Instruction {
-        id: "3", kind: 1, dst: 0, lhs: 0, rhs: 0, literal: 6,
-        overrideMask: 0, callTargetId: "", authored: "",
-    };
+            id: "3", kind: 1, dst: 0, lhs: 0, rhs: 0, literal: 6,
+            overrideMask: 0, symbol: "", authored: "",
+        };
     let ins1: Instruction = Instruction {
-        id: "4", kind: 8, dst: 0, lhs: 0, rhs: 0, literal: 0,
-        overrideMask: 3, callTargetId: "", authored: "",
-    };
+            id: "4", kind: 8, dst: 0, lhs: 0, rhs: 0, literal: 0,
+            overrideMask: 3, symbol: "", authored: "",
+        };
     let ins2: Instruction = Instruction {
-        id: "5", kind: 10, dst: 0, lhs: 0, rhs: 0, literal: 0,
-        overrideMask: 0, callTargetId: "6", authored: "",
-    };
+            id: "5", kind: 10, dst: 0, lhs: 0, rhs: 0, literal: 0,
+            overrideMask: 0, symbol: "6", authored: "",
+        };
     let ins3: Instruction = Instruction {
-        id: "8", kind: 1, dst: 1, lhs: 0, rhs: 0, literal: 6,
-        overrideMask: 0, callTargetId: "", authored: "let cargo = 6",
-    };
+            id: "8", kind: 1, dst: 1, lhs: 0, rhs: 0, literal: 6,
+            overrideMask: 0, symbol: "", authored: "let cargo = 6",
+        };
     let entryInstructions: List<Instruction> = [];
     entryInstructions <- ins0;
     entryInstructions <- ins1;
@@ -190,9 +190,9 @@ test round_trips_rich_v1_extensions {
     entryInstructions <- ins3;
     let inlineInstructions: List<Instruction> = [];
     inlineInstructions <- Instruction {
-        id: "11", kind: 2, dst: 0, lhs: 0, rhs: 0, literal: 0,
-        overrideMask: 0, callTargetId: "", authored: "",
-    };
+          id: "11", kind: 2, dst: 0, lhs: 0, rhs: 0, literal: 0,
+          overrideMask: 0, symbol: "", authored: "",
+      };
     let bodies: List<Body> = [];
     bodies <- Body { id: "2", kind: "entry", name: "shipment", instructions: entryInstructions };
     bodies <- Body { id: "10", kind: "inline", name: "Double", instructions: inlineInstructions };
@@ -232,7 +232,7 @@ test round_trips_rich_v1_extensions {
     expect decoded.modules[0].bodies[0].instructions[1].kind == 8;
     expect decoded.modules[0].bodies[0].instructions[1].overrideMask == 3;
     expect decoded.modules[0].bodies[0].instructions[2].kind == 10;
-    expect decoded.modules[0].bodies[0].instructions[2].callTargetId == "6";
+    expect decoded.modules[0].bodies[0].instructions[2].symbol == "6";
     expect decoded.modules[0].bodies[0].instructions[3].authored == "let cargo = 6";
     expect unwrap(encode(decoded)) == encoded;
 

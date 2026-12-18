@@ -22,23 +22,23 @@ import {
 
 defn movIns(id: String, dst: Int, literal: Int) -> Instruction {
     term Instruction {
-        id: id, kind: 1, dst: dst, lhs: 0, rhs: 0, literal: literal,
-        overrideMask: 0, callTargetId: "", authored: "",
-    };
+         id: id, kind: 1, dst: dst, lhs: 0, rhs: 0, literal: literal,
+         overrideMask: 0, symbol: "", authored: "",
+     };
 };
 
 defn addIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
     term Instruction {
-        id: id, kind: 2, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
-        overrideMask: 0, callTargetId: "", authored: "",
-    };
+         id: id, kind: 2, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+         overrideMask: 0, symbol: "", authored: "",
+     };
 };
 
 defn andIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
     term Instruction {
-        id: id, kind: 4, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
-        overrideMask: 0, callTargetId: "", authored: "",
-    };
+         id: id, kind: 4, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+         overrideMask: 0, symbol: "", authored: "",
+     };
 };
 
 defn program(instructions: List<Instruction>) -> Document {

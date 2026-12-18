@@ -33,23 +33,23 @@ import {
 
 defn movIns(id: String, dst: Int, literal: Int) -> Instruction {
     term Instruction {
-        id: id, kind: 1, dst: dst, lhs: 0, rhs: 0, literal: literal,
-        overrideMask: 0, callTargetId: "", authored: "",
-    };
+         id: id, kind: 1, dst: dst, lhs: 0, rhs: 0, literal: literal,
+         overrideMask: 0, symbol: "", authored: "",
+     };
 };
 
 defn addIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
     term Instruction {
-        id: id, kind: 2, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
-        overrideMask: 0, callTargetId: "", authored: "",
-    };
+         id: id, kind: 2, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+         overrideMask: 0, symbol: "", authored: "",
+     };
 };
 
 defn callIns(id: String, target: String) -> Instruction {
     term Instruction {
-        id: id, kind: 10, dst: 0, lhs: 0, rhs: 0, literal: 0,
-        overrideMask: 0, callTargetId: target, authored: "",
-    };
+         id: id, kind: 10, dst: 0, lhs: 0, rhs: 0, literal: 0,
+         overrideMask: 0, symbol: target, authored: "",
+     };
 };
 
 defn documentWith(instructions: List<Instruction>, definitions: List<Definition>, bodies: List<Body>, revision: Int) -> Document {

@@ -1,0 +1,426 @@
+// FLOW-001: stable label resolution, portable compare-and-branch execution,
+// bounded loops, both successors, deterministic replay and source maps.
+// Expected loop results and emitted source are written independently of the
+// execution and emission code under test.
+import { is_ok } from "std/result";
+import {
+    Body,
+    Definition,
+    Diagnostic,
+    Document,
+    Instruction
+} from "../src/program.bv";
+import {
+    FlowResult,
+    FlowState,
+    LabelBoundary,
+    LabelMap,
+    nextPC,
+    resolveLabels,
+    validateBodyFlow
+} from "../src/flow.bv";
+import { validateDocument } from "../src/edits.bv";
+import {
+    EmitResult,
+    ProfileSource,
+    SourceSpan,
+    emit,
+    instructionLine,
+    renderPreview
+} from "../src/emit.bv";
+import {
+    Session,
+    StepResult,
+    RunResult,
+    back,
+    prepare,
+    reset,
+    run,
+    starterFixture,
+    starterLimits,
+    runtimeFixture,
+    step
+} from "../src/execution.bv";
+import {
+    Project,
+    ProjectAsset,
+    ProjectFixture,
+    ProjectModule,
+    decode,
+    defaultProjectLimits,
+    documentToProjectAuto,
+    documentToProject,
+    encode
+} from "../src/project.bv";
+
+defn ins(id: String, kind: Int) -> Instruction {
+    term Instruction {
+         id: id, kind: kind, dst: 0, lhs: 0, rhs: 0, literal: 0,
+         overrideMask: 0, symbol: "", authored: "",
+     };
+};
+
+defn movIns(id: String, dst: Int, literal: Int) -> Instruction {
+    term Instruction {
+         id: id, kind: 1, dst: dst, lhs: 0, rhs: 0, literal: literal,
+         overrideMask: 0, symbol: "", authored: "",
+     };
+};
+
+defn subIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+         id: id, kind: 3, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+         overrideMask: 0, symbol: "", authored: "",
+     };
+};
+
+defn labelIns(id: String, name: String) -> Instruction {
+    term Instruction {
+         id: id, kind: 11, dst: 0, lhs: 0, rhs: 0, literal: 0,
+         overrideMask: 0, symbol: name, authored: "",
+     };
+};
+
+defn jmpIns(id: String, target: String) -> Instruction {
+    term Instruction {
+         id: id, kind: 12, dst: 0, lhs: 0, rhs: 0, literal: 0,
+         overrideMask: 0, symbol: target, authored: "",
+     };
+};
+
+defn branchIns(id: String, kind: Int, lhs: Int, rhs: Int, target: String) -> Instruction {
+    term Instruction {
+         id: id, kind: kind, dst: 0, lhs: lhs, rhs: rhs, literal: 0,
+         overrideMask: 0, symbol: target, authored: "",
+     };
+};
+
+defn bodyWith(instructions: List<Instruction>) -> Body {
+    term Body { id: "1", kind: "entry", name: "shipment", instructions: instructions };
+};
+
+defn documentWith(instructions: List<Instruction>) -> Document {
+    let bodies: List<Body> = [];
+    bodies <- bodyWith(instructions);
+    let definitions: List<Definition> = [];
+    term Document {
+        revision: 3, nextId: 20, entryBodyId: "1", bodies: bodies, definitions: definitions,
+    };
+};
+
+defn codeIn(errors: List<Diagnostic>, code: String) -> Bool {
+    foreach error in errors {
+        when error.code == code { term true; };
+    };
+    term false;
+};
+
+defn resultCode(result: Result<LabelMap, List<Diagnostic>>) -> String {
+    term match result {
+        Ok(_) => "",
+        Err(errors) => match errors::Length { 0 => "", _ => errors[0].code },
+    };
+};
+
+defn countdownDocument() -> Document {
+    let instructions: List<Instruction> = [];
+    instructions <- movIns("2", 0, 3);
+    instructions <- movIns("3", 1, 1);
+    instructions <- labelIns("4", "loop");
+    instructions <- subIns("5", 0, 0, 1);
+    instructions <- branchIns("6", 18, 0, 1, "4");
+    instructions <- movIns("7", 1, 7);
+    term documentWith(instructions);
+};
+
+defn branchDocument() -> Document {
+    let instructions: List<Instruction> = [];
+    instructions <- movIns("2", 0, 0);
+    instructions <- movIns("3", 1, 0);
+    instructions <- branchIns("4", 13, 0, 1, "6");
+    instructions <- movIns("5", 0, 99);
+    instructions <- labelIns("6", "done");
+    instructions <- movIns("7", 1, 7);
+    term documentWith(instructions);
+};
+
+defn profileNamed(result: EmitResult, name: String) -> ProfileSource {
+    foreach profile in result.profiles {
+        when profile.profile == name { term profile; };
+    };
+    let spans: List<SourceSpan> = [];
+    term ProfileSource { profile: "", source: "", spans: spans };
+};
+
+defn findSpan(spans: List<SourceSpan>, instructionId: String, target: String) -> SourceSpan {
+    foreach span in spans {
+        when span.instructionId == instructionId && span.target == target { term span; };
+    };
+    term SourceSpan {
+        instructionId: "", callPath: "", start: 0 - 1, end: 0 - 1, target: "", kind: "",
+    };
+};
+
+defn spanText(source: String, span: SourceSpan) -> String {
+    when span.start < 0 || span.end < span.start || span.end > source::Length { term ""; };
+    term source[span.start:span.end];
+};
+
+defn emptyProject() -> Project {
+    let modules: List<ProjectModule> = [];
+    let definitions: List<Definition> = [];
+    let profiles: List<String> = [];
+    let fixtures: List<ProjectFixture> = [];
+    let assets: List<ProjectAsset> = [];
+    term Project {
+        schema: 1, nextId: "2", entry: "1", modules: modules,
+        definitions: definitions, profiles: profiles,
+        fixtures: fixtures, assets: assets,
+    };
+};
+
+test resolve_labels_maps_stable_identities_and_rejects_duplicates {
+    let instructions: List<Instruction> = [];
+    instructions <- labelIns("2", "loop");
+    instructions <- movIns("3", 0, 6);
+    instructions <- labelIns("4", "done");
+    let ok: Bool = false;
+    match resolveLabels(bodyWith(instructions)) {
+        Ok(labelMap) => {
+            ok = true;
+            expect labelMap.labels::Length == 2;
+            expect labelMap.labels[0].labelId == "2";
+            expect labelMap.labels[0].name == "loop";
+            expect labelMap.labels[0].boundary == 0;
+            expect labelMap.labels[1].labelId == "4";
+            expect labelMap.labels[1].boundary == 2;
+        },
+        Err(_) => {},
+    };
+    expect ok;
+
+    let duplicate: List<Instruction> = [];
+    duplicate <- labelIns("2", "loop");
+    duplicate <- labelIns("3", "loop");
+    expect resultCode(resolveLabels(bodyWith(duplicate))) == "duplicate-label";
+
+    let missing: List<Instruction> = [];
+    missing <- jmpIns("2", "99");
+    let errors: List<Diagnostic> = validateBodyFlow(bodyWith(missing));
+    expect codeIn(errors, "missing-label-target");
+
+    let inlineInstructions: List<Instruction> = [];
+    inlineInstructions <- labelIns("2", "local");
+    inlineInstructions <- jmpIns("3", "2");
+    let inlineBody: Body = Body {
+        id: "8", kind: "inline", name: "LoopBlock", instructions: inlineInstructions,
+    };
+    expect codeIn(validateBodyFlow(inlineBody), "inline-control-flow");
+};
+
+test validation_rejects_bad_flow_before_execution_and_before_emission {
+    let instructions: List<Instruction> = [];
+    instructions <- branchIns("2", 13, 0, 0, "99");
+    let doc: Document = documentWith(instructions);
+    let errors: List<Diagnostic> = validateDocument(doc);
+    expect codeIn(errors, "missing-label-target");
+
+    let session: Session = prepare(doc, starterFixture(), starterLimits());
+    expect session.halted;
+    expect session.error::Length > 0;
+    expect session.stepsExecuted == 0;
+
+    let emitted: EmitResult = emit(doc, []);
+    expect emitted.diagnostics::Length > 0;
+    expect emitted.source == "";
+    expect emitted.spans::Length == 0;
+
+    let duplicate: List<Instruction> = [];
+    duplicate <- labelIns("2", "loop");
+    duplicate <- labelIns("3", "loop");
+    expect codeIn(validateDocument(documentWith(duplicate)), "duplicate-label");
+};
+
+test countdown_loop_reaches_zero_and_replays_exact_state {
+    let doc: Document = countdownDocument();
+    let prepared: Session = prepare(doc, runtimeFixture(32, 1), starterLimits());
+    expect prepared.halted == false;
+
+    let outcome: RunResult = run(prepared, 0, 100);
+    expect outcome.stop == "halted";
+    expect outcome.session.r0 == 0;
+    expect outcome.session.r1 == 7;
+    expect outcome.session.blockIndex == 6;
+    expect outcome.session.stepsExecuted == 12;
+    
+
+    let previous: Session = back(outcome.session);
+    expect previous.halted == false;
+    expect previous.blockIndex == 5;
+    expect previous.r0 == 0;
+    expect previous.r1 == 1;
+    
+
+    let cleared: Session = reset(outcome.session);
+    expect cleared.blockIndex == 0;
+    expect cleared.r0 == 0;
+    expect cleared.r1 == 0;
+    expect cleared.stepsExecuted == 0;
+    
+
+    let micro: RunResult = run(prepare(doc, runtimeFixture(32, 1), starterLimits()), 1, 100);
+    expect micro.stop == "halted";
+    expect micro.session.r0 == 0;
+    expect micro.session.r1 == 7;
+    expect micro.session.stepsExecuted == 12;
+};
+
+test next_pc_reports_explicit_successors_halt_and_missing_target {
+    let doc: Document = branchDocument();
+    let body: Body = doc.bodies[0];
+    let labelMap: LabelMap = match resolveLabels(body) {
+        Ok(value) => value,
+        Err(_) => { let none: List<LabelBoundary> = []; term LabelMap { labels: none }; },
+    };
+    let branch: Instruction = branchIns("4", 13, 0, 1, "6");
+    let takenState: FlowState = FlowState {
+        pc: 2, instructionCount: body.instructions::Length, r0: 0, r1: 0,
+        width: 32, labels: labelMap.labels,
+    };
+    let taken: FlowResult = nextPC(takenState, branch);
+    expect taken.ok;
+    expect taken.halted == false;
+    expect taken.nextPC == 4;
+    let fallState: FlowState = FlowState {
+        pc: 2, instructionCount: body.instructions::Length, r0: 1, r1: 0,
+        width: 32, labels: labelMap.labels,
+    };
+    let fellThrough: FlowResult = nextPC(fallState, branch);
+    expect fellThrough.ok;
+    expect fellThrough.nextPC == 3;
+
+    let lastState: FlowState = FlowState {
+        pc: body.instructions::Length - 1, instructionCount: body.instructions::Length,
+        r0: 0, r1: 0, width: 32, labels: labelMap.labels,
+    };
+    let halted: FlowResult = nextPC(lastState, movIns("7", 1, 9));
+    expect halted.ok;
+    expect halted.halted;
+    expect halted.nextPC == body.instructions::Length;
+
+    let emptyLabels: List<LabelBoundary> = [];
+    let missingState: FlowState = FlowState {
+        pc: 2, instructionCount: body.instructions::Length, r0: 0, r1: 0,
+        width: 32, labels: emptyLabels,
+    };
+    let missing: FlowResult = nextPC(missingState, branchIns("4", 13, 0, 1, "99"));
+    expect missing.ok == false;
+    expect missing.fault == "missing-label-target";
+};
+
+test conditional_branch_exercises_both_successors {
+    let doc: Document = branchDocument();
+    let taken: Session = prepare(doc, runtimeFixture(32, 1), starterLimits());
+    let afterMov0: StepResult = step(taken, 1);
+    let afterMov1: StepResult = step(afterMov0.session, 1);
+    let branchTaken: StepResult = step(afterMov1.session, 1);
+    expect branchTaken.stop == "";
+    expect branchTaken.eventBlockIndex == 4;
+    let takenEnd: RunResult = run(branchTaken.session, 1, 10);
+    expect takenEnd.stop == "halted";
+    expect takenEnd.session.r0 == 0;
+    expect takenEnd.session.r1 == 7;
+
+    let notTaken: Session = prepare(doc, runtimeFixture(32, 1), starterLimits());
+    let fallA: StepResult = step(notTaken, 1);
+    let fallB: StepResult = step(fallA.session, 1);
+    let branchFall: StepResult = step(fallB.session, 1);
+    expect branchFall.stop == "";
+    expect branchFall.eventBlockIndex == 3;
+    let fallEnd: RunResult = run(branchFall.session, 1, 10);
+    expect fallEnd.stop == "halted";
+    expect fallEnd.session.r0 == 99;
+    expect fallEnd.session.r1 == 7;
+};
+
+test infinite_loop_yields_resumable_budget_stop {
+    let instructions: List<Instruction> = [];
+    instructions <- labelIns("2", "spin");
+    instructions <- jmpIns("3", "2");
+    let doc: Document = documentWith(instructions);
+    let prepared: Session = prepare(doc, starterFixture(), starterLimits());
+    let first: RunResult = run(prepared, 0, 17);
+    expect first.stop == "budget";
+    expect first.session.halted == false;
+    expect first.session.stepsExecuted == 17;
+    expect first.session.unitSteps == 17;
+    expect first.session.error == "";
+
+    let second: RunResult = run(first.session, 0, 3);
+    expect second.stop == "budget";
+    expect second.session.halted == false;
+    expect second.session.stepsExecuted == 20;
+    expect second.session.unitSteps == 20;
+    expect second.session.blockIndex == 0;
+
+    let rewound: Session = back(second.session);
+    expect rewound.stepsExecuted == 19;
+    expect rewound.unitSteps == 19;
+    expect rewound.halted == false;
+};
+
+test emitted_control_flow_and_source_maps_match_supported_profiles {
+    let profiles: List<String> = [];
+    profiles <- "aarch64";
+    profiles <- "riscv64";
+    let doc: Document = countdownDocument();
+    let result: EmitResult = emit(doc, profiles);
+    expect result.diagnostics::Length == 0;
+    expect result.source == "section .text\nglobal shipment\nshipment:\n    mov r0, 3\n    mov r1, 1\nloop:\n    sub r0, r0, r1\n    jge r0, r1, loop\n    mov r1, 7\n    ret";
+    expect result.spans::Length == 6;
+    expect spanText(result.source, findSpan(result.spans, "4", "portable")) == "loop:\n";
+    expect spanText(result.source, findSpan(result.spans, "6", "portable")) == "    jge r0, r1, loop\n";
+    expect findSpan(result.spans, "4", "portable").kind == "label";
+    expect findSpan(result.spans, "6", "portable").kind == "branch";
+
+    let arm: ProfileSource = profileNamed(result, "aarch64");
+    expect arm.source == "section .text\nglobal shipment\nshipment:\n    ldr x0, =3\n    ldr x1, =1\nloop:\n    sub x0, x0, x1\n    cmp x0, x1\n    b.ge loop\n    ldr x1, =7\n    ret";
+    expect spanText(arm.source, findSpan(arm.spans, "6", "aarch64")) == "    cmp x0, x1\n    b.ge loop\n";
+
+    let rv: ProfileSource = profileNamed(result, "riscv64");
+    expect rv.source == "section .text\nglobal shipment\nshipment:\n    li a0, 3\n    li a1, 1\nloop:\n    sub a0, a0, a1\n    bge a0, a1, loop\n    li a1, 7\n    ret";
+    expect spanText(rv.source, findSpan(rv.spans, "6", "riscv64")) == "    bge a0, a1, loop\n";
+
+    expect instructionLine(doc, labelIns("4", "loop")) == "loop:";
+    expect instructionLine(doc, branchIns("6", 18, 0, 1, "4")) == "jge r0, r1, loop";
+    expect renderPreview(doc, branchIns("6", 18, 0, 1, "4"), 1) == "cmp x0, x1\nb.ge loop";
+};
+
+test project_exchange_round_trips_control_flow_and_rejects_bad_targets {
+    let doc: Document = countdownDocument();
+    let built: Result<Project, List<Diagnostic>> = documentToProjectAuto(
+        doc, "main", [], [], []
+    );
+    expect is_ok(built);
+    let project: Project = match built { Ok(value) => value, Err(_) => emptyProject() };
+    let encoded: Result<String, List<Diagnostic>> = encode(project);
+    expect is_ok(encoded);
+    let text: String = match encoded { Ok(value) => value, Err(_) => "" };
+    expect text::Length > 0;
+    let decoded: Result<Project, List<Diagnostic>> = decode(text, defaultProjectLimits());
+    expect is_ok(decoded);
+    let roundTrip: Project = match decoded { Ok(value) => value, Err(_) => project };
+    let reencoded: Result<String, List<Diagnostic>> = encode(roundTrip);
+    expect match reencoded { Ok(value) => value == text, Err(_) => false };
+    let branch: Instruction = roundTrip.modules[0].bodies[0].instructions[4];
+    expect branch.kind == 18;
+    expect branch.symbol == "4";
+
+    let badInstructions: List<Instruction> = [];
+    badInstructions <- branchIns("2", 13, 0, 0, "99");
+    let badDoc: Document = documentWith(badInstructions);
+    let badBuilt: Result<Project, List<Diagnostic>> = documentToProjectAuto(
+        badDoc, "main", [], [], []
+    );
+    expect match badBuilt { Ok(_) => false, Err(errors) => codeIn(errors, "missing-label-target") };
+};

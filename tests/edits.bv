@@ -75,23 +75,23 @@ defn idsOf(instructions: List<Instruction>) -> List<String> {
 
 defn movIns(id: String, dst: Int, literal: Int) -> Instruction {
     term Instruction {
-        id: id, kind: 1, dst: dst, lhs: 0, rhs: 0, literal: literal,
-        overrideMask: 0, callTargetId: "", authored: "",
-    };
+         id: id, kind: 1, dst: dst, lhs: 0, rhs: 0, literal: literal,
+         overrideMask: 0, symbol: "", authored: "",
+     };
 };
 
 defn binaryIns(id: String, kind: Int, dst: Int, lhs: Int, rhs: Int) -> Instruction {
     term Instruction {
-        id: id, kind: kind, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
-        overrideMask: 0, callTargetId: "", authored: "",
-    };
+         id: id, kind: kind, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+         overrideMask: 0, symbol: "", authored: "",
+     };
 };
 
 defn callIns(id: String, target: String) -> Instruction {
     term Instruction {
-        id: id, kind: 10, dst: 0, lhs: 0, rhs: 0, literal: 0,
-        overrideMask: 0, callTargetId: target, authored: "",
-    };
+         id: id, kind: 10, dst: 0, lhs: 0, rhs: 0, literal: 0,
+         overrideMask: 0, symbol: target, authored: "",
+     };
 };
 
 defn applied(result: Result<EditResult, List<Diagnostic>>) -> EditResult {
@@ -282,7 +282,7 @@ test extract_unextract_and_dangling_references {
     expect extracted.changed;
     expect entry(extracted.document)::Length == 2;
     expect entry(extracted.document)[0].kind == 10;
-    expect entry(extracted.document)[0].callTargetId == "5";
+    expect entry(extracted.document)[0].symbol == "5";
     expect extracted.document.definitions::Length == 1;
     expect extracted.document.definitions[0].name == "Pair";
     expect extracted.document.bodies::Length == 2;
@@ -305,7 +305,7 @@ test extract_unextract_and_dangling_references {
     expect redone.document.definitions[0].id == "5";
     expect redone.document.bodies[1].id == "6";
     expect entry(redone.document)[0].id == "7";
-    expect entry(redone.document)[0].callTargetId == "5";
+    expect entry(redone.document)[0].symbol == "5";
     expect redone.document.nextId == 8;
 
     // A call with no definition is dangling and must be rejected atomically.

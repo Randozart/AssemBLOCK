@@ -130,3 +130,22 @@ See the [master plan](docs/plans/2026-12-17-111426-assemblock-academy-and-develo
 [Theme park capstone](docs/plans/2026-12-17-125140-theme-park-capstone.md) · Planned Academy projects and IDE acceptance tests, from the first guest transaction to profiling a large simulation.
 
 [Implementation handbook](docs/AGENT_GUIDE.md) · Start here to select, verify and hand off the next package.
+
+## Control-flow engine (FLOW-001)
+
+The shared typed program, project format, downloader and simulator now represent
+labels and Briev's portable compare-and-branch family: `label`, `jmp`, `jz`,
+`jnz`, `jlt`, `jle`, `jgt`, `jge`, `jlo`, `jls`, `jhi` and `jhs`. Branches
+reference stable label IDs, so moving or renaming a label does not silently
+retarget a branch. Duplicate labels, missing targets and control flow inside
+inline definitions are rejected before execution or export.
+
+A countdown can be written as `MOV r0,3; MOV r1,1; loop: SUB r0,r0,r1; JGE
+r0,r1,loop`, which reaches zero and then falls through. The simulator treats a
+taken branch and its fallthrough as explicit successors, returns a resumable
+`budget` stop for an infinite loop, and rewinds loop iterations deterministically.
+Portable source shows `jge r0, r1, loop`; AArch64 shows `cmp x0, x1` then
+`b.ge loop`; RV64 shows `bge a0, a1, loop`. The Developer palette and graph
+controls for creating these blocks arrive in FLOW-002; branch programs can
+already be exchanged through the v1 project format and exercised by the test
+suite. The 512-instruction editor/autosave path remains pinned.

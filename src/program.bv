@@ -30,7 +30,7 @@ struct Instruction {
     rhs: Int;
     literal: Int;
     overrideMask: Int;
-    callTargetId: String;
+    symbol: String;
     authored: String;
 };
 
@@ -206,16 +206,9 @@ defn decodeSlot(entrySlot: LegacySlot, id: String, callTarget: String) -> Instru
         target = callTarget;
     };
     term Instruction {
-        id: id,
-        kind: kind,
-        dst: dst,
-        lhs: lhs,
-        rhs: rhs,
-        literal: literalValue,
-        overrideMask: mask,
-        callTargetId: target,
-        authored: entrySlot.authored,
-    };
+         id: id, kind: kind, dst: dst, lhs: lhs, rhs: rhs, literal: literalValue,
+         overrideMask: mask, symbol: target, authored: entrySlot.authored,
+     };
 };
 
 defn decodeBodySlots(
@@ -331,6 +324,7 @@ defn encodeInstruction(instruction: Instruction) -> Int {
             + instruction.overrideMask * 10000;
     };
     when instruction.kind == 10 { term 10; };
+    when instruction.kind >= 11 { term instruction.kind; };
     term instruction.kind + instruction.dst * 10 + instruction.lhs * 100 + instruction.rhs * 1000;
 };
 

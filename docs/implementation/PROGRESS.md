@@ -421,3 +421,35 @@ Checks — final review-tree `make test BRIEV_ROOT=/home/randozart/Desktop/Proje
 Evidence — portable label `aca-001-academy-shared-project`; logs/screenshots remain outside the checkout.
 Blockers — none in AssemBLOCK. Older compiler workarounds GAP-2026-12-17-02..06 and the shared-root private-helper namespace collision remain tracked in `ISSUES.md`; this package introduced no new compiler gap.
 Next — FLOW-001 (`packages/control.md#flow-001`), *Labels and branches*.
+
+
+## FLOW-001 · active · 2026-12-18T17:38:49+01:00 · codex
+
+Baseline and plan — `9bf7880f3d40a6e1e2f8246f617bccc6b485ed7f`; clean `main`; plan [flow-001-labels-branches](../plans/2026-12-18-173849-flow-001-labels-branches.md).
+Scope — add stable labels and portable compare-and-branch control flow to `src/program.bv`, new `src/flow.bv`, the instruction catalogue, edit/project validation, execution, emission/source maps, tests and architecture docs; preserve legacy encodings and v1 fixtures.
+Checks — existing CORE/ISA/EDIT/RUN/SRC/UI/REG/SAVE/ACA baselines are the starting point; focused FLOW-001 tests and full gates pending.
+Evidence — portable label `flow-001-labels-branches`; private logs remain outside the checkout.
+Blockers — none; use the existing Briev release binary without modifying the sibling repository.
+Next — implement label/branch model and validation, then execution, emission, tests and final verification.
+
+
+## FLOW-001 · review · 2026-12-18T18:40:54+01:00 · codex
+
+Baseline and plan — `9bf7880f3d40a6e1e2f8246f617bccc6b485ed7f`; plan [flow-001-labels-branches](../plans/2026-12-18-173849-flow-001-labels-branches.md).
+Changed files — `src/flow.bv` (new), `src/program.bv`, `src/instructions.bv`, `src/edits.bv`, `src/project.bv`, `src/execution.bv`, `src/emit.bv`, `tests/flow.bv` (new), affected test fixtures, `Makefile`, `smoke.cjs`, `index.rbv` (empty-instruction shape only), architecture docs, `README.md` and queue/handoff records.
+Behavior — Instruction `symbol` carries the op's symbol operand (definition ID for calls, display name for labels, stable label ID for branches); kinds 11–22 are `label`, `jmp`, `jz`, `jnz`, `jlt`, `jle`, `jgt`, `jge`, `jlo`, `jls`, `jhi`, `jhs`. `resolveLabels` maps stable label IDs to boundaries and rejects duplicates; `validateBodyFlow` rejects missing targets, malformed shapes and inline-body control flow before publication/execution. `nextPC` selects explicit taken/fallthrough/halt successors. Execution pre-resolves entry targets, runs signed/equality/unsigned branches, returns resumable `budget` stops for infinite loops and replays exact `unitSteps`/`lastUnit` prefixes. Emission supports portable, AArch64 and RV64 spelling with half-open label/branch spans; project v1 round-trips control records while legacy fixtures stay byte-identical. The base catalogue remains 12 rows and control rows are materialized only when needed, preserving the 512-instruction browser allocation profile.
+Checks — `make test` passed 77/77 Briev tests across 12 suites, 20 legacy fixtures with 38 QEMU target runs, five-instruction AArch64/RV64 checks, new countdown control-flow AArch64/RV64 QEMU runs, 512-instruction autosave/import and portrait/Academy smoke checks. `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `git diff --check` and `praetor validate --warn` on src, docs and root passed.
+Evidence — portable label `flow-001-labels-branches`; logs remain private outside the checkout. Briev release binary SHA-256 `07b33918669cd9cc18e9b74ebcb9c679d304984eb4d9069420547426608d84c9`; the sibling checkout has unrelated dirty work and `freshness` reports stale, so this is recorded as a toolchain limitation and was not modified.
+Blockers — none in AssemBLOCK.
+Next — freeze this review tree, rerun final required checks against the recorded state, then mark FLOW-001 done and select FLOW-002.
+
+
+## FLOW-001 · done · 2026-12-18T18:42:39+01:00 · codex
+
+Baseline and plan — `9bf7880f3d40a6e1e2f8246f617bccc6b485ed7f`; plan [flow-001-labels-branches](../plans/2026-12-18-173849-flow-001-labels-branches.md).
+Changed files — `src/flow.bv`, `src/program.bv`, `src/instructions.bv`, `src/edits.bv`, `src/project.bv`, `src/execution.bv`, `src/emit.bv`, `tests/flow.bv`, affected test fixtures, `Makefile`, `smoke.cjs`, `index.rbv`, architecture docs, `README.md`, queue and handoff records.
+Behavior — stable label identities and boundaries, duplicate/missing/inline-control validation before publication or execution, portable compare-and-branch kinds 11–22 with a typed `symbol` operand, explicit `nextPC` taken/fallthrough/halt successors, resumable bounded loops, deterministic unit replay, and portable/AArch64/RV64 emission with label/branch source spans. Legacy integer encodings and all reviewed v1 project bytes remain unchanged; the 512-instruction UI/autosave/import path remains green.
+Checks — review-state `make test` passed 77/77 Briev tests across 12 suites, 20 legacy fixtures with 38 QEMU target runs, five-instruction and new countdown control-flow AArch64/RV64 QEMU runs, the 512-instruction browser/autosave check, Academy, portrait and layout smoke checks. `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `git diff --check`, and Praetor validation on src, docs and root passed. Final done-state queue/docs checks were rerun on this recorded tree.
+Evidence — portable label `flow-001-labels-branches`; private logs remain outside the checkout. Briev release binary SHA-256 `07b33918669cd9cc18e9b74ebcb9c679d304984eb4d9069420547426608d84c9`; the sibling checkout has unrelated dirty work and freshness reports stale, which is recorded as an external toolchain limitation and was not modified.
+Blockers — none in AssemBLOCK.
+Next — FLOW-002 (`packages/control.md#flow-002`), *Synchronized control-flow graph*.

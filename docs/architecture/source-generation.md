@@ -53,3 +53,23 @@ assemble source themselves.
 ## Source-first decision gate
 
 Initially the structured project is authoritative and source is a deterministic export. A lossless import experiment stores original bytes, trivia, unknown constructs and ownership of changed ranges. Test exact no-edit output, one isolated patch, rename, comments, macros, raw text, alternative syntax, CRLF and external edits. Unknown or invalid text remains editable as opaque source, with simulation disabled across unknown effects. Reject ambiguous merges without overwriting either side. Require a rebuild without the layout companion and a dated migration decision before adopting source-first storage. See [project format](project-format.md).
+
+## Control-flow emission (FLOW-001, 2026-12-18)
+
+`src/emit.bv` resolves stable branch targets to label names after flow
+validation. Portable output places labels at column zero and renders
+compare-and-branch rows at four spaces:
+
+```asm
+loop:
+    sub r0, r0, r1
+    jge r0, r1, loop
+```
+
+AArch64 output renders the same branch as `cmp x0, x1` followed by `b.ge loop`;
+RV64 renders `bge a0, a1, loop`. `jmp` becomes portable `jmp`, AArch64 `b` and
+RV64 `j`; a label becomes `name:`. Every label and branch has a half-open
+`SourceSpan` (`kind` `label` or `branch`) in both the portable and requested
+profile span lists. A missing target, duplicate label, invalid control shape or
+inline-definition control flow rejects emission before source bytes are
+published. Existing straight-line bytes and spans remain unchanged.

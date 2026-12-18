@@ -19,44 +19,44 @@ import {
 
 defn movIns(id: String, dst: Int, literal: Int) -> Instruction {
     term Instruction {
-        id: id, kind: 1, dst: dst, lhs: 0, rhs: 0, literal: literal,
-        overrideMask: 0, callTargetId: "", authored: "",
-    };
+         id: id, kind: 1, dst: dst, lhs: 0, rhs: 0, literal: literal,
+         overrideMask: 0, symbol: "", authored: "",
+     };
 };
 
 defn addIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
     term Instruction {
-        id: id, kind: 2, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
-        overrideMask: 0, callTargetId: "", authored: "",
-    };
+         id: id, kind: 2, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+         overrideMask: 0, symbol: "", authored: "",
+     };
 };
 
 defn subIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
     term Instruction {
-        id: id, kind: 3, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
-        overrideMask: 0, callTargetId: "", authored: "",
-    };
+         id: id, kind: 3, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+         overrideMask: 0, symbol: "", authored: "",
+     };
 };
 
 defn sexthIns(id: String, dst: Int, lhs: Int) -> Instruction {
     term Instruction {
-        id: id, kind: 7, dst: dst, lhs: lhs, rhs: 0, literal: 0,
-        overrideMask: 0, callTargetId: "", authored: "",
-    };
+         id: id, kind: 7, dst: dst, lhs: lhs, rhs: 0, literal: 0,
+         overrideMask: 0, symbol: "", authored: "",
+     };
 };
 
 defn callIns(id: String, target: String) -> Instruction {
     term Instruction {
-        id: id, kind: 10, dst: 0, lhs: 0, rhs: 0, literal: 0,
-        overrideMask: 0, callTargetId: target, authored: "",
-    };
+         id: id, kind: 10, dst: 0, lhs: 0, rhs: 0, literal: 0,
+         overrideMask: 0, symbol: target, authored: "",
+     };
 };
 
 defn overrideAddIns(id: String, mask: Int) -> Instruction {
     term Instruction {
-        id: id, kind: 8, dst: 0, lhs: 0, rhs: 0, literal: 0,
-        overrideMask: mask, callTargetId: "", authored: "",
-    };
+         id: id, kind: 8, dst: 0, lhs: 0, rhs: 0, literal: 0,
+         overrideMask: mask, symbol: "", authored: "",
+     };
 };
 
 defn entryDocument(instructions: List<Instruction>) -> Document {
@@ -166,17 +166,17 @@ test golden_bytes_and_target_alternatives {
     // the underlying operation spellings.
     let symbolicIns: List<Instruction> = [];
     let cargoStart: Instruction = Instruction {
-        id: "2", kind: 1, dst: 1, lhs: 0, rhs: 0, literal: 6,
-        overrideMask: 0, callTargetId: "", authored: "let cargo = 6",
-    };
+            id: "2", kind: 1, dst: 1, lhs: 0, rhs: 0, literal: 6,
+            overrideMask: 0, symbol: "", authored: "let cargo = 6",
+        };
     let cargoAdd: Instruction = Instruction {
-        id: "3", kind: 2, dst: 1, lhs: 1, rhs: 1, literal: 0,
-        overrideMask: 0, callTargetId: "", authored: "cargo += cargo",
-    };
+            id: "3", kind: 2, dst: 1, lhs: 1, rhs: 1, literal: 0,
+            overrideMask: 0, symbol: "", authored: "cargo += cargo",
+        };
     let cargoMove: Instruction = Instruction {
-        id: "4", kind: 9, dst: 0, lhs: 1, rhs: 0, literal: 0,
-        overrideMask: 0, callTargetId: "", authored: "r0 = cargo",
-    };
+            id: "4", kind: 9, dst: 0, lhs: 1, rhs: 0, literal: 0,
+            overrideMask: 0, symbol: "", authored: "r0 = cargo",
+        };
     symbolicIns <- cargoStart;
     symbolicIns <- cargoAdd;
     symbolicIns <- cargoMove;

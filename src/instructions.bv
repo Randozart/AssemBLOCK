@@ -94,7 +94,7 @@ defn catalogueProvenance() -> String {
     term "core-001-legacy+briev-bad-isa-2026-09-21+briev-b68306ffa";
 };
 
-defn catalogue() -> List<OpSpec> {
+defn baseCatalogue() -> List<OpSpec> {
     let p: String = catalogueProvenance();
     let ops: List<OpSpec> = [];
     ops <- OpSpec {
@@ -178,6 +178,93 @@ defn catalogue() -> List<OpSpec> {
     term ops;
 };
 
+defn controlCatalogue() -> List<OpSpec> {
+    let p: String = catalogueProvenance();
+    let ops: List<OpSpec> = [];
+    // Portable compare-and-branch family from Briev's reviewed .bad core ISA.
+    // Each conditional row takes register A, register B and a stable label ID.
+    ops <- OpSpec {
+        key: "label", kind: 11, mnemonic: "label", aarch64: "", riscv64: "",
+        category: "control", search: "label marker boundary symbol", arity: 1,
+        usesLiteral: false, readsLhs: false, readsRhs: false, writesDst: false,
+        profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
+    };
+    ops <- OpSpec {
+        key: "jmp", kind: 12, mnemonic: "jmp", aarch64: "b", riscv64: "j",
+        category: "control", search: "jump branch unconditional control", arity: 1,
+        usesLiteral: false, readsLhs: false, readsRhs: false, writesDst: false,
+        profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
+    };
+    ops <- OpSpec {
+        key: "jz", kind: 13, mnemonic: "jz", aarch64: "b.eq", riscv64: "beq",
+        category: "control", search: "branch equal zero compare control", arity: 3,
+        usesLiteral: false, readsLhs: true, readsRhs: true, writesDst: false,
+        profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
+    };
+    ops <- OpSpec {
+        key: "jnz", kind: 14, mnemonic: "jnz", aarch64: "b.ne", riscv64: "bne",
+        category: "control", search: "branch not equal zero compare control", arity: 3,
+        usesLiteral: false, readsLhs: true, readsRhs: true, writesDst: false,
+        profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
+    };
+    ops <- OpSpec {
+        key: "jlt", kind: 15, mnemonic: "jlt", aarch64: "b.lt", riscv64: "blt",
+        category: "control", search: "branch less signed compare control", arity: 3,
+        usesLiteral: false, readsLhs: true, readsRhs: true, writesDst: false,
+        profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
+    };
+    ops <- OpSpec {
+        key: "jle", kind: 16, mnemonic: "jle", aarch64: "b.le", riscv64: "ble",
+        category: "control", search: "branch less equal signed compare control", arity: 3,
+        usesLiteral: false, readsLhs: true, readsRhs: true, writesDst: false,
+        profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
+    };
+    ops <- OpSpec {
+        key: "jgt", kind: 17, mnemonic: "jgt", aarch64: "b.gt", riscv64: "bgt",
+        category: "control", search: "branch greater signed compare control", arity: 3,
+        usesLiteral: false, readsLhs: true, readsRhs: true, writesDst: false,
+        profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
+    };
+    ops <- OpSpec {
+        key: "jge", kind: 18, mnemonic: "jge", aarch64: "b.ge", riscv64: "bge",
+        category: "control", search: "branch greater equal signed compare control", arity: 3,
+        usesLiteral: false, readsLhs: true, readsRhs: true, writesDst: false,
+        profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
+    };
+    ops <- OpSpec {
+        key: "jlo", kind: 19, mnemonic: "jlo", aarch64: "b.lo", riscv64: "bltu",
+        category: "control", search: "branch below unsigned compare control", arity: 3,
+        usesLiteral: false, readsLhs: true, readsRhs: true, writesDst: false,
+        profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
+    };
+    ops <- OpSpec {
+        key: "jls", kind: 20, mnemonic: "jls", aarch64: "b.ls", riscv64: "bgeu",
+        category: "control", search: "branch below equal unsigned compare control", arity: 3,
+        usesLiteral: false, readsLhs: true, readsRhs: true, writesDst: false,
+        profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
+    };
+    ops <- OpSpec {
+        key: "jhi", kind: 21, mnemonic: "jhi", aarch64: "b.hi", riscv64: "bltu",
+        category: "control", search: "branch above unsigned compare control", arity: 3,
+        usesLiteral: false, readsLhs: true, readsRhs: true, writesDst: false,
+        profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
+    };
+    ops <- OpSpec {
+        key: "jhs", kind: 22, mnemonic: "jhs", aarch64: "b.hs", riscv64: "bgeu",
+        category: "control", search: "branch above equal unsigned compare control", arity: 3,
+        usesLiteral: false, readsLhs: true, readsRhs: true, writesDst: false,
+        profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
+    };
+    term ops;
+};
+
+defn catalogue() -> List<OpSpec> {
+    let ops: List<OpSpec> = baseCatalogue();
+    let extra: List<OpSpec> = controlCatalogue();
+    foreach op in extra { ops <- op; };
+    term ops;
+};
+
 // Profile 0 is the portable view; 1 is AArch64 and 2 is RV64. Bit 1 of
 // profileMask means AArch64, bit 2 means RV64; portable requires both.
 defn profileSupports(mask: Int, profile: Int) -> Bool {
@@ -187,20 +274,29 @@ defn profileSupports(mask: Int, profile: Int) -> Bool {
     term false;
 };
 
+defn withAvailability(opSpec: OpSpec, profile: Int) -> OpSpec {
+    let available: Bool = profileSupports(opSpec.profileMask, profile);
+    term OpSpec {
+        key: opSpec.key, kind: opSpec.kind, mnemonic: opSpec.mnemonic,
+        aarch64: opSpec.aarch64, riscv64: opSpec.riscv64, category: opSpec.category,
+        search: opSpec.search, arity: opSpec.arity, usesLiteral: opSpec.usesLiteral,
+        readsLhs: opSpec.readsLhs, readsRhs: opSpec.readsRhs, writesDst: opSpec.writesDst,
+        profileMask: opSpec.profileMask, effectKnown: opSpec.effectKnown,
+        provenance: opSpec.provenance, known: true, available: available,
+    };
+};
+
+// Legacy lookups stay on the original 12-row catalogue; control rows are
+// materialized only when the requested key is not found there. This keeps the
+// straight-line editor hot path at its reviewed allocation profile.
 defn lookup(key: String, profile: Int) -> OpSpec {
-    let all: List<OpSpec> = catalogue();
-    foreach opSpec in all {
-        when opSpec.key == key {
-            let available: Bool = profileSupports(opSpec.profileMask, profile);
-            term OpSpec {
-                key: opSpec.key, kind: opSpec.kind, mnemonic: opSpec.mnemonic,
-                aarch64: opSpec.aarch64, riscv64: opSpec.riscv64, category: opSpec.category,
-                search: opSpec.search, arity: opSpec.arity, usesLiteral: opSpec.usesLiteral,
-                readsLhs: opSpec.readsLhs, readsRhs: opSpec.readsRhs, writesDst: opSpec.writesDst,
-                profileMask: opSpec.profileMask, effectKnown: opSpec.effectKnown,
-                provenance: opSpec.provenance, known: true, available: available,
-            };
-        };
+    let base: List<OpSpec> = baseCatalogue();
+    foreach opSpec in base {
+        when opSpec.key == key { term withAvailability(opSpec, profile); };
+    };
+    let control: List<OpSpec> = controlCatalogue();
+    foreach opSpec in control {
+        when opSpec.key == key { term withAvailability(opSpec, profile); };
     };
     term OpSpec {
         key: key, kind: 0, mnemonic: "", aarch64: "", riscv64: "",
@@ -214,7 +310,9 @@ defn keyForKind(kind: Int) -> String {
     term match kind {
         1 => "mov.imm", 2 => "add", 3 => "sub", 4 => "and", 5 => "or",
         6 => "xor", 7 => "sexth", 8 => "add.double", 9 => "mov.reg",
-        10 => "call.defined", _ => "unknown",
+        10 => "call.defined", 11 => "label", 12 => "jmp", 13 => "jz",
+        14 => "jnz", 15 => "jlt", 16 => "jle", 17 => "jgt", 18 => "jge",
+        19 => "jlo", 20 => "jls", 21 => "jhi", 22 => "jhs", _ => "unknown",
     };
 };
 
@@ -292,7 +390,9 @@ defn effects(opSpec: OpSpec, args: OpArgs) -> EffectSet {
     when opSpec.readsLhs { reads <- args.lhs; };
     when opSpec.readsRhs { reads <- args.rhs; };
     when opSpec.writesDst { writes <- args.dst; };
-    term EffectSet { reads: reads, writes: writes, flags: "none", memory: "none", known: true };
+    let flagEffect: String = "none";
+    when opSpec.kind >= 13 && opSpec.kind <= 22 { flagEffect = "compare"; };
+    term EffectSet { reads: reads, writes: writes, flags: flagEffect, memory: "none", known: true };
 };
 
 defn roleForEffects(effect: EffectSet, id: Int) -> String {

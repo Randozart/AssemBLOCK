@@ -49,9 +49,9 @@ defn stringIds(count: Int) -> List<String> {
 
 defn movIns(id: String, dst: Int, literal: Int) -> Instruction {
     term Instruction {
-        id: id, kind: 1, dst: dst, lhs: 0, rhs: 0, literal: literal,
-        overrideMask: 0, callTargetId: "", authored: "",
-    };
+         id: id, kind: 1, dst: dst, lhs: 0, rhs: 0, literal: literal,
+         overrideMask: 0, symbol: "", authored: "",
+     };
 };
 
 defn documentWith(count: Int) -> Document {

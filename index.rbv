@@ -417,9 +417,9 @@ defn instructionAtPosition(document: Document, oneBased: Int) -> Instruction {
     let index: Int = oneBased - 1;
     when index < 0 || index >= body.instructions::Length {
         term Instruction {
-            id: "", kind: 0, dst: 0, lhs: 0, rhs: 0, literal: 0,
-            overrideMask: 0, callTargetId: "", authored: "",
-        };
+             id: "", kind: 0, dst: 0, lhs: 0, rhs: 0, literal: 0,
+             overrideMask: 0, symbol: "", authored: "",
+         };
     };
     term body.instructions[index];
 };
@@ -433,9 +433,9 @@ defn instructionById(document: Document, instructionId: String) -> Instruction {
     let index: Int = findInstructionIndex(body.instructions, instructionId);
     when index < 0 {
         term Instruction {
-            id: "", kind: 0, dst: 0, lhs: 0, rhs: 0, literal: 0,
-            overrideMask: 0, callTargetId: "", authored: "",
-        };
+             id: "", kind: 0, dst: 0, lhs: 0, rhs: 0, literal: 0,
+             overrideMask: 0, symbol: "", authored: "",
+         };
     };
     term body.instructions[index];
 };
@@ -461,7 +461,7 @@ defn instructionLiteralAt(document: Document, oneBased: Int) -> Int {
     term instructionAtPosition(document, oneBased).literal;
 };
 defn instructionCallTargetAt(document: Document, oneBased: Int) -> String {
-    term instructionAtPosition(document, oneBased).callTargetId;
+    term instructionAtPosition(document, oneBased).symbol;
 };
 
 defn slotOfId(document: Document, instructionId: String) -> Int {

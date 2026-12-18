@@ -63,3 +63,37 @@ Keep source order authoritative and make listing and graph projections reversibl
 ## Migration fixture
 
 Start with MOV 6, ADD self and MOV 9, IDs A, B and C. Override B on both targets. Move C before B, patch A to 17, then undo the patch. Expect A,C,B with both alternatives still attached to B. Deleting a referenced label fails without changing this order. A copy of B gets a new identity. Slot positions, together with the legacy integer encoding, must never become the on-disk ID.
+
+## Control flow (FLOW-001, 2026-12-18)
+
+`src/flow.bv` adds labels and the portable compare-and-branch family. The
+typed `Instruction` keeps its ordered, stable ID and stores its operation's
+symbol operand in `symbol`: a call uses the definition ID, a label marker uses
+its display name, and a branch uses the stable target label ID. Operation kinds
+11–22 are `label`, `jmp`, `jz`, `jnz`, `jlt`, `jle`, `jgt`, `jge`, `jlo`,
+`jls`, `jhi` and `jhs`; legacy kinds 1–10 and their CORE-001 encodings remain
+unchanged.
+
+A label marker is an instruction record with ID, name and zero-based boundary
+position; its ID is its identity. Moving or renaming a label therefore keeps
+the identity, while branches continue to reference that ID. `resolveLabels(body)
+-> Result<LabelMap, List<Diagnostic>>` returns `LabelBoundary { labelId, name,
+boundary }` entries and rejects duplicate or malformed names. `validateBodyFlow`
+also rejects missing targets, malformed branch shapes, source symbols on
+non-symbol operations and control flow inside inline definitions. The edit
+validator, project validator, emitter and execution preparation all run this
+validation before publishing or executing a candidate.
+
+`nextPC(state, instruction) -> FlowResult` takes a `FlowState` carrying the
+current boundary, instruction count, registers, width and resolved labels. A
+conditional branch has exactly two successors: the resolved label boundary when
+its condition is true and `pc + 1` when false; `jmp` has only the label
+successor; falling past the body halts. Signed conditions (`jlt`, `jle`, `jgt`,
+`jge`) compare canonical signed values and unsigned conditions (`jlo`, `jls`,
+`jhi`, `jhs`) order raw fixed-width bit patterns; equality is shared. A missing
+target is a fault rather than a silent fallthrough.
+
+Inline definitions remain straight-line in FLOW-001. Control flow in an inline
+body is rejected explicitly with `inline-control-flow`; reusable-routine
+expansion (DEF-001) will own its label hygiene rather than inheriting entry
+boundaries.

@@ -118,3 +118,22 @@ Autosave is debounced: committed edits mark the session unsaved immediately and 
 ## Separation
 
 Project content, build profiles, asset manifests and deterministic tests are shareable. Selection, open tracks, inspector layout and machine paths stay local. Academy attempts are versioned by assignment and stored separately under `assemblock:v1:academy:<assignmentId>:v<version>:attempt:<slot>` as canonical project snapshots; scores are never stored and are recomputed by the evaluator from the program and canonical fixtures. At most eight credited attempts are retained per assignment/version. Forking a project copy carries its document and fixture/profile metadata but does not copy or grant Academy stars. Returning from Developer rechecks the shared program through the Academy evaluator; opening Developer alone awards nothing. Importing a project cannot alter Academy attempts, bests or stage unlocks, and arbitrary progress keys are ignored. The planned source-first decision is in [source generation](source-generation.md).
+
+## Control-flow v1 fields (FLOW-001, 2026-12-18)
+
+The closed v1 instruction record now accepts optional control operations while
+keeping every existing fixture byte-identical. A label marker is
+`{"op":"label","args":[{"name":"loop"}],"overrides":{}}`; `jmp` is
+`{"op":"jmp","args":[{"label":"7"}],"overrides":{}}`; and a conditional branch
+is `{"op":"jge","args":[{"reg":"r0"},{"reg":"r1"},{"label":"4"}],"overrides":{}}`
+(the keys are `jz`, `jnz`, `jlt`, `jle`, `jgt`, `jge`, `jlo`, `jls`, `jhi` and
+`jhs`). The `label` operand is always a canonical stable label ID, never an
+ordinal or editable label name. A label marker's stable ID is its instruction
+`id`; its name lives in the `name` operand.
+
+Decoding, `validateProject` and the live `Document` validators check duplicate
+label names, missing targets, malformed branch operands and the inline-body
+control restriction before a candidate can replace state. No new fields are
+emitted for legacy operations, so the reviewed shipment and long fixtures
+continue to round-trip byte-for-byte. The 2 MiB native project limit and the
+browser's full 512-instruction autosave/import coverage remain in force.

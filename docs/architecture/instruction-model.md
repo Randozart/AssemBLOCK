@@ -114,3 +114,26 @@ Read the low digit first, handling the empty and call sentinels. Destination is 
 - An ADD with equal inputs may carry the existing LSL and SLLI alternatives. Changing one input must fail until all conflicting alternatives are removed. Check hidden targets too. The fact that two results agree does not establish matching live flags or clobbers.
 - Symbols are allocated by the compiler. Report the allocated register only where trace or allocation evidence exists. Account for aliasing, preservation across calls, spills and raw clobbers. Pinning a physical register constrains that target. Reject conflicts and profile changes that invalidate pins.
 - Specify fixed-width modular arithmetic, signed interpretation, shifts at and beyond width, rounding, saturation and floating-point exceptions per operation before exposing it. An implementation unable to represent the required width must report unsupported.
+
+## Control catalogue (FLOW-001, 2026-12-18)
+
+`src/instructions.bv` now catalogues the Briev-reviewed portable control family
+with keys `label`, `jmp`, `jz`, `jnz`, `jlt`, `jle`, `jgt`, `jge`, `jlo`,
+`jls`, `jhi` and `jhs` (kinds 11–22). `label` takes a name; `jmp` takes a
+stable label ID; each conditional row takes register A, register B and a stable
+label ID through the instruction's `symbol` operand. Conditional rows read both
+registers before the branch and report the `compare` flag effect; label and
+jump rows have no register writes. Equality and signed/unsigned ordering follow
+the same width-aware relations used by `nextPC`.
+
+The target columns match Briev's `.bad` core ISA: AArch64 renders `cmp` followed
+by `b`/`b.eq`/`b.ne`/`b.lt`/`b.le`/`b.gt`/`b.ge`/`b.lo`/`b.ls`/`b.hi`/`b.hs`;
+RV64 renders direct `beq`/`bne`/`blt`/`ble`/`bgt`/`bge`/`bltu`/`bgeu` branches
+(with the reviewed swapped-operand forms for `jls` and `jhi`) and `j` for the
+unconditional transfer. Portable source uses the mnemonic plus `r0`/`r1` and
+the resolved label name.
+
+`lookup` scans the twelve-row base catalogue first and materializes the control
+rows only when the key is not found there. This keeps the straight-line editor
+hot path at the same allocation profile as before FLOW-001; `catalogue()` still
+returns the complete reviewed list for inspection and tests.

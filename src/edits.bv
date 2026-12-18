@@ -15,6 +15,7 @@ import {
     findInstructionIndex,
     makeDiagnostic
 } from "./program.bv";
+import { validateBodyFlow } from "./flow.bv";
 
 struct InsertCommand {
     bodyId: String;
@@ -208,7 +209,8 @@ defn instructionEquals(left: Instruction, right: Instruction) -> Bool {
     when left.rhs != right.rhs { term false; };
     when left.literal != right.literal { term false; };
     when left.overrideMask != right.overrideMask { term false; };
-    when left.callTargetId != right.callTargetId { term false; };
+    when left.symbol != right.symbol { term false; };
+
     when left.authored != right.authored { term false; };
     term true;
 };
@@ -256,12 +258,18 @@ defn validateDocument(document: Document) -> List<Diagnostic> {
         };
     };
     foreach body in document.bodies {
+        let hasControl: Bool = false;
         foreach instruction in body.instructions {
+            when instruction.kind >= 11 && instruction.kind <= 22 { hasControl = true; };
             when instruction.kind == 10 {
-                when findDefinitionIndex(document.definitions, instruction.callTargetId) < 0 {
+                when findDefinitionIndex(document.definitions, instruction.symbol) < 0 {
                     errors <- editsError("dangling-call", "Instruction references a missing definition.", instruction.id);
                 };
             };
+        };
+        when hasControl {
+            let flowErrors: List<Diagnostic> = validateBodyFlow(body);
+            foreach flowError in flowErrors { errors <- flowError; };
         };
     };
     term errors;
@@ -304,9 +312,9 @@ defn instructionAt(body: Body, oneBased: Int) -> Instruction {
     let index: Int = oneBased - 1;
     when index < 0 || index >= body.instructions::Length {
         term Instruction {
-            id: "", kind: 0, dst: 0, lhs: 0, rhs: 0, literal: 0,
-            overrideMask: 0, callTargetId: "", authored: "",
-        };
+             id: "", kind: 0, dst: 0, lhs: 0, rhs: 0, literal: 0,
+             overrideMask: 0, symbol: "", authored: "",
+         };
     };
     term body.instructions[index];
 };
@@ -357,10 +365,9 @@ defn finishInsert(document: Document, payload: InsertCommand, newId: String, nex
     let ownedId: String = newId + "";
     let template: Instruction = payload.instruction;
     let inserted: Instruction = Instruction {
-        id: ownedId, kind: template.kind, dst: template.dst, lhs: template.lhs, rhs: template.rhs,
-        literal: template.literal, overrideMask: template.overrideMask,
-        callTargetId: template.callTargetId, authored: template.authored,
-    };
+            id: ownedId, kind: template.kind, dst: template.dst, lhs: template.lhs, rhs: template.rhs, literal: template.literal,
+            overrideMask: template.overrideMask, symbol: template.symbol, authored: template.authored,
+        };
     let nextInstructions: List<Instruction> = [];
     foreach i in 0..body.instructions::Length {
         when i == beforeIndex { nextInstructions <- inserted; };
@@ -405,11 +412,9 @@ defn applyPatch(document: Document, payload: PatchCommand) -> Result<EditResult,
         term Err(oneError("patch-kind-mismatch", "Patch keeps the operation; use replace to change it.", payload.instructionId));
     };
     let replacement: Instruction = Instruction {
-        id: old.id, kind: old.kind,
-        dst: payload.instruction.dst, lhs: payload.instruction.lhs, rhs: payload.instruction.rhs,
-        literal: payload.instruction.literal, overrideMask: payload.instruction.overrideMask,
-        callTargetId: payload.instruction.callTargetId, authored: payload.instruction.authored,
-    };
+            id: old.id, kind: old.kind, dst: payload.instruction.dst, lhs: payload.instruction.lhs, rhs: payload.instruction.rhs, literal: payload.instruction.literal,
+            overrideMask: payload.instruction.overrideMask, symbol: payload.instruction.symbol, authored: payload.instruction.authored,
+        };
     when instructionEquals(old, replacement) {
         let inverse: EditCommand = Patch(PatchCommand { bodyId: payload.bodyId, instructionId: old.id, instruction: old });
         term noOpResult(document, inverse, old.id);
@@ -443,15 +448,13 @@ defn applyReplace(document: Document, payload: ReplaceCommand) -> Result<EditRes
     };
     let old: Instruction = body.instructions[index];
     let normalizedCall: String = match payload.instruction.kind {
-        10 => payload.instruction.callTargetId,
+        10 => payload.instruction.symbol,
         _ => "",
     };
     let replacement: Instruction = Instruction {
-        id: old.id, kind: payload.instruction.kind,
-        dst: payload.instruction.dst, lhs: payload.instruction.lhs, rhs: payload.instruction.rhs,
-        literal: payload.instruction.literal, overrideMask: payload.instruction.overrideMask,
-        callTargetId: normalizedCall, authored: payload.instruction.authored,
-    };
+            id: old.id, kind: payload.instruction.kind, dst: payload.instruction.dst, lhs: payload.instruction.lhs, rhs: payload.instruction.rhs, literal: payload.instruction.literal,
+            overrideMask: payload.instruction.overrideMask, symbol: payload.instruction.symbol, authored: payload.instruction.authored,
+        };
     when instructionEquals(old, replacement) {
         let inverse: EditCommand = Replace(ReplaceCommand { bodyId: payload.bodyId, instructionId: old.id, instruction: old });
         term noOpResult(document, inverse, old.id);
@@ -626,9 +629,9 @@ defn finishExtract(document: Document, payload: ExtractCommand, ids: ExtractIds)
         when i >= startIndex && i <= endIndex { extracted <- body.instructions[i]; };
     };
     let call: Instruction = Instruction {
-        id: ids.callId, kind: 10, dst: 0, lhs: 0, rhs: 0, literal: 0,
-        overrideMask: 0, callTargetId: ids.definitionId, authored: "",
-    };
+            id: ids.callId, kind: 10, dst: 0, lhs: 0, rhs: 0, literal: 0,
+            overrideMask: 0, symbol: ids.definitionId, authored: "",
+        };
     let nextInstructions: List<Instruction> = [];
     foreach i in 0..body.instructions::Length {
         when i == startIndex { nextInstructions <- call; };
@@ -671,7 +674,7 @@ defn countCallsTo(document: Document, definitionId: String) -> Int {
     let total: Int = 0;
     foreach body in document.bodies {
         foreach instruction in body.instructions {
-            when instruction.kind == 10 && instruction.callTargetId == definitionId { total += 1; };
+            when instruction.kind == 10 && instruction.symbol == definitionId { total += 1; };
         };
     };
     term total;
@@ -705,7 +708,7 @@ defn applyUnextract(document: Document, payload: UnextractCommand) -> Result<Edi
         term Err(oneError("missing-instruction", "The call to restore is not in this body.", payload.callId));
     };
     let call: Instruction = body.instructions[callIndex];
-    when call.kind != 10 || call.callTargetId != payload.definitionId {
+    when call.kind != 10 || call.symbol != payload.definitionId {
         term Err(oneError("invalid-call", "The selected instruction does not call that definition.", payload.callId));
     };
     let nextInstructions: List<Instruction> = [];
@@ -855,11 +858,9 @@ defn stampRestoredInstructions(document: Document, bodyId: String, instructions:
         };
         used <- id;
         stamped <- Instruction {
-            id: id, kind: instruction.kind, dst: instruction.dst, lhs: instruction.lhs,
-            rhs: instruction.rhs, literal: instruction.literal,
-            overrideMask: instruction.overrideMask, callTargetId: instruction.callTargetId,
-            authored: instruction.authored,
-        };
+              id: id, kind: instruction.kind, dst: instruction.dst, lhs: instruction.lhs, rhs: instruction.rhs, literal: instruction.literal,
+              overrideMask: instruction.overrideMask, symbol: instruction.symbol, authored: instruction.authored,
+          };
     };
     term Ok((stamped, nextId));
 };

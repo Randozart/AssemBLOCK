@@ -67,3 +67,27 @@ The current smoke test compiles trusted fixtures only. Do not turn it into a pub
 Keep simple prefix replay until a bounded snapshot and event log passes equivalent forward, reverse and branch-after-edit tests. Invalidate the future on edits. Do not reissue external I/O when replaying. State outside the captured boundary disables reverse step with a reason. Show inline expansion steps separately from a call-level step.
 
 The hosted machine specifies pixel format, stride, frame boundaries, input timestamps, audio sample clock, seed streams and project-scoped file operations. Simulation advances on fixed ticks independent of presentation. Compare state at tick boundaries across presentation rates. Attach profile samples to source identities through the build map, retaining unknown attribution. Emulated instruction counts cannot predict native time.
+
+## Control flow and replay (FLOW-001, 2026-12-18)
+
+`prepare` resolves the entry body's labels and encodes each control step's
+resolved target boundary, condition operands and control kind into the ordered
+`ExecStep` payload. Straight-line programs keep a single preparation pass and
+do not retain a label table in the session. Entry control flow is prevalidated,
+so a missing or duplicate symbol fails before any instruction executes.
+
+A label marker and both branch forms have no register write and count as one
+executed step. After a block or expanded step commits, the execution module
+asks `nextPCResolved` for the successor: a taken conditional branch jumps to the
+pre-resolved label boundary, a false condition falls through, `jmp` always
+jumps, and falling past the entry body halts. Arithmetic flags and the last
+write are unchanged by a branch, and a fault publishes no partial offending
+write.
+
+`run` counts committed units against its budget. A loop that keeps taking its
+back edge returns `stop == "budget"` with an unhalted session whose exact block
+or micro cursor can be resumed by another `run`/`step`. `Session` tracks the
+committed unit count and last unit; `back` deterministically replays
+`unitSteps - 1` units and `reset` replays zero, preserving exact state across
+loop iterations and both stepping units. Inline definitions remain straight-line
+and control flow inside them is rejected before execution.

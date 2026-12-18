@@ -200,9 +200,9 @@ test custom_call_binds_definition_and_round_trips {
     expect ins::Length == 3;
     expect ins[0].kind == 1;
     expect ins[1].kind == 10;
-    expect ins[1].callTargetId == "5";
+    expect ins[1].symbol == "5";
     expect ins[2].kind == 10;
-    expect ins[2].callTargetId == "5";
+    expect ins[2].symbol == "5";
     let encoded: List<Int> = encodedOrEmpty(document);
     expect encoded::Length == 3;
     expect encoded[0] == 601;
