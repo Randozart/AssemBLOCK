@@ -206,7 +206,14 @@ defn aarch64Register(index: Int) -> RegisterSpec {
     };
 };
 
-defn aarch64Special(storage: String, canonical: String, aliases: List<String>, access: String, preserved: String, abi: String) -> RegisterSpec {
+defn aarch64Special(
+    storage: String,
+    canonical: String,
+    aliases: List<String>,
+    access: String,
+    preserved: String,
+    abi: String
+) -> RegisterSpec {
     term RegisterSpec {
         profile: 1,
         storageId: storage,

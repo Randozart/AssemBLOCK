@@ -1239,7 +1239,9 @@ txn track(n: Int) [true][targetMenu == false] {
     when n == 1 { armVisible = !armVisible; };
     when n == 2 { rvVisible = !rvVisible; };
     targetMenu = false;
-    noResults = !(showMove || showAdd || showSub || showAnd || showOr || showXor || showSign || (showArm && armVisible) || (showShift && rvVisible) || showSymbol);
+    noResults = !(showMove || showAdd || showSub || showAnd || showOr
+        || showXor || showSign || (showArm && armVisible)
+        || (showShift && rvVisible) || showSymbol);
     sync_view(0);
     term;
 }
@@ -1256,7 +1258,9 @@ txn search(text: String) [true][query == text] {
     showArm = searchMatches("add.double.aarch64", q);
     showShift = searchMatches("add.double.riscv64", q);
     showSymbol = searchMatches("sample.symbolic-cargo", q);
-    noResults = !(showMove || showAdd || showSub || showAnd || showOr || showXor || showSign || (showArm && armVisible) || (showShift && rvVisible) || showSymbol);
+    noResults = !(showMove || showAdd || showSub || showAnd || showOr
+        || showXor || showSign || (showArm && armVisible)
+        || (showShift && rvVisible) || showSymbol);
     term;
 }
 txn set_dest(n: Int) [true][destination == n] { destination = n; term; }
@@ -2737,7 +2741,10 @@ txn edit(command: Int) [true][count >= 0] {
             };
             when op > 0 && op != original {
                 editing = false;
-                let replacement: Instruction = instructionFromOp(op, instructionCallTargetAt(documents[0], activeIndex));
+                let replacement: Instruction = instructionFromOp(
+                    op,
+                    instructionCallTargetAt(documents[0], activeIndex)
+                );
                 let command: EditCommand = dispatch(PatchAt(PatchGesture {
                     bodyId: documents[0].entryBodyId,
                     instructionId: originalId,
@@ -2807,7 +2814,11 @@ txn edit(command: Int) [true][count >= 0] {
 
     when blockedSymbolic == 0 && handled == 0 && cmd == 5 {
         handled = 1;
-        let outcome: Result<HistoryResult, List<Diagnostic>> = historyUndo(documents[0], documents[0].revision, history);
+        let outcome: Result<HistoryResult, List<Diagnostic>> = historyUndo(
+            documents[0],
+            documents[0].revision,
+            history
+        );
         match outcome {
             Ok(undoResult) => {
                 documents = [undoResult.result.document];
@@ -2835,7 +2846,11 @@ txn edit(command: Int) [true][count >= 0] {
 
     when blockedSymbolic == 0 && handled == 0 && cmd == 6 {
         handled = 1;
-        let outcome: Result<HistoryResult, List<Diagnostic>> = historyRedo(documents[0], documents[0].revision, history);
+        let outcome: Result<HistoryResult, List<Diagnostic>> = historyRedo(
+            documents[0],
+            documents[0].revision,
+            history
+        );
         match outcome {
             Ok(redoResult) => {
                 documents = [redoResult.result.document];

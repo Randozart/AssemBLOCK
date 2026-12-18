@@ -131,17 +131,19 @@ defn ramRegionAligned(
     };
 };
 
-defn addressWidthSupported(width: Int) -> Bool {
-    term width == 8 || width == 16 || width == 32;
-};
-
 // Exclusive upper limit of an address width. Addresses are nonnegative
 // unsigned values in Briev's 64-bit Int carrier; no host pointer is exposed.
 defn addressLimit(width: Int) -> Int {
-    when width == 8 { term 256; };
-    when width == 16 { term 65536; };
-    when width == 32 { term 4294967296; };
-    term 0;
+    term match width {
+        8 => 256,
+        16 => 65536,
+        32 => 4294967296,
+        _ => 0,
+    };
+};
+
+defn addressWidthSupported(width: Int) -> Bool {
+    term addressLimit(width) > 0;
 };
 
 defn addressFitsWidth(width: Int, address: Int) -> Bool {
@@ -241,22 +243,21 @@ defn map(space: AddressSpace, region: Region) -> Result<AddressSpace, List<Diagn
             region.id
         ));
     };
-    let candidate: Region = region;
-    when !addressFitsWidth(space.addressWidth, candidate.start) {
+    when !addressFitsWidth(space.addressWidth, region.start) {
         term Err(oneFault(
             "address-out-of-range",
             "The region start does not fit the address-space width.",
             region.id
         ));
     };
-    when candidate.start % candidate.alignment != 0 {
+    when region.start % region.alignment != 0 {
         term Err(oneFault(
             "misaligned-region",
             "The region start is not aligned to its declared alignment.",
             region.id
         ));
     };
-    when regionWraps(space.addressWidth, candidate.start, candidate.length) {
+    when regionWraps(space.addressWidth, region.start, region.length) {
         term Err(oneFault(
             "address-wrap",
             "The region would wrap past the end of its address space.",
@@ -264,7 +265,7 @@ defn map(space: AddressSpace, region: Region) -> Result<AddressSpace, List<Diagn
         ));
     };
     foreach existing in space.regions {
-        when regionsOverlap(existing, candidate) {
+        when regionsOverlap(existing, region) {
             term Err(oneFault(
                 "region-overlap",
                 "The region overlaps an existing mapping.",
@@ -272,7 +273,7 @@ defn map(space: AddressSpace, region: Region) -> Result<AddressSpace, List<Diagn
             ));
         };
     };
-    let regions: List<Region> = insertSorted(space.regions, candidate);
+    let regions: List<Region> = insertSorted(space.regions, region);
     term Ok(AddressSpace {
         id: space.id,
         addressWidth: space.addressWidth,
@@ -356,10 +357,12 @@ defn validAccess(access: String) -> Bool {
 };
 
 defn regionAllows(region: Region, access: String) -> Bool {
-    when access == "read" { term region.permissions.canRead; };
-    when access == "write" { term region.permissions.canWrite; };
-    when access == "execute" { term region.permissions.canExecute; };
-    term false;
+    term match access {
+        "read" => region.permissions.canRead,
+        "write" => region.permissions.canWrite,
+        "execute" => region.permissions.canExecute,
+        _ => false,
+    };
 };
 
 // Locate plus permission validation for a named access kind. MEM-002 reuses
@@ -393,7 +396,6 @@ defn locateFor(
     };
 };
 
-
 // --- MEM-002: sparse byte pages, typed loads and atomic stores ---
 
 defn typedAccessWidth(width: Int) -> Bool {
@@ -404,9 +406,22 @@ defn validSignedness(signedness: Int) -> Bool {
     term signedness == 0 || signedness == 1;
 };
 
+defn pageSize() -> Int {
+    term 32;
+};
+
+defn pageIndexForOffset(offset: Int) -> Int {
+    term offset / pageSize();
+};
+
+defn pageSlotForOffset(offset: Int) -> Int {
+    term offset % pageSize();
+};
+
+// A missing page is represented by an empty byte list; stores materialize the
+// full page lazily. Reads therefore never allocate merely to report a fault.
 defn emptyPage(index: Int) -> MemoryPage {
     let bytes: List<Int> = [];
-    foreach i in 0..32 { bytes <- 0; };
     term MemoryPage { index: index, bytes: bytes, initializedMask: 0 };
 };
 
@@ -460,16 +475,18 @@ defn pageByte(page: MemoryPage, slot: Int) -> Int {
 };
 
 defn pageByteInitialized(page: MemoryPage, slot: Int) -> Bool {
-    when slot < 0 || slot >= 32 { term false; };
+    when slot < 0 || slot >= pageSize() { term false; };
     term ((page.initializedMask >> slot) & 1) == 1;
 };
 
 defn pageWithByte(page: MemoryPage, slot: Int, value: Int) -> MemoryPage {
     let bytes: List<Int> = [];
-    foreach i in 0..32 {
+    foreach i in 0..pageSize() {
         when i == slot { bytes <- value; };
-        when i != slot && i < page.bytes::Length { bytes <- page.bytes[i]; };
-        when i != slot && i >= page.bytes::Length { bytes <- 0; };
+        when i != slot {
+            when i < page.bytes::Length { bytes <- page.bytes[i]; };
+            when i >= page.bytes::Length { bytes <- 0; };
+        };
     };
     let mask: Int = page.initializedMask | (1 << slot);
     term MemoryPage { index: page.index, bytes: bytes, initializedMask: mask };
@@ -512,12 +529,18 @@ defn decodeLittleEndian(bytes: List<Int>) -> Int {
     term bits;
 };
 
-defn signedValue(bits: Int, width: Int, signedness: Int) -> Int {
-    when signedness == 0 { term bits; };
+defn signExtend(bits: Int, width: Int) -> Int {
     let totalBits: Int = width * 8;
     let signBit: Int = 1 << (totalBits - 1);
     when (bits & signBit) == 0 { term bits; };
     term bits - (1 << totalBits);
+};
+
+defn signedValue(bits: Int, width: Int, signedness: Int) -> Int {
+    term match signedness {
+        0 => bits,
+        _ => signExtend(bits, width),
+    };
 };
 
 // Read 1, 2 or 4 initialized little-endian bytes. `bits` is always the raw
@@ -556,8 +579,11 @@ defn load(
             let bytes: List<Int> = [];
             foreach i in 0..width {
                 let offset: Int = location.offset + i;
-                let page: MemoryPage = pageAt(location.region.pages, offset / 32);
-                let slot: Int = offset % 32;
+                let page: MemoryPage = pageAt(
+                    location.region.pages,
+                    pageIndexForOffset(offset)
+                );
+                let slot: Int = pageSlotForOffset(offset);
                 when !pageByteInitialized(page, slot) {
                     term Err(oneFault(
                         "uninitialized",
@@ -619,8 +645,8 @@ defn store(
             let afterBytes: List<Int> = [];
             foreach i in 0..width {
                 let offset: Int = location.offset + i;
-                let pageIndex: Int = offset / 32;
-                let slot: Int = offset % 32;
+                let pageIndex: Int = pageIndexForOffset(offset);
+                let slot: Int = pageSlotForOffset(offset);
                 let page: MemoryPage = pageAt(stagedPages, pageIndex);
                 beforeBytes <- pageByte(page, slot);
                 beforeInitialized <- pageByteInitialized(page, slot);

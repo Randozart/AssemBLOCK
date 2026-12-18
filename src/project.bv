@@ -422,9 +422,14 @@ defn decodeOverrideEffects(value: JsonValue, path: String) -> Result<Bool, List<
     term Ok(true);
 };
 
-defn decodeOverrideSequence(value: JsonValue, path: String, expectedOp: String, dst: Int, lhs: Int, limits: ProjectLimits)
-    -> Result<Bool, List<Diagnostic>>
-{
+defn decodeOverrideSequence(
+    value: JsonValue,
+    path: String,
+    expectedOp: String,
+    dst: Int,
+    lhs: Int,
+    limits: ProjectLimits
+) -> Result<Bool, List<Diagnostic>> {
     let shape: Result<List<(String, JsonValue)>, List<Diagnostic>> = validateObject(value, ["op", "args"], path);
     let fields: List<(String, JsonValue)> = match shape {
         Ok(inner) => inner,
@@ -510,9 +515,15 @@ defn decodeOverrideEntry(value: JsonValue, path: String, targetKey: String, dst:
     term Ok(sequenceOk && effectsOk);
 };
 
-defn decodeOverrides(value: JsonValue, path: String, allowShift: Bool, dst: Int, lhs: Int, rhs: Int, limits: ProjectLimits)
-    -> Result<Int, List<Diagnostic>>
-{
+defn decodeOverrides(
+    value: JsonValue,
+    path: String,
+    allowShift: Bool,
+    dst: Int,
+    lhs: Int,
+    rhs: Int,
+    limits: ProjectLimits
+) -> Result<Int, List<Diagnostic>> {
     let shape: Result<List<(String, JsonValue)>, List<Diagnostic>> = validateObject(value, ["aarch64", "riscv64"], path);
     let fields: List<(String, JsonValue)> = match shape {
         Ok(inner) => inner,
@@ -1278,7 +1289,8 @@ defn checkInstructionShape(instruction: Instruction, path: String, limits: Proje
         when instruction.literal < 0 || instruction.literal > 65535 {
             term projectDiagnostic("literal-range", "MOV literal must be between 0 and 65535.", path + ".args[1].imm");
         };
-        when instruction.lhs != 0 || instruction.rhs != 0 || instruction.overrideMask != 0 || instruction.symbol::Length > 0 {
+        when instruction.lhs != 0 || instruction.rhs != 0
+            || instruction.overrideMask != 0 || instruction.symbol::Length > 0 {
             term projectDiagnostic("invalid-instruction-shape", "MOV immediate has unused operand fields set.", path);
         };
         term emptyProblem();
@@ -1296,7 +1308,8 @@ defn checkInstructionShape(instruction: Instruction, path: String, limits: Proje
         when instruction.dst < 0 || instruction.dst > 1 || instruction.lhs < 0 || instruction.lhs > 1 {
             term projectDiagnostic("invalid-register", "SEXTH must use r0 or r1.", path + ".args");
         };
-        when instruction.rhs != 0 || instruction.literal != 0 || instruction.overrideMask != 0 || instruction.symbol::Length > 0 {
+        when instruction.rhs != 0 || instruction.literal != 0
+            || instruction.overrideMask != 0 || instruction.symbol::Length > 0 {
             term projectDiagnostic("invalid-instruction-shape", "SEXTH has unused fields set.", path);
         };
         term emptyProblem();
@@ -1320,7 +1333,8 @@ defn checkInstructionShape(instruction: Instruction, path: String, limits: Proje
         when instruction.dst < 0 || instruction.dst > 1 || instruction.lhs < 0 || instruction.lhs > 1 {
             term projectDiagnostic("invalid-register", "Register MOV must use r0 or r1.", path + ".args");
         };
-        when instruction.rhs != 0 || instruction.literal != 0 || instruction.overrideMask != 0 || instruction.symbol::Length > 0 {
+        when instruction.rhs != 0 || instruction.literal != 0
+            || instruction.overrideMask != 0 || instruction.symbol::Length > 0 {
             term projectDiagnostic("invalid-instruction-shape", "Register MOV has unused fields set.", path);
         };
         term emptyProblem();
@@ -1423,7 +1437,9 @@ defn checkDefinitions(project: Project, limits: ProjectLimits) -> Diagnostic {
         when problem.code::Length == 0 && !isPositiveDecimal(definition.id, limits.maxIdDigits) {
             problem = projectDiagnostic("invalid-id", "Definition id must be a canonical positive decimal string.", path + ".id");
         };
-        when problem.code::Length == 0 && (definition.name::Length == 0 || definition.name::Length > limits.maxStringLength) {
+        when problem.code::Length == 0
+            && (definition.name::Length == 0
+                || definition.name::Length > limits.maxStringLength) {
             problem = projectDiagnostic("invalid-name", "Definition name must be nonempty and within the string limit.", path + ".name");
         };
         when problem.code::Length == 0 && !isPositiveDecimal(definition.bodyId, limits.maxIdDigits) {
@@ -1632,23 +1648,33 @@ defn overridesText(instruction: Instruction) -> String {
     term "{" + parts + "}";
 };
 
+defn threeRegisterArgs(instruction: Instruction) -> String {
+    term regArgText(instruction.dst) + "," + regArgText(instruction.lhs)
+        + "," + regArgText(instruction.rhs);
+};
+
+defn twoRegisterArgs(instruction: Instruction) -> String {
+    term regArgText(instruction.dst) + "," + regArgText(instruction.lhs);
+};
+
 defn instructionCompact(instruction: Instruction) -> String {
     let op: String = "unknown";
     let args: String = "";
     when instruction.kind == 1 {
         op = "mov";
-        args = regArgText(instruction.dst) + ",{\"imm\":" + quoteJson(to_string(instruction.literal)) + "}";
+        args = regArgText(instruction.dst)
+            + ",{\"imm\":" + quoteJson(to_string(instruction.literal)) + "}";
     };
     when instruction.kind == 2 || instruction.kind == 8 {
         op = "add";
-        args = regArgText(instruction.dst) + "," + regArgText(instruction.lhs) + "," + regArgText(instruction.rhs);
+        args = threeRegisterArgs(instruction);
     };
-    when instruction.kind == 3 { op = "sub"; args = regArgText(instruction.dst) + "," + regArgText(instruction.lhs) + "," + regArgText(instruction.rhs); };
-    when instruction.kind == 4 { op = "and"; args = regArgText(instruction.dst) + "," + regArgText(instruction.lhs) + "," + regArgText(instruction.rhs); };
-    when instruction.kind == 5 { op = "or"; args = regArgText(instruction.dst) + "," + regArgText(instruction.lhs) + "," + regArgText(instruction.rhs); };
-    when instruction.kind == 6 { op = "xor"; args = regArgText(instruction.dst) + "," + regArgText(instruction.lhs) + "," + regArgText(instruction.rhs); };
-    when instruction.kind == 7 { op = "sexth"; args = regArgText(instruction.dst) + "," + regArgText(instruction.lhs); };
-    when instruction.kind == 9 { op = "mov"; args = regArgText(instruction.dst) + "," + regArgText(instruction.lhs); };
+    when instruction.kind == 3 { op = "sub"; args = threeRegisterArgs(instruction); };
+    when instruction.kind == 4 { op = "and"; args = threeRegisterArgs(instruction); };
+    when instruction.kind == 5 { op = "or"; args = threeRegisterArgs(instruction); };
+    when instruction.kind == 6 { op = "xor"; args = threeRegisterArgs(instruction); };
+    when instruction.kind == 7 { op = "sexth"; args = twoRegisterArgs(instruction); };
+    when instruction.kind == 9 { op = "mov"; args = twoRegisterArgs(instruction); };
     when instruction.kind == 10 {
         op = "call";
         args = "{\"def\":" + quoteJson(instruction.symbol) + "}";

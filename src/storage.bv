@@ -643,8 +643,16 @@ defn recover(state: StorageState, projectId: String) -> RecoveryOutcome {
         let indexResult: Result<GenerationIndex, Diagnostic> = decodeIndex(rawIndex);
         match indexResult {
             Ok(index) => {
-                let currentResult: Result<Project, List<Diagnostic>> =
-                    decodeProjectEnvelope(storageGet(state, generationKey(projectId, index.current), ""), projectId, index.current);
+                let currentRaw: String = storageGet(
+                    state,
+                    generationKey(projectId, index.current),
+                    ""
+                );
+                let currentResult: Result<Project, List<Diagnostic>> = decodeProjectEnvelope(
+                    currentRaw,
+                    projectId,
+                    index.current
+                );
                 match currentResult {
                     Ok(project) => {
                         result = recoverySuccess(project, index.current, false, "", state);

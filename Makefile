@@ -1,12 +1,16 @@
 BRIEV_ROOT ?= ../briev-lang
 BRIEVC = $(abspath $(BRIEV_ROOT))/target/release/brievc
 
-.PHONY: build test
+.PHONY: build test format-check
 build:
 	mkdir -p build
 	$(BRIEVC) build $(CURDIR)/index.rbv --out $(CURDIR)/build
 
-test: build
+format-check:
+	node --test tools/check-format.test.cjs
+	node tools/check-format.cjs
+
+test: build format-check
 	$(BRIEVC) test $(CURDIR)/tests/core-002.bv
 	$(BRIEVC) test $(CURDIR)/tests/instructions.bv
 	$(BRIEVC) test $(CURDIR)/tests/calculator.bv

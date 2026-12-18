@@ -1,0 +1,67 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { checkSource, codeLength } = require('./check-format.cjs');
+
+function messages(relativePath, text) {
+    return checkSource(relativePath, text).map((issue) => issue.message);
+}
+
+test('accepts clean Briev source', () => {
+    const text = [
+        'defn identity(value: Int) -> Int {',
+        '    term value;',
+        '};',
+        ''
+    ].join('\n');
+    assert.deepEqual(messages('src/example.bv', text), []);
+});
+
+test('reports line endings, trailing whitespace, tabs and blank-line runs', () => {
+    const text = 'defn x() -> Int {\r\n\tterm 1;  \n\n\n};\n';
+    const found = messages('src/example.bv', text);
+    assert.ok(found.includes('use LF line endings'));
+    assert.ok(found.includes('remove trailing whitespace'));
+    assert.ok(found.includes('use spaces instead of tabs'));
+    assert.ok(found.includes('collapse consecutive blank lines'));
+});
+
+test('requires exactly one final newline', () => {
+    assert.ok(messages('src/a.bv', 'defn x() -> Int { term 0; };').includes('file must end with exactly one newline'));
+    assert.ok(messages('src/a.bv', 'defn x() -> Int { term 0; };\n\n').includes('file must end with exactly one newline'));
+});
+
+test('ignores string contents and line comments when measuring width', () => {
+    const longString = 'x'.repeat(200);
+    const text = [
+        `defn prompt() -> String { term "${longString}"; };`,
+        '// a deliberately long comment that exceeds the code-column budget without being code',
+        ''
+    ].join('\n');
+    assert.deepEqual(messages('src/example.bv', text), []);
+});
+
+test('flags overlong code without long strings', () => {
+    const terms = Array.from({ length: 30 }, () => 'value').join(' + ');
+    const text = `defn sum(value: Int) -> Int { term ${terms}; };\n`;
+    assert.ok(codeLength(text.trimEnd()) > 120);
+    assert.ok(messages('src/example.bv', text).includes('keep code within 120 columns'));
+});
+
+test('exempts dense view and style markup but checks surrounding code', () => {
+    const dense = `<button ${'data-value="x" '.repeat(20)}>View</button>`;
+    const text = [
+        `<view>`,
+        dense,
+        `</view>`,
+        `<style>`,
+        '.selector{color:red;' + 'padding:0;'.repeat(20) + '}',
+        `</style>`,
+        ''
+    ].join('\n');
+    assert.deepEqual(messages('index.rbv', text), []);
+
+    const longCode = `let value: Int = ${Array.from({ length: 30 }, () => '1').join(' + ')};\n`;
+    assert.ok(messages('index.rbv', longCode).includes('keep code within 120 columns'));
+});

@@ -44,6 +44,23 @@ Start here from a fresh checkout. The default assignment is **one verified packa
 - Persist projects through `src/storage.bv` generations, never by adding storage fields to the portable `Project` JSON. Keep active-copy IDs and view preferences in separate keys. Browser project decode is expected to cover the full 512-instruction editor limit; do not add byte/size guards or primitive status snapshots around the typed project/storage helpers. Keep the 512-instruction browser autosave/import smoke green.
 - Native execution of user projects requires the isolation boundary in [execution](architecture/execution-model.md). Existing local fixture tests do not provide that boundary. Keep secrets, server details, logs and deployment handoffs private.
 
+## Formatting and style
+
+- Run `make format-check` before handoff; `make test` runs it automatically.
+- Use UTF-8, LF line endings, four-space indentation for Briev/CJS, one final
+  newline, no trailing whitespace or tabs, and no consecutive blank lines.
+- Keep Briev code within 120 columns after ignoring string-literal contents
+  and trailing comments. Dense `<view>`/`<style>` markup in `index.rbv` is
+  exempt; long human-readable prompt strings may remain on one line.
+- Wrap long function signatures, calls, conditions and multi-field struct
+  literals. Keep one statement per line.
+- Use `match` for finite value dispatch (including guarded, range and `|`
+  alternatives) and early-return `when` guards for validation. For ordered
+  predicate tables, prefer the compiler's multi-branch `when { ... }` form
+  once supported rather than a chain of flag-gated `when` statements.
+- `.editorconfig` supplies the same whitespace defaults to editors; the Node
+  checker (`tools/check-format.cjs`) is the authoritative repository gate.
+
 ## Contract index
 
 [Program and edits](architecture/program-model.md) · [Instructions and operands](architecture/instruction-model.md) · [Execution](architecture/execution-model.md) · [Memory](architecture/memory-model.md) · [Source generation](architecture/source-generation.md) · [Project format](architecture/project-format.md)

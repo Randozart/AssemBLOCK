@@ -1151,7 +1151,6 @@ async function calculatorView(page) {
     console.log('Passed width-aware calculator preset, flag and export-refusal checks');
 }
 
-
 // SAVE-002: local generations, reload, independent fork, explicit exchange and
 // the visible unsaved/refusal/recovery states.
 async function autosaveAndProjectIO(page) {

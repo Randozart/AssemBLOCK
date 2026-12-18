@@ -275,7 +275,13 @@ defn validateDocument(document: Document) -> List<Diagnostic> {
     term errors;
 };
 
-defn withRevision(document: Document, revision: Int, nextId: Int, bodies: List<Body>, definitions: List<Definition>) -> Document {
+defn withRevision(
+    document: Document,
+    revision: Int,
+    nextId: Int,
+    bodies: List<Body>,
+    definitions: List<Definition>
+) -> Document {
     term Document {
         revision: revision,
         nextId: nextId,
@@ -283,6 +289,15 @@ defn withRevision(document: Document, revision: Int, nextId: Int, bodies: List<B
         bodies: bodies,
         definitions: definitions,
     };
+};
+
+defn nextDocument(
+    document: Document,
+    nextId: Int,
+    bodies: List<Body>,
+    definitions: List<Definition>
+) -> Document {
+    term withRevision(document, document.revision + 1, nextId, bodies, definitions);
 };
 
 defn replaceBodyInstructions(bodies: List<Body>, bodyId: String, instructions: List<Instruction>) -> List<Body> {
@@ -306,6 +321,20 @@ defn instructionsWithout(body: Body, instructionId: String) -> List<Instruction>
 
 defn instructionIndexById(body: Body, instructionId: String) -> Int {
     term findInstructionIndex(body.instructions, instructionId);
+};
+
+defn instructionWithId(instruction: Instruction, instructionId: String) -> Instruction {
+    term Instruction {
+        id: instructionId,
+        kind: instruction.kind,
+        dst: instruction.dst,
+        lhs: instruction.lhs,
+        rhs: instruction.rhs,
+        literal: instruction.literal,
+        overrideMask: instruction.overrideMask,
+        symbol: instruction.symbol,
+        authored: instruction.authored,
+    };
 };
 
 defn instructionAt(body: Body, oneBased: Int) -> Instruction {
@@ -349,7 +378,12 @@ defn noOpResult(document: Document, inverse: EditCommand, focusId: String) -> Re
     });
 };
 
-defn finishInsert(document: Document, payload: InsertCommand, newId: String, nextId: Int) -> Result<EditResult, List<Diagnostic>> {
+defn finishInsert(
+    document: Document,
+    payload: InsertCommand,
+    newId: String,
+    nextId: Int
+) -> Result<EditResult, List<Diagnostic>> {
     let bodyIndex: Int = findBodyIndex(document.bodies, payload.bodyId);
     when bodyIndex < 0 {
         term Err(oneError("missing-body", "No body has the requested id.", payload.bodyId));
@@ -364,10 +398,7 @@ defn finishInsert(document: Document, payload: InsertCommand, newId: String, nex
     };
     let ownedId: String = newId + "";
     let template: Instruction = payload.instruction;
-    let inserted: Instruction = Instruction {
-            id: ownedId, kind: template.kind, dst: template.dst, lhs: template.lhs, rhs: template.rhs, literal: template.literal,
-            overrideMask: template.overrideMask, symbol: template.symbol, authored: template.authored,
-        };
+    let inserted: Instruction = instructionWithId(template, ownedId);
     let nextInstructions: List<Instruction> = [];
     foreach i in 0..body.instructions::Length {
         when i == beforeIndex { nextInstructions <- inserted; };
@@ -375,7 +406,7 @@ defn finishInsert(document: Document, payload: InsertCommand, newId: String, nex
     };
     when beforeIndex == body.instructions::Length { nextInstructions <- inserted; };
     let nextBodies: List<Body> = replaceBodyInstructions(document.bodies, payload.bodyId, nextInstructions);
-    let candidate: Document = withRevision(document, document.revision + 1, nextId, nextBodies, document.definitions);
+    let candidate: Document = nextDocument(document, nextId, nextBodies, document.definitions);
     let errors: List<Diagnostic> = validateDocument(candidate);
     when errors::Length > 0 { term Err(errors); };
     let inverse: EditCommand = Delete(DeleteCommand { bodyId: payload.bodyId, instructionId: ownedId });
@@ -411,12 +442,13 @@ defn applyPatch(document: Document, payload: PatchCommand) -> Result<EditResult,
     when payload.instruction.kind != old.kind {
         term Err(oneError("patch-kind-mismatch", "Patch keeps the operation; use replace to change it.", payload.instructionId));
     };
-    let replacement: Instruction = Instruction {
-            id: old.id, kind: old.kind, dst: payload.instruction.dst, lhs: payload.instruction.lhs, rhs: payload.instruction.rhs, literal: payload.instruction.literal,
-            overrideMask: payload.instruction.overrideMask, symbol: payload.instruction.symbol, authored: payload.instruction.authored,
-        };
+    let replacement: Instruction = instructionWithId(payload.instruction, old.id);
     when instructionEquals(old, replacement) {
-        let inverse: EditCommand = Patch(PatchCommand { bodyId: payload.bodyId, instructionId: old.id, instruction: old });
+        let inverse: EditCommand = Patch(PatchCommand {
+            bodyId: payload.bodyId,
+            instructionId: old.id,
+            instruction: old,
+        });
         term noOpResult(document, inverse, old.id);
     };
     let nextInstructions: List<Instruction> = [];
@@ -425,7 +457,12 @@ defn applyPatch(document: Document, payload: PatchCommand) -> Result<EditResult,
         when i != index { nextInstructions <- body.instructions[i]; };
     };
     let nextBodies: List<Body> = replaceBodyInstructions(document.bodies, payload.bodyId, nextInstructions);
-    let candidate: Document = withRevision(document, document.revision + 1, document.nextId, nextBodies, document.definitions);
+    let candidate: Document = nextDocument(
+        document,
+        document.nextId,
+        nextBodies,
+        document.definitions
+    );
     let inverse: EditCommand = Patch(PatchCommand { bodyId: payload.bodyId, instructionId: old.id, instruction: old });
     let errors: List<Diagnostic> = validateDocument(candidate);
     when errors::Length > 0 { term Err(errors); };
@@ -447,16 +484,13 @@ defn applyReplace(document: Document, payload: ReplaceCommand) -> Result<EditRes
         term Err(oneError("missing-instruction", "No instruction has the requested id.", payload.instructionId));
     };
     let old: Instruction = body.instructions[index];
-    let normalizedCall: String = match payload.instruction.kind {
-        10 => payload.instruction.symbol,
-        _ => "",
-    };
-    let replacement: Instruction = Instruction {
-            id: old.id, kind: payload.instruction.kind, dst: payload.instruction.dst, lhs: payload.instruction.lhs, rhs: payload.instruction.rhs, literal: payload.instruction.literal,
-            overrideMask: payload.instruction.overrideMask, symbol: payload.instruction.symbol, authored: payload.instruction.authored,
-        };
+    let replacement: Instruction = instructionWithId(payload.instruction, old.id);
     when instructionEquals(old, replacement) {
-        let inverse: EditCommand = Replace(ReplaceCommand { bodyId: payload.bodyId, instructionId: old.id, instruction: old });
+        let inverse: EditCommand = Replace(ReplaceCommand {
+            bodyId: payload.bodyId,
+            instructionId: old.id,
+            instruction: old,
+        });
         term noOpResult(document, inverse, old.id);
     };
     let nextInstructions: List<Instruction> = [];
@@ -465,8 +499,17 @@ defn applyReplace(document: Document, payload: ReplaceCommand) -> Result<EditRes
         when i != index { nextInstructions <- body.instructions[i]; };
     };
     let nextBodies: List<Body> = replaceBodyInstructions(document.bodies, payload.bodyId, nextInstructions);
-    let candidate: Document = withRevision(document, document.revision + 1, document.nextId, nextBodies, document.definitions);
-    let inverse: EditCommand = Replace(ReplaceCommand { bodyId: payload.bodyId, instructionId: old.id, instruction: old });
+    let candidate: Document = nextDocument(
+        document,
+        document.nextId,
+        nextBodies,
+        document.definitions
+    );
+    let inverse: EditCommand = Replace(ReplaceCommand {
+        bodyId: payload.bodyId,
+        instructionId: old.id,
+        instruction: old,
+    });
     let errors: List<Diagnostic> = validateDocument(candidate);
     when errors::Length > 0 { term Err(errors); };
     term Ok(EditResult {
@@ -518,8 +561,17 @@ defn applyMove(document: Document, payload: MoveCommand) -> Result<EditResult, L
         term noOpResult(document, inverse, payload.instructionId);
     };
     let nextBodies: List<Body> = replaceBodyInstructions(document.bodies, payload.bodyId, nextInstructions);
-    let candidate: Document = withRevision(document, document.revision + 1, document.nextId, nextBodies, document.definitions);
-    let inverse: EditCommand = Move(MoveCommand { bodyId: payload.bodyId, instructionId: payload.instructionId, beforeId: originalNext });
+    let candidate: Document = nextDocument(
+        document,
+        document.nextId,
+        nextBodies,
+        document.definitions
+    );
+    let inverse: EditCommand = Move(MoveCommand {
+        bodyId: payload.bodyId,
+        instructionId: payload.instructionId,
+        beforeId: originalNext,
+    });
     let errors: List<Diagnostic> = validateDocument(candidate);
     when errors::Length > 0 { term Err(errors); };
     term Ok(EditResult {
@@ -543,7 +595,12 @@ defn applyDelete(document: Document, payload: DeleteCommand) -> Result<EditResul
     let following: String = nextIdInBody(body, payload.instructionId);
     let nextInstructions: List<Instruction> = instructionsWithout(body, payload.instructionId);
     let nextBodies: List<Body> = replaceBodyInstructions(document.bodies, payload.bodyId, nextInstructions);
-    let candidate: Document = withRevision(document, document.revision + 1, document.nextId, nextBodies, document.definitions);
+    let candidate: Document = nextDocument(
+        document,
+        document.nextId,
+        nextBodies,
+        document.definitions
+    );
     let inverse: EditCommand = Insert(InsertCommand {
         bodyId: payload.bodyId,
         beforeId: following,
@@ -578,7 +635,11 @@ defn allocateExtractIds(document: Document, payload: ExtractCommand) -> Result<E
     let first: Result<(String, Int), List<Diagnostic>> = allocateId(document, payload.definitionId, document.nextId);
     term match first {
         Ok(definition) => {
-            let second: Result<(String, Int), List<Diagnostic>> = allocateId(document, payload.inlineBodyId, definition.1);
+            let second: Result<(String, Int), List<Diagnostic>> = allocateId(
+                document,
+                payload.inlineBodyId,
+                definition.1
+            );
             match second {
                 Ok(inline) => {
                     let third: Result<(String, Int), List<Diagnostic>> = allocateId(document, payload.callId, inline.1);
@@ -599,7 +660,11 @@ defn allocateExtractIds(document: Document, payload: ExtractCommand) -> Result<E
     };
 };
 
-defn finishExtract(document: Document, payload: ExtractCommand, ids: ExtractIds) -> Result<EditResult, List<Diagnostic>> {
+defn finishExtract(
+    document: Document,
+    payload: ExtractCommand,
+    ids: ExtractIds
+) -> Result<EditResult, List<Diagnostic>> {
     let bodyIndex: Int = findBodyIndex(document.bodies, payload.bodyId);
     when bodyIndex < 0 {
         term Err(oneError("missing-body", "No body has the requested id.", payload.bodyId));
@@ -642,7 +707,7 @@ defn finishExtract(document: Document, payload: ExtractCommand, ids: ExtractIds)
     let nextDefinitions: List<Definition> = [];
     foreach definition in document.definitions { nextDefinitions <- definition; };
     nextDefinitions <- Definition { id: ids.definitionId, name: payload.definitionName, bodyId: ids.inlineBodyId };
-    let candidate: Document = withRevision(document, document.revision + 1, ids.nextId, nextBodies, nextDefinitions);
+    let candidate: Document = nextDocument(document, ids.nextId, nextBodies, nextDefinitions);
     let inverse: EditCommand = Unextract(UnextractCommand {
         bodyId: payload.bodyId, callId: ids.callId, definitionId: ids.definitionId,
     });
@@ -734,7 +799,7 @@ defn applyUnextract(document: Document, payload: UnextractCommand) -> Result<Edi
     foreach candidateDefinition in document.definitions {
         when candidateDefinition.id != payload.definitionId { nextDefinitions <- candidateDefinition; };
     };
-    let candidate: Document = withRevision(document, document.revision + 1, document.nextId, nextBodies, nextDefinitions);
+    let candidate: Document = nextDocument(document, document.nextId, nextBodies, nextDefinitions);
     let firstId: String = match nextInstructions::Length {
         0 => "",
         _ => nextInstructions[0].id,
@@ -768,7 +833,10 @@ defn applyUnextract(document: Document, payload: UnextractCommand) -> Result<Edi
     });
 };
 
-defn applyDeleteDefinition(document: Document, payload: DeleteDefinitionCommand) -> Result<EditResult, List<Diagnostic>> {
+defn applyDeleteDefinition(
+    document: Document,
+    payload: DeleteDefinitionCommand
+) -> Result<EditResult, List<Diagnostic>> {
     let index: Int = findDefinitionIndex(document.definitions, payload.definitionId);
     when index < 0 {
         term Err(oneError("missing-definition", "No definition has the requested id.", payload.definitionId));
@@ -786,7 +854,7 @@ defn applyDeleteDefinition(document: Document, payload: DeleteDefinitionCommand)
     foreach candidate in document.bodies {
         when candidate.id != definition.bodyId { nextBodies <- candidate; };
     };
-    let candidate: Document = withRevision(document, document.revision + 1, document.nextId, nextBodies, nextDefinitions);
+    let candidate: Document = nextDocument(document, document.nextId, nextBodies, nextDefinitions);
     let inverse: EditCommand = RestoreDefinition(RestoreDefinitionCommand { definition: definition, body: body });
     let changedIds: List<String> = [];
     changedIds <- definition.id;
@@ -800,7 +868,10 @@ defn applyDeleteDefinition(document: Document, payload: DeleteDefinitionCommand)
     });
 };
 
-defn applyRestoreDefinition(document: Document, payload: RestoreDefinitionCommand) -> Result<EditResult, List<Diagnostic>> {
+defn applyRestoreDefinition(
+    document: Document,
+    payload: RestoreDefinitionCommand
+) -> Result<EditResult, List<Diagnostic>> {
     when hasProjectId(document, payload.definition.id) {
         term Err(oneError("duplicate-id", "The definition identity already exists.", payload.definition.id));
     };
@@ -813,7 +884,7 @@ defn applyRestoreDefinition(document: Document, payload: RestoreDefinitionComman
     let nextDefinitions: List<Definition> = [];
     foreach definition in document.definitions { nextDefinitions <- definition; };
     nextDefinitions <- payload.definition;
-    let candidate: Document = withRevision(document, document.revision + 1, document.nextId, nextBodies, nextDefinitions);
+    let candidate: Document = nextDocument(document, document.nextId, nextBodies, nextDefinitions);
     let inverse: EditCommand = DeleteDefinition(DeleteDefinitionCommand { definitionId: payload.definition.id });
     let changedIds: List<String> = [];
     changedIds <- payload.definition.id;
@@ -838,7 +909,11 @@ defn collectUsedIds(document: Document, excludedBodyId: String) -> List<String> 
     term ids;
 };
 
-defn stampRestoredInstructions(document: Document, bodyId: String, instructions: List<Instruction>) -> Result<(List<Instruction>, Int), List<Diagnostic>> {
+defn stampRestoredInstructions(
+    document: Document,
+    bodyId: String,
+    instructions: List<Instruction>
+) -> Result<(List<Instruction>, Int), List<Diagnostic>> {
     let used: List<String> = collectUsedIds(document, bodyId);
     let nextId: Int = document.nextId;
     let stamped: List<Instruction> = [];
@@ -857,15 +932,17 @@ defn stampRestoredInstructions(document: Document, bodyId: String, instructions:
             term Err(oneError("duplicate-id", "Restored instruction identity already exists.", id));
         };
         used <- id;
-        stamped <- Instruction {
-              id: id, kind: instruction.kind, dst: instruction.dst, lhs: instruction.lhs, rhs: instruction.rhs, literal: instruction.literal,
-              overrideMask: instruction.overrideMask, symbol: instruction.symbol, authored: instruction.authored,
-          };
+        stamped <- instructionWithId(instruction, id);
     };
     term Ok((stamped, nextId));
 };
 
-defn finishRestore(document: Document, payload: RestoreCommand, nextInstructions: List<Instruction>, nextId: Int) -> Result<EditResult, List<Diagnostic>> {
+defn finishRestore(
+    document: Document,
+    payload: RestoreCommand,
+    nextInstructions: List<Instruction>,
+    nextId: Int
+) -> Result<EditResult, List<Diagnostic>> {
     let bodyIndex: Int = findBodyIndex(document.bodies, payload.bodyId);
     when bodyIndex < 0 {
         term Err(oneError("missing-body", "No body has the requested id.", payload.bodyId));
@@ -876,7 +953,7 @@ defn finishRestore(document: Document, payload: RestoreCommand, nextInstructions
         term noOpResult(document, inverse, "");
     };
     let nextBodies: List<Body> = replaceBodyInstructions(document.bodies, payload.bodyId, nextInstructions);
-    let candidate: Document = withRevision(document, document.revision + 1, nextId, nextBodies, document.definitions);
+    let candidate: Document = nextDocument(document, nextId, nextBodies, document.definitions);
     let inverse: EditCommand = Restore(RestoreCommand { bodyId: payload.bodyId, instructions: body.instructions });
     let invalidated: List<String> = [];
     foreach instruction in body.instructions { invalidated <- instruction.id; };
@@ -945,7 +1022,11 @@ defn historyCanRedo(history: History) -> Bool {
     term history.redo::Length > 0;
 };
 
-defn historyUndo(document: Document, expectedRevision: Int, history: History) -> Result<HistoryResult, List<Diagnostic>> {
+defn historyUndo(
+    document: Document,
+    expectedRevision: Int,
+    history: History
+) -> Result<HistoryResult, List<Diagnostic>> {
     when history.undo::Length == 0 {
         term Err(oneError("empty-undo", "No earlier edit.", ""));
     };
@@ -963,7 +1044,11 @@ defn historyUndo(document: Document, expectedRevision: Int, history: History) ->
     };
 };
 
-defn historyRedo(document: Document, expectedRevision: Int, history: History) -> Result<HistoryResult, List<Diagnostic>> {
+defn historyRedo(
+    document: Document,
+    expectedRevision: Int,
+    history: History
+) -> Result<HistoryResult, List<Diagnostic>> {
     when history.redo::Length == 0 {
         term Err(oneError("empty-redo", "No later edit.", ""));
     };

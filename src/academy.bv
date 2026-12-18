@@ -168,19 +168,23 @@ defn assignmentAt(index: Int) -> AcademyAssignment {
 };
 
 defn assignmentById(id: String) -> AcademyAssignment {
-    when id == "mov" { term assignmentAt(0); };
-    when id == "double" { term assignmentAt(1); };
-    when id == "calculator" { term assignmentAt(2); };
-    when id == "guess" { term assignmentAt(3); };
-    term emptyAssignment();
+    term match id {
+        "mov" => assignmentAt(0),
+        "double" => assignmentAt(1),
+        "calculator" => assignmentAt(2),
+        "guess" => assignmentAt(3),
+        _ => emptyAssignment(),
+    };
 };
 
 defn assignmentIndexById(id: String) -> Int {
-    when id == "mov" { term 0; };
-    when id == "double" { term 1; };
-    when id == "calculator" { term 2; };
-    when id == "guess" { term 3; };
-    term 0 - 1;
+    term match id {
+        "mov" => 0,
+        "double" => 1,
+        "calculator" => 2,
+        "guess" => 3,
+        _ => 0 - 1,
+    };
 };
 
 defn makeFixture(
@@ -315,11 +319,13 @@ defn assignmentLimits(assignmentId: String) -> Limits {
 defn fixturesFor(assignmentId: String, version: Int) -> List<AcademyFixture> {
     let empty: List<AcademyFixture> = [];
     when version != ACADEMY_VERSION { term empty; };
-    when assignmentId == "mov" { term movFixtures(); };
-    when assignmentId == "double" { term doubleFixtures(); };
-    when assignmentId == "calculator" { term calculatorFixtures(); };
-    when assignmentId == "guess" { term guessFixtures(); };
-    term empty;
+    term match assignmentId {
+        "mov" => movFixtures(),
+        "double" => doubleFixtures(),
+        "calculator" => calculatorFixtures(),
+        "guess" => guessFixtures(),
+        _ => empty,
+    };
 };
 
 defn fixtureCountAt(assignmentId: String, version: Int) -> Int {

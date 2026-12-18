@@ -158,8 +158,6 @@ defn starterLimits() -> Limits {
     term Limits { runBudget: 100000, maxCallDepth: 8 };
 };
 
-
-
 defn fixtureFault(width: Int, signedness: Int) -> String {
     when width <= 0 { term "unspecified-width"; };
     when !widthSupported(width) { term "unsupported-width"; };
@@ -280,7 +278,15 @@ defn expandInstruction(
     foreach id in seen { nextSeen <- id; };
     nextSeen <- inline.id;
     foreach inner in inline.instructions {
-        let expanded: List<ExecStep> = expandInstruction(document, inner, nestedPath, depth + 1, maxDepth, nextSeen, labels);
+        let expanded: List<ExecStep> = expandInstruction(
+            document,
+            inner,
+            nestedPath,
+            depth + 1,
+            maxDepth,
+            nextSeen,
+            labels
+        );
         foreach step in expanded { steps <- step; };
     };
     term steps;

@@ -297,21 +297,18 @@ test countdown_loop_reaches_zero_and_replays_exact_state {
     expect outcome.session.r1 == 7;
     expect outcome.session.blockIndex == 6;
     expect outcome.session.stepsExecuted == 12;
-    
 
     let previous: Session = back(outcome.session);
     expect previous.halted == false;
     expect previous.blockIndex == 5;
     expect previous.r0 == 0;
     expect previous.r1 == 1;
-    
 
     let cleared: Session = reset(outcome.session);
     expect cleared.blockIndex == 0;
     expect cleared.r0 == 0;
     expect cleared.r1 == 0;
     expect cleared.stepsExecuted == 0;
-    
 
     let micro: RunResult = run(prepare(doc, runtimeFixture(32, 1), starterLimits()), 1, 100);
     expect micro.stop == "halted";

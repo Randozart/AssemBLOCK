@@ -88,9 +88,11 @@ defn maybeText(condition: Bool, value: String) -> String {
 };
 
 defn profileName(target: Int) -> String {
-    when target == 1 { term "aarch64"; };
-    when target == 2 { term "riscv64"; };
-    term "portable";
+    term match target {
+        1 => "aarch64",
+        2 => "riscv64",
+        _ => "portable",
+    };
 };
 
 // Indent every line of a target fragment; some catalogue alternatives expand
@@ -317,7 +319,13 @@ defn portableFragment(document: Document, instruction: Instruction, callPath: St
 // Target-profile fragment. Calls expand their inline body instead of emitting
 // a call name; each expanded inner instruction carries the call path as its
 // provenance, and the call itself maps to the whole expansion range.
-defn profileFragment(document: Document, instruction: Instruction, callPath: String, offset: Int, target: Int) -> EmitFragment {
+defn profileFragment(
+    document: Document,
+    instruction: Instruction,
+    callPath: String,
+    offset: Int,
+    target: Int
+) -> EmitFragment {
     let spans: List<SourceSpan> = [];
     when instruction.kind == 10 {
         let definition: Definition = findDefinition(document.definitions, instruction.symbol);

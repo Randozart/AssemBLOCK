@@ -56,7 +56,12 @@ defn callIns(id: String, target: String) -> Instruction {
      };
 };
 
-defn documentWith(instructions: List<Instruction>, definitions: List<Definition>, bodies: List<Body>, revision: Int) -> Document {
+defn documentWith(
+    instructions: List<Instruction>,
+    definitions: List<Definition>,
+    bodies: List<Body>,
+    revision: Int
+) -> Document {
     term Document {
         revision: revision,
         nextId: 200,
@@ -273,7 +278,6 @@ test exact_unit_prefix_exposes_cursor_and_session_at {
     expect session.r0 == 4;
     expect execStateFromSession(session).unitSteps == 5;
 };
-
 
 // ISA-002: fixed-width execution preserves register bit patterns, reports
 // carry/overflow definedness on each committed operation and refuses malformed
