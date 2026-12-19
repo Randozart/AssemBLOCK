@@ -1,7 +1,7 @@
 // SAVE-001: portable v1 project exchange. The reviewed shipment fixture is
 // captured byte-for-byte from docs/architecture/project-format.md; the long
 // fixture carries six instructions to prove restoration past four blocks.
-import { replace, to_string } from "std/string";
+import { contains, replace, to_string } from "std/string";
 import { is_err, is_ok, unwrap } from "std/result";
 import {
     Body,
@@ -10,6 +10,13 @@ import {
     Document,
     Instruction
 } from "../src/program.bv";
+import {
+    FieldSpec,
+    LayoutType,
+    LayoutUse,
+    defaultLayoutTypes,
+    defaultLayoutUses
+} from "../src/layout.bv";
 import {
     Project,
     ProjectAsset,
@@ -65,6 +72,9 @@ defn tightLimits(maxBytes: Int, maxDepth: Int, maxInstructions: Int) -> ProjectL
         maxProfiles: 8,
         maxFixtures: 128,
         maxAssets: 128,
+        maxLayouts: 32,
+        maxLayoutFields: 128,
+        maxLayoutUses: 256,
         maxStringLength: 4096,
         maxIdDigits: 18,
     };
@@ -90,9 +100,12 @@ defn projectWithAsset(path: String, digest: String, size: String) -> Project {
     let fixtures: List<ProjectFixture> = [];
     let assets: List<ProjectAsset> = [];
     assets <- ProjectAsset { path: path, sha256: digest, size: size };
+    let layouts: List<LayoutType> = [];
+    let layoutUses: List<LayoutUse> = [];
     term Project {
         schema: 1, nextId: "4", entry: "2", modules: modules,
         definitions: definitions, profiles: profiles, fixtures: fixtures, assets: assets,
+        layouts: layouts, layoutUses: layoutUses,
     };
 };
 
@@ -210,9 +223,12 @@ test round_trips_rich_v1_extensions {
     };
     let assets: List<ProjectAsset> = [];
     assets <- ProjectAsset { path: "assets/level.bin", sha256: DIGEST64, size: "1024" };
+    let layouts: List<LayoutType> = [];
+    let layoutUses: List<LayoutUse> = [];
     let project: Project = Project {
         schema: 1, nextId: "20", entry: "2", modules: modules,
         definitions: definitions, profiles: profiles, fixtures: fixtures, assets: assets,
+        layouts: layouts, layoutUses: layoutUses,
     };
     let encodedResult: Result<String, List<Diagnostic>> = encode(project);
     expect is_ok(encodedResult);
@@ -395,6 +411,117 @@ test enforces_limits_and_rejects_invalid_project_shapes {
         schema: base.schema, nextId: base.nextId, entry: base.entry, modules: base.modules,
         definitions: base.definitions, profiles: badProfiles,
         fixtures: base.fixtures, assets: base.assets,
+        layouts: base.layouts, layoutUses: base.layoutUses,
     };
     expect errorCodeEncoding(encode(unsupportedProfile)) == "unsupported-profile";
+};
+
+defn projectWithLayouts(
+    base: Project,
+    layouts: List<LayoutType>,
+    layoutUses: List<LayoutUse>
+) -> Project {
+    term Project {
+        schema: base.schema,
+        nextId: base.nextId,
+        entry: base.entry,
+        modules: base.modules,
+        definitions: base.definitions,
+        profiles: base.profiles,
+        fixtures: base.fixtures,
+        assets: base.assets,
+        layouts: layouts,
+        layoutUses: layoutUses,
+    };
+};
+
+test layout_extension_round_trips_and_omits_when_empty {
+    let base: Project = unwrap(decode(shipmentJson(), defaultProjectLimits()));
+    expect base.layouts::Length == 0;
+    expect base.layoutUses::Length == 0;
+    expect unwrap(encode(base)) == shipmentJson();
+
+    let layouts: List<LayoutType> = defaultLayoutTypes();
+    let layoutUses: List<LayoutUse> = defaultLayoutUses();
+    let project: Project = projectWithLayouts(base, layouts, layoutUses);
+    let encodedResult: Result<String, List<Diagnostic>> = encode(project);
+    expect is_ok(encodedResult);
+    let encoded: String = unwrap(encodedResult);
+    expect contains(encoded, "\"layout\"");
+    expect contains(encoded, "\"guest-compiler\"");
+    expect contains(encoded, "guest[7].hunger");
+
+    let decoded: Project = unwrap(decode(encoded, defaultProjectLimits()));
+    expect decoded.layouts::Length == 2;
+    expect decoded.layoutUses::Length == 2;
+    expect decoded.layouts[0].id == "guest";
+    expect decoded.layouts[0].fields::Length == 7;
+    expect decoded.layouts[0].fields[3].name == "hunger";
+    expect decoded.layouts[1].fields[1].width == 8;
+    expect decoded.layoutUses[0].fieldName == "hunger";
+    expect unwrap(encode(decoded)) == encoded;
+};
+
+test layout_extension_rejects_bad_references_duplicates_and_limits {
+    let base: Project = unwrap(decode(shipmentJson(), defaultProjectLimits()));
+    let layouts: List<LayoutType> = defaultLayoutTypes();
+    let uses: List<LayoutUse> = defaultLayoutUses();
+
+    let badFieldUses: List<LayoutUse> = [];
+    badFieldUses <- LayoutUse {
+        id: "use-missing",
+        typeId: "guest",
+        fieldName: "missing",
+        expression: "guest[0].missing",
+    };
+    expect errorCodeEncoding(encode(projectWithLayouts(base, layouts, badFieldUses)))
+        == "dangling-layout-field";
+
+    let badTypeUses: List<LayoutUse> = [];
+    badTypeUses <- LayoutUse {
+        id: "use-missing-type",
+        typeId: "unknown",
+        fieldName: "hunger",
+        expression: "unknown[0].hunger",
+    };
+    expect errorCodeEncoding(encode(projectWithLayouts(base, layouts, badTypeUses)))
+        == "dangling-layout-type";
+
+    let duplicates: List<LayoutType> = [];
+    duplicates <- layouts[0];
+    duplicates <- layouts[0];
+    expect errorCodeEncoding(encode(projectWithLayouts(base, duplicates, [])))
+        == "duplicate-layout-id";
+
+    let badFields: List<FieldSpec> = [];
+    badFields <- FieldSpec { name: "bad", width: 3, alignment: 1 };
+    let badLayouts: List<LayoutType> = [];
+    badLayouts <- LayoutType {
+        id: "bad",
+        name: "Bad",
+        packing: "natural",
+        profile: 0,
+        fields: badFields,
+    };
+    expect errorCodeEncoding(encode(projectWithLayouts(base, badLayouts, [])))
+        == "unsupported-field-width";
+
+    let tooMany: List<LayoutType> = [];
+    foreach i in 0..33 { tooMany <- layouts[0]; };
+    expect errorCodeEncoding(encode(projectWithLayouts(base, tooMany, [])))
+        == "limit-layouts";
+
+    let badIds: List<LayoutType> = [];
+    badIds <- LayoutType {
+        id: "Guest Layout",
+        name: "Bad id",
+        packing: "natural",
+        profile: 0,
+        fields: layouts[0].fields,
+    };
+    expect errorCodeEncoding(encode(projectWithLayouts(base, badIds, [])))
+        == "invalid-layout-id";
+
+    let valid: Project = projectWithLayouts(base, layouts, uses);
+    expect is_ok(encode(valid));
 };

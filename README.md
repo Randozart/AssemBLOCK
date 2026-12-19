@@ -220,7 +220,7 @@ result after a program edit or revision change. The debug trace shows the last
 before and after each executed unit. Breakpoints are session view state and are
 not written into `.assemblock` project content.
 
-## Memory address spaces (MEM-001 + MEM-002 + MEM-003 + MEM-004)
+## Memory address spaces (MEM-001 + MEM-002 + MEM-003 + MEM-004 + MEM-005)
 
 `src/memory.bv` is the first pure memory foundation behind the editor and
 simulator. It models explicit 8/16/32-bit virtual address spaces containing
@@ -273,5 +273,23 @@ offsets, enforces strict-profile base alignment and rejects unknown fields or
 address overflow. Empty/duplicate names, unsupported widths, invalid or
 unsupported alignment, unsupported packing and unknown profiles produce typed
 faults. The layout engine is not yet wired to memory accesses or the browser
-canvas; MEM-005 adds the visual structure editor and MEM-006 typed field
-accesses.
+canvas; MEM-006 adds typed field accesses.
+
+### Structure layout editor (MEM-005)
+
+Developer includes a **Structure layouts** workbench. A fresh project starts
+with the 12-byte Guest teaching layout and the 24-byte compiler Guest layout
+(six tail padding bytes). Select a type, move fields with ↑/↓, cycle widths and
+alignments with W−/W+/A−/A+, or delete a field. Every draft change recomputes a
+preview of changed offsets, widths, alignment, padding and stride plus the
+dependent uses that would move. The byte ruler shows one cell per byte; fields
+are teal and padding is striped. **Apply layout** revalidates the draft and
+dependent uses before committing and autosaving. **Undo layout** restores the
+previous committed layout, and reloading reopens the persisted layout.
+
+Layout definitions and uses live in the project's optional `layout` extension,
+which is omitted when empty so existing v1 fixtures remain byte-identical.
+Deleting a referenced field is rejected with a repairable diagnostic and
+leaves the last valid saved layout unchanged; **Reset draft** restores it.
+Target profile labels follow the existing hidden-until-added architecture
+track visibility.

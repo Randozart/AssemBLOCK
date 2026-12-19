@@ -107,9 +107,33 @@ import {
     RegisterSpec,
     logicalRegisterSpec,
     operandLabel,
+    layoutProfileName: profileName,
     registerMeta,
     reservedSummary
 } from "./src/profiles.bv";
+import {
+    FieldSpec,
+    FieldLayout,
+    Layout,
+    LayoutType,
+    LayoutUse,
+    FieldShift,
+    ReferenceImpact,
+    LayoutPreview,
+    cycleFieldAlignment,
+    cycleFieldWidth,
+    defaultLayoutTypeId,
+    defaultLayoutTypes,
+    defaultLayoutUses,
+    emptyLayoutType,
+    findFieldLayout,
+    findLayoutType,
+    layoutForType,
+    moveFieldSpec,
+    previewLayoutEdit,
+    removeFieldSpec,
+    replaceLayoutType
+} from "./src/layout.bv";
 import {
     EmitResult,
     emit,
@@ -163,6 +187,7 @@ import {
     indexKey,
     preferencesKey,
     projectFromDocumentStable,
+    projectFromDocumentStableWithLayouts,
     recover,
     save,
     storageEmpty,
@@ -210,6 +235,46 @@ obj DebugTraceRow {
     summary: String;
 };
 
+obj LayoutTypeRow {
+    id: String;
+    ordinal: Int;
+    name: String;
+    summary: String;
+    selected: Bool;
+};
+
+obj LayoutFieldRow {
+    id: String;
+    ordinal: Int;
+    name: String;
+    width: Int;
+    alignment: Int;
+    detail: String;
+    changed: Bool;
+};
+
+obj LayoutByteCell {
+    id: String;
+    offset: Int;
+    label: String;
+    first: Bool;
+    padding: Bool;
+    tail: Bool;
+    title: String;
+};
+
+obj LayoutDiffRow {
+    id: String;
+    text: String;
+};
+
+obj LayoutUseRow {
+    id: String;
+    expression: String;
+    detail: String;
+    affected: Bool;
+};
+
 obj RegisterRow {
     id: String;
     logical: Int;
@@ -246,6 +311,12 @@ obj AcademyAttemptRow {
 struct AttemptStats {
     bestStars: Int;
     bestSlot: Int;
+};
+
+struct LayoutHistory {
+    layouts: List<LayoutType>;
+    uses: List<LayoutUse>;
+    selectedId: String;
 };
 
 let modelCount: Int = 0;
@@ -404,6 +475,29 @@ let projectModuleName: String = "main";
 let projectProfiles: List<String> = [];
 let projectFixtures: List<ProjectFixture> = [];
 let projectAssets: List<ProjectAsset> = [];
+// MEM-005: structure layout definitions and dependent uses are project data.
+// Draft edits and previews stay in memory until Apply passes validation.
+let layoutTypes: List<LayoutType> = defaultLayoutTypes();
+let layoutUses: List<LayoutUse> = defaultLayoutUses();
+let layoutSelectedId: String = defaultLayoutTypeId();
+let layoutDraft: LayoutType = emptyLayoutType();
+let layout_type_rows: List<LayoutTypeRow> = [];
+let layout_field_rows: List<LayoutFieldRow> = [];
+let layout_ruler_cells: List<LayoutByteCell> = [];
+let layout_diff_rows: List<LayoutDiffRow> = [];
+let layout_use_rows: List<LayoutUseRow> = [];
+let layoutUndoStack: List<LayoutHistory> = [];
+let layoutCanUndo: Bool = false;
+let layoutHasPreview: Bool = false;
+let layoutHasDiffs: Bool = false;
+let layoutEmpty: Bool = false;
+let layoutHasUses: Bool = false;
+let layoutPreviewSummary: String = "";
+let layoutPreviewDetail: String = "";
+let layoutRulerSummary: String = "";
+let layoutDraftName: String = "";
+let layoutDraftMeta: String = "";
+let layoutNotice: String = "";
 let projectGeneration: Int = 0;
 let projectFileUrl: String = "#";
 let importProjectText: String = "";
@@ -925,6 +1019,532 @@ txn sync_view(fullDocument: Int) [true][count >= 0] {
         when graph.diagnostics::Length > 0 { graphNotice = graph.diagnostics[0].message; };
         when graph.diagnostics::Length == 0 && graphPending == 0 { graphNotice = ""; };
     };
+    term;
+};
+
+// ── MEM-005: visual structure editor ─────────────────────────────────────
+
+defn signedDelta(value: Int) -> String {
+    when value > 0 { term "+" + to_string(value); };
+    term to_string(value);
+};
+
+defn layoutFirstError(errors: List<Diagnostic>) -> String {
+    term match errors::Length {
+        0 => "The layout draft is invalid.",
+        _ => errors[0].message,
+    };
+};
+
+defn emptyLayoutValue() -> Layout {
+    let fields: List<FieldLayout> = [];
+    term Layout {
+        fields: fields,
+        packing: "",
+        profileId: 0,
+        profileName: "",
+        byteOrder: "",
+        strictAlignment: false,
+        maxAlignment: 1,
+        stride: 0,
+        payloadBytes: 0,
+        paddingBytes: 0,
+    };
+};
+
+defn savedLayoutOrEmpty(types: List<LayoutType>, typeId: String) -> Layout {
+    match findLayoutType(types, typeId) {
+        Ok(layoutType) => {
+            match layoutForType(layoutType) {
+                Ok(value) => { term value; },
+                Err(_) => { term emptyLayoutValue(); },
+            };
+        },
+        Err(_) => { term emptyLayoutValue(); },
+    };
+};
+
+defn layoutProfileLabel(profile: Int, showArm: Bool, showRv: Bool) -> String {
+    when profile == 0 { term "Portable"; };
+    when profile == 1 {
+        when showArm { term layoutProfileName(1); };
+        term "Target profile";
+    };
+    when profile == 2 {
+        when showRv { term layoutProfileName(2); };
+        term "Target profile";
+    };
+    term layoutProfileName(profile);
+};
+
+defn buildLayoutTypeRows(
+    types: List<LayoutType>,
+    selectedId: String,
+    showArm: Bool,
+    showRv: Bool
+) -> List<LayoutTypeRow> {
+    let rows: List<LayoutTypeRow> = [];
+    foreach i in 0..types::Length {
+        let layoutType: LayoutType = types[i];
+        let summary: String = "";
+        match layoutForType(layoutType) {
+            Ok(value) => {
+                summary = to_string(value.stride) + " B · " + layoutType.packing
+                    + " · " + layoutProfileLabel(layoutType.profile, showArm, showRv);
+            },
+            Err(errors) => { summary = "invalid · " + layoutFirstError(errors); },
+        };
+        rows <- LayoutTypeRow {
+            id: layoutType.id,
+            ordinal: i + 1,
+            name: layoutType.name,
+            summary: summary,
+            selected: layoutType.id == selectedId,
+        };
+    };
+    term rows;
+};
+
+defn fieldChangedInPreview(preview: LayoutPreview, name: String) -> Bool {
+    foreach shift in preview.fieldDiffs {
+        when shift.fieldName == name {
+            when shift.changed { term true; };
+        };
+    };
+    term false;
+};
+
+defn layoutFieldDetail(field: FieldLayout) -> String {
+    let text: String = "@" + to_string(field.offset)
+        + " · " + to_string(field.width) + " B · align " + to_string(field.effectiveAlignment);
+    when field.paddingBefore > 0 {
+        text = text + " · pad " + to_string(field.paddingBefore) + " B";
+    };
+    term text;
+};
+
+defn buildLayoutFieldRows(draft: LayoutType, preview: LayoutPreview) -> List<LayoutFieldRow> {
+    let rows: List<LayoutFieldRow> = [];
+    foreach i in 0..draft.fields::Length {
+        let field: FieldSpec = draft.fields[i];
+        let rendered: FieldLayout = preview.after.fields[i];
+        rows <- LayoutFieldRow {
+            id: draft.id + "." + field.name,
+            ordinal: i + 1,
+            name: field.name,
+            width: field.width,
+            alignment: field.alignment,
+            detail: layoutFieldDetail(rendered),
+            changed: fieldChangedInPreview(preview, field.name),
+        };
+    };
+    term rows;
+};
+
+defn buildLayoutFallbackFieldRows(draft: LayoutType) -> List<LayoutFieldRow> {
+    let rows: List<LayoutFieldRow> = [];
+    foreach i in 0..draft.fields::Length {
+        let field: FieldSpec = draft.fields[i];
+        rows <- LayoutFieldRow {
+            id: draft.id + "." + field.name,
+            ordinal: i + 1,
+            name: field.name,
+            width: field.width,
+            alignment: field.alignment,
+            detail: to_string(field.width) + " B · align " + to_string(field.alignment)
+                + " · draft invalid",
+            changed: true,
+        };
+    };
+    term rows;
+};
+
+defn layoutShiftText(shift: FieldShift) -> String {
+    when shift.beforeOffset < 0 {
+        term shift.fieldName + ": added at offset " + to_string(shift.afterOffset);
+    };
+    when shift.afterOffset < 0 {
+        term shift.fieldName + ": removed from offset " + to_string(shift.beforeOffset);
+    };
+    let text: String = shift.fieldName + ": offset " + to_string(shift.beforeOffset)
+        + " → " + to_string(shift.afterOffset);
+    when shift.offsetDelta != 0 {
+        text = text + " (" + signedDelta(shift.offsetDelta) + ")";
+    };
+    when shift.beforeWidth != shift.afterWidth {
+        text = text + " · width " + to_string(shift.beforeWidth)
+            + " → " + to_string(shift.afterWidth);
+    };
+    when shift.beforeAlignment != shift.afterAlignment {
+        text = text + " · align " + to_string(shift.beforeAlignment)
+            + " → " + to_string(shift.afterAlignment);
+    };
+    when shift.beforePadding != shift.afterPadding {
+        text = text + " · pad " + to_string(shift.beforePadding)
+            + " → " + to_string(shift.afterPadding);
+    };
+    term text;
+};
+
+defn buildLayoutDiffRows(preview: LayoutPreview) -> List<LayoutDiffRow> {
+    let rows: List<LayoutDiffRow> = [];
+    foreach shift in preview.fieldDiffs {
+        when shift.changed {
+            rows <- LayoutDiffRow {
+                id: "diff." + shift.fieldName,
+                text: layoutShiftText(shift),
+            };
+        };
+    };
+    term rows;
+};
+
+defn buildLayoutUseRows(
+    uses: List<LayoutUse>,
+    typeId: String,
+    before: Layout,
+    after: Layout,
+    draftValid: Bool
+) -> List<LayoutUseRow> {
+    let rows: List<LayoutUseRow> = [];
+    foreach usage in uses {
+        when usage.typeId == typeId {
+            let detail: String = "not evaluated";
+            let affected: Bool = false;
+            when draftValid {
+                let beforeField: FieldLayout = findFieldLayout(before, usage.fieldName);
+                let afterField: FieldLayout = findFieldLayout(after, usage.fieldName);
+                let moved: Bool = beforeField.offset < 0 || afterField.offset < 0
+                    || beforeField.offset != afterField.offset
+                    || beforeField.width != afterField.width
+                    || before.stride != after.stride;
+                affected = moved;
+                when beforeField.offset >= 0 && afterField.offset >= 0 {
+                    detail = "field @" + to_string(beforeField.offset)
+                        + " → @" + to_string(afterField.offset);
+                    when !moved { detail = detail + " · unchanged"; };
+                };
+                when beforeField.offset >= 0 && afterField.offset < 0 {
+                    detail = "field removed · blocked";
+                };
+                when beforeField.offset < 0 && afterField.offset >= 0 {
+                    detail = "field added at @" + to_string(afterField.offset);
+                };
+            };
+            rows <- LayoutUseRow {
+                id: usage.id,
+                expression: usage.expression,
+                detail: detail,
+                affected: affected,
+            };
+        };
+    };
+    term rows;
+};
+
+defn buildLayoutByteCells(layoutValue: Layout, typeId: String) -> List<LayoutByteCell> {
+    let fieldEnd: Int = 0;
+    foreach field in layoutValue.fields {
+        when field.offset + field.width > fieldEnd {
+            fieldEnd = field.offset + field.width;
+        };
+    };
+    let cells: List<LayoutByteCell> = [];
+    foreach i in 0..layoutValue.stride {
+        let owner: String = "";
+        let first: Bool = false;
+        foreach field in layoutValue.fields {
+            when i >= field.offset && i < field.offset + field.width {
+                owner = field.name;
+                first = i == field.offset;
+            };
+        };
+        let padding: Bool = owner::Length == 0;
+        let tail: Bool = padding && i >= fieldEnd;
+        let title: String = "byte " + to_string(i) + " · padding";
+        when !padding { title = "byte " + to_string(i) + " · " + owner; };
+        cells <- LayoutByteCell {
+            id: typeId + ".byte." + to_string(i),
+            offset: i,
+            label: owner,
+            first: first,
+            padding: padding,
+            tail: tail,
+            title: title,
+        };
+    };
+    term cells;
+};
+
+txn layout_refresh_workspace [true][layoutSelectedId::Length >= 0] {
+    layoutCanUndo = layoutUndoStack::Length > 0;
+    layoutEmpty = layoutTypes::Length == 0;
+    when layoutEmpty {
+        layout_type_rows = [];
+        layout_field_rows = [];
+        layout_ruler_cells = [];
+        layout_diff_rows = [];
+        layout_use_rows = [];
+        layoutHasPreview = false;
+        layoutHasDiffs = false;
+        layoutHasUses = false;
+        layoutRulerSummary = "0 bytes";
+        layoutPreviewSummary = "";
+        layoutPreviewDetail = "";
+        layoutDraftName = "No layouts";
+        layoutDraftMeta = "";
+        layoutNotice = "Load the sample layouts or import a project with layouts.";
+    };
+    when !layoutEmpty {
+    when layoutDraft.id != layoutSelectedId {
+        match findLayoutType(layoutTypes, layoutSelectedId) {
+            Ok(found) => { layoutDraft = found; },
+            Err(_) => {},
+        };
+    };
+    layout_type_rows = buildLayoutTypeRows(
+        layoutTypes, layoutSelectedId, armVisible, rvVisible
+    );
+    layoutDraftName = layoutDraft.name;
+    layoutDraftMeta = layoutDraft.packing + " · "
+        + layoutProfileLabel(layoutDraft.profile, armVisible, rvVisible);
+    let layoutOnly: Result<LayoutPreview, List<Diagnostic>> = previewLayoutEdit(
+        layoutTypes, layoutSelectedId, layoutDraft, []
+    );
+    let draftValid: Bool = false;
+    let beforeLayout: Layout = savedLayoutOrEmpty(layoutTypes, layoutSelectedId);
+    let afterLayout: Layout = beforeLayout;
+    match layoutOnly {
+        Ok(only) => {
+            draftValid = true;
+            beforeLayout = only.before;
+            afterLayout = only.after;
+            layout_field_rows = buildLayoutFieldRows(layoutDraft, only);
+            layout_ruler_cells = buildLayoutByteCells(only.after, layoutSelectedId);
+            layoutRulerSummary = to_string(only.after.stride) + " bytes · "
+                + to_string(only.after.paddingBytes) + " padding · max align "
+                + to_string(only.after.maxAlignment);
+            layout_diff_rows = buildLayoutDiffRows(only);
+            layoutHasDiffs = layout_diff_rows::Length > 0;
+        },
+        Err(_) => {
+            layout_field_rows = buildLayoutFallbackFieldRows(layoutDraft);
+            layout_ruler_cells = buildLayoutByteCells(beforeLayout, layoutSelectedId);
+            layoutRulerSummary = "Draft invalid · saved layout unchanged";
+            layout_diff_rows = [];
+            layoutHasDiffs = false;
+        },
+    };
+    layout_use_rows = buildLayoutUseRows(
+        layoutUses, layoutSelectedId, beforeLayout, afterLayout, draftValid
+    );
+    layoutHasUses = layout_use_rows::Length > 0;
+    let full: Result<LayoutPreview, List<Diagnostic>> = previewLayoutEdit(
+        layoutTypes, layoutSelectedId, layoutDraft, layoutUses
+    );
+    match full {
+        Ok(preview) => {
+            layoutHasPreview = true;
+            when preview.changed {
+                layoutPreviewSummary = "Pending layout changes";
+            };
+            when !preview.changed {
+                layoutPreviewSummary = "Saved layout · no pending changes";
+            };
+            layoutPreviewDetail = "Stride " + to_string(preview.before.stride)
+                + " → " + to_string(preview.after.stride) + " B · padding "
+                + to_string(preview.before.paddingBytes) + " → "
+                + to_string(preview.after.paddingBytes) + " B";
+            layoutNotice = "";
+        },
+        Err(errors) => {
+            layoutHasPreview = false;
+            layoutPreviewSummary = "Draft blocked";
+            layoutPreviewDetail = "The saved layout remains unchanged.";
+            layoutNotice = layoutFirstError(errors);
+        },
+    };
+    };
+    term;
+};
+
+txn layout_sync_workspace [true][layoutSelectedId::Length >= 0] {
+    when layoutTypes::Length == 0 {
+        layoutSelectedId = "";
+        layoutDraft = emptyLayoutType();
+        layout_refresh_workspace();
+    };
+    when layoutTypes::Length > 0 {
+        let exists: Bool = false;
+        foreach layoutType in layoutTypes {
+            when layoutType.id == layoutSelectedId { exists = true; };
+        };
+        when !exists { layoutSelectedId = layoutTypes[0].id; };
+        match findLayoutType(layoutTypes, layoutSelectedId) {
+            Ok(found) => { layoutDraft = found; },
+            Err(_) => {},
+        };
+        layout_refresh_workspace();
+    };
+    term;
+};
+
+txn layout_select_at(ordinal: Int) [true][layoutSelectedId::Length >= 0] {
+    when ordinal >= 1 && ordinal <= layoutTypes::Length {
+        let selected: LayoutType = layoutTypes[ordinal - 1];
+        layoutSelectedId = selected.id;
+        layoutDraft = selected;
+        layout_refresh_workspace();
+        layoutNotice = "";
+    };
+    term;
+};
+
+txn layout_move_field(ordinal: Int, direction: Int) [true][layoutSelectedId::Length >= 0] {
+    let moved: List<FieldSpec> = moveFieldSpec(layoutDraft.fields, ordinal, direction);
+    layoutDraft = LayoutType {
+        id: layoutDraft.id,
+        name: layoutDraft.name,
+        packing: layoutDraft.packing,
+        profile: layoutDraft.profile,
+        fields: moved,
+    };
+    layout_refresh_workspace();
+    term;
+};
+
+txn layout_resize_field(ordinal: Int, direction: Int) [true][layoutSelectedId::Length >= 0] {
+    when ordinal >= 1 && ordinal <= layoutDraft.fields::Length {
+        let updated: List<FieldSpec> = [];
+        foreach i in 0..layoutDraft.fields::Length {
+            when i + 1 == ordinal {
+                updated <- cycleFieldWidth(layoutDraft.fields[i], direction);
+            };
+            when i + 1 != ordinal { updated <- layoutDraft.fields[i]; };
+        };
+        layoutDraft = LayoutType {
+            id: layoutDraft.id,
+            name: layoutDraft.name,
+            packing: layoutDraft.packing,
+            profile: layoutDraft.profile,
+            fields: updated,
+        };
+        layout_refresh_workspace();
+    };
+    term;
+};
+
+txn layout_align_field(ordinal: Int, direction: Int) [true][layoutSelectedId::Length >= 0] {
+    when ordinal >= 1 && ordinal <= layoutDraft.fields::Length {
+        let updated: List<FieldSpec> = [];
+        foreach i in 0..layoutDraft.fields::Length {
+            when i + 1 == ordinal {
+                updated <- cycleFieldAlignment(layoutDraft.fields[i], direction);
+            };
+            when i + 1 != ordinal { updated <- layoutDraft.fields[i]; };
+        };
+        layoutDraft = LayoutType {
+            id: layoutDraft.id,
+            name: layoutDraft.name,
+            packing: layoutDraft.packing,
+            profile: layoutDraft.profile,
+            fields: updated,
+        };
+        layout_refresh_workspace();
+    };
+    term;
+};
+
+txn layout_delete_field(ordinal: Int) [true][layoutSelectedId::Length >= 0] {
+    when ordinal >= 1 && ordinal <= layoutDraft.fields::Length {
+        layoutDraft = LayoutType {
+            id: layoutDraft.id,
+            name: layoutDraft.name,
+            packing: layoutDraft.packing,
+            profile: layoutDraft.profile,
+            fields: removeFieldSpec(layoutDraft.fields, ordinal),
+        };
+        layout_refresh_workspace();
+    };
+    term;
+};
+
+txn layout_revert_draft [true][layoutSelectedId::Length >= 0] {
+    match findLayoutType(layoutTypes, layoutSelectedId) {
+        Ok(found) => {
+            layoutDraft = found;
+            layout_refresh_workspace();
+            layoutNotice = "Draft reset to the saved layout.";
+        },
+        Err(_) => {},
+    };
+    term;
+};
+
+txn layout_apply [true][layoutSelectedId::Length >= 0] {
+    let checked: Result<LayoutPreview, List<Diagnostic>> = previewLayoutEdit(
+        layoutTypes, layoutSelectedId, layoutDraft, layoutUses
+    );
+    match checked {
+        Ok(preview) => {
+            when !preview.changed {
+                layout_refresh_workspace();
+                layoutNotice = "No pending layout changes.";
+            };
+            when preview.changed {
+                when layoutUndoStack::Length >= 32 {
+                    let trimmed: List<LayoutHistory> = [];
+                    foreach i in 1..layoutUndoStack::Length {
+                        trimmed <- layoutUndoStack[i];
+                    };
+                    layoutUndoStack = trimmed;
+                };
+                layoutUndoStack <- LayoutHistory {
+                    layouts: layoutTypes,
+                    uses: layoutUses,
+                    selectedId: layoutSelectedId,
+                };
+                layoutTypes = replaceLayoutType(layoutTypes, layoutDraft);
+                layout_refresh_workspace();
+                layoutNotice = "Layout applied · " + layoutDraft.name;
+                queue_autosave();
+            };
+        },
+        Err(errors) => {
+            layout_refresh_workspace();
+            layoutNotice = layoutFirstError(errors);
+        },
+    };
+    term;
+};
+
+txn layout_undo [true][layoutSelectedId::Length >= 0] {
+    when layoutUndoStack::Length == 0 {
+        layoutNotice = "No layout change to undo.";
+    };
+    when layoutUndoStack::Length > 0 {
+        let lastIndex: Int = layoutUndoStack::Length - 1;
+        let snapshot: LayoutHistory = layoutUndoStack[lastIndex];
+        let remaining: List<LayoutHistory> = [];
+        foreach i in 0..lastIndex { remaining <- layoutUndoStack[i]; };
+        layoutUndoStack = remaining;
+        layoutTypes = snapshot.layouts;
+        layoutUses = snapshot.uses;
+        layoutSelectedId = snapshot.selectedId;
+        layout_sync_workspace();
+        layoutNotice = "Layout change undone.";
+        queue_autosave();
+    };
+    term;
+};
+
+txn layout_use_samples [true][layoutSelectedId::Length >= 0] {
+    layoutTypes = defaultLayoutTypes();
+    layoutUses = defaultLayoutUses();
+    layoutSelectedId = defaultLayoutTypeId();
+    layout_sync_workspace();
+    layoutNotice = "Loaded the teaching and compiler Guest layouts.";
+    queue_autosave();
     term;
 };
 
@@ -1542,9 +2162,10 @@ defn browserRecoveryState(projectId: String) -> StorageState {
 };
 
 defn currentProjectForStorage() -> Result<Project, List<Diagnostic>> {
-    term projectFromDocumentStable(
+    term projectFromDocumentStableWithLayouts(
         documents[0], projectModuleId, projectModuleName,
-        projectProfiles, projectFixtures, projectAssets
+        projectProfiles, projectFixtures, projectAssets,
+        layoutTypes, layoutUses
     );
 };
 
@@ -1590,6 +2211,8 @@ struct ImportAttempt {
     profiles: List<String>;
     fixtures: List<ProjectFixture>;
     assets: List<ProjectAsset>;
+    layouts: List<LayoutType>;
+    layoutUses: List<LayoutUse>;
 };
 
 defn moduleIdForProject(project: Project) -> String {
@@ -1779,9 +2402,13 @@ txn recover_project(showFailure: Int) [true][count >= 0] {
         projectProfiles = recoveredProject.profiles;
         projectFixtures = recoveredProject.fixtures;
         projectAssets = recoveredProject.assets;
+        layoutTypes = recoveredProject.layouts;
+        layoutUses = recoveredProject.layoutUses;
+        layoutSelectedId = "";
         projectGeneration = found.generation;
         reset_execution();
         sync_view(1);
+        layout_sync_workspace();
         projectFileUrl = projectExportUrl(currentProjectText());
         when mode == 0 { refresh_academy_result(); };
         when found.recovered {
@@ -1815,6 +2442,7 @@ txn recover_project(showFailure: Int) [true][count >= 0] {
         recoveryNotice = "";
         reset_execution();
         sync_view(1);
+        layout_sync_workspace();
         projectFileUrl = projectExportUrl(currentProjectText());
         when mode == 0 { refresh_academy_result(); };
         when showFailure == 1 {
@@ -2156,9 +2784,13 @@ txn load_attempt(seat: Int) [true][count >= 0] {
                         projectProfiles = project.profiles;
                         projectFixtures = project.fixtures;
                         projectAssets = project.assets;
+                        layoutTypes = project.layouts;
+                        layoutUses = project.layoutUses;
+                        layoutSelectedId = "";
                         recoveryNotice = "";
                         reset_execution();
                         sync_view(1);
+                        layout_sync_workspace();
                         advance(0);
                         queue_autosave();
                         refresh_academy_result();
@@ -2207,6 +2839,8 @@ defn importFailed(message: String) -> ImportAttempt {
         profiles: [],
         fixtures: [],
         assets: [],
+        layouts: [],
+        layoutUses: [],
     };
 };
 
@@ -2232,6 +2866,8 @@ defn importAttempt(text: String) -> ImportAttempt {
         profiles: project.profiles,
         fixtures: project.fixtures,
         assets: project.assets,
+        layouts: project.layouts,
+        layoutUses: project.layoutUses,
     };
 };
 
@@ -2278,9 +2914,13 @@ txn import_project [true][count >= 0] {
         projectProfiles = attempt.profiles;
         projectFixtures = attempt.fixtures;
         projectAssets = attempt.assets;
+        layoutTypes = attempt.layouts;
+        layoutUses = attempt.layoutUses;
+        layoutSelectedId = "";
         recoveryNotice = "";
         reset_execution();
         sync_view(1);
+        layout_sync_workspace();
         autosave_now();
         projectIoNotice = "Project validated and imported. " + autosaveLabel + ".";
         when mode == 0 {
@@ -3556,7 +4196,7 @@ hold true { reside; };
 <div class="feedback" aria-live="polite" b-show="graphNotice != ''" b-text="graphNotice"></div>
 </div>
 <div class="operandPanel" b-show="editing">
-<div class="fieldRow">
+<div class="fieldrow">
 <strong b-text="editLabel"></strong>
 <button id="editDst" b-on:click="choose_operand(1)">Write <b>r<span b-text="editDst"></span></b></button>
 <form id="numberForm" b-show="editKind == 1"><label>Literal <input id="editNumber" type="text" inputmode="numeric" maxlength="6" b-attr="value: editInitial" b-bind:value="editInput" /></label><input type="text" hidden /></form>
@@ -3717,6 +4357,66 @@ hold true { reside; };
 <div class="ioNotice" role="status" b-text="projectIoNotice"></div>
 </details>
 <pre id="source" b-text="source"></pre>
+</article>
+<article class="layoutLab" id="layoutLab" b-show="mode == 1" aria-label="Structure layout editor">
+<div class="layoutHead">
+<div><span class="eyebrow">Memory / MEM-005</span><h2>Structure layouts</h2><small>Edit the draft, preview changed addresses and padding, then apply. The saved layout stays intact until validation passes.</small></div>
+<div class="layoutHeadTools">
+<button id="layoutUseSamples" type="button" b-show="layoutEmpty" b-on:click="layout_use_samples">Load sample layouts</button>
+<button id="layoutUndo" type="button" b-show="layoutCanUndo" b-on:click="layout_undo">Undo layout</button>
+<button id="layoutRevert" type="button" b-show="layoutEmpty == false" b-on:click="layout_revert_draft">Reset draft</button>
+</div>
+</div>
+<div class="layoutTypeStrip" b-show="layoutEmpty == false">
+<div b-each:layoutrow="layout_type_rows" b-key="layoutrow.id">
+<button type="button" class="layoutTypeBtn" b-class="{ 'chosen': layoutrow.selected }" b-on:click="layout_select_at(layoutrow.ordinal)"><b b-text="layoutrow.name"></b><small b-text="layoutrow.summary"></small></button>
+</div>
+</div>
+<div class="layoutWorkspace" b-show="layoutEmpty == false">
+<div class="layoutEditorPanel">
+<div class="jobHead"><strong b-text="layoutDraftName"></strong><small b-text="layoutDraftMeta"></small></div>
+<div class="layoutFieldList">
+<div b-each:fieldrow="layout_field_rows" b-key="fieldrow.id">
+<div class="layoutFieldRow" b-class="{ 'changed': fieldrow.changed }">
+<span class="layoutOrdinal" b-text="fieldrow.ordinal"></span>
+<span class="layoutFieldName"><b b-text="fieldrow.name"></b><small b-text="fieldrow.detail"></small></span>
+<button type="button" aria-label="Move field up" b-on:click="layout_move_field(fieldrow.ordinal, 0)">↑</button>
+<button type="button" aria-label="Move field down" b-on:click="layout_move_field(fieldrow.ordinal, 1)">↓</button>
+<button type="button" aria-label="Decrease width" b-on:click="layout_resize_field(fieldrow.ordinal, 0)">W−</button>
+<button type="button" aria-label="Increase width" b-on:click="layout_resize_field(fieldrow.ordinal, 1)">W+</button>
+<button type="button" aria-label="Decrease alignment" b-on:click="layout_align_field(fieldrow.ordinal, 0)">A−</button>
+<button type="button" aria-label="Increase alignment" b-on:click="layout_align_field(fieldrow.ordinal, 1)">A+</button>
+<button type="button" aria-label="Delete field" b-on:click="layout_delete_field(fieldrow.ordinal)">×</button>
+</div>
+</div>
+</div>
+<div class="layoutNotice" role="alert" b-show="layoutNotice != ''" b-text="layoutNotice"></div>
+<div class="layoutPreview" b-show="layoutHasPreview">
+<div class="jobHead"><b b-text="layoutPreviewSummary"></b><small b-text="layoutPreviewDetail"></small></div>
+<div class="layoutDiffList">
+<div b-each:diff="layout_diff_rows" b-key="diff.id"><div class="layoutDiffRow" b-text="diff.text"></div></div>
+</div>
+<small b-show="layoutHasDiffs == false">No field addresses change in this draft.</small>
+</div>
+<div class="layoutApplyRow">
+<button id="layoutApply" type="button" b-on:click="layout_apply">Apply layout</button>
+<small>Apply revalidates dependent uses before saving.</small>
+</div>
+</div>
+<div class="layoutRulerPanel">
+<div class="jobHead"><b>Byte ruler</b><small b-text="layoutRulerSummary"></small></div>
+<div class="rulerScroll" aria-label="Byte ruler and padding">
+<div class="rulerGrid">
+<div b-each:cell="layout_ruler_cells" b-key="cell.id"><div class="byteCell" b-class="{ 'padding': cell.padding, 'tail': cell.tail, 'first': cell.first }" b-attr="title: cell.title"><small b-text="cell.offset"></small><b b-text="cell.label"></b></div></div>
+</div>
+</div>
+<div class="layoutUses" b-show="layoutHasUses">
+<div class="jobHead"><b>Dependent uses</b><small>Highlighted rows would change</small></div>
+<div b-each:usage="layout_use_rows" b-key="usage.id"><div class="layoutUseRow" b-class="{ 'affected': usage.affected }"><b b-text="usage.expression"></b><small b-text="usage.detail"></small></div></div>
+</div>
+<small class="layoutUsesEmpty" b-hide="layoutHasUses">No dependent uses are recorded for this layout.</small>
+</div>
+</div>
 </article>
 </aside>
 </div>
@@ -4048,12 +4748,12 @@ summary{font-size:17px;font-weight:650;cursor:pointer}
 .studio .editor{flex:none}
 }
 .operandPanel{background:#1b2029;padding:12px 18px;border-bottom:1px solid #364253}
-.fieldRow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.fieldRow strong{font:700 15px var(--mono);text-transform:uppercase;color:var(--mint)}
-.fieldRow button,.fieldRow input{background:#2b3240;color:white;border:1px solid #40495a;border-radius:7px;padding:7px 10px;font-size:14px}
-.fieldRow input{width:80px;font:14px var(--mono)}
-.fieldRow label{font-size:13px;color:#b9c3d2}
-.fieldRow b{font:600 14px var(--mono);color:var(--mint)}
+.fieldrow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.fieldrow strong{font:700 15px var(--mono);text-transform:uppercase;color:var(--mint)}
+.fieldrow button,.fieldrow input{background:#2b3240;color:white;border:1px solid #40495a;border-radius:7px;padding:7px 10px;font-size:14px}
+.fieldrow input{width:80px;font:14px var(--mono)}
+.fieldrow label{font-size:13px;color:#b9c3d2}
+.fieldrow b{font:600 14px var(--mono);color:var(--mint)}
 #applyEdit{background:var(--mint);color:#11211d;margin-left:auto}
 .operandPanel [role=alert]{color:#ffb48c;font-size:13px}
 .bank{margin-top:16px}
@@ -4074,8 +4774,8 @@ summary{font-size:17px;font-weight:650;cursor:pointer}
 .secondByte small{font-size:11px}
 @media(max-width:740px){
 .operandPanel{padding:8px}
-.fieldRow{gap:4px}
-.fieldRow button{padding:6px;font-size:12px;gap:4px}
+.fieldrow{gap:4px}
+.fieldrow button{padding:6px;font-size:12px;gap:4px}
 }
 /* REG-001 generated register inspector */
 .regRows{display:flex;flex-direction:column;gap:7px}
@@ -4295,4 +4995,55 @@ summary{font-size:17px;font-weight:650;cursor:pointer}
 .debugActions button{flex:1 1 auto}
 .traceList{max-height:88px}
 }
+
+/* MEM-005: structure layout editor and byte ruler */
+.layoutLab{display:grid;gap:10px;min-width:0;max-width:100%}
+.layoutLab .layoutHead{align-items:flex-start;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.layoutLab .layoutHead h2{margin:2px 0;font-size:17px}
+.layoutLab .layoutHead small{display:block;font:11px/1.4 var(--mono);color:#aebdce}
+.layoutLab .eyebrow{font:700 10px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
+.layoutHeadTools{display:flex;gap:5px;flex-wrap:wrap}
+.layoutHeadTools button,.layoutFieldTools button,#layoutApply{background:#252b34;border:1px solid #3a4452;color:#e8eef7;min-height:30px;padding:3px 8px;font-size:11px}
+.layoutHeadTools button:hover,.layoutFieldTools button:hover,#layoutApply:hover{background:#303845}
+.layoutTypeStrip{display:flex;gap:6px;flex-wrap:wrap;min-width:0}
+.layoutTypeStrip>div{display:flex;min-width:0;flex:1 1 120px}
+.layoutTypeBtn{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:2px;width:100%;background:#1d222a;border:1px solid #37404d;color:#e6edf7;padding:7px 9px;min-height:46px;min-width:0}
+.layoutTypeBtn b{font-size:12px;overflow-wrap:anywhere}
+.layoutTypeBtn small{font-size:10px;color:#b5c2d1;text-align:left;line-height:1.25}
+.layoutTypeBtn.chosen{border-color:var(--mint);background:#15332d}
+.layoutWorkspace{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;min-width:0}
+.layoutEditorPanel,.layoutRulerPanel{min-width:0;border:1px solid #303744;border-radius:10px;padding:10px;background:#12151a;display:grid;gap:9px;align-content:start}
+.layoutEditorPanel .jobHead,.layoutRulerPanel .jobHead{align-items:baseline;gap:6px}
+.layoutEditorPanel .jobHead strong{font-size:13px;color:#fff;overflow-wrap:anywhere}
+.layoutFieldList{display:grid;gap:6px;min-width:0}
+.layoutFieldRow{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 7px;border:1px solid #303946;border-radius:8px;background:#1b2028;min-width:0}
+.layoutFieldRow.changed{border-color:#c47b45;background:#2b211b}
+.layoutOrdinal{font:700 10px var(--mono);color:#9fb0c2;min-width:14px}
+.layoutFieldName{flex:1 1 110px;min-width:0}
+.layoutFieldName b{display:block;font-size:12px;color:#fff;overflow-wrap:anywhere}
+.layoutFieldName small{display:block;font-size:10px;line-height:1.35;color:#aebdce;overflow-wrap:anywhere}
+.layoutFieldRow button{min-height:27px;padding:2px 5px;font-size:10px}
+.layoutNotice{font:11px/1.4 var(--mono);color:#ffbd91;background:#341f19;border:1px solid #6f3928;border-radius:8px;padding:7px 8px;overflow-wrap:anywhere}
+.layoutPreview{border-top:1px solid #303744;padding-top:8px;display:grid;gap:5px;min-width:0}
+.layoutPreview .jobHead b{font-size:12px;color:#fff}
+.layoutDiffList{display:grid;gap:4px}
+.layoutDiffRow{font:11px/1.35 var(--mono);color:#ffd09a;background:#241c16;border:1px solid #4d3224;border-radius:6px;padding:4px 6px;overflow-wrap:anywhere}
+.layoutApplyRow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#layoutApply{border-color:#478d78;background:#163a31;color:#c2ffec;min-height:34px;padding:5px 10px;font-size:12px}
+.layoutApplyRow small{font-size:10px;color:#aebdce}
+.rulerScroll{overflow-x:auto;overflow-y:hidden;padding-bottom:5px;max-width:100%;min-width:0}
+.rulerGrid{display:flex;width:max-content;border:1px solid #36404f;border-radius:8px;overflow:hidden;background:#0d1014}
+.byteCell{width:30px;flex:0 0 30px;min-height:42px;display:grid;align-content:center;justify-items:center;gap:2px;border-right:1px solid #28313d;padding:3px 1px;background:#163d39;color:#d7fff3}
+.byteCell small{font:9px var(--mono);color:#8bb8af}
+.byteCell b{font:700 8px/1.05 var(--mono);color:#edfffb;overflow-wrap:anywhere;text-align:center;max-width:28px}
+.byteCell.padding{background:repeating-linear-gradient(135deg,#302a2d,#302a2d 4px,#201e22 4px,#201e22 8px);color:#e4ad8d}
+.byteCell.padding small{color:#bc947f}
+.byteCell.padding b::before{content:"·";font-size:12px}
+.byteCell.tail{background:repeating-linear-gradient(135deg,#3a2925,#3a2925 4px,#231c1c 4px,#231c1c 8px)}
+.layoutUses{display:grid;gap:5px;min-width:0}
+.layoutUseRow{display:flex;justify-content:space-between;gap:6px;align-items:baseline;padding:4px 6px;border:1px solid #303946;border-radius:6px;background:#1a2028;min-width:0}
+.layoutUseRow b{font:11px var(--mono);color:#dce6f2;overflow-wrap:anywhere}
+.layoutUseRow small{font:10px var(--mono);color:#9fb0c2;text-align:right;overflow-wrap:anywhere}
+.layoutUseRow.affected{border-color:#c47b45;background:#2b211b}
+.layoutUsesEmpty{font-size:10px;color:#aab7c7}
 </style>

@@ -20,6 +20,13 @@ import {
     makeDiagnostic
 } from "./program.bv";
 import { validateBodyFlow } from "./flow.bv";
+import {
+    FieldSpec,
+    Layout,
+    LayoutType,
+    LayoutUse,
+    layout
+} from "./layout.bv";
 
 struct ProjectLimits {
     maxBytes: Int;
@@ -31,6 +38,9 @@ struct ProjectLimits {
     maxProfiles: Int;
     maxFixtures: Int;
     maxAssets: Int;
+    maxLayouts: Int;
+    maxLayoutFields: Int;
+    maxLayoutUses: Int;
     maxStringLength: Int;
     maxIdDigits: Int;
 };
@@ -66,6 +76,13 @@ struct Project {
     profiles: List<String>;
     fixtures: List<ProjectFixture>;
     assets: List<ProjectAsset>;
+    layouts: List<LayoutType>;
+    layoutUses: List<LayoutUse>;
+};
+
+struct DecodedLayout {
+    layouts: List<LayoutType>;
+    uses: List<LayoutUse>;
 };
 
 struct DecodedArg {
@@ -85,6 +102,9 @@ defn defaultProjectLimits() -> ProjectLimits {
         maxProfiles: 8,
         maxFixtures: 128,
         maxAssets: 128,
+        maxLayouts: 32,
+        maxLayoutFields: 128,
+        maxLayoutUses: 256,
         maxStringLength: 4096,
         maxIdDigits: 18,
     };
@@ -237,6 +257,275 @@ defn optionalArray(pairs: List<(String, JsonValue)>, key: String, path: String)
         term Ok(empty);
     };
     term expectArray(pairs[index].1, path + "." + key);
+};
+
+defn optionalObject(
+    pairs: List<(String, JsonValue)>,
+    key: String,
+    allowed: List<String>,
+    path: String
+) -> Result<List<(String, JsonValue)>, List<Diagnostic>> {
+    let index: Int = fieldIndex(pairs, key);
+    when index < 0 {
+        let empty: List<(String, JsonValue)> = [];
+        term Ok(empty);
+    };
+    term validateObject(pairs[index].1, allowed, path + "." + key);
+};
+
+defn validLayoutSlug(text: String, maxLength: Int) -> Bool {
+    when text::Length == 0 || text::Length > maxLength { term false; };
+    foreach i in 0..text::Length {
+        let c: Int = byte_at(text, i);
+        let lower: Bool = c >= 97 && c <= 122;
+        let digit: Bool = c >= 48 && c <= 57;
+        let dash: Bool = c == 45 || c == 95;
+        when !lower && !digit && !dash { term false; };
+    };
+    term true;
+};
+
+defn decodeLayoutField(
+    value: JsonValue,
+    path: String,
+    limits: ProjectLimits
+) -> Result<FieldSpec, List<Diagnostic>> {
+    let shape: Result<List<(String, JsonValue)>, List<Diagnostic>> = validateObject(
+        value, ["name", "width", "alignment"], path
+    );
+    let fields: List<(String, JsonValue)> = match shape {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let name: String = match requiredString(fields, "name", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when name::Length == 0 || name::Length > limits.maxStringLength {
+        term Err(projectError(
+            "invalid-field-name",
+            "Layout field names must be nonempty and within the string limit.",
+            path + ".name"
+        ));
+    };
+    let widthText: String = match requiredString(fields, "width", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let width: Int = match parseSmallNonNegative(widthText, 1000000000, path + ".width") {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let alignmentText: String = match requiredString(fields, "alignment", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let alignment: Int = match parseSmallNonNegative(alignmentText, 1000000000, path + ".alignment") {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    term Ok(FieldSpec { name: name, width: width, alignment: alignment });
+};
+
+defn decodeLayoutType(
+    value: JsonValue,
+    path: String,
+    limits: ProjectLimits
+) -> Result<LayoutType, List<Diagnostic>> {
+    let shape: Result<List<(String, JsonValue)>, List<Diagnostic>> = validateObject(
+        value, ["id", "name", "packing", "profile", "fields"], path
+    );
+    let fields: List<(String, JsonValue)> = match shape {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let id: String = match requiredString(fields, "id", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when !validLayoutSlug(id, 64) {
+        term Err(projectError(
+            "invalid-layout-id",
+            "Layout type ids use 1-64 lowercase letters, digits, hyphens or underscores.",
+            path + ".id"
+        ));
+    };
+    let name: String = match requiredString(fields, "name", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when name::Length == 0 || name::Length > limits.maxStringLength {
+        term Err(projectError(
+            "invalid-name",
+            "Layout type names must be nonempty and within the string limit.",
+            path + ".name"
+        ));
+    };
+    let packing: String = match requiredString(fields, "packing", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let profileText: String = match requiredString(fields, "profile", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let profile: Int = match parseSmallNonNegative(profileText, 1000000000, path + ".profile") {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let fieldValues: List<JsonValue> = match requiredArray(fields, "fields", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let fieldSpecs: List<FieldSpec> = [];
+    foreach i in 0..fieldValues::Length {
+        let decoded: Result<FieldSpec, List<Diagnostic>> = decodeLayoutField(
+            fieldValues[i], path + ".fields[" + to_string(i) + "]", limits
+        );
+        let fieldSpec: FieldSpec = match decoded {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        fieldSpecs <- fieldSpec;
+    };
+    let checked: Result<Layout, List<Diagnostic>> = layout(fieldSpecs, packing, profile);
+    match checked {
+        Ok(_) => {},
+        Err(errors) => {
+            let error: Diagnostic = match errors::Length {
+                0 => projectDiagnostic("invalid-layout", "The layout definition is invalid.", path),
+                _ => errors[0],
+            };
+            term Err(projectError(error.code, error.message, path));
+        },
+    };
+    term Ok(LayoutType {
+        id: id,
+        name: name,
+        packing: packing,
+        profile: profile,
+        fields: fieldSpecs,
+    });
+};
+
+defn decodeLayoutUse(
+    value: JsonValue,
+    path: String,
+    limits: ProjectLimits
+) -> Result<LayoutUse, List<Diagnostic>> {
+    let shape: Result<List<(String, JsonValue)>, List<Diagnostic>> = validateObject(
+        value, ["id", "typeId", "field", "expression"], path
+    );
+    let fields: List<(String, JsonValue)> = match shape {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let id: String = match requiredString(fields, "id", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when !validLayoutSlug(id, 64) {
+        term Err(projectError(
+            "invalid-layout-use-id",
+            "Layout use ids use 1-64 lowercase letters, digits, hyphens or underscores.",
+            path + ".id"
+        ));
+    };
+    let typeId: String = match requiredString(fields, "typeId", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when !validLayoutSlug(typeId, 64) {
+        term Err(projectError(
+            "invalid-layout-reference",
+            "Layout use typeId must be a layout slug.",
+            path + ".typeId"
+        ));
+    };
+    let field: String = match requiredString(fields, "field", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when field::Length == 0 || field::Length > limits.maxStringLength {
+        term Err(projectError(
+            "invalid-field-name",
+            "A layout use needs a nonempty field name within the string limit.",
+            path + ".field"
+        ));
+    };
+    let expression: String = match requiredString(fields, "expression", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when expression::Length == 0 || expression::Length > limits.maxStringLength {
+        term Err(projectError(
+            "invalid-expression",
+            "A layout use needs a nonempty expression within the string limit.",
+            path + ".expression"
+        ));
+    };
+    term Ok(LayoutUse {
+        id: id,
+        typeId: typeId,
+        fieldName: field,
+        expression: expression,
+    });
+};
+
+defn decodeLayoutExtension(
+    projectFields: List<(String, JsonValue)>,
+    limits: ProjectLimits
+) -> Result<DecodedLayout, List<Diagnostic>> {
+    let extensionFields: Result<List<(String, JsonValue)>, List<Diagnostic>> = optionalObject(
+        projectFields, "layout", ["types", "uses"], "$"
+    );
+    let fields: List<(String, JsonValue)> = match extensionFields {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when fields::Length == 0 {
+        let layouts: List<LayoutType> = [];
+        let uses: List<LayoutUse> = [];
+        term Ok(DecodedLayout { layouts: layouts, uses: uses });
+    };
+    let typeValues: List<JsonValue> = match requiredArray(fields, "types", "$.layout") {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when typeValues::Length == 0 {
+        term Err(projectError(
+            "empty-layout-extension",
+            "A layout extension needs at least one type.",
+            "$.layout.types"
+        ));
+    };
+    let layouts: List<LayoutType> = [];
+    foreach i in 0..typeValues::Length {
+        let decoded: Result<LayoutType, List<Diagnostic>> = decodeLayoutType(
+            typeValues[i], "$.layout.types[" + to_string(i) + "]", limits
+        );
+        let layoutType: LayoutType = match decoded {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        layouts <- layoutType;
+    };
+    let useValues: List<JsonValue> = match requiredArray(fields, "uses", "$.layout") {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let uses: List<LayoutUse> = [];
+    foreach i in 0..useValues::Length {
+        let decoded: Result<LayoutUse, List<Diagnostic>> = decodeLayoutUse(
+            useValues[i], "$.layout.uses[" + to_string(i) + "]", limits
+        );
+        let layoutUse: LayoutUse = match decoded {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        uses <- layoutUse;
+    };
+    term Ok(DecodedLayout { layouts: layouts, uses: uses });
 };
 
 defn quoteJson(text: String) -> String {
@@ -1063,7 +1352,7 @@ defn decodeAsset(value: JsonValue, path: String, limits: ProjectLimits)
 
 defn decodeProjectValue(value: JsonValue, limits: ProjectLimits) -> Result<Project, List<Diagnostic>> {
     let shape: Result<List<(String, JsonValue)>, List<Diagnostic>> = validateObject(
-        value, ["schema", "nextId", "entry", "modules", "definitions", "profiles", "fixtures", "assets"], "$"
+        value, ["schema", "nextId", "entry", "modules", "definitions", "profiles", "fixtures", "assets", "layout"], "$"
     );
     let fields: List<(String, JsonValue)> = match shape {
         Ok(inner) => inner,
@@ -1167,9 +1456,14 @@ defn decodeProjectValue(value: JsonValue, limits: ProjectLimits) -> Result<Proje
         };
         assets <- asset;
     };
+    let extension: DecodedLayout = match decodeLayoutExtension(fields, limits) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
     term Ok(Project {
         schema: schema, nextId: nextId, entry: entry, modules: modules,
         definitions: definitions, profiles: profiles, fixtures: fixtures, assets: assets,
+        layouts: extension.layouts, layoutUses: extension.uses,
     });
 };
 
@@ -1541,6 +1835,106 @@ defn checkAssets(project: Project, limits: ProjectLimits) -> Diagnostic {
     term emptyProblem();
 };
 
+defn layoutTypeExists(project: Project, typeId: String) -> Bool {
+    foreach i in 0..project.layouts::Length {
+        when project.layouts[i].id == typeId { term true; };
+    };
+    term false;
+};
+
+defn layoutFieldExists(project: Project, typeId: String, fieldName: String) -> Bool {
+    foreach i in 0..project.layouts::Length {
+        when project.layouts[i].id == typeId {
+            foreach j in 0..project.layouts[i].fields::Length {
+                when project.layouts[i].fields[j].name == fieldName { term true; };
+            };
+        };
+    };
+    term false;
+};
+
+defn checkLayouts(project: Project, limits: ProjectLimits) -> Diagnostic {
+    let problem: Diagnostic = emptyProblem();
+    when project.layouts::Length > limits.maxLayouts {
+        term projectDiagnostic("limit-layouts", "Project layout type count exceeds the configured limit.", "$.layout.types");
+    };
+    when project.layoutUses::Length > limits.maxLayoutUses {
+        term projectDiagnostic("limit-layout-uses", "Project layout reference count exceeds the configured limit.", "$.layout.uses");
+    };
+    let typeIds: List<String> = [];
+    let totalFields: Int = 0;
+    foreach i in 0..project.layouts::Length {
+        let layoutType: LayoutType = project.layouts[i];
+        let path: String = "$.layout.types[" + to_string(i) + "]";
+        when problem.code::Length == 0 && !validLayoutSlug(layoutType.id, 64) {
+            problem = projectDiagnostic("invalid-layout-id", "Layout type ids use 1-64 lowercase letters, digits, hyphens or underscores.", path + ".id");
+        };
+        when problem.code::Length == 0 && hasString(typeIds, layoutType.id) {
+            problem = projectDiagnostic("duplicate-layout-id", "Layout type ids must be unique.", path + ".id");
+        };
+        when problem.code::Length == 0
+            && (layoutType.name::Length == 0 || layoutType.name::Length > limits.maxStringLength) {
+            problem = projectDiagnostic("invalid-name", "Layout type names must be nonempty and within the string limit.", path + ".name");
+        };
+        totalFields += layoutType.fields::Length;
+        when problem.code::Length == 0 && totalFields > limits.maxLayoutFields {
+            problem = projectDiagnostic("limit-layout-fields", "Project layout field count exceeds the configured limit.", path + ".fields");
+        };
+        foreach j in 0..layoutType.fields::Length {
+            let field: FieldSpec = layoutType.fields[j];
+            when problem.code::Length == 0
+                && (field.name::Length == 0 || field.name::Length > limits.maxStringLength) {
+                problem = projectDiagnostic("invalid-field-name", "Layout field names must be nonempty and within the string limit.", path + ".fields[" + to_string(j) + "].name");
+            };
+        };
+        when problem.code::Length == 0 {
+            let checked: Result<Layout, List<Diagnostic>> = layout(
+                layoutType.fields, layoutType.packing, layoutType.profile
+            );
+            match checked {
+                Ok(_) => {},
+                Err(errors) => {
+                    let error: Diagnostic = match errors::Length {
+                        0 => projectDiagnostic("invalid-layout", "The layout definition is invalid.", path),
+                        _ => errors[0],
+                    };
+                    problem = projectDiagnostic(error.code, error.message, path);
+                },
+            };
+        };
+        typeIds <- layoutType.id;
+    };
+    let useIds: List<String> = [];
+    foreach i in 0..project.layoutUses::Length {
+        let usage: LayoutUse = project.layoutUses[i];
+        let path: String = "$.layout.uses[" + to_string(i) + "]";
+        when problem.code::Length == 0 && !validLayoutSlug(usage.id, 64) {
+            problem = projectDiagnostic("invalid-layout-use-id", "Layout use ids use 1-64 lowercase letters, digits, hyphens or underscores.", path + ".id");
+        };
+        when problem.code::Length == 0 && hasString(useIds, usage.id) {
+            problem = projectDiagnostic("duplicate-layout-use-id", "Layout use ids must be unique.", path + ".id");
+        };
+        when problem.code::Length == 0 && !validLayoutSlug(usage.typeId, 64) {
+            problem = projectDiagnostic("invalid-layout-reference", "Layout use typeId must be a layout slug.", path + ".typeId");
+        };
+        when problem.code::Length == 0 && usage.fieldName::Length == 0 {
+            problem = projectDiagnostic("invalid-field-name", "A layout use needs a nonempty field name.", path + ".field");
+        };
+        when problem.code::Length == 0
+            && (usage.expression::Length == 0 || usage.expression::Length > limits.maxStringLength) {
+            problem = projectDiagnostic("invalid-expression", "A layout use needs a nonempty expression within the string limit.", path + ".expression");
+        };
+        when problem.code::Length == 0 && !layoutTypeExists(project, usage.typeId) {
+            problem = projectDiagnostic("dangling-layout-type", "A layout use references a missing layout type.", path + ".typeId");
+        };
+        when problem.code::Length == 0 && !layoutFieldExists(project, usage.typeId, usage.fieldName) {
+            problem = projectDiagnostic("dangling-layout-field", "A layout use references a missing field.", path + ".field");
+        };
+        useIds <- usage.id;
+    };
+    term problem;
+};
+
 defn checkIdentitySet(project: Project, limits: ProjectLimits) -> Diagnostic {
     let ids: List<String> = [];
     let paths: List<String> = [];
@@ -1604,6 +1998,8 @@ defn validateProject(project: Project, limits: ProjectLimits) -> List<Diagnostic
     problem = firstProblem(problem, checkFixtures(project, limits));
     when problem.code::Length > 0 { term projectError(problem.code, problem.message, problem.subject); };
     problem = firstProblem(problem, checkAssets(project, limits));
+    when problem.code::Length > 0 { term projectError(problem.code, problem.message, problem.subject); };
+    problem = firstProblem(problem, checkLayouts(project, limits));
     when problem.code::Length > 0 { term projectError(problem.code, problem.message, problem.subject); };
     problem = firstProblem(problem, checkIdentitySet(project, limits));
     when problem.code::Length > 0 { term projectError(problem.code, problem.message, problem.subject); };
@@ -1704,6 +2100,36 @@ defn instructionCompact(instruction: Instruction) -> String {
     term text + "}";
 };
 
+defn layoutFieldCompact(field: FieldSpec) -> String {
+    term "{\"name\":" + quoteJson(field.name)
+        + ",\"width\":" + quoteJson(to_string(field.width))
+        + ",\"alignment\":" + quoteJson(to_string(field.alignment)) + "}";
+};
+
+defn layoutFieldsCompact(fields: List<FieldSpec>) -> String {
+    let text: String = "";
+    foreach i in 0..fields::Length {
+        when i > 0 { text = text + ","; };
+        text = text + layoutFieldCompact(fields[i]);
+    };
+    term text;
+};
+
+defn layoutTypeCompact(layoutType: LayoutType) -> String {
+    term "{\"id\":" + quoteJson(layoutType.id)
+        + ",\"name\":" + quoteJson(layoutType.name)
+        + ",\"packing\":" + quoteJson(layoutType.packing)
+        + ",\"profile\":" + quoteJson(to_string(layoutType.profile))
+        + ",\"fields\":[" + layoutFieldsCompact(layoutType.fields) + "]}";
+};
+
+defn layoutUseCompact(usage: LayoutUse) -> String {
+    term "{\"id\":" + quoteJson(usage.id)
+        + ",\"typeId\":" + quoteJson(usage.typeId)
+        + ",\"field\":" + quoteJson(usage.fieldName)
+        + ",\"expression\":" + quoteJson(usage.expression) + "}";
+};
+
 defn encodeProjectText(project: Project) -> String {
     let b: StringBuilder = new_builder();
     b = append_str(b, "{\n");
@@ -1794,8 +2220,14 @@ defn encodeProjectText(project: Project) -> String {
         };
         b = append_str(b, "  ],\n");
     };
+    let hasLayout: Bool = project.layouts::Length > 0 || project.layoutUses::Length > 0;
     when project.assets::Length == 0 {
-        b = append_str(b, "  \"assets\": []\n");
+        when hasLayout {
+            b = append_str(b, "  \"assets\": [],\n");
+        };
+        when !hasLayout {
+            b = append_str(b, "  \"assets\": []\n");
+        };
     };
     when project.assets::Length > 0 {
         b = append_str(b, "  \"assets\": [\n");
@@ -1807,7 +2239,35 @@ defn encodeProjectText(project: Project) -> String {
             when ai + 1 < project.assets::Length { b = append_str(b, ","); };
             b = append_str(b, "\n");
         };
-        b = append_str(b, "  ]\n");
+        when hasLayout {
+            b = append_str(b, "  ],\n");
+        };
+        when !hasLayout {
+            b = append_str(b, "  ]\n");
+        };
+    };
+    when hasLayout {
+        b = append_str(b, "  \"layout\": {\n");
+        b = append_str(b, "    \"types\": [\n");
+        foreach ti in 0..project.layouts::Length {
+            b = append_str(b, "      " + layoutTypeCompact(project.layouts[ti]));
+            when ti + 1 < project.layouts::Length { b = append_str(b, ","); };
+            b = append_str(b, "\n");
+        };
+        b = append_str(b, "    ],\n");
+        when project.layoutUses::Length == 0 {
+            b = append_str(b, "    \"uses\": []\n");
+        };
+        when project.layoutUses::Length > 0 {
+            b = append_str(b, "    \"uses\": [\n");
+            foreach ui in 0..project.layoutUses::Length {
+                b = append_str(b, "      " + layoutUseCompact(project.layoutUses[ui]));
+                when ui + 1 < project.layoutUses::Length { b = append_str(b, ","); };
+                b = append_str(b, "\n");
+            };
+            b = append_str(b, "    ]\n");
+        };
+        b = append_str(b, "  }\n");
     };
     b = append_str(b, "}\n");
     term into_string(b);
@@ -1826,13 +2286,15 @@ defn encode(project: Project) -> Result<String, List<Diagnostic>> {
 
 // ── Document adapters ──────────────────────────────────────────────────────
 
-defn documentToProject(
+defn documentToProjectWithLayouts(
     document: Document,
     moduleId: String,
     moduleName: String,
     profiles: List<String>,
     fixtures: List<ProjectFixture>,
-    assets: List<ProjectAsset>
+    assets: List<ProjectAsset>,
+    layouts: List<LayoutType>,
+    layoutUses: List<LayoutUse>
 ) -> Result<Project, List<Diagnostic>> {
     let modules: List<ProjectModule> = [];
     modules <- ProjectModule { id: moduleId, name: moduleName, bodies: document.bodies };
@@ -1845,18 +2307,37 @@ defn documentToProject(
         profiles: profiles,
         fixtures: fixtures,
         assets: assets,
+        layouts: layouts,
+        layoutUses: layoutUses,
     };
     let errors: List<Diagnostic> = validateProject(project, defaultProjectLimits());
     when errors::Length > 0 { term Err(errors); };
     term Ok(project);
 };
 
-defn documentToProjectAuto(
+defn documentToProject(
     document: Document,
+    moduleId: String,
     moduleName: String,
     profiles: List<String>,
     fixtures: List<ProjectFixture>,
     assets: List<ProjectAsset>
+) -> Result<Project, List<Diagnostic>> {
+    let layouts: List<LayoutType> = [];
+    let uses: List<LayoutUse> = [];
+    term documentToProjectWithLayouts(
+        document, moduleId, moduleName, profiles, fixtures, assets, layouts, uses
+    );
+};
+
+defn documentToProjectAutoWithLayouts(
+    document: Document,
+    moduleName: String,
+    profiles: List<String>,
+    fixtures: List<ProjectFixture>,
+    assets: List<ProjectAsset>,
+    layouts: List<LayoutType>,
+    layoutUses: List<LayoutUse>
 ) -> Result<Project, List<Diagnostic>> {
     let moduleId: String = to_string(document.nextId);
     let modules: List<ProjectModule> = [];
@@ -1870,10 +2351,26 @@ defn documentToProjectAuto(
         profiles: profiles,
         fixtures: fixtures,
         assets: assets,
+        layouts: layouts,
+        layoutUses: layoutUses,
     };
     let errors: List<Diagnostic> = validateProject(project, defaultProjectLimits());
     when errors::Length > 0 { term Err(errors); };
     term Ok(project);
+};
+
+defn documentToProjectAuto(
+    document: Document,
+    moduleName: String,
+    profiles: List<String>,
+    fixtures: List<ProjectFixture>,
+    assets: List<ProjectAsset>
+) -> Result<Project, List<Diagnostic>> {
+    let layouts: List<LayoutType> = [];
+    let uses: List<LayoutUse> = [];
+    term documentToProjectAutoWithLayouts(
+        document, moduleName, profiles, fixtures, assets, layouts, uses
+    );
 };
 
 defn projectToDocument(project: Project) -> Result<Document, List<Diagnostic>> {

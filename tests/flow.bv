@@ -47,6 +47,7 @@ import {
     runtimeFixture,
     step
 } from "../src/execution.bv";
+import { LayoutType, LayoutUse } from "../src/layout.bv";
 import {
     Project,
     ProjectAsset,
@@ -178,10 +179,13 @@ defn emptyProject() -> Project {
     let profiles: List<String> = [];
     let fixtures: List<ProjectFixture> = [];
     let assets: List<ProjectAsset> = [];
+    let layouts: List<LayoutType> = [];
+    let layoutUses: List<LayoutUse> = [];
     term Project {
         schema: 1, nextId: "2", entry: "1", modules: modules,
         definitions: definitions, profiles: profiles,
         fixtures: fixtures, assets: assets,
+        layouts: layouts, layoutUses: layoutUses,
     };
 };
 

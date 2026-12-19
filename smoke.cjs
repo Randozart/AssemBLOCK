@@ -2139,6 +2139,174 @@ async function academyCampaign(page) {
     console.log('Passed Academy campaign, attempt history, stage locks, Developer return and import isolation');
 }
 
+// MEM-005: visual structure editor. Draft edits preview changed addresses
+// and affected uses, Apply/Undo persist through the project autosave path,
+// and deleting a referenced field leaves the committed layout intact.
+async function layoutEditor(page) {
+    const click = id => page.click('#' + id);
+    const text = async sel => ((await page.textContent(sel)) || '').trim();
+    const waitSaved = generation => page.waitForFunction(
+        g => (document.querySelector('.saveStrip')?.textContent || '').includes('Saved · generation ' + g),
+        generation,
+        {timeout: 8000}
+    );
+    const rowFor = name => page.locator('.layoutFieldRow').filter({ hasText: name });
+
+    await freshPage(page);
+    await page.waitForFunction(
+        () => document.querySelector('#value')?.textContent === '0',
+        undefined,
+        {timeout: 15000}
+    );
+    await click('dev');
+    await page.waitForFunction(
+        () => document.querySelectorAll('.layoutFieldRow').length === 7,
+        undefined,
+        {timeout: 15000}
+    );
+    assert.equal(await page.locator('.layoutTypeBtn').count(), 2);
+    assert.match(await text('#layoutLab .layoutRulerPanel .jobHead small'), /12 bytes · 0 padding/);
+    assert.equal(await page.locator('.byteCell').count(), 12);
+
+    // Reorder hunger past energy: preview changes address 5 -> 6 and marks
+    // the dependent use guest[7].hunger affected before committing.
+    await rowFor('hunger').locator('button[aria-label="Move field down"]').click();
+    await page.waitForFunction(
+        () => [...document.querySelectorAll('.layoutDiffRow')]
+            .some(el => el.textContent.includes('hunger: offset 5 → 6 (+1)')),
+        undefined,
+        {timeout: 5000}
+    );
+    assert.match(await rowFor('hunger').innerText(), /@6/);
+    const affected = page.locator('.layoutUseRow.affected');
+    assert.equal(await affected.count(), 1);
+    assert.match(await affected.innerText(), /guest\[7\]\.hunger/);
+    assert.match(await affected.innerText(), /field @5 → @6/);
+
+    await click('layoutApply');
+    await waitSaved(1);
+    assert.match(await text('.layoutNotice'), /Layout applied/);
+    await click('layoutUndo');
+    await waitSaved(2);
+    assert.match(await rowFor('hunger').innerText(), /@5/);
+    assert.equal(await page.locator('.layoutUseRow.affected').count(), 0);
+
+    // Reapply and reopen: the order is persisted in the project layout JSON.
+    await rowFor('hunger').locator('button[aria-label="Move field down"]').click();
+    await click('layoutApply');
+    await waitSaved(3);
+    const savedProject = await page.evaluate(key => {
+        const envelope = JSON.parse(localStorage.getItem(key));
+        return JSON.parse(envelope.project);
+    }, 'assemblock:v1:project:main:generation:3');
+    const guestType = savedProject.layout.types.find(item => item.id === 'guest');
+    assert.deepEqual(guestType.fields.slice(3, 5).map(field => field.name), ['energy', 'hunger']);
+    await page.reload({waitUntil: 'domcontentloaded', timeout: 15000});
+    await click('dev');
+    await page.waitForFunction(
+        () => document.querySelectorAll('.layoutFieldRow').length === 7,
+        undefined,
+        {timeout: 15000}
+    );
+    assert.match(await rowFor('hunger').innerText(), /@6/);
+
+    // Select the compiler fixture: six tail padding cells, then edit width and
+    // alignment and preview the changed offsets/stride before applying.
+    await page.locator('.layoutTypeBtn').nth(1).click();
+    await page.waitForFunction(
+        () => document.querySelectorAll('.byteCell').length === 24,
+        undefined,
+        {timeout: 15000}
+    );
+    assert.equal(await page.locator('.byteCell.padding').count(), 6);
+    const wallet = () => rowFor('wallet');
+    await wallet().locator('button[aria-label="Decrease width"]').click();
+    await wallet().locator('button[aria-label="Decrease alignment"]').click();
+    await page.waitForFunction(
+        () => [...document.querySelectorAll('.layoutDiffRow')].some(el => {
+            const s = el.textContent;
+            return s.includes('wallet') && s.includes('width 8 → 4') && s.includes('align 8 → 4');
+        }),
+        undefined,
+        {timeout: 5000}
+    );
+    assert.match(await wallet().innerText(), /4 B · align 4/);
+    assert.match(await page.locator('.layoutUseRow.affected').innerText(), /guests\[0\]\.wallet/);
+    await click('layoutApply');
+    await waitSaved(4);
+    await page.reload({waitUntil: 'domcontentloaded', timeout: 15000});
+    await click('dev');
+    await page.waitForFunction(
+        () => document.querySelectorAll('.layoutTypeBtn').length === 2,
+        undefined,
+        {timeout: 15000}
+    );
+    await page.locator('.layoutTypeBtn').nth(1).click();
+    await page.waitForFunction(
+        () => [...document.querySelectorAll('.layoutFieldRow')]
+            .some(el => el.textContent.includes('wallet') && el.textContent.includes('4 B · align 4')),
+        undefined,
+        {timeout: 15000}
+    );
+    assert.match(await text('#layoutLab .layoutRulerPanel .jobHead small'), /16 bytes · 2 padding/);
+
+    // Delete a referenced field: the diagnostic is repairable and no storage
+    // generation changes until a valid draft is applied.
+    await page.locator('.layoutTypeBtn').nth(0).click();
+    await page.waitForFunction(
+        () => document.querySelectorAll('.layoutFieldRow').length === 7,
+        undefined,
+        {timeout: 15000}
+    );
+    const savedBeforeBlocked = await page.evaluate(
+        key => localStorage.getItem(key),
+        'assemblock:v1:project:main:generation:4'
+    );
+    await rowFor('hunger').locator('button[aria-label="Delete field"]').click();
+    await page.waitForFunction(
+        () => (document.querySelector('.layoutNotice')?.textContent || '')
+            .includes('referenced by guest[7].hunger'),
+        undefined,
+        {timeout: 5000}
+    );
+    assert.equal(await page.locator('.layoutFieldRow').count(), 6);
+    await click('layoutRevert');
+    await page.waitForFunction(
+        () => document.querySelectorAll('.layoutFieldRow').length === 7,
+        undefined,
+        {timeout: 5000}
+    );
+    assert.match(await text('.layoutNotice'), /Draft reset/);
+    assert.equal(
+        await page.evaluate(key => localStorage.getItem(key), 'assemblock:v1:project:main:generation:4'),
+        savedBeforeBlocked
+    );
+
+    // Normal-flow controls and the internally scrollable ruler must never
+    // widen the portrait document.
+    for (const width of [320, 390, 768, 1280]) {
+        await page.setViewportSize({width, height: 844});
+        await page.waitForTimeout(140);
+        const geometry = await page.evaluate(() => {
+            const lab = document.querySelector('#layoutLab').getBoundingClientRect();
+            const ruler = document.querySelector('.rulerScroll');
+            const rulerBox = ruler.getBoundingClientRect();
+            return {
+                overflow: document.documentElement.scrollWidth > innerWidth,
+                inside: lab.left >= -1 && lab.right <= innerWidth + 1,
+                rulerInside: rulerBox.left >= lab.left - 1 && rulerBox.right <= innerWidth + 1,
+                scrollable: ruler.scrollWidth > ruler.clientWidth,
+            };
+        });
+        assert.equal(geometry.overflow, false, 'document overflow at ' + width);
+        assert.equal(geometry.inside, true, 'layout editor escapes viewport at ' + width);
+        assert.equal(geometry.rulerInside, true, 'ruler escapes layout panel at ' + width);
+        assert.equal(geometry.scrollable, true, 'ruler must scroll internally at ' + width);
+    }
+    await page.setViewportSize({width: 390, height: 844});
+    console.log('Passed MEM-005 structure layout editor: preview, apply, undo, reopen, padding and blocked deletion');
+}
+
 async function main() {
     const browser = await chromium.launch();
     try {
@@ -2157,6 +2325,7 @@ async function main() {
         await calculatorView(page);
         await autosaveAndProjectIO(page);
         await recoveryConflictAndLayout(page);
+        await layoutEditor(page);
         await legacyBoundary(page, source);
         await controlFlowGraph(page);
         await debugBreakpoints(page);

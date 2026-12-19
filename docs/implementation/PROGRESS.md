@@ -686,3 +686,34 @@ Final verification — On frozen commit `3b9ca0d`, `make test` passed 6/6 format
 Result — MEM-004 is complete. The 12-byte teaching layout, 24-byte compiler Guest layout, 18-byte packed variant, guest 7 hunger offset 89, strict/permissive base alignment, schema faults and checked indexing/address overflow are covered.
 
 Next — `MEM-005` (`packages/memory.md#mem-005`), *Visual structure editor*.
+
+## MEM-005 · active · 2026-12-19T09:45:05+01:00 · codex
+
+Baseline and plan — `7ce2073`; plan [mem-005-visual-structure-editor](../plans/2026-12-19-091408-mem-005-visual-structure-editor.md).
+Scope — persisted layout types/uses, pure preview diffs and draft operations, optional project layout extension, Developer byte-ruler workbench, apply/undo/reopen and reference-protected deletion.
+Checks — focused implementation and full gates pending.
+Evidence — portable label `mem-005-visual-structure-editor`; private logs remain outside the checkout.
+Blockers — none.
+Next — verify the workbench and full repository gates, then mark done.
+
+## MEM-005 · review · 2026-12-19T09:45:05+01:00 · codex
+
+Baseline and plan — `7ce2073`; plan [mem-005-visual-structure-editor](../plans/2026-12-19-091408-mem-005-visual-structure-editor.md).
+
+Changed files — `src/layout.bv`, `src/project.bv`, `src/storage.bv`, `index.rbv`, `tests/layout/structure-layout.bv`, `tests/project.bv`, `tests/flow.bv`, `Makefile`, `smoke.cjs`, `README.md`, `docs/architecture/memory-model.md`, `docs/architecture/project-format.md`, `docs/implementation/DEPENDENCIES.md`, `docs/implementation/PROGRESS.md` and the plan.
+
+Behavior — `LayoutType`/`LayoutUse` records persist in the optional project `layout` extension; empty extension is omitted so existing fixtures stay byte-identical. `previewLayoutEdit` reports field offsets, padding, width/alignment and stride deltas plus affected dependent uses, and rejects deleting a referenced field. The Developer layout lab edits order, width and alignment, displays a 12/24-byte ruler with padding cells and affected-use highlights, applies only after revalidation, records undo snapshots and autosaves; reload rehydrates layouts. Layout type selection uses an integer ordinal to avoid the web string-event parameter gap.
+
+Checks — focused `brievc check src/layout.bv`, `src/project.bv`, `src/storage.bv`; suites: `structure-layout` 8/8, `project` 10/10, `storage` 7/7, `flow` 11/11. Chromium workbench flow passed isolated checkout: preview move 5→6, apply generation 1, undo generation 2, reapply/reload generation 3, compiler padding 6 and width/alignment apply/reload generation 4, referenced-delete block with unchanged generation and reset-draft repair, portrait widths 320/390/768/1280 no overflow and internally scrolling ruler. Full `make test`/docs/Praetor gates pending.
+
+Next — run full gates and commit review state; then mark done.
+
+## MEM-005 · done · 2026-12-19T09:52:34+01:00 · codex
+
+Baseline and plan — `7ce2073`; plan [mem-005-visual-structure-editor](../plans/2026-12-19-091408-mem-005-visual-structure-editor.md).
+
+Final verification — `make test` passed: 6/6 format tests, **117/117 Briev tests across 17 suites**, 20 legacy fixtures with 38 QEMU target runs, and all Chromium smoke cases including the new MEM-005 editor scenario and final responsive widths 320/390/768/801/1024/1152/1366. `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `git diff --check` and `praetor validate --warn` passed.
+
+Result — MEM-005 is complete: optional validated project layout persistence, pure layout preview diff/affected-use API, reorder/width/alignment draft controls, field/padding byte ruler, apply/undo/autosave/reopen, hidden-profile track behavior and repairable blocked deletion are all verified. `nextId` and existing project fixtures are unchanged when layout data is absent; default sample layouts use stable slug ids.
+
+Next — `MEM-006` (`packages/memory.md#mem-006`), *Address and pointer operands*.

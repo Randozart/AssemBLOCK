@@ -137,3 +137,45 @@ control restriction before a candidate can replace state. No new fields are
 emitted for legacy operations, so the reviewed shipment and long fixtures
 continue to round-trip byte-for-byte. The 2 MiB native project limit and the
 browser's full 512-instruction autosave/import coverage remain in force.
+
+## Memory layout extension (MEM-005, 2026-12-19)
+
+Projects may carry an optional closed `layout` object after `assets`. It is
+omitted entirely when there are no layouts or layout uses, so every existing
+v1 fixture remains byte-identical.
+
+```json
+"layout": {
+  "types": [
+    {"id":"guest","name":"Guest · teaching","packing":"natural","profile":"1","fields":[
+      {"name":"position_x","width":"2","alignment":"2"},
+      {"name":"position_y","width":"2","alignment":"2"},
+      {"name":"happiness","width":"1","alignment":"1"},
+      {"name":"hunger","width":"1","alignment":"1"},
+      {"name":"energy","width":"1","alignment":"1"},
+      {"name":"state","width":"1","alignment":"1"},
+      {"name":"money","width":"4","alignment":"4"}
+    ]}
+  ],
+  "uses": [
+    {"id":"use-guest-hunger","typeId":"guest","field":"hunger","expression":"guest[7].hunger"}
+  ]
+}
+```
+
+- `types[].id` and `uses[].id` are stable slugs of 1–64 lowercase ASCII
+  letters, digits, hyphens or underscores. Type ids and use ids are each unique
+  within the extension; they do not participate in the program's numeric ID
+  high-water mark.
+- `packing` is `natural` or `packed`. `profile` is a canonical decimal string
+  (`0` Portable, `1` AArch64, `2` RV64). Field `width` and `alignment` are
+  canonical decimal strings validated by the MEM-004 layout engine (widths
+  1/2/4/8, positive power-of-two alignment up to 8).
+- Every use must reference an existing type id and field name; expression text
+  is nonempty and bounded by the project string limit. Deleting a referenced
+  field is rejected as `dangling-layout-field` on import/validation and as
+  `deleted-referenced-field` in the interactive preview.
+- `ProjectLimits` bounds layout types (`maxLayouts`, default 32), total layout
+  fields (`maxLayoutFields`, default 128) and layout uses (`maxLayoutUses`,
+  default 256). Unknown keys, duplicate ids, invalid packing/profile/fields and
+  invalid references are rejected before live state changes.

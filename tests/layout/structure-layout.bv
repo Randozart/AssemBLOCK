@@ -1,17 +1,31 @@
 // MEM-004: deterministic natural/packed structure layouts, profile alignment
 // policy, checked array indexing and field address resolution.
-import { I64_MAX } from "std/constants.bv";
-import { is_ok, unwrap } from "std/result";
+import { contains } from "std/string";
+import { is_err, is_ok, unwrap } from "std/result";
 import { Diagnostic } from "../../src/program.bv";
 import {
     FieldAddress,
     FieldLayout,
+    FieldShift,
     FieldSpec,
     Layout,
+    LayoutPreview,
+    LayoutType,
+    LayoutUse,
+    ReferenceImpact,
+    cycleFieldAlignment,
+    cycleFieldWidth,
+    defaultLayoutTypes,
+    defaultLayoutUses,
     fieldAddress,
     fieldAt,
+    findLayoutType,
     indexedOffset,
-    layout
+    layout,
+    maxLayoutBytes,
+    moveFieldSpec,
+    previewLayoutEdit,
+    removeFieldSpec
 } from "../../src/layout.bv";
 
 defn makeFieldSpec(name: String, width: Int, alignment: Int) -> FieldSpec {
@@ -88,6 +102,59 @@ defn addressFault(result: Result<FieldAddress, List<Diagnostic>>) -> String {
             0 => "",
             _ => errors[0].code,
         },
+    };
+};
+
+defn previewFault(result: Result<LayoutPreview, List<Diagnostic>>) -> String {
+    term match result {
+        Ok(_) => "",
+        Err(errors) => match errors::Length {
+            0 => "",
+            _ => errors[0].code,
+        },
+    };
+};
+
+defn previewMessage(result: Result<LayoutPreview, List<Diagnostic>>) -> String {
+    term match result {
+        Ok(_) => "",
+        Err(errors) => match errors::Length {
+            0 => "",
+            _ => errors[0].message,
+        },
+    };
+};
+
+defn missingShift(name: String) -> FieldShift {
+    term FieldShift {
+        fieldName: name,
+        beforeOffset: 0 - 1,
+        afterOffset: 0 - 1,
+        offsetDelta: 0,
+        beforeWidth: 0,
+        afterWidth: 0,
+        beforeAlignment: 0,
+        afterAlignment: 0,
+        beforePadding: 0,
+        afterPadding: 0,
+        changed: false,
+    };
+};
+
+defn shiftFor(diffs: List<FieldShift>, name: String) -> FieldShift {
+    foreach shift in diffs {
+        when shift.fieldName == name { term shift; };
+    };
+    term missingShift(name);
+};
+
+defn swapDraftFields(base: LayoutType, ordinal: Int, direction: Int) -> LayoutType {
+    term LayoutType {
+        id: base.id,
+        name: base.name,
+        packing: base.packing,
+        profile: base.profile,
+        fields: moveFieldSpec(base.fields, ordinal, direction),
     };
 };
 
@@ -263,7 +330,7 @@ test checked_indexing_and_field_addresses_reject_bounds_and_overflow {
     expect offsetFault(indexedOffset(value, 4, 4)) == "index-out-of-range";
     expect offsetFault(indexedOffset(value, 0, 0 - 1)) == "invalid-element-count";
 
-    let big: Int = I64_MAX;
+    let big: Int = maxLayoutBytes();
     expect offsetFault(indexedOffset(value, big - 1, big)) == "offset-overflow";
     expect addressFault(fieldAddress(value, 4096, 0, 1, "missing"))
         == "unknown-field";
@@ -275,4 +342,104 @@ test checked_indexing_and_field_addresses_reject_bounds_and_overflow {
     expect addressFault(
         fieldAddress(permissive, big - 1, 1, 2, "position_x")
     ) == "address-overflow";
+};
+
+test preview_reports_reordered_offsets_and_affected_uses {
+    let types: List<LayoutType> = defaultLayoutTypes();
+    let uses: List<LayoutUse> = defaultLayoutUses();
+    let current: LayoutType = unwrap(findLayoutType(types, "guest"));
+    let draft: LayoutType = swapDraftFields(current, 4, 1);
+    let preview: LayoutPreview = unwrap(previewLayoutEdit(types, "guest", draft, uses));
+    expect preview.changed;
+    expect preview.before.stride == 12;
+    expect preview.after.stride == 12;
+    expect preview.strideDelta == 0;
+    expect preview.paddingDelta == 0;
+
+    let hunger: FieldShift = shiftFor(preview.fieldDiffs, "hunger");
+    expect hunger.changed;
+    expect hunger.beforeOffset == 5;
+    expect hunger.afterOffset == 6;
+    expect hunger.offsetDelta == 1;
+    let energy: FieldShift = shiftFor(preview.fieldDiffs, "energy");
+    expect energy.beforeOffset == 6;
+    expect energy.afterOffset == 5;
+    expect energy.offsetDelta == 0 - 1;
+
+    expect preview.affectedUses::Length == 1;
+    expect preview.affectedUses[0].expression == "guest[7].hunger";
+    expect preview.affectedUses[0].beforeOffset == 5;
+    expect preview.affectedUses[0].afterOffset == 6;
+    expect preview.affectedUses[0].affected;
+};
+
+test preview_rejects_deleting_referenced_field_without_mutating_sources {
+    let types: List<LayoutType> = defaultLayoutTypes();
+    let uses: List<LayoutUse> = defaultLayoutUses();
+    let current: LayoutType = unwrap(findLayoutType(types, "guest"));
+    let deletingHunger: LayoutType = LayoutType {
+        id: current.id,
+        name: current.name,
+        packing: current.packing,
+        profile: current.profile,
+        fields: removeFieldSpec(current.fields, 4),
+    };
+    let blocked: Result<LayoutPreview, List<Diagnostic>> = previewLayoutEdit(
+        types, "guest", deletingHunger, uses
+    );
+    expect is_err(blocked);
+    expect previewFault(blocked) == "deleted-referenced-field";
+    expect contains(previewMessage(blocked), "guest[7].hunger");
+    let unchanged: LayoutPreview = unwrap(previewLayoutEdit(types, "guest", current, uses));
+    expect unchanged.changed == false;
+    expect unchanged.affectedUses::Length == 0;
+    expect current.fields::Length == 7;
+
+    let deletingEnergy: LayoutType = LayoutType {
+        id: current.id,
+        name: current.name,
+        packing: current.packing,
+        profile: current.profile,
+        fields: removeFieldSpec(current.fields, 5),
+    };
+    let allowed: LayoutPreview = unwrap(previewLayoutEdit(types, "guest", deletingEnergy, uses));
+    expect allowed.changed;
+    expect allowed.affectedUses::Length == 0;
+    let energy: FieldShift = shiftFor(allowed.fieldDiffs, "energy");
+    expect energy.afterOffset == 0 - 1;
+};
+
+test width_and_alignment_changes_update_layout_and_references {
+    let types: List<LayoutType> = defaultLayoutTypes();
+    let uses: List<LayoutUse> = defaultLayoutUses();
+    let current: LayoutType = unwrap(findLayoutType(types, "guest-compiler"));
+    let narrowedFields: List<FieldSpec> = [];
+    foreach i in 0..current.fields::Length {
+        when i == 1 { narrowedFields <- cycleFieldWidth(current.fields[i], 1); };
+        when i != 1 { narrowedFields <- current.fields[i]; };
+    };
+    let narrowed: LayoutType = LayoutType {
+        id: current.id,
+        name: current.name,
+        packing: current.packing,
+        profile: current.profile,
+        fields: narrowedFields,
+    };
+    let preview: LayoutPreview = unwrap(
+        previewLayoutEdit(types, "guest-compiler", narrowed, uses)
+    );
+    expect preview.changed;
+    expect preview.before.stride == 24;
+    expect preview.after.stride == 16;
+    expect preview.after.paddingBytes == 5;
+    let wallet: FieldShift = shiftFor(preview.fieldDiffs, "wallet");
+    expect wallet.beforeWidth == 8;
+    expect wallet.afterWidth == 1;
+    expect preview.affectedUses::Length == 1;
+    expect preview.affectedUses[0].expression == "guests[0].wallet";
+
+    let aligned: FieldSpec = cycleFieldAlignment(narrowedFields[1], 1);
+    expect aligned.alignment == 1;
+    expect aligned.width == 1;
+    expect cycleFieldWidth(narrowedFields[1], 0).width == 8;
 };

@@ -2,7 +2,6 @@
 // ordered field sizes/alignments, natural or explicit packed packing, and the
 // selected machine profile. Byte storage and access instructions stay in MEM-001
 // through MEM-003 and later packages.
-import { I64_MAX } from "std/constants.bv";
 import { is_ok } from "std/result";
 import { to_string } from "std/string";
 import { Diagnostic, makeDiagnostic } from "./program.bv";
@@ -62,6 +61,11 @@ defn oneFault(code: String, message: String, subject: String) -> List<Diagnostic
     term errors;
 };
 
+defn maxLayoutBytes() -> Int {
+    // Structure layout sizes stay within a browser-safe signed 32-bit range.
+    term 2147483647;
+};
+
 defn supportedFieldWidth(width: Int) -> Bool {
     term match width {
         1 => true,
@@ -107,7 +111,7 @@ defn alignUp(
     let remainder: Int = value % alignment;
     when remainder == 0 { term Ok(value); };
     let padding: Int = alignment - remainder;
-    when value > I64_MAX - padding {
+    when value > maxLayoutBytes() - padding {
         term Err(oneFault(
             "layout-overflow",
             "The aligned layout size overflows the supported integer range.",
@@ -211,7 +215,7 @@ defn layout(
                 Err(errors) => { term Err(errors); },
             };
         };
-        when offset > I64_MAX - field.width {
+        when offset > maxLayoutBytes() - field.width {
             term Err(oneFault(
                 "layout-overflow",
                 "The field end overflows the supported integer range.",
@@ -219,7 +223,7 @@ defn layout(
             ));
         };
         let nextCursor: Int = offset + field.width;
-        when payloadBytes > I64_MAX - field.width {
+        when payloadBytes > maxLayoutBytes() - field.width {
             term Err(oneFault(
                 "layout-overflow",
                 "The layout payload overflows the supported integer range.",
@@ -306,7 +310,7 @@ defn indexedOffset(
             to_string(index)
         ));
     };
-    when index > I64_MAX / layout.stride {
+    when index > maxLayoutBytes() / layout.stride {
         term Err(oneFault(
             "offset-overflow",
             "The indexed byte offset overflows the supported integer range.",
@@ -354,7 +358,7 @@ defn fieldAddress(
         Ok(value) => value,
         Err(errors) => { term Err(errors); },
     };
-    when rowOffset > I64_MAX - field.offset {
+    when rowOffset > maxLayoutBytes() - field.offset {
         term Err(oneFault(
             "offset-overflow",
             "The field's relative offset overflows the supported integer range.",
@@ -362,7 +366,7 @@ defn fieldAddress(
         ));
     };
     let relativeOffset: Int = rowOffset + field.offset;
-    when base > I64_MAX - relativeOffset {
+    when base > maxLayoutBytes() - relativeOffset {
         term Err(oneFault(
             "address-overflow",
             "The computed field address overflows the supported integer range.",
@@ -385,4 +389,379 @@ defn fieldAddress(
 defn emptyFieldSpecs() -> List<FieldSpec> {
     let fields: List<FieldSpec> = [];
     term fields;
+};
+
+// ── MEM-005: persisted layout definitions, references and edit previews ────
+
+struct LayoutType {
+    id: String;
+    name: String;
+    packing: String;
+    profile: Int;
+    fields: List<FieldSpec>;
+};
+
+struct LayoutUse {
+    id: String;
+    typeId: String;
+    fieldName: String;
+    expression: String;
+};
+
+struct FieldShift {
+    fieldName: String;
+    beforeOffset: Int;
+    afterOffset: Int;
+    offsetDelta: Int;
+    beforeWidth: Int;
+    afterWidth: Int;
+    beforeAlignment: Int;
+    afterAlignment: Int;
+    beforePadding: Int;
+    afterPadding: Int;
+    changed: Bool;
+};
+
+struct ReferenceImpact {
+    useId: String;
+    expression: String;
+    fieldName: String;
+    beforeOffset: Int;
+    afterOffset: Int;
+    affected: Bool;
+};
+
+struct LayoutPreview {
+    typeId: String;
+    before: Layout;
+    after: Layout;
+    fieldDiffs: List<FieldShift>;
+    affectedUses: List<ReferenceImpact>;
+    strideDelta: Int;
+    paddingDelta: Int;
+    changed: Bool;
+};
+
+defn fieldSpec(name: String, width: Int, alignment: Int) -> FieldSpec {
+    term FieldSpec { name: name, width: width, alignment: alignment };
+};
+
+defn teachingLayoutFields() -> List<FieldSpec> {
+    let fields: List<FieldSpec> = [];
+    fields <- fieldSpec("position_x", 2, 2);
+    fields <- fieldSpec("position_y", 2, 2);
+    fields <- fieldSpec("happiness", 1, 1);
+    fields <- fieldSpec("hunger", 1, 1);
+    fields <- fieldSpec("energy", 1, 1);
+    fields <- fieldSpec("state", 1, 1);
+    fields <- fieldSpec("money", 4, 4);
+    term fields;
+};
+
+defn compilerLayoutFields() -> List<FieldSpec> {
+    let fields: List<FieldSpec> = [];
+    fields <- fieldSpec("happiness", 8, 8);
+    fields <- fieldSpec("wallet", 8, 8);
+    fields <- fieldSpec("visits", 2, 2);
+    term fields;
+};
+
+defn emptyLayoutType() -> LayoutType {
+    term LayoutType {
+        id: "",
+        name: "",
+        packing: "natural",
+        profile: 0,
+        fields: emptyFieldSpecs(),
+    };
+};
+
+defn defaultLayoutTypes() -> List<LayoutType> {
+    let types: List<LayoutType> = [];
+    types <- LayoutType {
+        id: "guest",
+        name: "Guest · teaching",
+        packing: "natural",
+        profile: 1,
+        fields: teachingLayoutFields(),
+    };
+    types <- LayoutType {
+        id: "guest-compiler",
+        name: "Guest · compiler",
+        packing: "natural",
+        profile: 2,
+        fields: compilerLayoutFields(),
+    };
+    term types;
+};
+
+defn defaultLayoutUses() -> List<LayoutUse> {
+    let uses: List<LayoutUse> = [];
+    uses <- LayoutUse {
+        id: "use-guest-hunger",
+        typeId: "guest",
+        fieldName: "hunger",
+        expression: "guest[7].hunger",
+    };
+    uses <- LayoutUse {
+        id: "use-compiler-wallet",
+        typeId: "guest-compiler",
+        fieldName: "wallet",
+        expression: "guests[0].wallet",
+    };
+    term uses;
+};
+
+defn defaultLayoutTypeId() -> String {
+    term "guest";
+};
+
+defn findLayoutType(
+    types: List<LayoutType>,
+    typeId: String
+) -> Result<LayoutType, List<Diagnostic>> {
+    foreach layoutType in types {
+        when layoutType.id == typeId { term Ok(layoutType); };
+    };
+    term Err(oneFault(
+        "unknown-layout-type",
+        "No structure layout has the requested type id.",
+        typeId
+    ));
+};
+
+defn replaceLayoutType(
+    types: List<LayoutType>,
+    replacement: LayoutType
+) -> List<LayoutType> {
+    let result: List<LayoutType> = [];
+    foreach layoutType in types {
+        when layoutType.id == replacement.id { result <- replacement; };
+        when layoutType.id != replacement.id { result <- layoutType; };
+    };
+    term result;
+};
+
+defn layoutForType(layoutType: LayoutType) -> Result<Layout, List<Diagnostic>> {
+    term layout(layoutType.fields, layoutType.packing, layoutType.profile);
+};
+
+defn missingFieldLayout(name: String) -> FieldLayout {
+    term FieldLayout {
+        name: name,
+        width: 0,
+        declaredAlignment: 0,
+        effectiveAlignment: 0,
+        offset: 0 - 1,
+        paddingBefore: 0,
+    };
+};
+
+defn findFieldLayout(layoutValue: Layout, name: String) -> FieldLayout {
+    foreach field in layoutValue.fields {
+        when field.name == name { term field; };
+    };
+    term missingFieldLayout(name);
+};
+
+defn layoutHasField(fields: List<FieldSpec>, name: String) -> Bool {
+    foreach field in fields {
+        when field.name == name { term true; };
+    };
+    term false;
+};
+
+// Preview one draft against the committed layout. Invalid drafts and deletion
+// of a referenced field return diagnostics without changing the committed
+// LayoutType or its uses. Field shifts describe address/padding/width changes
+// and affectedUses lists only references whose field or stride moved/resized.
+defn previewLayoutEdit(
+    types: List<LayoutType>,
+    typeId: String,
+    draft: LayoutType,
+    uses: List<LayoutUse>
+) -> Result<LayoutPreview, List<Diagnostic>> {
+    when draft.id != typeId {
+        term Err(oneFault(
+            "layout-id-mismatch",
+            "A layout draft must keep the selected type id.",
+            draft.id
+        ));
+    };
+    let current: LayoutType = match findLayoutType(types, typeId) {
+        Ok(value) => value,
+        Err(errors) => { term Err(errors); },
+    };
+    let before: Layout = match layoutForType(current) {
+        Ok(value) => value,
+        Err(errors) => { term Err(errors); },
+    };
+    let after: Layout = match layoutForType(draft) {
+        Ok(value) => value,
+        Err(errors) => { term Err(errors); },
+    };
+    foreach usage in uses {
+        when usage.typeId == typeId && !layoutHasField(draft.fields, usage.fieldName) {
+            term Err(oneFault(
+                "deleted-referenced-field",
+                "Field '" + usage.fieldName + "' is referenced by " + usage.expression
+                    + "; restore it or remove the use before applying.",
+                usage.id
+            ));
+        };
+    };
+
+    let shifts: List<FieldShift> = [];
+    let affected: List<ReferenceImpact> = [];
+    let anyShift: Bool = false;
+
+    foreach field in after.fields {
+        let previous: FieldLayout = findFieldLayout(before, field.name);
+        let existed: Bool = previous.offset >= 0;
+        let delta: Int = 0;
+        when existed { delta = field.offset - previous.offset; };
+        let changed: Bool = !existed || field.offset != previous.offset
+            || field.width != previous.width
+            || field.effectiveAlignment != previous.effectiveAlignment
+            || field.paddingBefore != previous.paddingBefore;
+        when changed { anyShift = true; };
+        shifts <- FieldShift {
+            fieldName: field.name,
+            beforeOffset: previous.offset,
+            afterOffset: field.offset,
+            offsetDelta: delta,
+            beforeWidth: previous.width,
+            afterWidth: field.width,
+            beforeAlignment: previous.effectiveAlignment,
+            afterAlignment: field.effectiveAlignment,
+            beforePadding: previous.paddingBefore,
+            afterPadding: field.paddingBefore,
+            changed: changed,
+        };
+    };
+    foreach previous in before.fields {
+        when !layoutHasField(draft.fields, previous.name) {
+            anyShift = true;
+            shifts <- FieldShift {
+                fieldName: previous.name,
+                beforeOffset: previous.offset,
+                afterOffset: 0 - 1,
+                offsetDelta: 0,
+                beforeWidth: previous.width,
+                afterWidth: 0,
+                beforeAlignment: previous.effectiveAlignment,
+                afterAlignment: 0,
+                beforePadding: previous.paddingBefore,
+                afterPadding: 0,
+                changed: true,
+            };
+        };
+    };
+
+    foreach usage in uses {
+        when usage.typeId == typeId {
+            let beforeField: FieldLayout = findFieldLayout(before, usage.fieldName);
+            let afterField: FieldLayout = findFieldLayout(after, usage.fieldName);
+            let moved: Bool = beforeField.offset < 0 || afterField.offset < 0
+                || beforeField.offset != afterField.offset
+                || beforeField.width != afterField.width
+                || before.stride != after.stride;
+            when moved {
+                affected <- ReferenceImpact {
+                    useId: usage.id,
+                    expression: usage.expression,
+                    fieldName: usage.fieldName,
+                    beforeOffset: beforeField.offset,
+                    afterOffset: afterField.offset,
+                    affected: true,
+                };
+            };
+        };
+    };
+
+    let strideDelta: Int = after.stride - before.stride;
+    let paddingDelta: Int = after.paddingBytes - before.paddingBytes;
+    let changed: Bool = anyShift || strideDelta != 0 || paddingDelta != 0
+        || before.packing != after.packing
+        || before.fields::Length != after.fields::Length;
+    term Ok(LayoutPreview {
+        typeId: typeId,
+        before: before,
+        after: after,
+        fieldDiffs: shifts,
+        affectedUses: affected,
+        strideDelta: strideDelta,
+        paddingDelta: paddingDelta,
+        changed: changed,
+    });
+};
+
+defn moveFieldSpec(
+    fields: List<FieldSpec>,
+    ordinal: Int,
+    direction: Int
+) -> List<FieldSpec> {
+    when ordinal < 1 || ordinal > fields::Length { term fields; };
+    let from: Int = ordinal - 1;
+    let to: Int = from;
+    when direction == 0 && from > 0 { to = from - 1; };
+    when direction == 1 && from + 1 < fields::Length { to = from + 1; };
+    when to == from { term fields; };
+    let result: List<FieldSpec> = [];
+    foreach i in 0..fields::Length {
+        when i == from { result <- fields[to]; };
+        when i == to { result <- fields[from]; };
+        when i != from && i != to { result <- fields[i]; };
+    };
+    term result;
+};
+
+defn cycleFieldWidth(field: FieldSpec, direction: Int) -> FieldSpec {
+    let nextWidth: Int = field.width;
+    when direction > 0 {
+        nextWidth = match field.width {
+            1 => 2,
+            2 => 4,
+            4 => 8,
+            _ => 1,
+        };
+    };
+    when direction <= 0 {
+        nextWidth = match field.width {
+            1 => 8,
+            2 => 1,
+            4 => 2,
+            _ => 4,
+        };
+    };
+    term fieldSpec(field.name, nextWidth, field.alignment);
+};
+
+defn cycleFieldAlignment(field: FieldSpec, direction: Int) -> FieldSpec {
+    let nextAlignment: Int = field.alignment;
+    when direction > 0 {
+        nextAlignment = match field.alignment {
+            1 => 2,
+            2 => 4,
+            4 => 8,
+            _ => 1,
+        };
+    };
+    when direction <= 0 {
+        nextAlignment = match field.alignment {
+            1 => 8,
+            2 => 1,
+            4 => 2,
+            _ => 4,
+        };
+    };
+    term fieldSpec(field.name, field.width, nextAlignment);
+};
+
+defn removeFieldSpec(fields: List<FieldSpec>, ordinal: Int) -> List<FieldSpec> {
+    let result: List<FieldSpec> = [];
+    foreach i in 0..fields::Length {
+        when i + 1 != ordinal { result <- fields[i]; };
+    };
+    term result;
 };

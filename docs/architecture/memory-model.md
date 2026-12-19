@@ -19,7 +19,7 @@ Reference guest uses offsets 0, 2, 4, 5, 6, 7 and 8 with widths 2, 2, 1, 1, 1, 1
 
 A profile specifies growth direction, frame alignment, return mechanism and preserved registers. Check stack bounds on push, frame entry and return. Distinguish saved state from inferred views. Pools and arenas invalidate outstanding handles on release or reset. Track generation or equivalent evidence to catch stale handles. Device-backed memory must declare replay behavior before permitting reversal. See [memory packages](../implementation/packages/memory.md).
 
-## Current implementation (MEM-001 + MEM-002 + MEM-003 + MEM-004, 2026-12-19)
+## Current implementation (MEM-001 + MEM-002 + MEM-003 + MEM-004 + MEM-005, 2026-12-19)
 
 `src/memory.bv` is the first pure address-space implementation. Addresses are
 nonnegative unsigned values in Briev's `Int` carrier with explicit widths 8,
@@ -135,5 +135,21 @@ negative counts, out-of-range indices and stride multiplication overflow.
 with base/index/row/relative offsets, width and effective alignment. It rejects
 negative bases, unknown fields and address overflow; strict profiles also
 require the array base to be aligned to the layout's maximum alignment. Faults
-leave all callers and layout values untouched. The visual structure editor and
-typed field accesses remain MEM-005 and MEM-006.
+leave all callers and layout values untouched.
+
+MEM-005 adds persisted `LayoutType` and `LayoutUse` records plus the pure
+`previewLayoutEdit(types, typeId, draft, uses)` operation. A preview validates
+the draft, computes field shifts (offset, width, alignment and padding),
+stride/padding deltas, and the subset of dependent uses affected by a field or
+stride change. Deleting a field named by a use returns
+`deleted-referenced-field` with the offending expression and leaves the
+committed layout unchanged.
+
+The Developer workbench edits a draft's order, width and alignment, renders a
+byte ruler with field and padding cells, highlights changed field rows and
+affected uses, and commits only through validation. Apply records an in-session
+undo snapshot and autosaves; Undo restores the snapshot and autosaves; reload
+rehydrates layouts and uses from the project. The optional project `layout`
+extension uses stable slug ids (`guest`, `guest-compiler`,
+`use-guest-hunger`, …) and is omitted when empty. Typed field accesses remain
+MEM-006.

@@ -13,6 +13,7 @@ import {
     Document,
     makeDiagnostic
 } from "./program.bv";
+import { LayoutType, LayoutUse } from "./layout.bv";
 import {
     Project,
     ProjectAsset,
@@ -523,9 +524,12 @@ defn emptyRecoveredProject() -> Project {
     let profiles: List<String> = [];
     let fixtures: List<ProjectFixture> = [];
     let assets: List<ProjectAsset> = [];
+    let layouts: List<LayoutType> = [];
+    let layoutUses: List<LayoutUse> = [];
     term Project {
         schema: 1, nextId: "3", entry: "2", modules: modules,
         definitions: definitions, profiles: profiles, fixtures: fixtures, assets: assets,
+        layouts: layouts, layoutUses: layoutUses,
     };
 };
 
@@ -701,13 +705,15 @@ defn recover(state: StorageState, projectId: String) -> RecoveryOutcome {
 // Keep the live adapter's module id and project high-water mark stable across
 // saves. Document.nextId may lag behind the project module id on first save;
 // the project nextId is raised past both, and projectToDocument restores it.
-defn projectFromDocumentStable(
+defn projectFromDocumentStableWithLayouts(
     document: Document,
     moduleId: String,
     moduleName: String,
     profiles: List<String>,
     fixtures: List<ProjectFixture>,
-    assets: List<ProjectAsset>
+    assets: List<ProjectAsset>,
+    layouts: List<LayoutType>,
+    layoutUses: List<LayoutUse>
 ) -> Result<Project, List<Diagnostic>>
 {
     when moduleId::Length == 0 || moduleId::Length > STORAGE_MAX_ID_DIGITS {
@@ -727,8 +733,26 @@ defn projectFromDocumentStable(
         profiles: profiles,
         fixtures: fixtures,
         assets: assets,
+        layouts: layouts,
+        layoutUses: layoutUses,
     };
     let errors: List<Diagnostic> = validateProject(project, defaultProjectLimits());
     when errors::Length > 0 { term Err(errors); };
     term Ok(project);
+};
+
+defn projectFromDocumentStable(
+    document: Document,
+    moduleId: String,
+    moduleName: String,
+    profiles: List<String>,
+    fixtures: List<ProjectFixture>,
+    assets: List<ProjectAsset>
+) -> Result<Project, List<Diagnostic>>
+{
+    let layouts: List<LayoutType> = [];
+    let layoutUses: List<LayoutUse> = [];
+    term projectFromDocumentStableWithLayouts(
+        document, moduleId, moduleName, profiles, fixtures, assets, layouts, layoutUses
+    );
 };
