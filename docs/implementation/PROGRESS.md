@@ -804,3 +804,32 @@ Checks — final review-tree `make test` with reviewed compiler `dce1ec3077ec7c9
 Evidence — portable label `mem-008-stack-visualization`; complete logs remain private outside the checkout.
 Blockers — none. The current web backend's signed i32 `Int` bounds the lab's decimal input range; the documented range is shared by native tests and browser, while stack words remain 4-byte little-endian.
 Next — MEM-009 (`packages/memory.md#mem-009`), *Memory watchpoints*.
+
+## MEM-009 · active · 2026-12-19T12:23:05+01:00 · codex
+
+Baseline and plan — `b37a0e4` (MEM-008 complete); clean tracked tree; plan [mem-009-memory-watchpoints](../plans/2026-12-19-122257-mem-009-memory-watchpoints.md).
+Scope — pure watchpoint subscriptions and matching in `src/memory.bv`; committed-access pause wrapper in `src/debug.bv`; focused watchpoint tests and architecture documentation.
+Checks — implementation and focused tests pending; full reviewed-compiler gates pending.
+Evidence — portable label `mem-009-memory-watchpoints`; logs remain private outside the checkout.
+Blockers — none.
+Next — implement `matchWatchpoints`, the watched memory-step wrapper, `tests/memory/watchpoints.bv`, and docs.
+
+## MEM-009 · review · 2026-12-19T12:26:01+01:00 · codex
+
+Baseline and plan — `b37a0e4` (MEM-008 complete); plan [mem-009-memory-watchpoints](../plans/2026-12-19-122257-mem-009-memory-watchpoints.md).
+Changed files — `src/memory.bv`, `src/debug.bv`, `tests/memory/watchpoints.bv`, `Makefile`, architecture/model docs, README, CHANGES and queue/handoff records.
+Behavior — added pure committed-access and watchpoint-subscription matching in `src/memory.bv` (half-open overlap, read/write/any/either kinds, unique ordered IDs, partial overlap once, disabled/invalid/adjacent/uncommitted rejection). `src/debug.bv` now wraps MEM-006 `executeMemory` in `executeMemoryWatched`, returning `MemoryWatchResult` with `stop == "watchpoint"`, `pauseCount == 1`, unique `hitIds` and responsible block after a committed access; faults return `stop == "fault"` with no hits and unchanged state.
+Checks — focused `brievc check src/memory.bv` and `src/debug.bv`; `tests/memory/watchpoints.bv` 4/4; full reviewed-compiler `make test`, docs check, syntax/format/diff checks and Praetor pending on this review tree.
+Evidence — portable label `mem-009-memory-watchpoints`; logs remain private outside the checkout.
+Blockers — none; no workbench UI is added by this package because its files are `src/debug.bv` and `src/memory.bv`.
+Next — run the full reviewed-compiler gates, record done, amend the plan and commit.
+
+## MEM-009 · done · 2026-12-19T12:29:55+01:00 · codex
+
+Baseline and plan — `b37a0e4` (MEM-008 complete); plan [mem-009-memory-watchpoints](../plans/2026-12-19-122257-mem-009-memory-watchpoints.md).
+Changed files — `src/memory.bv`, `src/debug.bv`, `tests/memory/watchpoints.bv`, `Makefile`, `docs/architecture/memory-model.md`, `docs/architecture/execution-model.md`, `README.md`, `CHANGES.md`, queue/handoff records and the MEM-009 plan.
+Behavior — added pure committed-access and watchpoint-subscription matching in `src/memory.bv` (half-open overlap, read/write/any/either kinds, unique ordered IDs, partial overlap once, disabled/invalid/adjacent/uncommitted rejection). `src/debug.bv` wraps MEM-006 `executeMemory` in `executeMemoryWatched`, returning `MemoryWatchResult` with `stop == "watchpoint"`, `pauseCount == 1`, unique `hitIds` and the responsible block after a committed access; faults return `stop == "fault"` with no hits and unchanged memory/register state.
+Checks — final review-tree `make test` with reviewed compiler `dce1ec3077ec7c9122ac2afcdb07a54c600687ad6c05fb331ae62784cab6b23e` passed 6/6 format tests, **143/143 Briev tests across 21 suites**, 20 legacy fixtures with 38 QEMU AArch64/RV64 target runs, and all Chromium smoke checks. `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `node tools/check-format.cjs`, `git diff --check` and `praetor validate --warn` passed.
+Evidence — portable label `mem-009-memory-watchpoints`; complete logs remain private outside the checkout.
+Blockers — none. This package adds the engine/debugger API only; no workbench UI was added because its files are `src/debug.bv` and `src/memory.bv`.
+Next — MEM-010 (`packages/memory.md#mem-010`), *Reversible memory history*.

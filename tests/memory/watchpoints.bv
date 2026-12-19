@@ -1,0 +1,354 @@
+// MEM-009: committed memory watchpoints. Matching is by half-open byte range
+// and read/write kind; pause happens once after the responsible committed
+// access, and stale/uncommitted, adjacent, disabled or inspector accesses do
+// not fire.
+import { unwrap } from "std/result";
+import { Diagnostic } from "../../src/program.bv";
+import {
+    FieldSpec,
+    Layout,
+    layout,
+    layoutOneFault: oneFault
+} from "../../src/layout.bv";
+import {
+    AddressExpression,
+    MemoryInstruction,
+    Pointer
+} from "../../src/instructions.bv";
+import {
+    MemorySession,
+    makeMemorySession
+} from "../../src/execution.bv";
+import {
+    MemoryWatchResult,
+    executeMemoryWatched
+} from "../../src/debug.bv";
+import {
+    AccessProfile,
+    accessProfile
+} from "../../src/profiles.bv";
+import {
+    AddressSpace,
+    LoadedValue,
+    MemoryAccess,
+    MemoryDelta,
+    WatchpointSubscription,
+    loadWithPolicy,
+    map,
+    memoryOneFault: oneFault,
+    matchWatchpoints,
+    newAddressSpace,
+    ramRegion,
+    storeWithPolicy,
+    watchOverlapLength
+} from "../../src/memory.bv";
+
+defn rawLayout(profile: Int) -> Layout {
+    let fields: List<FieldSpec> = [];
+    fields <- FieldSpec { name: "word", width: 4, alignment: 4 };
+    term unwrap(layout(fields, "natural", profile));
+};
+
+defn emptyDelta() -> MemoryDelta {
+    let bytes: List<Int> = [];
+    let flags: List<Bool> = [];
+    term MemoryDelta {
+        regionId: "", address: 0, width: 0,
+        beforeBytes: bytes, beforeInitialized: flags, afterBytes: bytes,
+    };
+};
+
+defn memoryAccess(
+    kind: String,
+    committed: Bool,
+    address: Int,
+    width: Int
+) -> MemoryAccess {
+    term MemoryAccess {
+        instructionId: "access-1",
+        blockId: "block-access",
+        address: address,
+        width: width,
+        kind: kind,
+        committed: committed,
+        readBits: 0,
+        writtenBits: 0,
+        delta: emptyDelta(),
+    };
+};
+
+defn subscription(
+    id: String,
+    address: Int,
+    length: Int,
+    kind: String,
+    enabled: Bool
+) -> WatchpointSubscription {
+    term WatchpointSubscription {
+        id: id,
+        address: address,
+        length: length,
+        kind: kind,
+        enabled: enabled,
+    };
+};
+
+defn oneByte(value: Int) -> List<Int> {
+    let bytes: List<Int> = [];
+    bytes <- value;
+    term bytes;
+};
+
+defn seededSpace(profile: Int) -> AddressSpace {
+    let mapped: AddressSpace = unwrap(map(
+        newAddressSpace("ram", 16),
+        ramRegion("ram", "RAM", 4096, 256)
+    ));
+    let stored: Result<StoreResult, List<Diagnostic>> = storeWithPolicy(
+        mapped, 4096, oneByte(9), accessProfile(profile)
+    );
+    term unwrap(stored).space;
+};
+
+defn rawExpression(blockId: String, displacement: Int) -> AddressExpression {
+    term AddressExpression {
+        blockId: blockId,
+        form: 0,
+        baseReg: 1,
+        indexReg: 0 - 1,
+        indexImmediate: 0,
+        scale: 1,
+        displacement: displacement,
+        layoutTypeId: "",
+        fieldName: "",
+        count: 0,
+    };
+};
+
+defn storeInstruction(id: String, blockId: String, displacement: Int) -> MemoryInstruction {
+    term MemoryInstruction {
+        id: id,
+        blockId: blockId,
+        op: "store.u16",
+        register: 0,
+        address: rawExpression(blockId, displacement),
+    };
+};
+
+defn loadInstruction(id: String, blockId: String, displacement: Int) -> MemoryInstruction {
+    term MemoryInstruction {
+        id: id,
+        blockId: blockId,
+        op: "load.u16",
+        register: 0,
+        address: rawExpression(blockId, displacement),
+    };
+};
+
+defn emptyPointer() -> Pointer {
+    term Pointer {
+        id: "", regionId: "", base: 0, regionStart: 0, regionLength: 0,
+        layoutTypeId: "", layoutGeneration: 0, stride: 0, count: 0,
+    };
+};
+
+defn rawSession(
+    profile: Int,
+    space: AddressSpace,
+    r0: Int,
+    r1: Int
+) -> MemorySession {
+    term makeMemorySession(
+        profile, space, rawLayout(profile), "raw", 1, r0, r1
+    );
+};
+
+test watchpoint_matcher_filters_committed_ranges_and_kinds {
+    let writeAccess: MemoryAccess = memoryAccess("write", true, 4096, 2);
+    let subscriptions: List<WatchpointSubscription> = [];
+    subscriptions <- subscription("overlap", 4097, 1, "write", true);
+    subscriptions <- subscription("adjacent-left", 4094, 2, "write", true);
+    subscriptions <- subscription("adjacent-right", 4098, 2, "write", true);
+    subscriptions <- subscription("read-only", 4096, 2, "read", true);
+    subscriptions <- subscription("any", 4096, 2, "any", true);
+    subscriptions <- subscription("either", 4096, 2, "either", true);
+    subscriptions <- subscription("disabled", 4096, 2, "write", false);
+    subscriptions <- subscription("", 4096, 2, "write", true);
+    subscriptions <- subscription("zero-length", 4096, 0, "write", true);
+    subscriptions <- subscription("overlap", 4096, 2, "write", true);
+
+    let hits: List<String> = matchWatchpoints(writeAccess, subscriptions);
+    expect hits::Length == 3;
+    expect hits[0] == "overlap";
+    expect hits[1] == "any";
+    expect hits[2] == "either";
+    expect watchOverlapLength(
+        writeAccess, subscription("one-byte", 4097, 1, "write", true)
+    ) == 1;
+    expect watchOverlapLength(
+        writeAccess, subscription("right-adjacent", 4098, 1, "write", true)
+    ) == 0;
+    expect watchOverlapLength(
+        writeAccess, subscription("left-adjacent", 4094, 2, "write", true)
+    ) == 0;
+
+    let readAccess: MemoryAccess = memoryAccess("read", true, 4096, 2);
+    let readSubscriptions: List<WatchpointSubscription> = [];
+    readSubscriptions <- subscription("read-watch", 4097, 1, "read", true);
+    readSubscriptions <- subscription("write-watch", 4096, 2, "write", true);
+    readSubscriptions <- subscription("any-watch", 4096, 2, "any", true);
+    let readHits: List<String> = matchWatchpoints(readAccess, readSubscriptions);
+    expect readHits::Length == 2;
+    expect readHits[0] == "read-watch";
+    expect readHits[1] == "any-watch";
+
+    let uncommitted: MemoryAccess = memoryAccess("write", false, 4096, 2);
+    expect matchWatchpoints(uncommitted, subscriptions)::Length == 0;
+    let invalidKind: MemoryAccess = memoryAccess("execute", true, 4096, 2);
+    expect matchWatchpoints(invalidKind, subscriptions)::Length == 0;
+};
+
+test two_byte_store_partially_overlapping_one_byte_watch_pauses_once {
+    let session: MemorySession = rawSession(1, seededSpace(1), 4660, 4096);
+    let subscriptions: List<WatchpointSubscription> = [];
+    subscriptions <- subscription("watch-byte", 4097, 1, "write", true);
+    let result: MemoryWatchResult = executeMemoryWatched(
+        session,
+        storeInstruction("store-partial", "block-store", 0),
+        emptyPointer(),
+        subscriptions
+    );
+    expect result.ok;
+    expect result.stop == "watchpoint";
+    expect result.pauseCount == 1;
+    expect result.hitIds::Length == 1;
+    expect result.hitIds[0] == "watch-byte";
+    expect result.access.blockId == "block-store";
+    expect result.access.instructionId == "store-partial";
+    expect result.access.kind == "write";
+    expect result.access.address == 4096;
+    expect result.access.width == 2;
+    expect result.access.delta.width == 2;
+    expect result.access.delta.afterBytes[0] == 52;
+    expect result.access.delta.afterBytes[1] == 18;
+    expect result.session.r0 == 4660;
+    expect result.session.r1 == 4096;
+
+    let low: LoadedValue = unwrap(loadWithPolicy(
+        result.session.space, 4096, 1, 0, accessProfile(1)
+    ));
+    let high: LoadedValue = unwrap(loadWithPolicy(
+        result.session.space, 4097, 1, 0, accessProfile(1)
+    ));
+    expect low.bits == 52;
+    expect high.bits == 18;
+
+    // Duplicate IDs collapse, distinct overlaps keep order, and the access
+    // still produces one pause after the committed store.
+    let overlapping: List<WatchpointSubscription> = [];
+    overlapping <- subscription("watch-byte", 4096, 2, "write", true);
+    overlapping <- subscription("watch-byte", 4097, 1, "write", true);
+    overlapping <- subscription("watch-wide", 4096, 2, "write", true);
+    overlapping <- subscription("read-only", 4096, 2, "read", true);
+    let repeated: MemoryWatchResult = executeMemoryWatched(
+        rawSession(1, seededSpace(1), 4660, 4096),
+        storeInstruction("store-partial-2", "block-store-2", 0),
+        emptyPointer(),
+        overlapping
+    );
+    expect repeated.ok;
+    expect repeated.stop == "watchpoint";
+    expect repeated.pauseCount == 1;
+    expect repeated.hitIds::Length == 2;
+    expect repeated.hitIds[0] == "watch-byte";
+    expect repeated.hitIds[1] == "watch-wide";
+    expect repeated.access.blockId == "block-store-2";
+};
+
+test committed_read_matches_kind_filters_but_inspector_read_does_not {
+    let storedSpace: AddressSpace = seededSpace(1);
+    let bytes: List<Int> = [];
+    bytes <- 52;
+    bytes <- 18;
+    let space: AddressSpace = unwrap(storeWithPolicy(
+        storedSpace, 4096, bytes, accessProfile(1)
+    )).space;
+    let session: MemorySession = rawSession(1, space, 0, 4096);
+    let subscriptions: List<WatchpointSubscription> = [];
+    subscriptions <- subscription("read-watch", 4096, 2, "read", true);
+    subscriptions <- subscription("write-watch", 4096, 2, "write", true);
+    subscriptions <- subscription("any-watch", 4097, 1, "any", true);
+    subscriptions <- subscription("adjacent", 4098, 2, "read", true);
+    let result: MemoryWatchResult = executeMemoryWatched(
+        session,
+        loadInstruction("load-word", "block-load", 0),
+        emptyPointer(),
+        subscriptions
+    );
+    expect result.ok;
+    expect result.stop == "watchpoint";
+    expect result.pauseCount == 1;
+    expect result.hitIds::Length == 2;
+    expect result.hitIds[0] == "read-watch";
+    expect result.hitIds[1] == "any-watch";
+    expect result.access.kind == "read";
+    expect result.access.blockId == "block-load";
+    expect result.access.readBits == 4660;
+    expect result.session.r0 == 4660;
+    expect result.access.delta.width == 0;
+
+    let writeOnly: List<WatchpointSubscription> = [];
+    writeOnly <- subscription("write-watch", 4096, 2, "write", true);
+    expect matchWatchpoints(result.access, writeOnly)::Length == 0;
+
+    // An inspector read is not a committed access and never fires even a
+    // read or any subscription.
+    let inspectorRead: MemoryAccess = memoryAccess("read", false, 4096, 2);
+    expect matchWatchpoints(inspectorRead, subscriptions)::Length == 0;
+};
+
+test failed_store_and_adjacent_ranges_never_trigger_watchpoints {
+    let base: MemorySession = rawSession(1, seededSpace(1), 7, 4096);
+    let subscriptions: List<WatchpointSubscription> = [];
+    subscriptions <- subscription("unmapped-watch", 8192, 2, "write", true);
+    subscriptions <- subscription("any-unmapped", 8192, 2, "any", true);
+    let failed: MemoryWatchResult = executeMemoryWatched(
+        base,
+        storeInstruction("store-unmapped", "block-unmapped", 4096),
+        emptyPointer(),
+        subscriptions
+    );
+    expect failed.ok == false;
+    expect failed.stop == "fault";
+    expect failed.pauseCount == 0;
+    expect failed.hitIds::Length == 0;
+    expect failed.fault == "unmapped";
+    expect failed.access.committed == false;
+    expect failed.access.address == 8192;
+    expect failed.access.width == 2;
+    expect failed.session.r0 == 7;
+    expect failed.session.r1 == 4096;
+    let untouched: LoadedValue = unwrap(loadWithPolicy(
+        failed.session.space, 4096, 1, 0, accessProfile(1)
+    ));
+    expect untouched.bits == 9;
+
+    let adjacent: List<WatchpointSubscription> = [];
+    adjacent <- subscription("right-adjacent", 4098, 2, "write", true);
+    adjacent <- subscription("left-adjacent", 4094, 2, "write", true);
+    adjacent <- subscription("disabled-overlap", 4096, 2, "write", false);
+    let noHit: MemoryWatchResult = executeMemoryWatched(
+        rawSession(1, seededSpace(1), 4660, 4096),
+        storeInstruction("store-adjacent", "block-adjacent", 0),
+        emptyPointer(),
+        adjacent
+    );
+    expect noHit.ok;
+    expect noHit.stop == "";
+    expect noHit.pauseCount == 0;
+    expect noHit.hitIds::Length == 0;
+    let committed: LoadedValue = unwrap(loadWithPolicy(
+        noHit.session.space, 4097, 1, 0, accessProfile(1)
+    ));
+    expect committed.bits == 18;
+};

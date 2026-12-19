@@ -44,3 +44,10 @@ for Portable, AArch64 and RV64; pure atomic push/pop/frame operations with
 aligned little-endian words; observed versus inferred frame markers; fault
 preservation; focused engine tests; and a responsive Developer Stack visualizer
 with profile selection, reset, bad-alignment probing and internal scrolling.
+
+## 2026-12-19 12:26 CET
+
+Added MEM-009 memory watchpoints: committed access/subscription matching by
+half-open range and read/write kind, unique ordered hit IDs, partial-overlap
+handling, after-commit pause wrapping over MEM-006 memory sessions, and tests
+for failed stores, adjacent ranges, inspector reads and overlapping watches.

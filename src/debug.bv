@@ -6,11 +6,27 @@
 import { to_string } from "std/string";
 import { Document } from "./program.bv";
 import {
+    MemoryInstruction,
+    MemoryOpSpec,
+    Pointer,
+    memoryLookup
+} from "./instructions.bv";
+import {
+    MemoryAccessEvent,
+    MemorySession,
+    MemoryStepResult,
+    emptyMemoryDelta,
+    executeMemory,
     ExecBlock,
     Session,
     StepResult,
     step
 } from "./execution.bv";
+import {
+    MemoryAccess,
+    WatchpointSubscription,
+    matchWatchpoints
+} from "./memory.bv";
 
 struct Breakpoint {
     instructionId: String;
@@ -56,6 +72,20 @@ struct DebugRun {
     revision: Int;
     runId: Int;
     cancelled: Bool;
+};
+
+// MEM-009: one watched memory-step result. `stop` is "watchpoint" after a
+// committed matching access (the session already contains the new bytes) and
+// pauseCount is 1 even when several distinct subscriptions match that access.
+struct MemoryWatchResult {
+    session: MemorySession;
+    access: MemoryAccess;
+    ok: Bool;
+    stop: String;
+    pauseCount: Int;
+    hitIds: List<String>;
+    fault: String;
+    message: String;
 };
 
 defn breakpointContains(breakpoints: List<Breakpoint>, instructionId: String) -> Bool {
@@ -253,4 +283,91 @@ defn canPublishDebug(run: DebugRun, document: Document) -> Bool {
 
 defn debugEventIsCurrent(event: DebugEvent, document: Document) -> Bool {
     term event.revision == document.revision;
+};
+
+// ── MEM-009: watched memory execution ────────────────────────────────────
+
+defn memoryAccessFromEvent(
+    event: MemoryAccessEvent,
+    kind: String
+) -> MemoryAccess {
+    term MemoryAccess {
+        instructionId: event.instructionId,
+        blockId: event.blockId,
+        address: event.address,
+        width: event.width,
+        kind: kind,
+        committed: true,
+        readBits: event.readBits,
+        writtenBits: event.writtenBits,
+        delta: event.delta,
+    };
+};
+
+defn failedMemoryAccess(
+    instruction: MemoryInstruction,
+    address: Int,
+    width: Int
+) -> MemoryAccess {
+    term MemoryAccess {
+        instructionId: instruction.id,
+        blockId: instruction.blockId,
+        address: address,
+        width: width,
+        kind: "",
+        committed: false,
+        readBits: 0,
+        writtenBits: 0,
+        delta: emptyMemoryDelta(),
+    };
+};
+
+defn watchpointMessage(access: MemoryAccess, hitIds: List<String>) -> String {
+    when hitIds::Length == 0 { term ""; };
+    term "Watchpoint hit after committed " + access.kind + " at "
+        + to_string(access.address) + " (" + to_string(hitIds::Length)
+        + " subscription" + match hitIds::Length { 1 => "", _ => "s" } + ").";
+};
+
+// Execute one MEM-006 typed memory instruction and pause once after a
+// committed access whose range and kind match any enabled subscription. A
+// fault leaves memory/registers unchanged and never emits a watchpoint stop.
+defn executeMemoryWatched(
+    session: MemorySession,
+    instruction: MemoryInstruction,
+    pointer: Pointer,
+    subscriptions: List<WatchpointSubscription>
+) -> MemoryWatchResult {
+    let op: MemoryOpSpec = memoryLookup(instruction.op, session.profile);
+    let kind: String = match op.isStore { true => "write", false => "read" };
+    let outcome: MemoryStepResult = executeMemory(session, instruction, pointer);
+    when !outcome.ok {
+        let noHits: List<String> = [];
+        term MemoryWatchResult {
+            session: outcome.session,
+            access: failedMemoryAccess(
+                instruction, outcome.access.address, outcome.access.width
+            ),
+            ok: false,
+            stop: "fault",
+            pauseCount: 0,
+            hitIds: noHits,
+            fault: outcome.fault,
+            message: outcome.message,
+        };
+    };
+    let access: MemoryAccess = memoryAccessFromEvent(outcome.access, kind);
+    let hitIds: List<String> = matchWatchpoints(access, subscriptions);
+    let pauseCount: Int = match hitIds::Length { 0 => 0, _ => 1 };
+    let stop: String = match pauseCount { 0 => "", _ => "watchpoint" };
+    term MemoryWatchResult {
+        session: outcome.session,
+        access: access,
+        ok: true,
+        stop: stop,
+        pauseCount: pauseCount,
+        hitIds: hitIds,
+        fault: "",
+        message: watchpointMessage(access, hitIds),
+    };
 };

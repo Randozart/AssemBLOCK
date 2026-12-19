@@ -70,6 +70,29 @@ struct StoreResult {
     delta: MemoryDelta;
 };
 
+// MEM-009: a watchpoint observes committed memory accesses by half-open byte
+// range and kind. An access is a read or write; a subscription may filter to
+// read, write or any/either and must be enabled with a nonempty stable ID.
+struct MemoryAccess {
+    instructionId: String;
+    blockId: String;
+    address: Int;
+    width: Int;
+    kind: String;
+    committed: Bool;
+    readBits: Int;
+    writtenBits: Int;
+    delta: MemoryDelta;
+};
+
+struct WatchpointSubscription {
+    id: String;
+    address: Int;
+    length: Int;
+    kind: String;
+    enabled: Bool;
+};
+
 defn memoryFault(code: String, message: String, subject: String) -> Diagnostic {
     term makeDiagnostic(code, message, subject);
 };
@@ -840,4 +863,79 @@ defn storeValueWithPolicy(
         Ok(values) => { term store(space, address, values); },
         Err(errors) => { term Err(errors); },
     };
+};
+
+// ── MEM-009: memory watchpoint matching ──────────────────────────────────
+
+defn memoryStringListContains(items: List<String>, value: String) -> Bool {
+    foreach item in items {
+        when item == value { term true; };
+    };
+    term false;
+};
+
+// Keep the watchpoint range in the shared signed-safe address domain used by
+// the browser backend; zero-length and wrapping ranges never match.
+defn watchRangeValid(address: Int, length: Int) -> Bool {
+    when address < 0 || length <= 0 { term false; };
+    when address > 2147483647 - length { term false; };
+    term true;
+};
+
+defn watchKindMatches(accessKind: String, subscriptionKind: String) -> Bool {
+    when accessKind != "read" && accessKind != "write" { term false; };
+    when subscriptionKind == "any" || subscriptionKind == "either" { term true; };
+    term subscriptionKind == accessKind;
+};
+
+// Return the exact overlapping byte count for two valid half-open ranges.
+// Adjacent ranges have an overlap of zero.
+defn watchOverlapLength(
+    access: MemoryAccess,
+    subscription: WatchpointSubscription
+) -> Int {
+    when !watchRangeValid(access.address, access.width)
+        || !watchRangeValid(subscription.address, subscription.length) {
+        term 0;
+    };
+    let accessEnd: Int = access.address + access.width;
+    let subscriptionEnd: Int = subscription.address + subscription.length;
+    let start: Int = match access.address >= subscription.address {
+        true => access.address,
+        false => subscription.address,
+    };
+    let end: Int = match accessEnd <= subscriptionEnd {
+        true => accessEnd,
+        false => subscriptionEnd,
+    };
+    when end <= start { term 0; };
+    term end - start;
+};
+
+// A subscription matches only a committed read/write access with an enabled,
+// identified, valid positive range of a compatible kind and actual overlap.
+defn watchpointMatches(
+    access: MemoryAccess,
+    subscription: WatchpointSubscription
+) -> Bool {
+    when !access.committed || !subscription.enabled { term false; };
+    when subscription.id::Length == 0 { term false; };
+    when !watchKindMatches(access.kind, subscription.kind) { term false; };
+    term watchOverlapLength(access, subscription) > 0;
+};
+
+// Preserve subscription order while deduplicating hit IDs. A partial overlap
+// contributes one ID once, never one per touched byte.
+defn matchWatchpoints(
+    access: MemoryAccess,
+    subscriptions: List<WatchpointSubscription>
+) -> List<String> {
+    let hits: List<String> = [];
+    foreach subscription in subscriptions {
+        when watchpointMatches(access, subscription)
+            && !memoryStringListContains(hits, subscription.id) {
+            hits <- subscription.id;
+        };
+    };
+    term hits;
 };

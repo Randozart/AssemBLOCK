@@ -185,3 +185,18 @@ complete surrounding 12-byte guest record plus adjacent bytes, reads hunger
 254 through a pointer and typed expression, increments with `saturatingAdd` to
 255, stores one byte and verifies the complete 36-byte window and every other
 field across Portable, AArch64 and RV64.
+
+## Memory watchpoint pauses (MEM-009, 2026-12-19)
+
+`src/memory.bv` now owns the pure `MemoryAccess`, `WatchpointSubscription`,
+`watchOverlapLength`, `watchpointMatches` and `matchWatchpoints` contract.
+`src/debug.bv` wraps the separate MEM-006 memory session with
+`MemoryWatchResult` and `executeMemoryWatched`. The wrapper derives whether
+the instruction is a read or write from the MEM-006 op catalogue, calls
+`executeMemory`, and only matches hits after a successful committed step. It
+returns `stop == "watchpoint"` with `pauseCount == 1` and deduplicated hit IDs;
+all matching subscriptions belong to that single pause and the responsible
+block is carried on `access.blockId`. Failed memory steps stop with `"fault"`,
+zero hits and an uncommitted access, so neither failed stores nor uncommitted
+inspector reads can trigger the debugger. Existing register-session debugging
+in DBG-001 remains unchanged.

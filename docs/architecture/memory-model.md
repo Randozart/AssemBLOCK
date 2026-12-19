@@ -275,3 +275,35 @@ edge and scrolls internally in portrait and desktop layouts. The current WASM
 backend lowers Briev `Int` to signed 32-bit; the lab therefore documents a
 decimal input domain of `0–2147483647` while continuing to store full 4-byte
 little-endian words, so native tests and the browser share identical semantics.
+
+## Memory watchpoints (MEM-009, 2026-12-19)
+
+`src/memory.bv` defines `MemoryAccess` and `WatchpointSubscription` plus the
+pure range/kind matcher. A `MemoryAccess` carries its instruction and block
+identity, address, width, `read`/`write` kind, committed flag, read/written
+bits and `MemoryDelta`. A subscription carries a stable ID, half-open address
+range, kind (`read`, `write`, `any` or `either`) and enabled flag.
+
+`matchWatchpoints(access, subscriptions) -> List<String>` returns unique,
+ordered subscription IDs. It matches only committed read/write accesses with
+valid positive ranges against enabled, identified subscriptions whose kind is
+compatible and whose half-open range overlaps the access. A two-byte access
+partly overlapping a one-byte subscription yields one hit ID; overlapping
+duplicate IDs are collapsed once while distinct matching IDs retain
+subscription order. Adjacent ranges, zero/negative lengths, invalid kinds,
+disabled subscriptions and uncommitted inspector reads never match.
+`watchOverlapLength` exposes the exact overlapping byte count for valid ranges.
+The matcher uses the shared signed-safe address bound so the browser's signed
+i32 `Int` never wraps a range comparison.
+
+`src/debug.bv` adds `MemoryWatchResult` and
+`executeMemoryWatched(session, instruction, pointer, subscriptions)` around
+MEM-006's `executeMemory`. A successful memory step is converted to a
+committed `MemoryAccess`, matched after its delta has been staged and accepted,
+and returns `stop == "watchpoint"` with `pauseCount == 1` even when several
+distinct subscriptions overlap. The result carries the post-access session,
+unique `hitIds`, the responsible `access.blockId`/`instructionId`, and a
+message. A failed store returns `ok == false`, `stop == "fault"`,
+`pauseCount == 0` and no hit IDs while leaving memory and registers unchanged.
+This provides one pause per committed access rather than one per matching byte
+or subscription; no workbench UI is added by this package.

@@ -354,3 +354,21 @@ bad alignment, uninitialized slots, invalid values and frame mismatches leave
 the entire machine snapshot unchanged. The decimal input range is
 `0–2147483647` because the current browser backend represents Briev `Int` as a
 signed 32-bit value; the stored word is still four bytes wide.
+
+## Memory watchpoints (MEM-009)
+
+The memory/debugger engine exposes `MemoryAccess`,
+`WatchpointSubscription` and `matchWatchpoints(access, subscriptions)` for
+half-open range and read/write-kind filtering. Subscriptions can observe
+`read`, `write`, `any` or `either`; only committed accesses with actual overlap
+match, partial overlap produces one ID per subscription, duplicate IDs collapse,
+and adjacent ranges, disabled or invalid subscriptions and uncommitted
+inspector reads never trigger. `watchOverlapLength` reports the overlapping
+byte count.
+
+`executeMemoryWatched(session, instruction, pointer, subscriptions)` wraps a
+typed MEM-006 memory step and pauses once after the committed access with
+`stop == "watchpoint"` and `pauseCount == 1`, carrying the unique hit IDs and
+the responsible block. A failed store returns `stop == "fault"` with zero
+hits and leaves memory and registers unchanged. This package adds the
+engine/debugger API; a watchpoint authoring workbench is not added yet.
