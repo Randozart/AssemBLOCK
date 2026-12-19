@@ -676,3 +676,13 @@ Next — rerun unmodified `make test` when host load is normal; if green, mark M
 Commit — Briev `18f4c06bf` (`Preserve when-table guards in statement-position codegen`). Staged only the guard-preservation hunk in `src/backend/llvm/emit_stmt.rs` and new `tests/when_condition_table_codegen.rs`; all unrelated dirty Briev files were left unstaged.
 
 Behavior — statement-position `when { cond => ... }` tables now pass arm guards into `emit_statement_match` instead of dropping them. Verified manually with the clean patched compiler: regression fixture prints `2` then `20`; the pre-fix compiler prints `1` then `10`. Rebuilt shared compiler SHA-256 `dce1ec3077ec7c9122ac2afcdb07a54c600687ad6c05fb331ae62784cab6b23e`; `brievc freshness` reports up to date.
+
+## MEM-004 · done · 2026-12-19T09:08:23+01:00 · codex
+
+Baseline and plan — `d2062da`; plan [mem-004-structure-layout](../plans/2026-12-19-081432-mem-004-structure-layout.md).
+
+Final verification — On frozen commit `3b9ca0d`, `make test` passed 6/6 format-checks and **112/112 Briev tests across 17 suites**; the same unchanged Playwright/QEMU smoke command invoked by the Makefile (`node smoke.cjs`) then passed after concurrent host load fell (20 legacy fixtures with 38 QEMU target runs, all Chromium smoke cases, and the portrait/editor/Academy assertions). `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `git diff --check` and `praetor validate --warn` also pass.
+
+Result — MEM-004 is complete. The 12-byte teaching layout, 24-byte compiler Guest layout, 18-byte packed variant, guest 7 hunger offset 89, strict/permissive base alignment, schema faults and checked indexing/address overflow are covered.
+
+Next — `MEM-005` (`packages/memory.md#mem-005`), *Visual structure editor*.

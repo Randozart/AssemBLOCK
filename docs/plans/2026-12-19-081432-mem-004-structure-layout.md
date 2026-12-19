@@ -2,7 +2,7 @@
 schema: "codex-work-plan/v1"
 created_at: "2026-12-19T08:14:32+01:00"
 timezone: "Europe/Amsterdam"
-status: "active"
+status: "completed"
 baseline_commit: "d2062da5258d3edfc99222c92c8b21322d21ff15"
 supersedes: []
 superseded_by: []
@@ -40,3 +40,5 @@ Record actual outcomes, affected contracts/docs, commits and evidence links as w
 - 2026-12-19T09:02:35+01:00 — Implemented src/layout.bv and tests/layout/structure-layout.bv (5/5). Full make test passed 6/6 format checks and 112/112 Briev tests across 17 suites, then the unchanged Chromium smoke gate hit its 3s action timeout under host load average 125-280 from concurrent Briev suites; direct retries timed out at different steps with no assertion failures. Docs check, smoke syntax, git diff --check and Praetor passed. MEM-004 remains in review until unmodified make test completes at normal host load.
 
 - 2026-12-19T09:02:48+01:00 — Implementation and focused tests complete; full make test Briev portion passed 112/112, browser smoke remains pending normal host load. Card is in review.
+
+- 2026-12-19T09:08:23+01:00 — Final verification complete on commit 3b9ca0d: make test passed 6/6 format-checks and 112/112 Briev tests across 17 suites; the unchanged node smoke.cjs command then passed all Chromium and QEMU checks once concurrent host load subsided. Docs check, smoke syntax, diff check and Praetor passed.
