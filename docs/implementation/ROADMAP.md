@@ -40,3 +40,28 @@ Interface lines give logical inputs and outputs, not established Briev syntax or
 Keep the existing editor usable after every card. During model migration compare legacy and candidate paths on trusted fixtures. For longer programs, expose growth only after editor, simulator, download, source maps and persistence boundaries in use all consume the ordered model. Remove the compatibility path after parity. Never run two competing semantic engines indefinitely.
 
 A proposal to change Briev belongs in [language gaps](LANGUAGE-GAPS.md). No known compiler defect is asserted by a future requirement. Start with local evidence.
+
+## Low-level coverage after ABI-001
+
+Use real assembly jobs to select capabilities. ABI-001 remains the current
+package. These are deferred extensions at the existing milestones. Compiler
+capabilities require a Briev fixture before the editor advertises them.
+
+| Milestone | Coverage to qualify |
+|---|---|
+| [LIB-001](packages/projects.md#lib-001) | Expose inspectable Briev library routines with signatures, effects, and source. Start with fill and overlap-safe move, byte search, saturating byte arithmetic, and pixel blending. Use a scalar reference and verify each optimized implementation against it. |
+| [SYS-002](packages/projects.md#sys-002) and [NATIVE-001](packages/capstones.md#native-001) | Verify exact forms and CPU feature requirements for each target. Expose register banks and aliases, flags, operand widths, ABI boundaries, and available instructions. CPU feature variants within one architecture need separate selection from the current family-level `site` dispatch. |
+| [PERF-002](packages/capstones.md#perf-002) | Use the sprite blitter to qualify fixed-width SIMD on x86-64 and AArch64. Show lane types, shuffles, masks, and tail behavior. Qualify scalable SVE and RVV separately so vector length, predicates, and inactive lanes can be inspected. Compare scalar and target variants on the same fixtures, including odd lengths and unaligned buffers. |
+| [BOOT-001](packages/capstones.md#boot-001) and [BOOT-003](packages/capstones.md#boot-003) | Qualify sections, alignment, relocation and image layout, then register effects for device I/O, barriers, interrupt entry and return on a documented board. |
+| Future Briev Wasm target | Qualify scalar locals, the operand stack, typed structured branches, calls and linear memory. Add Wasm SIMD after scalar parity. AssemBLOCK can expose this target after the backend emits and executes a standalone module from a trusted fixture. |
+
+Use portable operations where the observable behavior agrees. Give target-only
+instructions explicit operands and feature requirements. Use `site` for a
+local override and a branch definition for a reusable one. Register and
+memory effects must be modeled before claiming simulation or verification
+coverage. Raw blocks remain available for exact assembler syntax.
+
+Reference workloads include [Linux syscall entry](https://codebrowser.dev/linux/linux/arch/x86/entry/entry_64.S.html),
+[Go stack switching](https://github.com/golang/go/blob/master/src/runtime/asm_amd64.s),
+[Pico startup](https://github.com/raspberrypi/pico-sdk/blob/master/src/rp2_common/pico_crt0/crt0.S),
+and [FFmpeg's VP9 SIMD dispatch](https://github.com/FFmpeg/FFmpeg/blob/master/libavcodec/x86/vp9dsp_init.c).
