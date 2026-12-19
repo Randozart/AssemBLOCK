@@ -31,3 +31,8 @@ Added MEM-006 typed address and pointer operands. Raw checked LEA expressions,
 layout-typed field expressions, pointer liveness/generation checks, profile
 load/store catalogue and emission, explicit saturating arithmetic helpers and
 bounded memory execution with exact record-preservation tests.
+
+
+## 2026-12-19 10:40 CET
+
+Added MEM-007 memory inspector: pure windowed byte cells with zero/value/unknown/unmapped states, typed field offsets and pointer navigation, committed read/write event highlights, guest 7 hunger jump to byte 89 with one-byte saturating update, and scroll-safe responsive UI.

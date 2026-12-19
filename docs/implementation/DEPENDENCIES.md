@@ -28,7 +28,7 @@ Allowed states are queued, active, review, blocked and done. Transition from que
 | MEM-004 | III | MEM-003 | done | [Structure layout engine](packages/memory.md#mem-004) |
 | MEM-005 | III | MEM-004 SAVE-001 | done | [Visual structure editor](packages/memory.md#mem-005) |
 | MEM-006 | III | MEM-004 REG-001 SRC-001 | done | [Address and pointer operands](packages/memory.md#mem-006) |
-| MEM-007 | III | MEM-005 MEM-006 | queued | [Memory inspector](packages/memory.md#mem-007) |
+| MEM-007 | III | MEM-005 MEM-006 | done | [Memory inspector](packages/memory.md#mem-007) |
 | MEM-008 | III | MEM-007 REG-001 | queued | [Stack visualization](packages/memory.md#mem-008) |
 | MEM-009 | III | MEM-007 DBG-001 | queued | [Memory watchpoints](packages/memory.md#mem-009) |
 | MEM-010 | III | MEM-008 MEM-009 | queued | [Reversible memory history](packages/memory.md#mem-010) |

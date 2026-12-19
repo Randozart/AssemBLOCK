@@ -2,6 +2,7 @@
 <title>AssemBLOCK · Register lab</title>
 </head>
 import { to_int, to_lower_str, to_string } from "std/string.bv";
+import { char_at } from "std/char.bv";
 import { is_ok } from "std/result";
 import { StringBuilder, append_char, append_str, into_string, new_builder } from "std/string_builder";
 import { local_get, local_set, local_remove } from "std/web/storage.bv";
@@ -134,6 +135,21 @@ import {
     removeFieldSpec,
     replaceLayoutType
 } from "./src/layout.bv";
+import {
+    InspectByteCell,
+    InspectEvent,
+    InspectFieldCell,
+    InspectFieldSpec,
+    InspectMemory,
+    InspectSample,
+    InspectUpdateResult,
+    InspectWorkspace,
+    emptyInspectEvent,
+    inspectBuildSample,
+    inspectEventChangedBytes,
+    inspectUpdateGuestHunger,
+    inspectWorkspace
+} from "./src/inspect.bv";
 import {
     EmitResult,
     emit,
@@ -273,6 +289,54 @@ obj LayoutUseRow {
     expression: String;
     detail: String;
     affected: Bool;
+};
+
+obj InspectGuestRow {
+    id: String;
+    ordinal: Int;
+    label: String;
+    rangeText: String;
+    selected: Bool;
+};
+
+obj InspectEventRow {
+    id: String;
+    ordinal: Int;
+    summary: String;
+    selected: Bool;
+};
+
+obj InspectByteRow {
+    id: String;
+    offset: Int;
+    state: String;
+    display: String;
+    isZero: Bool;
+    isUnknown: Bool;
+    isUnmapped: Bool;
+    isValue: Bool;
+    highlighted: Bool;
+    isRead: Bool;
+    isWrite: Bool;
+    changed: Bool;
+    title: String;
+};
+
+obj InspectFieldRow {
+    id: String;
+    ordinal: Int;
+    name: String;
+    offset: Int;
+    detail: String;
+    valueText: String;
+    highlighted: Bool;
+    isRead: Bool;
+    isWrite: Bool;
+    isZero: Bool;
+    isUnknown: Bool;
+    isUnmapped: Bool;
+    changed: Bool;
+    title: String;
 };
 
 obj RegisterRow {
@@ -498,6 +562,41 @@ let layoutRulerSummary: String = "";
 let layoutDraftName: String = "";
 let layoutDraftMeta: String = "";
 let layoutNotice: String = "";
+// MEM-007: the inspector works over primitive snapshot bytes and
+// initialization flags. Pure src/inspect.bv helpers build InspectMemory
+// values at the RBV call boundary and return simple view rows.
+let inspectRegionId: String = "ram";
+let inspectRegionStart: Int = 4096;
+let inspectRegionLength: Int = 0;
+let inspectRegionMapped: Bool = false;
+let inspect_bytes: List<Int> = [];
+let inspect_initialized: List<Bool> = [];
+let inspect_specs: List<InspectFieldSpec> = [];
+let inspectStride: Int = 0;
+let inspectReady: Bool = false;
+let inspectLayoutTypeId: String = "guest";
+let inspectLayoutSignature: String = "";
+let inspectLayoutGeneration: Int = 0;
+let inspectGuestIndex: Int = 0;
+let inspectWindowOffset: Int = 0;
+let inspectWindowLength: Int = 24;
+let inspectOffsetInput: String = "0";
+let inspectEvents: List<InspectEvent> = [];
+let inspectActiveEvent: Int = -1;
+let inspect_cells: List<InspectByteRow> = [];
+let inspect_fields: List<InspectFieldRow> = [];
+let inspect_guest_rows: List<InspectGuestRow> = [];
+let inspect_event_rows: List<InspectEventRow> = [];
+let inspectHasEvents: Bool = false;
+let inspectEventCount: Int = 0;
+let inspectSummary: String = "";
+let inspectChangedCount: Int = 0;
+let inspectHighlightedCount: Int = 0;
+let inspectPointerText: String = "";
+let inspectWindowRangeText: String = "";
+let inspectLastValueText: String = "No committed access yet.";
+let inspectNotice: String = "";
+let inspectScrollLeft: Int = 0;
 let projectGeneration: Int = 0;
 let projectFileUrl: String = "#";
 let importProjectText: String = "";
@@ -1276,6 +1375,343 @@ defn buildLayoutByteCells(layoutValue: Layout, typeId: String) -> List<LayoutByt
     term cells;
 };
 
+// ── MEM-007: memory inspector workbench ──────────────────────────────────
+
+defn parseInspectOffset(text: String) -> Int {
+    when text::Length == 0 || text::Length > 7 { term 0 - 1; };
+    let value: Int = 0;
+    foreach i in 0..text::Length {
+        let c: Int = byte_at(text, i);
+        when c < 48 || c > 57 { term 0 - 1; };
+        value = value * 10 + c - 48;
+    };
+    when value > 1000000 { term 0 - 1; };
+    term value;
+};
+
+defn inspectGuestRange(guestIndex: Int, stride: Int) -> String {
+    let start: Int = guestIndex * stride;
+    let end: Int = start + stride - 1;
+    term "bytes " + to_string(start) + "–" + to_string(end);
+};
+
+defn buildInspectGuestRows(selected: Int, stride: Int) -> List<InspectGuestRow> {
+    let rows: List<InspectGuestRow> = [];
+    foreach i in 0..10 {
+        rows <- InspectGuestRow {
+            id: "inspect-guest-" + to_string(i),
+            ordinal: i,
+            label: "guest[" + to_string(i) + "]",
+            rangeText: inspectGuestRange(i, stride),
+            selected: i == selected,
+        };
+    };
+    term rows;
+};
+
+defn buildInspectEventRows(
+    events: List<InspectEvent>,
+    active: Int
+) -> List<InspectEventRow> {
+    let rows: List<InspectEventRow> = [];
+    foreach i in 0..events::Length {
+        let event: InspectEvent = events[i];
+        let changed: String = "";
+        when event.changedMask != 0 {
+            changed = " · " + to_string(inspectEventChangedBytes(event)) + " changed";
+        };
+        let summary: String = event.kind + " " + event.op + " · guest["
+            + to_string(event.guestIndex) + "]." + event.fieldName + " @" + to_string(event.address)
+            + changed;
+        rows <- InspectEventRow {
+            id: "inspect-event-" + to_string(i),
+            ordinal: i + 1,
+            summary: summary,
+            selected: i == active,
+        };
+    };
+    term rows;
+};
+
+defn buildInspectByteRows(cells: List<InspectByteCell>) -> List<InspectByteRow> {
+    let rows: List<InspectByteRow> = [];
+    foreach cell in cells {
+        rows <- InspectByteRow {
+            id: cell.id,
+            offset: cell.offset,
+            state: cell.state,
+            display: cell.display,
+            isZero: cell.isZero,
+            isUnknown: cell.isUnknown,
+            isUnmapped: cell.isUnmapped,
+            isValue: cell.isValue,
+            highlighted: cell.highlighted,
+            isRead: cell.isRead,
+            isWrite: cell.isWrite,
+            changed: cell.changed,
+            title: cell.title,
+        };
+    };
+    term rows;
+};
+
+defn buildInspectFieldRows(fields: List<InspectFieldCell>) -> List<InspectFieldRow> {
+    let rows: List<InspectFieldRow> = [];
+    foreach field in fields {
+        rows <- InspectFieldRow {
+            id: field.id,
+            ordinal: field.ordinal,
+            name: field.name,
+            offset: field.offset,
+            detail: field.detail,
+            valueText: field.valueText,
+            highlighted: field.highlighted,
+            isRead: field.isRead,
+            isWrite: field.isWrite,
+            isZero: field.isZero,
+            isUnknown: field.isUnknown,
+            isUnmapped: field.isUnmapped,
+            changed: field.changed,
+            title: field.title,
+        };
+    };
+    term rows;
+};
+
+defn inspectPointerSummary(
+    memory: InspectMemory,
+    stride: Int,
+    guestIndex: Int
+) -> String {
+    when stride <= 0 { term "No pointer"; };
+    let recordOffset: Int = guestIndex * stride;
+    let recordAddress: Int = memory.regionStart + recordOffset;
+    term "r1 = " + to_string(memory.regionStart) + " · guest[" + to_string(guestIndex)
+        + "] @" + to_string(recordAddress) + " · stride " + to_string(stride)
+        + " B · bytes " + to_string(recordOffset) + "–"
+        + to_string(recordOffset + stride - 1);
+};
+
+defn inspectWindowText(offset: Int, length: Int) -> String {
+    let actualLength: Int = length;
+    when actualLength <= 0 { actualLength = 1; };
+    term "bytes " + to_string(offset) + "–" + to_string(offset + actualLength - 1);
+};
+
+defn currentInspectMemory() -> InspectMemory {
+    term InspectMemory {
+        regionId: inspectRegionId,
+        regionStart: inspectRegionStart,
+        regionLength: inspectRegionLength,
+        regionMapped: inspectRegionMapped,
+        bytes: inspect_bytes,
+        initialized: inspect_initialized,
+    };
+};
+
+txn inspect_derive_workspace [true][inspectWindowLength > 0] {
+    when inspectReady {
+        let active: InspectEvent = emptyInspectEvent();
+        when inspectEvents::Length > 0 && inspectActiveEvent >= 0
+            && inspectActiveEvent < inspectEvents::Length {
+            active = inspectEvents[inspectActiveEvent];
+        };
+        let memory: InspectMemory = currentInspectMemory();
+        let workspace: InspectWorkspace = inspectWorkspace(
+            memory,
+            inspect_specs,
+            inspectStride,
+            inspectGuestIndex,
+            inspectWindowOffset,
+            inspectWindowLength,
+            active
+        );
+        inspect_cells = buildInspectByteRows(workspace.cells);
+        inspect_fields = buildInspectFieldRows(workspace.fields);
+        inspectSummary = workspace.summary;
+        inspectChangedCount = workspace.changedCount;
+        inspectHighlightedCount = workspace.highlightedCount;
+        inspectPointerText = inspectPointerSummary(
+            memory, inspectStride, inspectGuestIndex
+        );
+        inspectWindowRangeText = inspectWindowText(inspectWindowOffset, inspectWindowLength);
+        inspect_guest_rows = buildInspectGuestRows(inspectGuestIndex, inspectStride);
+        inspect_event_rows = buildInspectEventRows(
+            inspectEvents, inspectActiveEvent
+        );
+        inspectEventCount = inspectEvents::Length;
+        inspectHasEvents = inspectEventCount > 0;
+    };
+    when !inspectReady {
+        inspect_cells = [];
+        inspect_fields = [];
+        inspect_guest_rows = [];
+        inspect_event_rows = [];
+        inspectHasEvents = false;
+        inspectEventCount = 0;
+        inspectSummary = "No inspectable memory sample.";
+        inspectChangedCount = 0;
+        inspectHighlightedCount = 0;
+        inspectPointerText = "No pointer";
+        inspectWindowRangeText = "";
+    };
+    term;
+};
+
+txn inspect_sync_workspace [true][inspectWindowLength > 0] {
+    let sample: InspectSample = inspectBuildSample(layoutTypes, "guest");
+    let wasReady: Bool = inspectReady;
+    let changed: Bool = !inspectReady || inspectLayoutSignature != sample.signature;
+    when changed {
+        inspectRegionId = sample.regionId;
+        inspectRegionStart = sample.regionStart;
+        inspectRegionLength = sample.regionLength;
+        inspectRegionMapped = sample.regionMapped;
+        inspect_bytes = sample.bytes;
+        inspect_initialized = sample.initialized;
+        inspect_specs = sample.fields;
+        inspectStride = sample.stride;
+        inspectLayoutTypeId = sample.layoutTypeId;
+        inspectLayoutSignature = sample.signature;
+        inspectLayoutGeneration += 1;
+        inspectReady = sample.regionLength > 0;
+        inspectGuestIndex = 0;
+        inspectWindowOffset = 0;
+        inspectEvents = [];
+        inspectActiveEvent = 0 - 1;
+        inspectLastValueText = "No committed access yet.";
+        inspectScrollLeft = 0;
+        when inspectReady && wasReady {
+            inspectNotice = "Layout changed · sample memory rebuilt.";
+        };
+        when inspectReady && !wasReady {
+            inspectNotice = "Sample memory ready · select a guest or typed field.";
+        };
+        when !inspectReady {
+            inspectNotice = "No valid guest layout is available for the inspector.";
+        };
+    };
+    when inspectReady { inspect_derive_workspace(); };
+    term;
+};
+
+txn inspect_select_guest(ordinal: Int) [true][inspectReady] {
+    when ordinal >= 0 && ordinal < 10 {
+        inspectGuestIndex = ordinal;
+        inspectWindowOffset = ordinal * inspectStride;
+        inspectScrollLeft = 0;
+        inspectNotice = "Pointer selected guest[" + to_string(ordinal) + "]";
+        inspect_derive_workspace();
+    };
+    term;
+};
+
+txn inspect_field_jump(ordinal: Int) [true][inspectReady] {
+    when ordinal >= 1 && ordinal <= inspect_fields::Length {
+        let field: InspectFieldRow = inspect_fields[ordinal - 1];
+        inspectWindowOffset = field.offset;
+        inspectScrollLeft = 0;
+        inspectNotice = "Jumped to " + field.title;
+        inspect_derive_workspace();
+    };
+    term;
+};
+
+txn inspect_jump_offset(text: String) [true][inspectReady] {
+    inspectOffsetInput = text;
+    let parsed: Int = parseInspectOffset(text);
+    when parsed >= 0 {
+        inspectWindowOffset = parsed;
+        inspectScrollLeft = 0;
+        inspectNotice = "Viewing " + inspectWindowText(parsed, inspectWindowLength);
+        inspect_derive_workspace();
+    };
+    when parsed < 0 {
+        inspectNotice = "Enter a non-negative byte offset from 0 to 1000000.";
+    };
+    term;
+};
+
+txn inspect_window_step(direction: Int) [true][inspectReady] {
+    let next: Int = inspectWindowOffset + direction * inspectWindowLength;
+    when next < 0 { next = 0; };
+    when next > 1000000 { next = 1000000; };
+    inspectWindowOffset = next;
+    inspectScrollLeft = 0;
+    inspectNotice = "Viewing " + inspectWindowText(next, inspectWindowLength);
+    inspect_derive_workspace();
+    term;
+};
+
+txn inspect_select_event(ordinal: Int) [true][inspectReady] {
+    when ordinal >= 1 && ordinal <= inspectEvents::Length {
+        inspectActiveEvent = ordinal - 1;
+        inspect_derive_workspace();
+    };
+    term;
+};
+
+txn inspect_run_hunger [true][inspectReady] {
+    let update: InspectUpdateResult = inspectUpdateGuestHunger(
+        currentInspectMemory(),
+        inspect_specs,
+        inspectStride,
+        inspectLayoutTypeId,
+        inspectGuestIndex
+    );
+    when update.ok {
+        inspect_bytes = update.bytes;
+        inspect_initialized = update.initialized;
+        inspectEvents <- update.loadEvent;
+        inspectEvents <- update.storeEvent;
+        when inspectEvents::Length > 8 {
+            let kept: List<InspectEvent> = [];
+            foreach i in 2..inspectEvents::Length { kept <- inspectEvents[i]; };
+            inspectEvents = kept;
+        };
+        inspectActiveEvent = inspectEvents::Length - 1;
+        inspectLastValueText = update.message;
+        inspectNotice = update.message;
+        inspect_derive_workspace();
+    };
+    when !update.ok {
+        inspectNotice = "Update blocked: " + update.fault + " · " + update.message;
+    };
+    term;
+};
+
+txn inspect_reset_sample [true][inspectWindowLength > 0] {
+    let sample: InspectSample = inspectBuildSample(layoutTypes, "guest");
+    inspectRegionId = sample.regionId;
+    inspectRegionStart = sample.regionStart;
+    inspectRegionLength = sample.regionLength;
+    inspectRegionMapped = sample.regionMapped;
+    inspect_bytes = sample.bytes;
+    inspect_initialized = sample.initialized;
+    inspect_specs = sample.fields;
+    inspectStride = sample.stride;
+    inspectLayoutTypeId = sample.layoutTypeId;
+    inspectLayoutSignature = sample.signature;
+    inspectLayoutGeneration += 1;
+    inspectReady = sample.regionLength > 0;
+    inspectGuestIndex = 0;
+    inspectWindowOffset = 0;
+    inspectEvents = [];
+    inspectActiveEvent = 0 - 1;
+    inspectLastValueText = "No committed access yet.";
+    inspectScrollLeft = 0;
+    inspectNotice = "Sample memory reset · uninitialized bytes remain unknown.";
+    inspect_derive_workspace();
+    term;
+};
+
+// Scrolling changes presentation only. It never calls inspect(), executes a
+// load or mutates the in-memory space/event history.
+txn inspect_scroll(left: Int) [true][inspectScrollLeft >= 0] {
+    when left != inspectScrollLeft { inspectScrollLeft = left; };
+    term;
+};
+
 txn layout_refresh_workspace [true][layoutSelectedId::Length >= 0] {
     layoutCanUndo = layoutUndoStack::Length > 0;
     layoutEmpty = layoutTypes::Length == 0;
@@ -1385,6 +1821,7 @@ txn layout_sync_workspace [true][layoutSelectedId::Length >= 0] {
             Err(_) => {},
         };
         layout_refresh_workspace();
+        inspect_sync_workspace();
     };
     term;
 };
@@ -1506,6 +1943,7 @@ txn layout_apply [true][layoutSelectedId::Length >= 0] {
                 };
                 layoutTypes = replaceLayoutType(layoutTypes, layoutDraft);
                 layout_refresh_workspace();
+                inspect_sync_workspace();
                 layoutNotice = "Layout applied · " + layoutDraft.name;
                 queue_autosave();
             };
@@ -2014,6 +2452,7 @@ txn open_lab(n: Int) [true][mode == n] {
     dragId = "";
     dragRow = 0;
     sync_view(0);
+    when n == 1 { inspect_sync_workspace(); };
     term;
 }
 // UI-001 command bridge. The legacy numeric entry points remain only for the
@@ -4418,6 +4857,74 @@ hold true { reside; };
 </div>
 </div>
 </article>
+<article class="memoryLab" id="memoryLab" b-show="mode == 1" aria-label="Memory inspector">
+<div class="memoryHead">
+<div><span class="eyebrow">Memory / MEM-007</span><h2>Byte inspector</h2><small>Inspect mapped, unknown and unmapped bytes through guest pointers and layout fields. Committed reads and writes highlight exact bytes; scrolling only reveals already-rendered cells.</small></div>
+<div class="memoryHeadTools">
+<button id="inspectReset" type="button" b-on:click="inspect_reset_sample">Reset sample</button>
+<button id="inspectRun" type="button" b-on:click="inspect_run_hunger">Read &amp; saturate hunger</button>
+</div>
+</div>
+<div class="inspectGuestStrip" aria-label="Guest pointer navigation">
+<div b-each:guest="inspect_guest_rows" b-key="guest.id">
+<button type="button" class="inspectGuestBtn" b-class="{ 'chosen': guest.selected }" b-on:click="inspect_select_guest(guest.ordinal)"><b b-text="guest.label"></b><small b-text="guest.rangeText"></small></button>
+</div>
+</div>
+<div class="inspectPointer" role="status"><b b-text="inspectPointerText"></b><small b-text="inspectLastValueText"></small></div>
+<div class="inspectWorkspace">
+<div class="inspectPanel inspectTypedPanel">
+<div class="jobHead"><b>Typed fields</b><small>Tap Inspect to jump to a field's bytes</small></div>
+<div class="inspectFieldList">
+<div b-each:field="inspect_fields" b-key="field.id">
+<div class="inspectFieldRow" b-class="{ 'highlighted': field.highlighted, 'changed': field.changed, 'read': field.isRead, 'write': field.isWrite }">
+<span class="inspectOrdinal" b-text="field.ordinal"></span>
+<span class="inspectFieldName"><b b-text="field.name"></b><small b-text="field.detail"></small></span>
+<code class="inspectFieldValue" b-text="field.valueText"></code>
+<button type="button" b-on:click="inspect_field_jump(field.ordinal)" b-attr="aria-label: field.title">Inspect</button>
+</div>
+</div>
+</div>
+</div>
+<div class="inspectPanel inspectGridPanel" b-attr="data-inspect-changed: inspectChangedCount">
+<div class="jobHead"><b>Bytes</b><small b-text="inspectSummary"></small></div>
+<div class="inspectControls">
+<button id="inspectPrev" type="button" b-on:click="inspect_window_step(0 - 1)">← 24 B</button>
+<label>Jump to <input id="inspectOffset" type="text" inputmode="numeric" maxlength="7" b-bind:value="inspectOffsetInput" /></label>
+<button id="inspectJump" type="button" b-on:click="inspect_jump_offset(inspectOffsetInput)">Jump</button>
+<button id="inspectNext" type="button" b-on:click="inspect_window_step(1)">24 B →</button>
+</div>
+<div class="inspectLegend" aria-label="Byte states">
+<span><i class="inspectSwatch zero"></i>zero</span>
+<span><i class="inspectSwatch value"></i>value</span>
+<span><i class="inspectSwatch unknown"></i>unknown</span>
+<span><i class="inspectSwatch unmapped"></i>unmapped</span>
+<span><i class="inspectSwatch read"></i>read</span>
+<span><i class="inspectSwatch write"></i>write</span>
+</div>
+<div class="inspectWindow" id="inspectWindow" b-attr="data-inspect-offset: inspectWindowOffset" b-on:scroll="inspect_scroll(document.getElementById('inspectWindow').scrollLeft)" aria-label="Byte grid, scroll horizontally">
+<div class="inspectGrid">
+<div b-each:cell="inspect_cells" b-key="cell.id">
+<div class="inspectByteCell" b-class="{ 'zero': cell.isZero, 'unknown': cell.isUnknown, 'unmapped': cell.isUnmapped, 'highlighted': cell.highlighted, 'read': cell.isRead, 'write': cell.isWrite, 'changed': cell.changed }" b-attr="title: cell.title">
+<small b-text="cell.offset"></small>
+<b b-text="cell.display"></b>
+<em b-text="cell.state"></em>
+</div>
+</div>
+</div>
+</div>
+<small class="inspectHint">Window <span b-text="inspectWindowRangeText"></span> · scrolling reveals already-rendered bytes and never reads memory or a device.</small>
+</div>
+</div>
+<div class="inspectEvents" b-show="inspectHasEvents">
+<div class="jobHead"><b>Committed events</b><small>Tap an event to move the highlight</small></div>
+<div class="inspectEventList">
+<div b-each:event="inspect_event_rows" b-key="event.id">
+<button type="button" class="inspectEventBtn" b-class="{ 'chosen': event.selected }" b-on:click="inspect_select_event(event.ordinal)"><span b-text="event.ordinal"></span><code b-text="event.summary"></code></button>
+</div>
+</div>
+</div>
+<div class="inspectNotice" role="status" b-show="inspectNotice != ''" b-text="inspectNotice"></div>
+</article>
 </aside>
 </div>
 <button id="viewportResize" hidden b-window:resize="viewport_resize(document.getElementById('drop').clientHeight)"></button>
@@ -5046,4 +5553,83 @@ summary{font-size:17px;font-weight:650;cursor:pointer}
 .layoutUseRow small{font:10px var(--mono);color:#9fb0c2;text-align:right;overflow-wrap:anywhere}
 .layoutUseRow.affected{border-color:#c47b45;background:#2b211b}
 .layoutUsesEmpty{font-size:10px;color:#aab7c7}
+/* MEM-007: memory inspector */
+.memoryLab{display:grid;gap:10px;min-width:0;max-width:100%}
+.memoryHead{align-items:flex-start;justify-content:space-between;gap:8px;flex-wrap:wrap;display:flex}
+.memoryHead h2{margin:2px 0;font-size:17px}
+.memoryHead small{display:block;font:11px/1.4 var(--mono);color:#aebdce}
+.memoryHead .eyebrow{font:700 10px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
+.memoryHeadTools{display:flex;gap:5px;flex-wrap:wrap}
+.memoryHeadTools button,.inspectControls button,.inspectFieldRow button{background:#252b34;border:1px solid #3a4452;color:#e8eef7;min-height:30px;padding:3px 8px;font-size:11px;border-radius:5px}
+.memoryHeadTools button:hover,.inspectControls button:hover,.inspectFieldRow button:hover{background:#303845}
+#inspectRun{border-color:#478d78;background:#163a31;color:#c2ffec}
+.inspectGuestStrip{display:grid;grid-template-columns:repeat(auto-fit,minmax(58px,1fr));gap:4px;min-width:0}
+.inspectGuestStrip>div{display:flex;min-width:0}
+.inspectGuestBtn{display:flex;flex-direction:column;align-items:flex-start;gap:1px;width:100%;min-width:0;min-height:38px;padding:4px 6px;background:#1a2028;border:1px solid #354352;color:#e5edf7;text-align:left}
+.inspectGuestBtn b{font:700 10px var(--mono);overflow-wrap:anywhere}
+.inspectGuestBtn small{font:8px var(--mono);color:#9fb1c4;line-height:1.2}
+.inspectGuestBtn.chosen{border-color:var(--mint);background:#15332d;color:#eafff9}
+.inspectPointer{display:grid;gap:2px;padding:7px 8px;border:1px solid #304555;border-radius:8px;background:#121c22;min-width:0}
+.inspectPointer b{font:700 11px/1.4 var(--mono);color:#c5f7ea;overflow-wrap:anywhere}
+.inspectPointer small{font:10px/1.4 var(--mono);color:#a9c6cf;overflow-wrap:anywhere}
+.inspectWorkspace{display:grid;grid-template-columns:minmax(0,1fr);gap:10px;min-width:0}
+.inspectPanel{min-width:0;border:1px solid #303744;border-radius:10px;padding:10px;background:#12151a;display:grid;gap:8px;align-content:start}
+.inspectPanel .jobHead{align-items:baseline;gap:6px;flex-wrap:wrap;display:flex}
+.inspectPanel .jobHead b{font-size:12px;color:#fff}
+.inspectPanel .jobHead small{font:10px/1.35 var(--mono);color:#aebdce;overflow-wrap:anywhere}
+.inspectFieldList{display:grid;gap:5px;min-width:0}
+.inspectFieldRow{display:grid;grid-template-columns:16px minmax(0,1fr) auto auto;gap:6px;align-items:center;padding:5px 6px;border:1px solid #303946;border-radius:7px;background:#1b2028;min-width:0}
+.inspectFieldRow.highlighted{border-color:#588bc3;background:#172638}
+.inspectFieldRow.read{border-color:#5b93d8}
+.inspectFieldRow.write{border-color:#d08a4d}
+.inspectFieldRow.changed{box-shadow:inset 3px 0 #ffd166}
+.inspectOrdinal{font:700 10px var(--mono);color:#9fb0c2}
+.inspectFieldName{min-width:0}
+.inspectFieldName b{display:block;font-size:12px;color:#fff;overflow-wrap:anywhere}
+.inspectFieldName small{display:block;font:10px/1.35 var(--mono);color:#aebdce;overflow-wrap:anywhere}
+.inspectFieldValue{font:600 10px var(--mono);color:#bff7e9;background:#10201f;border:1px solid #25413c;border-radius:4px;padding:3px 4px;max-width:84px;overflow-wrap:anywhere}
+.inspectFieldRow button{min-height:26px;padding:2px 5px;font-size:10px}
+.inspectControls{display:flex;align-items:center;gap:5px;flex-wrap:wrap}
+.inspectControls label{display:flex;align-items:center;gap:5px;font:10px var(--mono);color:#b9c9d8}
+.inspectControls input{width:66px;background:#0e141a;border:1px solid #3b4757;border-radius:5px;color:#f1f6fb;font:11px var(--mono);padding:4px 5px;min-width:0}
+.inspectLegend{display:flex;flex-wrap:wrap;gap:8px;font:9px var(--mono);color:#aab9c9}
+.inspectLegend span{display:flex;align-items:center;gap:3px}
+.inspectSwatch{display:inline-block;width:10px;height:10px;border:1px solid #466; border-radius:2px}
+.inspectSwatch.zero{background:#18252d}
+.inspectSwatch.value{background:#1b4b46}
+.inspectSwatch.unknown{background:repeating-linear-gradient(135deg,#4a3923,#4a3923 2px,#2b2118 2px,#2b2118 4px)}
+.inspectSwatch.unmapped{background:repeating-linear-gradient(135deg,#303039,#303039 2px,#19191e 2px,#19191e 4px)}
+.inspectSwatch.read{background:#1d3c5e;border-color:#72aee9}
+.inspectSwatch.write{background:#4a2d17;border-color:#ffb168}
+.inspectWindow{overflow-x:auto;overflow-y:hidden;border:1px solid #344252;border-radius:8px;background:#0c1116;max-width:100%;min-width:0;scrollbar-width:thin}
+.inspectGrid{display:grid;grid-auto-flow:column;grid-auto-columns:42px;gap:4px;width:max-content;padding:7px}
+.inspectGrid>div{display:flex;min-width:0}
+.inspectByteCell{display:grid;justify-items:center;align-content:center;gap:1px;width:100%;min-height:58px;padding:4px 2px;border:1px solid #304a50;border-radius:6px;background:#173b38;color:#d9fff5;min-width:0}
+.inspectByteCell small{font:9px var(--mono);color:#8fb5ae}
+.inspectByteCell b{font:700 11px var(--mono);color:#effffb}
+.inspectByteCell em{font:400 7px/1.1 var(--mono);font-style:normal;text-transform:uppercase;color:#9dc0b9}
+.inspectByteCell.zero{background:#18252d;border-color:#314653;color:#c1d6e2}
+.inspectByteCell.zero em{color:#8da7b8}
+.inspectByteCell.unknown{background:repeating-linear-gradient(135deg,#3c3023,#3c3023 4px,#231c17 4px,#231c17 8px);border-color:#7c5c39;color:#ffd49b;border-style:dashed}
+.inspectByteCell.unknown em{color:#d4ae7e}
+.inspectByteCell.unmapped{background:repeating-linear-gradient(135deg,#2c2c35,#2c2c35 4px,#17171d 4px,#17171d 8px);border-color:#5a5a6a;color:#b9b9c8;border-style:dashed}
+.inspectByteCell.unmapped em{color:#9292a4}
+.inspectByteCell.highlighted{outline:1px solid #72b5ff;outline-offset:0}
+.inspectByteCell.read{border-color:#6aa7e8;background:#173357;color:#d9eeff}
+.inspectByteCell.write{border-color:#e89b58;background:#4a2c18;color:#ffe0c2}
+.inspectByteCell.changed{box-shadow:inset 0 0 0 2px #ffd166}
+.inspectByteCell.changed b{color:#fff6cc}
+.inspectHint{font:10px/1.4 var(--mono);color:#9fb1c4;overflow-wrap:anywhere}
+.inspectEvents{display:grid;gap:5px;min-width:0}
+.inspectEventList{display:grid;gap:4px;min-width:0}
+.inspectEventBtn{display:flex;align-items:baseline;gap:6px;width:100%;min-width:0;text-align:left;background:#171e27;border:1px solid #334151;border-radius:7px;padding:5px 7px;color:#dce7f3}
+.inspectEventBtn span{font:700 10px var(--mono);color:var(--accent)}
+.inspectEventBtn code{font:10px/1.35 var(--mono);color:#c6d7e7;overflow-wrap:anywhere}
+.inspectEventBtn.chosen{border-color:var(--accent);background:#2b211b}
+.inspectNotice{font:11px/1.4 var(--mono);color:#bff7e9;background:#13251f;border:1px solid #2f5b4c;border-radius:8px;padding:7px 8px;overflow-wrap:anywhere}
+@media(max-width:480px){
+.inspectFieldRow{grid-template-columns:14px minmax(0,1fr) auto}
+.inspectFieldValue{grid-column:2 / 4;justify-self:start;max-width:100%}
+.inspectFieldRow button{grid-column:auto;justify-self:end}
+}
 </style>

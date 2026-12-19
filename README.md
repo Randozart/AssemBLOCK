@@ -306,3 +306,22 @@ sparse memory space. Explicit `saturateValue`/`saturatingAdd` helpers clamp
 254 + 1 to 255 without widening a store. This layer is pure and testable; the
 browser memory inspector and its reconnect to the shared simulator remain
 MEM-007.
+
+
+## Memory inspector (MEM-007)
+
+Developer now includes a **Byte inspector** workbench beside the structure
+layout editor. Select a guest pointer chip (for example `guest[7]`), then tap
+**Inspect** on a typed field such as `hunger` to jump to byte **89**. The
+fixed 24-byte horizontal strip shows each cell's offset and initialized byte,
+with distinct styles for **zero** (`00`), ordinary value, **unknown** (mapped
+but uninitialized, `??`) and **unmapped** (`--`) addresses. The pointer summary
+shows the base register (`r1 = 4096`), record address, stride and byte range.
+
+**Read & saturate hunger** commits a load/saturate/store update: guest 7
+hunger changes from `FE` (254) to `FF` (255), exactly one visible byte changes,
+and the committed event list lets you select the read or write event to move
+the highlight. Further updates at 255 record zero changed bytes. The byte strip
+scrolls internally; scrolling reveals already-rendered cells and never triggers
+a device or memory read. Use **Reset sample** to restore the deterministic
+memory fixture.

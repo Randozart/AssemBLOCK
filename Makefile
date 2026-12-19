@@ -28,5 +28,6 @@ test: build format-check
 	$(BRIEVC) test $(CURDIR)/tests/memory/typed-access.bv
 	$(BRIEVC) test $(CURDIR)/tests/memory/endianness-alignment.bv
 	$(BRIEVC) test $(CURDIR)/tests/memory/address-pointer.bv
+	$(BRIEVC) test $(CURDIR)/tests/inspect.bv
 	$(BRIEVC) test $(CURDIR)/tests/layout/structure-layout.bv
 	NODE_PATH=$(abspath $(BRIEV_ROOT))/node_modules BRIEVC=$(BRIEVC) node smoke.cjs

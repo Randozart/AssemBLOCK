@@ -19,7 +19,7 @@ Reference guest uses offsets 0, 2, 4, 5, 6, 7 and 8 with widths 2, 2, 1, 1, 1, 1
 
 A profile specifies growth direction, frame alignment, return mechanism and preserved registers. Check stack bounds on push, frame entry and return. Distinguish saved state from inferred views. Pools and arenas invalidate outstanding handles on release or reset. Track generation or equivalent evidence to catch stale handles. Device-backed memory must declare replay behavior before permitting reversal. See [memory packages](../implementation/packages/memory.md).
 
-## Current implementation (MEM-001 + MEM-002 + MEM-003 + MEM-004 + MEM-005 + MEM-006, 2026-12-19)
+## Current implementation (MEM-001 + MEM-002 + MEM-003 + MEM-004 + MEM-005 + MEM-006 + MEM-007, 2026-12-19)
 
 `src/memory.bv` is the first pure address-space implementation. Addresses are
 nonnegative unsigned values in Briev's `Int` carrier with explicit widths 8,
@@ -196,3 +196,39 @@ the existing `loadWithPolicy`/`storeValueWithPolicy` paths. Saturation is
 explicit rather than an implicit truncation: `saturateValue(254, 1, 0)` stays
 254, `saturatingAdd(254, 1, 1, 0)` yields 255, and further increments clamp at
 255.
+
+
+## Memory inspector (MEM-007, 2026-12-19)
+
+`src/inspect.bv` provides a pure byte-window inspector over an immutable
+`InspectMemory` snapshot (`regionId`, `regionStart`, `regionLength`,
+`regionMapped`, `bytes`, `initialized`). `inspectMemoryFromSpace` adapts a
+MEM-003 `AddressSpace` region once; `inspect(memory, offset, length, event)`
+renders at most 64 cells without touching live storage or any device. Each
+`InspectByteCell` carries an explicit state (`zero`, `value`, `unknown` for
+mapped-but-uninitialized or `unmapped` for addresses outside the snapshot),
+initialization and mapping flags, a hex display (`00` for zero, `??` for
+unknown, `--` for unmapped), and read/write/changed/current-selection facts.
+Unknown and unmapped bytes are therefore never rendered as zero.
+
+`InspectEvent` records a committed access (`instructionId`, `blockId`,
+`layoutTypeId`, `fieldName`, `op`, `address`, `width`, read/written bits, kind
+`read`/`write` and a per-byte `changedMask`). The inspector highlights only the
+matching range; `inspectFields` maps a selected layout's field specs to exact
+byte offsets and value readouts, and `inspectWorkspace` combines cells, fields,
+counts and a summary. `inspectUpdateGuestHunger` performs an explicit
+read/saturate/store against the snapshot: it reads guest 7 hunger at offset 89
+(address 4185), increments 254 to 255 with `saturatingAdd`, records read and
+write events with a one-byte changed mask and leaves all other bytes
+untouched. A second update at 255 records zero changed bytes.
+
+Developer includes a **Byte inspector** workbench (MEM-007) using the current
+guest layout: guest-pointer chips select `guest[i]` and move the pointer
+summary, typed field rows show offset/width/value and jump directly to their
+bytes (guest 7 hunger jumps to byte 89), and a fixed 24-cell horizontal byte
+strip distinguishes zero, value, unknown and unmapped cells with read/write
+event selection. The strip scrolls internally; scrolling only changes
+presentation state and never calls `inspect`, issues a read or mutates the
+event history or bytes. The workbench rebuilds its deterministic sample when
+the committed layout signature changes and stays inside portrait and desktop
+widths.

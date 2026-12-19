@@ -1,0 +1,764 @@
+// MEM-007: pure memory inspection over an immutable primitive snapshot of
+// mapped bytes and initialization flags. The snapshot can be derived from
+// MEM-003 AddressSpace state, but inspection and scrolling never issue device
+// reads or mutate storage. Byte cells distinguish zero, unknown (mapped but
+// uninitialized), value and unmapped bytes and highlight committed read/write
+// events from one explicit record at a time.
+import { to_string } from "std/string";
+import {
+    FieldLayout,
+    Layout,
+    LayoutType,
+    fieldAt,
+    findFieldLayout,
+    layoutForType
+} from "./layout.bv";
+import {
+    AddressSpace,
+    Region,
+    pageAt,
+    pageByte,
+    pageByteInitialized
+} from "./memory.bv";
+import { saturatingAdd } from "./instructions.bv";
+
+struct InspectFieldSpec {
+    name: String;
+    offset: Int;
+    width: Int;
+    alignment: Int;
+};
+
+struct InspectMemory {
+    regionId: String;
+    regionStart: Int;
+    regionLength: Int;
+    regionMapped: Bool;
+    bytes: List<Int>;
+    initialized: List<Bool>;
+};
+
+struct InspectEvent {
+    instructionId: String;
+    blockId: String;
+    layoutTypeId: String;
+    fieldName: String;
+    guestIndex: Int;
+    op: String;
+    address: Int;
+    width: Int;
+    readBits: Int;
+    writtenBits: Int;
+    kind: String;
+    changedMask: Int;
+};
+
+struct InspectByteCell {
+    id: String;
+    offset: Int;
+    address: Int;
+    state: String;
+    display: String;
+    hex: String;
+    initialized: Bool;
+    mapped: Bool;
+    isZero: Bool;
+    isUnknown: Bool;
+    isUnmapped: Bool;
+    isValue: Bool;
+    highlighted: Bool;
+    highlightKind: String;
+    isRead: Bool;
+    isWrite: Bool;
+    changed: Bool;
+    title: String;
+};
+
+struct InspectResult {
+    regionId: String;
+    regionMapped: Bool;
+    baseAddress: Int;
+    offset: Int;
+    length: Int;
+    cells: List<InspectByteCell>;
+    mappedCount: Int;
+    unknownCount: Int;
+    zeroCount: Int;
+    valueCount: Int;
+    unmappedCount: Int;
+    highlightedCount: Int;
+    changedCount: Int;
+    summary: String;
+};
+
+struct InspectFieldCell {
+    id: String;
+    ordinal: Int;
+    name: String;
+    offset: Int;
+    width: Int;
+    address: Int;
+    detail: String;
+    state: String;
+    valueText: String;
+    highlighted: Bool;
+    highlightKind: String;
+    isRead: Bool;
+    isWrite: Bool;
+    isZero: Bool;
+    isUnknown: Bool;
+    isUnmapped: Bool;
+    changed: Bool;
+    title: String;
+};
+
+struct InspectSample {
+    regionId: String;
+    regionStart: Int;
+    regionLength: Int;
+    regionMapped: Bool;
+    bytes: List<Int>;
+    initialized: List<Bool>;
+    fields: List<InspectFieldSpec>;
+    stride: Int;
+    layoutTypeId: String;
+    signature: String;
+};
+
+struct InspectWorkspace {
+    cells: List<InspectByteCell>;
+    fields: List<InspectFieldCell>;
+    summary: String;
+    mappedCount: Int;
+    unknownCount: Int;
+    zeroCount: Int;
+    valueCount: Int;
+    unmappedCount: Int;
+    highlightedCount: Int;
+    changedCount: Int;
+    regionMapped: Bool;
+    baseAddress: Int;
+};
+
+struct InspectUpdateResult {
+    bytes: List<Int>;
+    initialized: List<Bool>;
+    loadEvent: InspectEvent;
+    storeEvent: InspectEvent;
+    address: Int;
+    beforeValue: Int;
+    afterValue: Int;
+    changedBytes: Int;
+    ok: Bool;
+    fault: String;
+    message: String;
+};
+
+defn emptyInspectMemory() -> InspectMemory {
+    let bytes: List<Int> = [];
+    let initialized: List<Bool> = [];
+    term InspectMemory {
+        regionId: "ram",
+        regionStart: 4096,
+        regionLength: 0,
+        regionMapped: false,
+        bytes: bytes,
+        initialized: initialized,
+    };
+};
+
+defn emptyInspectFieldSpecs() -> List<InspectFieldSpec> {
+    let fields: List<InspectFieldSpec> = [];
+    term fields;
+};
+
+defn emptyInspectSample() -> InspectSample {
+    let empty: InspectMemory = emptyInspectMemory();
+    term InspectSample {
+        regionId: empty.regionId,
+        regionStart: empty.regionStart,
+        regionLength: empty.regionLength,
+        regionMapped: empty.regionMapped,
+        bytes: empty.bytes,
+        initialized: empty.initialized,
+        fields: emptyInspectFieldSpecs(),
+        stride: 0,
+        layoutTypeId: "",
+        signature: "",
+    };
+};
+
+defn emptyInspectEvent() -> InspectEvent {
+    term InspectEvent {
+        instructionId: "",
+        blockId: "",
+        layoutTypeId: "",
+        fieldName: "",
+        guestIndex: 0,
+        op: "",
+        address: 0,
+        width: 0,
+        readBits: 0,
+        writtenBits: 0,
+        kind: "",
+        changedMask: 0,
+    };
+};
+
+defn inspectHexDigit(value: Int) -> String {
+    term match value {
+        0 => "0", 1 => "1", 2 => "2", 3 => "3",
+        4 => "4", 5 => "5", 6 => "6", 7 => "7",
+        8 => "8", 9 => "9", 10 => "A", 11 => "B",
+        12 => "C", 13 => "D", 14 => "E", _ => "F",
+    };
+};
+
+defn inspectHexByte(value: Int) -> String {
+    let byteValue: Int = value & 255;
+    term inspectHexDigit(byteValue / 16) + inspectHexDigit(byteValue % 16);
+};
+
+defn inspectReplaceByte(items: List<Int>, index: Int, value: Int) -> List<Int> {
+    let result: List<Int> = [];
+    foreach i in 0..items::Length {
+        when i == index { result <- value; };
+        when i != index { result <- items[i]; };
+    };
+    term result;
+};
+
+defn inspectReplaceBool(items: List<Bool>, index: Int, value: Bool) -> List<Bool> {
+    let result: List<Bool> = [];
+    foreach i in 0..items::Length {
+        when i == index { result <- value; };
+        when i != index { result <- items[i]; };
+    };
+    term result;
+};
+
+// Convert a live immutable AddressSpace region into a bounded inspection
+// snapshot. This reads page storage in process; it is the only adapter and is
+// never called by scroll or presentation handlers.
+defn inspectMemoryFromSpace(space: AddressSpace, regionId: String) -> InspectMemory {
+    let bytes: List<Int> = [];
+    let initialized: List<Bool> = [];
+    let found: Int = 0 - 1;
+    foreach i in 0..space.regions::Length {
+        when space.regions[i].id == regionId { found = i; };
+    };
+    when found < 0 {
+        term InspectMemory {
+            regionId: regionId,
+            regionStart: 0,
+            regionLength: 0,
+            regionMapped: false,
+            bytes: bytes,
+            initialized: initialized,
+        };
+    };
+    let region: Region = space.regions[found];
+    let length: Int = region.length;
+    when length > 4096 { length = 4096; };
+    foreach offset in 0..length {
+        let page = pageAt(region.pages, offset / 32);
+        initialized <- pageByteInitialized(page, offset % 32);
+        bytes <- pageByte(page, offset % 32);
+    };
+    term InspectMemory {
+        regionId: regionId,
+        regionStart: region.start,
+        regionLength: length,
+        regionMapped: true,
+        bytes: bytes,
+        initialized: initialized,
+    };
+};
+
+defn inspectFieldValueText(cells: List<InspectByteCell>) -> String {
+    when cells::Length == 0 { term "unmapped"; };
+    foreach cell in cells {
+        when cell.state == "unmapped" { term "unmapped"; };
+    };
+    foreach cell in cells {
+        when cell.state == "unknown" { term "unknown"; };
+    };
+    let text: String = "";
+    foreach cell in cells {
+        when text::Length > 0 { text = text + " "; };
+        text = text + cell.display;
+    };
+    term text;
+};
+
+defn inspectFirstHighlightKind(cells: List<InspectByteCell>) -> String {
+    foreach cell in cells {
+        when cell.highlighted { term cell.highlightKind; };
+    };
+    term "";
+};
+
+// Materialize one bounded byte window. `offset` is relative to the snapshot's
+// region start; offsets beyond the region become explicit unmapped cells.
+defn inspect(
+    memory: InspectMemory,
+    offset: Int,
+    length: Int,
+    event: InspectEvent
+) -> InspectResult {
+    let cap: Int = 64;
+    let actualLength: Int = length;
+    when actualLength < 0 { actualLength = 0; };
+    when actualLength > cap { actualLength = cap; };
+    let cells: List<InspectByteCell> = [];
+    let mappedCount: Int = 0;
+    let unknownCount: Int = 0;
+    let zeroCount: Int = 0;
+    let valueCount: Int = 0;
+    let unmappedCount: Int = 0;
+    let highlightedCount: Int = 0;
+    let changedCount: Int = 0;
+
+    when offset < 0 || actualLength == 0 {
+        let summary: String = match offset < 0 {
+            true => "Invalid byte offset.",
+            false => "Empty inspect window.",
+        };
+        term InspectResult {
+            regionId: memory.regionId,
+            regionMapped: memory.regionMapped,
+            baseAddress: memory.regionStart,
+            offset: offset,
+            length: 0,
+            cells: cells,
+            mappedCount: mappedCount,
+            unknownCount: unknownCount,
+            zeroCount: zeroCount,
+            valueCount: valueCount,
+            unmappedCount: unmappedCount,
+            highlightedCount: highlightedCount,
+            changedCount: changedCount,
+            summary: summary,
+        };
+    };
+
+    foreach i in 0..actualLength {
+        let relative: Int = offset + i;
+        let address: Int = memory.regionStart + relative;
+        let mapped: Bool = memory.regionMapped && relative >= 0
+            && relative < memory.regionLength
+            && relative < memory.bytes::Length
+            && relative < memory.initialized::Length;
+        let initialized: Bool = false;
+        let value: Int = 0;
+        let state: String = "unmapped";
+        let display: String = "--";
+        let hex: String = "--";
+        when mapped {
+            initialized = memory.initialized[relative];
+            value = memory.bytes[relative];
+            when !initialized {
+                state = "unknown";
+                display = "??";
+                hex = "??";
+            };
+            when initialized {
+                state = "value";
+                display = inspectHexByte(value);
+                hex = display;
+                when value == 0 {
+                    state = "zero";
+                    display = "00";
+                    hex = "00";
+                };
+            };
+        };
+        let highlighted: Bool = false;
+        let highlightKind: String = "";
+        let changed: Bool = false;
+        when event.width > 0 && address >= event.address && address < event.address + event.width {
+            highlighted = true;
+            highlightKind = event.kind;
+            let byteIndex: Int = address - event.address;
+            when event.kind == "write" && byteIndex >= 0 && byteIndex < event.width {
+                when ((event.changedMask >> byteIndex) & 1) == 1 { changed = true; };
+            };
+        };
+        let title: String = state + " · byte " + to_string(relative)
+            + " · address " + to_string(address);
+        when highlighted { title = title + " · " + highlightKind; };
+        when changed { title = title + " · changed"; };
+        cells <- InspectByteCell {
+            id: memory.regionId + ".byte." + to_string(relative),
+            offset: relative,
+            address: address,
+            state: state,
+            display: display,
+            hex: hex,
+            initialized: initialized,
+            mapped: mapped,
+            isZero: state == "zero",
+            isUnknown: state == "unknown",
+            isUnmapped: state == "unmapped",
+            isValue: state == "value",
+            highlighted: highlighted,
+            highlightKind: highlightKind,
+            isRead: highlightKind == "read",
+            isWrite: highlightKind == "write",
+            changed: changed,
+            title: title,
+        };
+        when mapped { mappedCount += 1; };
+        when !mapped { unmappedCount += 1; };
+        when state == "unknown" { unknownCount += 1; };
+        when state == "zero" { zeroCount += 1; };
+        when state == "value" { valueCount += 1; };
+        when highlighted { highlightedCount += 1; };
+        when changed { changedCount += 1; };
+    };
+    let prefix: String = "";
+    when !memory.regionMapped { prefix = "Region " + memory.regionId + " unmapped · "; };
+    let endOffset: Int = offset + actualLength - 1;
+    let summary: String = prefix + "Bytes " + to_string(offset) + "–" + to_string(endOffset)
+        + " · mapped " + to_string(mappedCount) + " · unknown " + to_string(unknownCount)
+        + " · unmapped " + to_string(unmappedCount) + " · " + to_string(changedCount)
+        + " changed";
+    when length > cap { summary = summary + " · capped at " + to_string(cap); };
+    term InspectResult {
+        regionId: memory.regionId,
+        regionMapped: memory.regionMapped,
+        baseAddress: memory.regionStart,
+        offset: offset,
+        length: actualLength,
+        cells: cells,
+        mappedCount: mappedCount,
+        unknownCount: unknownCount,
+        zeroCount: zeroCount,
+        valueCount: valueCount,
+        unmappedCount: unmappedCount,
+        highlightedCount: highlightedCount,
+        changedCount: changedCount,
+        summary: summary,
+    };
+};
+
+defn inspectFields(
+    memory: InspectMemory,
+    fieldSpecs: List<InspectFieldSpec>,
+    stride: Int,
+    guestIndex: Int,
+    event: InspectEvent
+) -> List<InspectFieldCell> {
+    let rows: List<InspectFieldCell> = [];
+    foreach i in 0..fieldSpecs::Length {
+        let field: InspectFieldSpec = fieldSpecs[i];
+        let offset: Int = guestIndex * stride + field.offset;
+        let address: Int = memory.regionStart + offset;
+        let sub: InspectResult = inspect(memory, offset, field.width, event);
+        let state: String = "value";
+        let anyUnknown: Bool = false;
+        let anyUnmapped: Bool = false;
+        let allZero: Bool = sub.cells::Length > 0;
+        foreach cell in sub.cells {
+            when cell.state == "unmapped" { anyUnmapped = true; };
+            when cell.state == "unknown" { anyUnknown = true; };
+            when cell.state != "zero" { allZero = false; };
+        };
+        when anyUnmapped { state = "unmapped"; };
+        when !anyUnmapped && anyUnknown { state = "unknown"; };
+        when !anyUnmapped && !anyUnknown && allZero { state = "zero"; };
+        let valueText: String = inspectFieldValueText(sub.cells);
+        let highlightKind: String = inspectFirstHighlightKind(sub.cells);
+        rows <- InspectFieldCell {
+            id: memory.regionId + ".field." + field.name,
+            ordinal: i + 1,
+            name: field.name,
+            offset: offset,
+            width: field.width,
+            address: address,
+            detail: "@" + to_string(offset) + " · " + to_string(field.width)
+                + " B · addr " + to_string(address),
+            state: state,
+            valueText: valueText,
+            highlighted: sub.highlightedCount > 0,
+            highlightKind: highlightKind,
+            isRead: highlightKind == "read",
+            isWrite: highlightKind == "write",
+            isZero: state == "zero",
+            isUnknown: state == "unknown",
+            isUnmapped: state == "unmapped",
+            changed: sub.changedCount > 0,
+            title: "guest[" + to_string(guestIndex) + "]." + field.name
+                + " · byte " + to_string(offset) + " · address " + to_string(address),
+        };
+    };
+    term rows;
+};
+
+defn inspectWorkspace(
+    memory: InspectMemory,
+    fieldSpecs: List<InspectFieldSpec>,
+    stride: Int,
+    guestIndex: Int,
+    offset: Int,
+    length: Int,
+    event: InspectEvent
+) -> InspectWorkspace {
+    let result: InspectResult = inspect(memory, offset, length, event);
+    let fields: List<InspectFieldCell> = inspectFields(
+        memory, fieldSpecs, stride, guestIndex, event
+    );
+    term InspectWorkspace {
+        cells: result.cells,
+        fields: fields,
+        summary: result.summary,
+        mappedCount: result.mappedCount,
+        unknownCount: result.unknownCount,
+        zeroCount: result.zeroCount,
+        valueCount: result.valueCount,
+        unmappedCount: result.unmappedCount,
+        highlightedCount: result.highlightedCount,
+        changedCount: result.changedCount,
+        regionMapped: result.regionMapped,
+        baseAddress: result.baseAddress,
+    };
+};
+
+defn inspectFieldsFromLayout(layoutValue: Layout) -> List<InspectFieldSpec> {
+    let fields: List<InspectFieldSpec> = [];
+    foreach field in layoutValue.fields {
+        fields <- InspectFieldSpec {
+            name: field.name,
+            offset: field.offset,
+            width: field.width,
+            alignment: field.effectiveAlignment,
+        };
+    };
+    term fields;
+};
+
+defn inspectLayoutSignature(layoutValue: Layout) -> String {
+    let signature: String = layoutValue.packing + "|" + to_string(layoutValue.profileId)
+        + "|" + to_string(layoutValue.stride) + "|";
+    foreach field in layoutValue.fields {
+        signature = signature + field.name + "@" + to_string(field.offset)
+            + ":" + to_string(field.width) + ":" + to_string(field.effectiveAlignment) + ",";
+    };
+    term signature;
+};
+
+defn inspectSampleRegionLength(layoutValue: Layout) -> Int {
+    let total: Int = layoutValue.stride * 10;
+    when total < 0 || total > 4000 { total = 120; };
+    let regionLength: Int = total + 8;
+    when regionLength < 32 { regionLength = 32; };
+    term regionLength;
+};
+
+defn inspectSeedByte(index: Int, hungerOffset: Int) -> Int {
+    when index == 0 || index == 1 { term 0; };
+    when index == hungerOffset { term 254; };
+    term (index * 17 + 11) % 256;
+};
+
+// Deterministic ten-record sample: two initialized zero bytes, initialized
+// values, two deliberately uninitialized bytes, an uninitialized mapped tail
+// and then unmapped addresses beyond the region length.
+defn inspectGuestSampleMemory(layoutValue: Layout) -> InspectMemory {
+    let total: Int = layoutValue.stride * 10;
+    when total < 0 || total > 4000 { total = 120; };
+    let regionLength: Int = inspectSampleRegionLength(layoutValue);
+    let bytes: List<Int> = [];
+    let initialized: List<Bool> = [];
+    foreach i in 0..regionLength {
+        bytes <- 0;
+        initialized <- false;
+    };
+    let hunger: FieldLayout = findFieldLayout(layoutValue, "hunger");
+    let hungerOffset: Int = 0 - 1;
+    when hunger.offset >= 0 && hunger.width == 1 {
+        hungerOffset = 7 * layoutValue.stride + hunger.offset;
+    };
+    let skipA: Int = 3 * layoutValue.stride + 6;
+    let skipB: Int = 9 * layoutValue.stride + 7;
+    foreach i in 0..total {
+        when i < regionLength && i != skipA && i != skipB {
+            bytes = inspectReplaceByte(bytes, i, inspectSeedByte(i, hungerOffset));
+            initialized = inspectReplaceBool(initialized, i, true);
+        };
+    };
+    term InspectMemory {
+        regionId: "ram",
+        regionStart: 4096,
+        regionLength: regionLength,
+        regionMapped: true,
+        bytes: bytes,
+        initialized: initialized,
+    };
+};
+
+defn inspectBuildSample(types: List<LayoutType>, preferredId: String) -> InspectSample {
+    when types::Length == 0 {
+        term emptyInspectSample();
+    };
+    let chosen: LayoutType = types[0];
+    foreach layoutType in types {
+        when layoutType.id == preferredId { chosen = layoutType; };
+    };
+    let built = layoutForType(chosen);
+    let layoutValue: Layout = match built {
+        Ok(value) => value,
+        Err(_) => {
+            let fields: List<FieldLayout> = [];
+            term emptyInspectSample();
+        },
+    };
+    when layoutValue.stride <= 0 { term emptyInspectSample(); };
+    let memory: InspectMemory = inspectGuestSampleMemory(layoutValue);
+    term InspectSample {
+        regionId: memory.regionId,
+        regionStart: memory.regionStart,
+        regionLength: memory.regionLength,
+        regionMapped: memory.regionMapped,
+        bytes: memory.bytes,
+        initialized: memory.initialized,
+        fields: inspectFieldsFromLayout(layoutValue),
+        stride: layoutValue.stride,
+        layoutTypeId: chosen.id,
+        signature: inspectLayoutSignature(layoutValue),
+    };
+};
+
+defn inspectEventChangedBytes(event: InspectEvent) -> Int {
+    let total: Int = 0;
+    when event.kind == "write" {
+        foreach i in 0..event.width {
+            when ((event.changedMask >> i) & 1) == 1 { total += 1; };
+        };
+    };
+    term total;
+};
+
+defn inspectUpdateFailure(
+    memory: InspectMemory,
+    code: String,
+    message: String
+) -> InspectUpdateResult {
+    term InspectUpdateResult {
+        bytes: memory.bytes,
+        initialized: memory.initialized,
+        loadEvent: emptyInspectEvent(),
+        storeEvent: emptyInspectEvent(),
+        address: 0,
+        beforeValue: 0,
+        afterValue: 0,
+        changedBytes: 0,
+        ok: false,
+        fault: code,
+        message: message,
+    };
+};
+
+defn inspectFieldSpecFor(fields: List<InspectFieldSpec>, name: String) -> InspectFieldSpec {
+    foreach field in fields {
+        when field.name == name { term field; };
+    };
+    term InspectFieldSpec { name: name, offset: 0 - 1, width: 0, alignment: 0 };
+};
+
+defn inspectWithByte(memory: InspectMemory, index: Int, value: Int) -> InspectMemory {
+    let bytes: List<Int> = inspectReplaceByte(memory.bytes, index, value);
+    let initialized: List<Bool> = inspectReplaceBool(memory.initialized, index, true);
+    term InspectMemory {
+        regionId: memory.regionId,
+        regionStart: memory.regionStart,
+        regionLength: memory.regionLength,
+        regionMapped: memory.regionMapped,
+        bytes: bytes,
+        initialized: initialized,
+    };
+};
+
+// Commit one sample read/saturate/store sequence against the inspector
+// snapshot. It produces explicit read and write event records; the changed
+// mask is exact per byte and the result space is immutable on failure.
+defn inspectUpdateGuestHunger(
+    memory: InspectMemory,
+    fields: List<InspectFieldSpec>,
+    stride: Int,
+    layoutTypeId: String,
+    guestIndex: Int
+) -> InspectUpdateResult {
+    when stride <= 0 {
+        term inspectUpdateFailure(memory, "invalid-layout", "A memory sample needs a positive stride.");
+    };
+    when guestIndex < 0 || guestIndex >= 10 {
+        term inspectUpdateFailure(memory, "index-out-of-range", "Guest index must be 0 through 9.");
+    };
+    let hunger: InspectFieldSpec = inspectFieldSpecFor(fields, "hunger");
+    when hunger.offset < 0 {
+        term inspectUpdateFailure(memory, "unknown-field", "The selected layout has no hunger field.");
+    };
+    when hunger.width != 1 {
+        term inspectUpdateFailure(memory, "width-mismatch", "The hunger sample needs a one-byte field.");
+    };
+    let offset: Int = guestIndex * stride + hunger.offset;
+    when !memory.regionMapped || offset < 0 || offset >= memory.regionLength
+        || offset >= memory.bytes::Length || offset >= memory.initialized::Length {
+        term inspectUpdateFailure(memory, "unmapped", "The selected hunger byte is not mapped.");
+    };
+    when !memory.initialized[offset] {
+        term inspectUpdateFailure(memory, "uninitialized", "The selected hunger byte is unknown and cannot be updated.");
+    };
+    let address: Int = memory.regionStart + offset;
+    let beforeValue: Int = memory.bytes[offset] & 255;
+    let afterValue: Int = saturatingAdd(beforeValue, 1, 1, 0);
+    let changedMask: Int = 0;
+    when beforeValue != afterValue { changedMask = 1; };
+    let updated: InspectMemory = inspectWithByte(memory, offset, afterValue);
+    let loadEvent: InspectEvent = InspectEvent {
+        instructionId: "inspect-load-hunger",
+        blockId: "inspect-guest",
+        layoutTypeId: layoutTypeId,
+        fieldName: "hunger",
+        guestIndex: guestIndex,
+        op: "load.u8",
+        address: address,
+        width: 1,
+        readBits: beforeValue,
+        writtenBits: 0,
+        kind: "read",
+        changedMask: 0,
+    };
+    let storeEvent: InspectEvent = InspectEvent {
+        instructionId: "inspect-store-hunger",
+        blockId: "inspect-guest",
+        layoutTypeId: layoutTypeId,
+        fieldName: "hunger",
+        guestIndex: guestIndex,
+        op: "store.u8",
+        address: address,
+        width: 1,
+        readBits: 0,
+        writtenBits: afterValue,
+        kind: "write",
+        changedMask: changedMask,
+    };
+    let changedBytes: Int = inspectEventChangedBytes(storeEvent);
+    let message: String = "Committed guest[" + to_string(guestIndex) + "].hunger: "
+        + to_string(beforeValue) + " → " + to_string(afterValue) + " · "
+        + to_string(changedBytes) + " changed byte";
+    term InspectUpdateResult {
+        bytes: updated.bytes,
+        initialized: updated.initialized,
+        loadEvent: loadEvent,
+        storeEvent: storeEvent,
+        address: address,
+        beforeValue: beforeValue,
+        afterValue: afterValue,
+        changedBytes: changedBytes,
+        ok: true,
+        fault: "",
+        message: message,
+    };
+};

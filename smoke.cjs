@@ -2139,6 +2139,146 @@ async function academyCampaign(page) {
     console.log('Passed Academy campaign, attempt history, stage locks, Developer return and import isolation');
 }
 
+// MEM-007: memory inspector. Guest 7 pointer navigation jumps to byte 89;
+// the committed hunger update changes exactly one byte, produces read/write
+// events and distinguishes zero, unknown and unmapped cells. Scrolling the
+// already-rendered window is presentation-only.
+async function memoryInspector(page) {
+    const click = id => page.click('#' + id);
+    const text = async sel => ((await page.textContent(sel)) || '').trim();
+    const offsetIs = value => page.waitForFunction(
+        expected => document.querySelector('#inspectWindow')?.getAttribute('data-inspect-offset') === String(expected),
+        value,
+        {timeout: 5000}
+    );
+
+    await freshPage(page);
+    await page.waitForFunction(
+        () => document.querySelector('#value')?.textContent === '0',
+        undefined,
+        {timeout: 15000}
+    );
+    await click('dev');
+    await page.waitForFunction(
+        () => document.querySelectorAll('.inspectGuestBtn').length === 10,
+        undefined,
+        {timeout: 15000}
+    );
+    assert.equal(await page.locator('.inspectFieldRow').count(), 7);
+    assert.equal(await page.locator('.inspectByteCell').count(), 24);
+
+    await page.locator('.inspectGuestBtn').filter({hasText: 'guest[7]'}).click();
+    await page.waitForFunction(
+        () => (document.querySelector('.inspectPointer')?.textContent || '').includes('guest[7] @4180'),
+        undefined,
+        {timeout: 5000}
+    );
+    const hunger = page.locator('.inspectFieldRow').filter({hasText: 'hunger'});
+    await hunger.locator('button').click();
+    await offsetIs(89);
+    assert.match(await text('.inspectGridPanel .jobHead small'), /Bytes 89–112/);
+    assert.match(await hunger.innerText(), /@89/);
+    assert.match(await hunger.innerText(), /FE/);
+
+    const beforeCells = await page.locator('.inspectByteCell').allInnerTexts();
+    await click('inspectRun');
+    await page.waitForFunction(
+        () => document.querySelectorAll('.inspectEventBtn').length === 2
+            && document.querySelectorAll('.inspectByteCell.changed').length === 1,
+        undefined,
+        {timeout: 5000}
+    );
+    const afterCells = await page.locator('.inspectByteCell').allInnerTexts();
+    const differences = afterCells.filter((entry, index) => entry !== beforeCells[index]);
+    assert.equal(differences.length, 1);
+    assert.match(differences[0], /FF/);
+    assert.equal(await page.getAttribute('.inspectGridPanel', 'data-inspect-changed'), '1');
+    assert.match(await text('.inspectPointer'), /254.*255|255.*1 changed byte/);
+
+    // Select the committed read and write events: each highlights the same
+    // byte, but only the write marks it changed.
+    await page.locator('.inspectEventBtn').nth(0).click();
+    await page.waitForFunction(
+        () => document.querySelectorAll('.inspectByteCell.read').length === 1
+            && document.querySelectorAll('.inspectByteCell.changed').length === 0,
+        undefined,
+        {timeout: 5000}
+    );
+    await page.locator('.inspectEventBtn').nth(1).click();
+    await page.waitForFunction(
+        () => document.querySelectorAll('.inspectByteCell.write.changed').length === 1,
+        undefined,
+        {timeout: 5000}
+    );
+
+    // Distinguish uninitialized/unknown, initialized zero and unmapped bytes.
+    await page.fill('#inspectOffset', '42');
+    await offsetIs(42);
+    assert.equal(await page.locator('.inspectByteCell.unknown').count(), 1);
+    assert.equal(await page.locator('.inspectByteCell.zero').count(), 0);
+    assert.match(await text('.inspectGridPanel .jobHead small'), /unknown 1/);
+
+    await page.fill('#inspectOffset', '0');
+    await offsetIs(0);
+    assert.equal(await page.locator('.inspectByteCell.zero').count(), 2);
+    assert.match(await text('.inspectGridPanel .jobHead small'), /unknown 0/);
+
+    await page.fill('#inspectOffset', '128');
+    await offsetIs(128);
+    assert.equal(await page.locator('.inspectByteCell.unmapped').count(), 24);
+    assert.match(await text('.inspectGridPanel .jobHead small'), /mapped 0.*unmapped 24/);
+
+    // Return to the changed byte and scroll the already-rendered strip. No new
+    // events and no changed cells may appear; the DOM window stays identical.
+    await page.fill('#inspectOffset', '89');
+    await offsetIs(89);
+    const beforeScroll = await page.locator('.inspectByteCell').allInnerTexts();
+    await page.evaluate(() => {
+        const win = document.querySelector('#inspectWindow');
+        win.scrollLeft = 180;
+        win.dispatchEvent(new Event('scroll', {bubbles: true}));
+    });
+    await page.waitForFunction(
+        () => document.querySelector('#inspectWindow').scrollLeft > 0,
+        undefined,
+        {timeout: 5000}
+    );
+    await page.waitForTimeout(120);
+    assert.deepEqual(await page.locator('.inspectByteCell').allInnerTexts(), beforeScroll);
+    assert.equal(await page.locator('.inspectEventBtn').count(), 2);
+    assert.equal(await page.locator('.inspectByteCell.changed').count(), 1);
+
+    await click('inspectReset');
+    await offsetIs(0);
+    assert.equal(await page.locator('.inspectEventBtn').count(), 0);
+    assert.equal(await page.locator('.inspectByteCell.changed').count(), 0);
+    assert.match(await text('.inspectNotice'), /Sample memory reset/);
+
+    // Portrait/desktop geometry: the lab stays inside the viewport and the
+    // byte strip scrolls internally instead of widening the document.
+    for (const width of [320, 390, 768, 1280]) {
+        await page.setViewportSize({width, height: 844});
+        await page.waitForTimeout(140);
+        const geometry = await page.evaluate(() => {
+            const lab = document.querySelector('#memoryLab').getBoundingClientRect();
+            const win = document.querySelector('#inspectWindow');
+            const box = win.getBoundingClientRect();
+            return {
+                overflow: document.documentElement.scrollWidth > innerWidth,
+                inside: lab.left >= -1 && lab.right <= innerWidth + 1,
+                gridInside: box.left >= lab.left - 1 && box.right <= innerWidth + 1,
+                scrollable: win.scrollWidth > win.clientWidth,
+            };
+        });
+        assert.equal(geometry.overflow, false, 'document overflow at ' + width);
+        assert.equal(geometry.inside, true, 'memory inspector escapes viewport at ' + width);
+        assert.equal(geometry.gridInside, true, 'byte grid escapes inspector at ' + width);
+        assert.equal(geometry.scrollable, true, 'byte grid must scroll internally at ' + width);
+    }
+    await page.setViewportSize({width: 390, height: 844});
+    console.log('Passed MEM-007 memory inspector: guest 7 pointer, byte 89 jump, one changed byte, events, unknown/zero/unmapped and scroll safety');
+}
+
 // MEM-005: visual structure editor. Draft edits preview changed addresses
 // and affected uses, Apply/Undo persist through the project autosave path,
 // and deleting a referenced field leaves the committed layout intact.
@@ -2325,6 +2465,7 @@ async function main() {
         await calculatorView(page);
         await autosaveAndProjectIO(page);
         await recoveryConflictAndLayout(page);
+        await memoryInspector(page);
         await layoutEditor(page);
         await legacyBoundary(page, source);
         await controlFlowGraph(page);

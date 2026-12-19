@@ -1,0 +1,275 @@
+// MEM-007: pure byte-window inspection, typed field mapping, event highlights
+// and the committed guest hunger update over the inspector memory snapshot.
+import { unwrap } from "std/result";
+import { contains } from "std/string";
+import {
+    layoutOneFault: oneFault,
+    defaultLayoutTypes
+} from "../src/layout.bv";
+import {
+    InspectByteCell,
+    InspectEvent,
+    InspectFieldCell,
+    InspectMemory,
+    InspectResult,
+    InspectSample,
+    InspectUpdateResult,
+    InspectWorkspace,
+    emptyInspectEvent,
+    emptyInspectMemory,
+    inspect,
+    inspectBuildSample,
+    inspectFields,
+    inspectMemoryFromSpace,
+    inspectUpdateGuestHunger,
+    inspectWorkspace
+} from "../src/inspect.bv";
+import {
+    AddressSpace,
+    StoreResult,
+    map,
+    memoryOneFault: oneFault,
+    newAddressSpace,
+    ramRegion,
+    storeWithPolicy
+} from "../src/memory.bv";
+import { accessProfile } from "../src/profiles.bv";
+
+defn oneByte(value: Int) -> List<Int> {
+    let bytes: List<Int> = [];
+    bytes <- value;
+    term bytes;
+};
+
+defn fieldFor(rows: List<InspectFieldCell>, name: String) -> InspectFieldCell {
+    foreach row in rows {
+        when row.name == name { term row; };
+    };
+    term InspectFieldCell {
+        id: "", ordinal: 0, name: "", offset: 0, width: 0, address: 0,
+        detail: "", state: "", valueText: "", highlighted: false,
+        highlightKind: "", isRead: false, isWrite: false, isZero: false,
+        isUnknown: false, isUnmapped: false, changed: false, title: "",
+    };
+};
+
+defn memoryOf(built: InspectSample) -> InspectMemory {
+    term InspectMemory {
+        regionId: built.regionId,
+        regionStart: built.regionStart,
+        regionLength: built.regionLength,
+        regionMapped: built.regionMapped,
+        bytes: built.bytes,
+        initialized: built.initialized,
+    };
+};
+
+defn updatedMemory(built: InspectSample, update: InspectUpdateResult) -> InspectMemory {
+    term InspectMemory {
+        regionId: built.regionId,
+        regionStart: built.regionStart,
+        regionLength: built.regionLength,
+        regionMapped: built.regionMapped,
+        bytes: update.bytes,
+        initialized: update.initialized,
+    };
+};
+
+test inspect_distinguishes_zero_unknown_unmapped_and_missing_region {
+    let built: InspectSample = inspectBuildSample(defaultLayoutTypes(), "guest");
+    expect built.stride == 12;
+    expect built.regionLength == 128;
+    expect built.regionMapped;
+
+    let empty: InspectEvent = emptyInspectEvent();
+    let baseline: InspectResult = inspect(memoryOf(built), 0, 4, empty);
+    expect baseline.cells::Length == 4;
+    expect baseline.cells[0].state == "zero";
+    expect baseline.cells[0].display == "00";
+    expect baseline.cells[0].initialized;
+    expect baseline.cells[0].mapped;
+    expect baseline.cells[2].state == "value";
+    expect baseline.cells[2].display == "2D";
+
+    let unknown: InspectResult = inspect(memoryOf(built), 42, 1, empty);
+    expect unknown.cells[0].state == "unknown";
+    expect unknown.cells[0].display == "??";
+    expect unknown.cells[0].hex == "??";
+    expect unknown.cells[0].initialized == false;
+    expect unknown.cells[0].mapped;
+    expect unknown.unknownCount == 1;
+    expect unknown.zeroCount == 0;
+
+    let unmapped: InspectResult = inspect(memoryOf(built), 128, 2, empty);
+    expect unmapped.cells[0].state == "unmapped";
+    expect unmapped.cells[0].display == "--";
+    expect unmapped.cells[0].mapped == false;
+    expect unmapped.cells[0].offset == 128;
+    expect unmapped.unmappedCount == 2;
+    expect contains(unmapped.summary, "unmapped 2");
+
+    let missing: InspectResult = inspect(emptyInspectMemory(), 0, 2, empty);
+    expect missing.regionMapped == false;
+    expect missing.cells[0].state == "unmapped";
+    expect contains(missing.summary, "Region ram unmapped");
+};
+
+test inspect_is_pure_and_scroll_equivalent {
+    let built: InspectSample = inspectBuildSample(defaultLayoutTypes(), "guest");
+    let empty: InspectEvent = emptyInspectEvent();
+    let first: InspectResult = inspect(memoryOf(built), 89, 24, empty);
+    let second: InspectResult = inspect(memoryOf(built), 89, 24, empty);
+    expect first.cells::Length == 24;
+    expect first.cells::Length == second.cells::Length;
+    foreach i in 0..first.cells::Length {
+        expect first.cells[i].offset == second.cells[i].offset;
+        expect first.cells[i].display == second.cells[i].display;
+        expect first.cells[i].state == second.cells[i].state;
+    };
+    expect built.bytes::Length == 128;
+    let tail: InspectResult = inspect(memoryOf(built), 120, 16, empty);
+    expect tail.cells[0].state == "unknown";
+    expect tail.cells[8].state == "unmapped";
+    expect built.bytes::Length == 128;
+};
+
+test inspect_memory_from_address_space_preserves_initialization {
+    let mapped: AddressSpace = unwrap(map(
+        newAddressSpace("ram", 16),
+        ramRegion("ram", "RAM", 4096, 8)
+    ));
+    let stored: StoreResult = unwrap(storeWithPolicy(
+        mapped, 4096, oneByte(0), accessProfile(0)
+    ));
+    let storedHigh: StoreResult = unwrap(storeWithPolicy(
+        stored.space, 4097, oneByte(128), accessProfile(0)
+    ));
+    let memory: InspectMemory = inspectMemoryFromSpace(storedHigh.space, "ram");
+    expect memory.regionMapped;
+    expect memory.regionLength == 8;
+    let view: InspectResult = inspect(memory, 0, 5, emptyInspectEvent());
+    expect view.cells[0].state == "zero";
+    expect view.cells[1].state == "value";
+    expect view.cells[1].display == "80";
+    expect view.cells[2].state == "unknown";
+    let outside: InspectResult = inspect(memory, 8, 1, emptyInspectEvent());
+    expect outside.cells[0].state == "unmapped";
+    let absent: InspectMemory = inspectMemoryFromSpace(storedHigh.space, "missing");
+    expect absent.regionMapped == false;
+};
+
+test guest_hunger_update_saturates_and_changes_exactly_one_byte {
+    let built: InspectSample = inspectBuildSample(defaultLayoutTypes(), "guest");
+    let update: InspectUpdateResult = inspectUpdateGuestHunger(
+        memoryOf(built), built.fields, built.stride, built.layoutTypeId, 7
+    );
+    expect update.ok;
+    expect update.address == 4185;
+    expect update.beforeValue == 254;
+    expect update.afterValue == 255;
+    expect update.changedBytes == 1;
+    expect update.loadEvent.kind == "read";
+    expect update.storeEvent.kind == "write";
+    expect update.storeEvent.changedMask == 1;
+
+    let visible: InspectResult = inspect(
+        updatedMemory(built, update), 89, 24, update.storeEvent
+    );
+    expect visible.changedCount == 1;
+    expect visible.highlightedCount == 1;
+    expect visible.cells[0].offset == 89;
+    expect visible.cells[0].address == 4185;
+    expect visible.cells[0].display == "FF";
+    expect visible.cells[0].highlightKind == "write";
+    expect visible.cells[0].changed;
+    expect visible.cells[1].changed == false;
+    expect visible.cells[1].display == "05";
+
+    let readView: InspectResult = inspect(
+        updatedMemory(built, update), 89, 24, update.loadEvent
+    );
+    expect readView.changedCount == 0;
+    expect readView.cells[0].highlightKind == "read";
+    expect readView.cells[0].changed == false;
+
+    let saturated: InspectUpdateResult = inspectUpdateGuestHunger(
+        updatedMemory(built, update), built.fields, built.stride, built.layoutTypeId, 7
+    );
+    expect saturated.ok;
+    expect saturated.beforeValue == 255;
+    expect saturated.afterValue == 255;
+    expect saturated.changedBytes == 0;
+    let saturatedView: InspectResult = inspect(
+        updatedMemory(built, saturated), 89, 24, saturated.storeEvent
+    );
+    expect saturatedView.changedCount == 0;
+    expect saturatedView.cells[0].highlightKind == "write";
+};
+
+test typed_field_view_maps_guest_offsets {
+    let built: InspectSample = inspectBuildSample(defaultLayoutTypes(), "guest");
+    let rows: List<InspectFieldCell> = inspectFields(
+        memoryOf(built), built.fields, built.stride, 7, emptyInspectEvent()
+    );
+    expect rows::Length == 7;
+    let hunger = fieldFor(rows, "hunger");
+    expect hunger.offset == 89;
+    expect hunger.width == 1;
+    expect hunger.address == 4185;
+    expect hunger.valueText == "FE";
+    expect hunger.state == "value";
+    expect contains(hunger.detail, "@89");
+    expect contains(hunger.detail, "addr 4185");
+};
+
+test typed_field_view_highlights_write {
+    let built: InspectSample = inspectBuildSample(defaultLayoutTypes(), "guest");
+    let update: InspectUpdateResult = inspectUpdateGuestHunger(
+        memoryOf(built), built.fields, built.stride, built.layoutTypeId, 7
+    );
+    let rows: List<InspectFieldCell> = inspectFields(
+        updatedMemory(built, update), built.fields, built.stride, 7, update.storeEvent
+    );
+    let hunger = fieldFor(rows, "hunger");
+    let position = fieldFor(rows, "position_x");
+    expect hunger.highlighted;
+    expect hunger.highlightKind == "write";
+    expect hunger.changed;
+    expect hunger.valueText == "FF";
+    expect position.highlighted == false;
+    expect position.changed == false;
+};
+
+test typed_field_view_highlights_read {
+    let built: InspectSample = inspectBuildSample(defaultLayoutTypes(), "guest");
+    let update: InspectUpdateResult = inspectUpdateGuestHunger(
+        memoryOf(built), built.fields, built.stride, built.layoutTypeId, 7
+    );
+    let rows: List<InspectFieldCell> = inspectFields(
+        updatedMemory(built, update), built.fields, built.stride, 7, update.loadEvent
+    );
+    let hunger = fieldFor(rows, "hunger");
+    expect hunger.highlighted;
+    expect hunger.highlightKind == "read";
+    expect hunger.changed == false;
+};
+
+test workspace_counts_and_invalid_update_leave_memory_intact {
+    let built: InspectSample = inspectBuildSample(defaultLayoutTypes(), "guest");
+    let workspace: InspectWorkspace = inspectWorkspace(
+        memoryOf(built), built.fields, built.stride, 7, 89, 24, emptyInspectEvent()
+    );
+    expect workspace.cells::Length == 24;
+    expect workspace.fields::Length == 7;
+    expect workspace.mappedCount == 24;
+    expect workspace.unknownCount == 0;
+    expect workspace.unmappedCount == 0;
+
+    let invalid: InspectUpdateResult = inspectUpdateGuestHunger(
+        memoryOf(built), built.fields, built.stride, built.layoutTypeId, 99
+    );
+    expect invalid.ok == false;
+    expect invalid.fault == "index-out-of-range";
+    expect invalid.bytes::Length == built.bytes::Length;
+    expect invalid.initialized::Length == built.initialized::Length;
+};

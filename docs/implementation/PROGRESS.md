@@ -746,3 +746,32 @@ Checks — focused Briev checks and `tests/memory/address-pointer.bv` 7/7; full 
 Evidence — portable label `mem-006-address-pointer-operands`; complete logs remain private outside the checkout.
 Blockers — none. The MEM-006 layer is intentionally not yet wired into the browser canvas or project schema; MEM-007 owns the memory inspector/UI integration and the existing v1 project fixtures remain byte-identical.
 Next — MEM-007 (`packages/memory.md#mem-007`), *Memory inspector*, or DEF-001 on the independent branch.
+
+## MEM-007 · active · 2026-12-19T10:23:02+01:00 · codex
+
+Baseline and plan — `5ab9595` (MEM-006 complete); clean tracked tree; plan [mem-007-memory-inspector](../plans/2026-12-19-102302-mem-007-memory-inspector.md).
+Scope — pure `src/inspect.bv` byte/typed-field inspection with unknown/unmapped/zero states and event highlights; deterministic guest sample and MEM-006 hunger update; Developer memory lab in `index.rbv`; focused tests and docs.
+Checks — implementation and focused tests pending; full `make test`, docs check, syntax/diff checks and Praetor pending.
+Evidence — portable label `mem-007-memory-inspector`; logs remain private outside the checkout.
+Blockers — none.
+Next — implement `src/inspect.bv`, `index.rbv`, `tests/inspect.bv` and responsive smoke coverage.
+
+## MEM-007 · review · 2026-12-19T11:07:30+01:00 · codex
+
+Baseline and plan — `5ab9595` (MEM-006 complete); plan [mem-007-memory-inspector](../plans/2026-12-19-102302-mem-007-memory-inspector.md).
+Changed files — `src/inspect.bv`, `index.rbv`, `tests/inspect.bv`, `Makefile`, `smoke.cjs`, memory architecture docs, README and `CHANGES.md`.
+Behavior — added pure `InspectMemory`/`InspectByteCell`/`InspectFieldCell`/`InspectEvent`/`InspectWorkspace` snapshot inspection with distinct zero, value, unknown (mapped-uninitialized), and unmapped states; committed read/write event highlighting with per-byte changed masks; guest pointer/typed-field navigation; deterministic ten-record sample; and MEM-006 load/saturate/store update producing one changed byte at guest[7].hunger byte 89/address 4185. Developer now renders the MEM-007 Byte inspector with guest chips, field jumps, a fixed 24-cell horizontal byte strip, event selection, reset, unmapped/unknown display and responsive internal scrolling. Scrolling only updates presentation state and never calls `inspect`, reads memory, or mutates events.
+Checks — focused `brievc check` on `src/inspect.bv` and `index.rbv`; `tests/inspect.bv` 8/8; Briev suite all passed with reviewed compiler `dce1ec3077ec7c9122ac2afcdb07a54c600687ad6c05fb331ae62784cab6b23e`; build and MEM-007 Chromium flow/geometry passed against that reviewed binary. The current sibling Briev default binary (`335a4687...`, post-`da79d6e48`) causes an unrelated pre-existing `tests/flow.bv` failure on baseline `5ab9595` as well. Full `make test` with the reviewed compiler hit a 3 s Playwright click timeout in pre-existing `recoveryConflictAndLayout` under shared-host load average >100; rerun pending.
+Evidence — portable label `mem-007-memory-inspector`; logs remain private outside the checkout.
+Blockers — full `make test` browser gate pending normal host load; sibling compiler regression is recorded for the next Briev maintenance pass.
+Next — rerun full reviewed-compiler `make test` when shared load drops, then record done and commit.
+
+## MEM-007 · done · 2026-12-19T11:12:26+01:00 · codex
+
+Baseline and plan — `5ab9595` (MEM-006 complete); plan [mem-007-memory-inspector](../plans/2026-12-19-102302-mem-007-memory-inspector.md).
+Changed files — `src/inspect.bv`, `index.rbv`, `tests/inspect.bv`, `Makefile`, `smoke.cjs`, `docs/architecture/memory-model.md`, `README.md`, `CHANGES.md`, queue/handoff records and the plan.
+Behavior — `src/inspect.bv` exposes a pure primitive `InspectMemory` snapshot, `inspect(...)` windowed byte cells with distinct zero/value/unknown/unmapped states, committed read/write changed-mask highlights, `inspectFields` typed field mapping, `inspectWorkspace` counts/summary, deterministic ten-guest sample generation, `inspectMemoryFromSpace` integration and the committed 254→255 hunger update that records one changed byte at guest[7].hunger byte 89/address 4185 and saturates at 255. Developer now shows the MEM-007 Byte inspector with guest pointer chips, typed field jumps, a fixed 24-byte horizontal strip, read/write event selection, reset and responsive internal scrolling. Scrolling changes only presentation state; it never calls inspection or mutates memory/events.
+Checks — `tests/inspect.bv` 8/8; full `make test` with reviewed compiler `dce1ec3077ec7c9122ac2afcdb07a54c600687ad6c05fb331ae62784cab6b23e` passed 6/6 format tests, **132/132 Briev tests across 19 suites**, 20 legacy fixtures with 38 QEMU AArch64/RV64 target runs, and all Chromium smoke checks including the MEM-007 guest 7/byte 89/one-changed-byte/event/unknown-zero-unmapped/scroll/portrait cases. `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `git diff --check` and `praetor validate --warn` passed. The current sibling default compiler `335a4687...` (post-`da79d6e48`) was found to regress the unchanged baseline `tests/flow.bv`; baseline `5ab9595` fails the same test under it, so final verification used the reviewed binary above. Chromium smoke also reproduced the known 3 s action-timeout sensitivity under host load >100 before passing at lower load with unchanged timeouts.
+Evidence — portable label `mem-007-memory-inspector`; complete logs remain private outside the checkout.
+Blockers — none for MEM-007; record the sibling compiler regression in the next Briev maintenance pass.
+Next — MEM-008 (`packages/memory.md#mem-008`), *Stack visualization*, or DEF-001 on the independent branch.

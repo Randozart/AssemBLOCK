@@ -1449,7 +1449,9 @@ defn withMemoryAvailability(opSpec: MemoryOpSpec, profile: Int) -> MemoryOpSpec 
 };
 
 defn memoryLookup(key: String, profile: Int) -> MemoryOpSpec {
-    foreach opSpec in memoryCatalogue() {
+    let ops: List<MemoryOpSpec> = memoryCatalogue();
+    foreach i in 0..ops::Length {
+        let opSpec: MemoryOpSpec = ops[i];
         when opSpec.key == key { term withMemoryAvailability(opSpec, profile); };
     };
     term MemoryOpSpec {
