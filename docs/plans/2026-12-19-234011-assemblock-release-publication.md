@@ -19,7 +19,7 @@ File the remaining reproduced Briev compiler defect, publish the committed Assem
 
 - **Upstream issue.** File GAP-2026-12-19-04 against `Randozart/briev-lang` with the minimal nested-struct `foreach` transaction reproducer, compiler revision, expected/observed behavior and workaround. Existing linked issues #314–#316 remain unchanged.
 - **License.** Add the canonical GPL-2.0-only license text as `LICENSE` and link it from `README.md`. Use GPL-2.0-only rather than GPL-2.0-or-later because the request is GPL2 and this preserves the clearest explicit grant.
-- **Public repository.** Create `Randozart/AssemBLOCK` as a public GitHub repository, set the local remote, and push the complete local `main` history. Preserve the ignored private deployment handoff (`DEPLOYMENT.local.md`) and ignored build output outside Git. The existing 51 commits already use the requested author and committer identity; new commits must use the same repository-local identity.
+- **Public repository.** Create `Randozart/AssemBLOCK` as a public GitHub repository, set the local remote, and push the complete local `main` history. Preserve the ignored private deployment handoff (`DEPLOYMENT.local.md`) and ignored build output outside Git. Every existing commit already uses the requested author and committer identity; new commits must use the same repository-local identity.
 - **Deployment.** Build from the reviewed commit and follow `DEPLOYMENT.local.md` and the randoz-art deploy skill: stage only `build/index.html` in a unique sibling under `/srv/randoz-art`, verify SHA-256, stop only `assemblock-ohca7lhc1hsdcsi3gi6yolvk`, retain the previous release, swap, and start. Do not restart the shared proxy.
 
 ## Scope and documentation
