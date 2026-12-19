@@ -1,0 +1,278 @@
+// MEM-004: deterministic natural/packed structure layouts, profile alignment
+// policy, checked array indexing and field address resolution.
+import { I64_MAX } from "std/constants.bv";
+import { is_ok, unwrap } from "std/result";
+import { Diagnostic } from "../../src/program.bv";
+import {
+    FieldAddress,
+    FieldLayout,
+    FieldSpec,
+    Layout,
+    fieldAddress,
+    fieldAt,
+    indexedOffset,
+    layout
+} from "../../src/layout.bv";
+
+defn makeFieldSpec(name: String, width: Int, alignment: Int) -> FieldSpec {
+    term FieldSpec { name: name, width: width, alignment: alignment };
+};
+
+defn teachingFields() -> List<FieldSpec> {
+    let fields: List<FieldSpec> = [];
+    fields <- makeFieldSpec("position_x", 2, 2);
+    fields <- makeFieldSpec("position_y", 2, 2);
+    fields <- makeFieldSpec("happiness", 1, 1);
+    fields <- makeFieldSpec("hunger", 1, 1);
+    fields <- makeFieldSpec("energy", 1, 1);
+    fields <- makeFieldSpec("state", 1, 1);
+    fields <- makeFieldSpec("money", 4, 4);
+    term fields;
+};
+
+defn compilerFields() -> List<FieldSpec> {
+    let fields: List<FieldSpec> = [];
+    fields <- makeFieldSpec("happiness", 8, 8);
+    fields <- makeFieldSpec("wallet", 8, 8);
+    fields <- makeFieldSpec("visits", 2, 2);
+    term fields;
+};
+
+defn paddedFields() -> List<FieldSpec> {
+    let fields: List<FieldSpec> = [];
+    fields <- makeFieldSpec("a", 1, 1);
+    fields <- makeFieldSpec("b", 4, 4);
+    fields <- makeFieldSpec("c", 1, 1);
+    term fields;
+};
+
+defn emptyFields() -> List<FieldSpec> {
+    let fields: List<FieldSpec> = [];
+    term fields;
+};
+
+defn layoutError(result: Result<Layout, List<Diagnostic>>) -> String {
+    term match result {
+        Ok(_) => "",
+        Err(errors) => match errors::Length {
+            0 => "",
+            _ => errors[0].code,
+        },
+    };
+};
+
+defn fieldFault(result: Result<FieldLayout, List<Diagnostic>>) -> String {
+    term match result {
+        Ok(_) => "",
+        Err(errors) => match errors::Length {
+            0 => "",
+            _ => errors[0].code,
+        },
+    };
+};
+
+defn offsetFault(result: Result<Int, List<Diagnostic>>) -> String {
+    term match result {
+        Ok(_) => "",
+        Err(errors) => match errors::Length {
+            0 => "",
+            _ => errors[0].code,
+        },
+    };
+};
+
+defn addressFault(result: Result<FieldAddress, List<Diagnostic>>) -> String {
+    term match result {
+        Ok(_) => "",
+        Err(errors) => match errors::Length {
+            0 => "",
+            _ => errors[0].code,
+        },
+    };
+};
+
+test natural_teaching_layout_has_twelve_byte_stride_and_guest_seven_offset {
+    let built: Result<Layout, List<Diagnostic>> = layout(teachingFields(), "natural", 1);
+    expect is_ok(built);
+    let value: Layout = unwrap(built);
+    expect value.fields::Length == 7;
+    expect value.packing == "natural";
+    expect value.profileId == 1;
+    expect value.profileName == "AArch64";
+    expect value.byteOrder == "little";
+    expect value.strictAlignment;
+    expect value.maxAlignment == 4;
+    expect value.stride == 12;
+    expect value.payloadBytes == 12;
+    expect value.paddingBytes == 0;
+
+    expect value.fields[0].name == "position_x";
+    expect value.fields[0].width == 2;
+    expect value.fields[0].declaredAlignment == 2;
+    expect value.fields[0].effectiveAlignment == 2;
+    expect value.fields[0].offset == 0;
+    expect value.fields[0].paddingBefore == 0;
+
+    expect value.fields[1].name == "position_y";
+    expect value.fields[1].offset == 2;
+    expect value.fields[2].name == "happiness";
+    expect value.fields[2].offset == 4;
+    expect value.fields[3].name == "hunger";
+    expect value.fields[3].offset == 5;
+    expect value.fields[4].name == "energy";
+    expect value.fields[4].offset == 6;
+    expect value.fields[5].name == "state";
+    expect value.fields[5].offset == 7;
+    expect value.fields[6].name == "money";
+    expect value.fields[6].width == 4;
+    expect value.fields[6].effectiveAlignment == 4;
+    expect value.fields[6].offset == 8;
+
+    expect unwrap(fieldAt(value, "hunger")).offset == 5;
+    expect unwrap(indexedOffset(value, 7, 10)) == 84;
+    expect unwrap(indexedOffset(value, 9999, 10000)) == 119988;
+
+    let guestSeven: FieldAddress = unwrap(
+        fieldAddress(value, 4096, 7, 10, "hunger")
+    );
+    expect guestSeven.base == 4096;
+    expect guestSeven.index == 7;
+    expect guestSeven.rowOffset == 84;
+    expect guestSeven.fieldOffset == 5;
+    expect guestSeven.relativeOffset == 89;
+    expect guestSeven.address == 4185;
+    expect guestSeven.width == 1;
+    expect guestSeven.effectiveAlignment == 1;
+};
+
+test compiler_fixture_is_24_bytes_natural_and_18_bytes_packed {
+    let natural: Layout = unwrap(layout(compilerFields(), "natural", 2));
+    expect natural.profileName == "RV64";
+    expect natural.strictAlignment;
+    expect natural.fields[0].name == "happiness";
+    expect natural.fields[0].offset == 0;
+    expect natural.fields[0].width == 8;
+    expect natural.fields[1].name == "wallet";
+    expect natural.fields[1].offset == 8;
+    expect natural.fields[2].name == "visits";
+    expect natural.fields[2].offset == 16;
+    expect natural.maxAlignment == 8;
+    expect natural.payloadBytes == 18;
+    expect natural.stride == 24;
+    expect natural.paddingBytes == 6;
+
+    let naturalWallet: FieldAddress = unwrap(
+        fieldAddress(natural, 4096, 0, 1, "wallet")
+    );
+    expect naturalWallet.address == 4104;
+    expect naturalWallet.relativeOffset == 8;
+
+    let packed: Layout = unwrap(layout(compilerFields(), "packed", 2));
+    expect packed.packing == "packed";
+    expect packed.fields[0].offset == 0;
+    expect packed.fields[1].offset == 8;
+    expect packed.fields[2].offset == 16;
+    expect packed.fields[0].declaredAlignment == 8;
+    expect packed.fields[0].effectiveAlignment == 1;
+    expect packed.fields[2].declaredAlignment == 2;
+    expect packed.fields[2].effectiveAlignment == 1;
+    expect packed.maxAlignment == 1;
+    expect packed.payloadBytes == 18;
+    expect packed.stride == 18;
+    expect packed.paddingBytes == 0;
+
+    let packedVisits: FieldAddress = unwrap(
+        fieldAddress(packed, 4097, 1, 4, "visits")
+    );
+    expect packedVisits.rowOffset == 18;
+    expect packedVisits.fieldOffset == 16;
+    expect packedVisits.relativeOffset == 34;
+    expect packedVisits.address == 4131;
+    expect packedVisits.effectiveAlignment == 1;
+};
+
+test padding_policy_and_strict_base_alignment_are_explicit {
+    let natural: Layout = unwrap(layout(paddedFields(), "natural", 1));
+    expect natural.fields[0].offset == 0;
+    expect natural.fields[1].offset == 4;
+    expect natural.fields[1].paddingBefore == 3;
+    expect natural.fields[2].offset == 8;
+    expect natural.fields[2].paddingBefore == 0;
+    expect natural.maxAlignment == 4;
+    expect natural.payloadBytes == 6;
+    expect natural.stride == 12;
+    expect natural.paddingBytes == 6;
+
+    let packed: Layout = unwrap(layout(paddedFields(), "packed", 1));
+    expect packed.fields[0].offset == 0;
+    expect packed.fields[1].offset == 1;
+    expect packed.fields[2].offset == 5;
+    expect packed.stride == 6;
+    expect packed.payloadBytes == 6;
+    expect packed.paddingBytes == 0;
+
+    expect addressFault(
+        fieldAddress(natural, 1, 0, 2, "b")
+    ) == "misaligned-layout-base";
+    let aligned: FieldAddress = unwrap(fieldAddress(natural, 4096, 1, 2, "b"));
+    expect aligned.rowOffset == 12;
+    expect aligned.address == 4112;
+
+    let permissive: Layout = unwrap(layout(paddedFields(), "natural", 0));
+    expect permissive.strictAlignment == false;
+    let unaligned: FieldAddress = unwrap(fieldAddress(permissive, 1, 0, 1, "a"));
+    expect unaligned.address == 1;
+};
+
+test reject_invalid_layout_schema_and_unknown_profile {
+    let fields: List<FieldSpec> = teachingFields();
+    expect layoutError(layout(fields, "natural", 99)) == "unknown-profile";
+    expect layoutError(layout(fields, "dense", 0)) == "unsupported-packing";
+    expect layoutError(layout(emptyFields(), "natural", 0)) == "empty-layout";
+
+    let duplicate: List<FieldSpec> = [];
+    duplicate <- makeFieldSpec("x", 1, 1);
+    duplicate <- makeFieldSpec("x", 4, 4);
+    expect layoutError(layout(duplicate, "natural", 0)) == "duplicate-field";
+
+    let missingName: List<FieldSpec> = [];
+    missingName <- makeFieldSpec("", 1, 1);
+    expect layoutError(layout(missingName, "natural", 0)) == "missing-field-name";
+
+    let badWidth: List<FieldSpec> = [];
+    badWidth <- makeFieldSpec("x", 3, 1);
+    expect layoutError(layout(badWidth, "natural", 0)) == "unsupported-field-width";
+
+    let badAlign: List<FieldSpec> = [];
+    badAlign <- makeFieldSpec("x", 4, 3);
+    expect layoutError(layout(badAlign, "natural", 0)) == "invalid-alignment";
+
+    let zeroAlign: List<FieldSpec> = [];
+    zeroAlign <- makeFieldSpec("x", 4, 0);
+    expect layoutError(layout(zeroAlign, "natural", 0)) == "invalid-alignment";
+
+    let hugeAlign: List<FieldSpec> = [];
+    hugeAlign <- makeFieldSpec("x", 8, 16);
+    expect layoutError(layout(hugeAlign, "natural", 0)) == "unsupported-alignment";
+};
+
+test checked_indexing_and_field_addresses_reject_bounds_and_overflow {
+    let value: Layout = unwrap(layout(teachingFields(), "natural", 1));
+    expect offsetFault(indexedOffset(value, 0, 0)) == "index-out-of-range";
+    expect offsetFault(indexedOffset(value, 0 - 1, 4)) == "index-out-of-range";
+    expect offsetFault(indexedOffset(value, 4, 4)) == "index-out-of-range";
+    expect offsetFault(indexedOffset(value, 0, 0 - 1)) == "invalid-element-count";
+
+    let big: Int = I64_MAX;
+    expect offsetFault(indexedOffset(value, big - 1, big)) == "offset-overflow";
+    expect addressFault(fieldAddress(value, 4096, 0, 1, "missing"))
+        == "unknown-field";
+    expect fieldFault(fieldAt(value, "missing")) == "unknown-field";
+    expect addressFault(fieldAddress(value, 0 - 1, 0, 1, "hunger"))
+        == "invalid-address";
+
+    let permissive: Layout = unwrap(layout(teachingFields(), "natural", 0));
+    expect addressFault(
+        fieldAddress(permissive, big - 1, 1, 2, "position_x")
+    ) == "address-overflow";
+};

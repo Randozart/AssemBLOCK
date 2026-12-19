@@ -19,7 +19,7 @@ Reference guest uses offsets 0, 2, 4, 5, 6, 7 and 8 with widths 2, 2, 1, 1, 1, 1
 
 A profile specifies growth direction, frame alignment, return mechanism and preserved registers. Check stack bounds on push, frame entry and return. Distinguish saved state from inferred views. Pools and arenas invalidate outstanding handles on release or reset. Track generation or equivalent evidence to catch stale handles. Device-backed memory must declare replay behavior before permitting reversal. See [memory packages](../implementation/packages/memory.md).
 
-## Current implementation (MEM-001 + MEM-002 + MEM-003, 2026-12-19)
+## Current implementation (MEM-001 + MEM-002 + MEM-003 + MEM-004, 2026-12-19)
 
 `src/memory.bv` is the first pure address-space implementation. Addresses are
 nonnegative unsigned values in Briev's `Int` carrier with explicit widths 8,
@@ -108,5 +108,32 @@ input byte in `0..255`. It validates width, bytes and `"write"` location before
 staging page replacements. Success returns a new `AddressSpace` and a
 `MemoryDelta` containing the region id, address, width, previous bytes,
 previous initialization flags and new bytes. A fault returns no delta and
-leaves the input space, its pages, neighbors and masks unchanged. Structure
-layout and the visual inspector remain later packages.
+leaves the input space, its pages, neighbors and masks unchanged.
+
+MEM-004 adds the pure layout engine in `src/layout.bv`. `FieldSpec` carries a
+name, byte width (`1`, `2`, `4` or `8`) and an explicit positive power-of-two
+alignment up to 8. `layout(fields, packing, profile)` validates the known
+profile, packing mode, nonempty unique names, widths and alignments before
+returning ordered `FieldLayout` records with `offset`, `paddingBefore`,
+declared and effective alignment. Natural layouts align each field to its
+declared alignment and round the final stride up to the maximum field
+alignment. Explicit packed layouts place fields contiguously with effective
+alignment 1, maximum alignment 1 and no padding. Each layout records payload
+bytes, padding bytes, stride, and the selected profile's id, name, byte order
+and strict-alignment bit.
+
+The 12-byte teaching layout places `position_x`, `position_y`, `happiness`,
+`hunger`, `energy`, `state` and `money` at offsets 0, 2, 4, 5, 6, 7 and 8 with
+stride 12; guest 7 hunger is relative offset 89. The compiler Guest fixture
+(`happiness` 8 bytes, `wallet` 8 bytes, `visits` 2 bytes) has natural offsets
+0, 8 and 16 with stride 24 and six padding bytes; the same fixture packed has
+stride 18 with effective alignment 1.
+
+`indexedOffset(layout, index, count) -> Result<Int, List<Diagnostic>>` rejects
+negative counts, out-of-range indices and stride multiplication overflow.
+`fieldAddress(layout, base, index, count, fieldName)` returns a `FieldAddress`
+with base/index/row/relative offsets, width and effective alignment. It rejects
+negative bases, unknown fields and address overflow; strict profiles also
+require the array base to be aligned to the layout's maximum alignment. Faults
+leave all callers and layout values untouched. The visual structure editor and
+typed field accesses remain MEM-005 and MEM-006.

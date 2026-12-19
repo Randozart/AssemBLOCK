@@ -220,7 +220,7 @@ result after a program edit or revision change. The debug trace shows the last
 before and after each executed unit. Breakpoints are session view state and are
 not written into `.assemblock` project content.
 
-## Memory address spaces (MEM-001 + MEM-002 + MEM-003)
+## Memory address spaces (MEM-001 + MEM-002 + MEM-003 + MEM-004)
 
 `src/memory.bv` is the first pure memory foundation behind the editor and
 simulator. It models explicit 8/16/32-bit virtual address spaces containing
@@ -257,3 +257,21 @@ out-of-range values fail before locating or staging pages, leaving bytes,
 initialization masks and deltas unchanged. Structure layout and the visual
 memory inspector remain later packages; this model is not yet wired into the
 browser canvas.
+
+MEM-004 adds the pure structure layout engine in `src/layout.bv`. A `FieldSpec`
+records a field name, byte width (`1`, `2`, `4` or `8`) and positive
+power-of-two alignment (up to 8). `layout(fields, packing, profile)` derives
+ordered `FieldLayout` rows with offsets and padding, profile metadata, maximum
+alignment, payload bytes and final stride. `natural` aligns each field and
+rounds the final stride to maximum alignment; `packed` places every field
+contiguously at effective alignment 1. The reference teaching layout has stride
+12 and guest 7 hunger at base + 89; the distinct compiler Guest fixture
+(8/8/2-byte fields) has natural stride 24 and packed stride 18.
+`indexedOffset(layout, index, count)` checks bounds and multiplication overflow,
+while `fieldAddress(layout, base, index, count, fieldName)` resolves field
+offsets, enforces strict-profile base alignment and rejects unknown fields or
+address overflow. Empty/duplicate names, unsupported widths, invalid or
+unsupported alignment, unsupported packing and unknown profiles produce typed
+faults. The layout engine is not yet wired to memory accesses or the browser
+canvas; MEM-005 adds the visual structure editor and MEM-006 typed field
+accesses.

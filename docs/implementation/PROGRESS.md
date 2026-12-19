@@ -647,3 +647,32 @@ Evidence — portable label `mem-003-endianness-alignment`; private logs remain 
 Blockers — none in AssemBLOCK. External note: the sibling Briev checkout remains dirty and its shared binary is stale/broken for unrelated concurrent work; the verification compiler was built separately with the guard-preservation fix already present in that working tree.
 
 Next — `MEM-004` (`packages/memory.md#mem-004`), *Structure layout engine*.
+
+## MEM-004 · active · 2026-12-19T08:18:13+01:00 · codex
+
+Baseline and plan — `d2062da`; plan [mem-004-structure-layout](../plans/2026-12-19-081432-mem-004-structure-layout.md).
+Scope — add pure structure layout engine with natural/packed padding, profile metadata, checked array indexing and field address resolution, plus focus fixtures and docs.
+Checks — focused implementation and full gates pending.
+Evidence — portable label `mem-004-structure-layout`; private logs remain outside the checkout.
+Blockers — none.
+Next — finish `src/layout.bv` and `tests/layout/structure-layout.bv`, then run the full gate.
+
+## MEM-004 · review · 2026-12-19T09:02:48+01:00 · codex
+
+Baseline and plan — `d2062da`; plan [mem-004-structure-layout](../plans/2026-12-19-081432-mem-004-structure-layout.md).
+
+Changed files — new `src/layout.bv`, new `tests/layout/structure-layout.bv`, `Makefile`, `README.md`, `docs/architecture/memory-model.md`, `docs/implementation/DEPENDENCIES.md`, `docs/implementation/PROGRESS.md` and the plan.
+
+Behavior — `FieldSpec` widths 1/2/4/8 and power-of-two alignments up to 8 feed `layout(fields, packing, profile)`. Natural layout aligns fields and rounds stride to maximum alignment; explicit packed layout places fields contiguously with effective alignment 1. The 12-byte teaching layout puts guest 7 hunger at base + 89; the compiler Guest fixture is 24 bytes natural (18 packed). Strict-profile base alignment, unknown profiles/fields, duplicate or empty names, unsupported widths/alignment/packing, nonpositive or overflowing counts/indices and address overflow return typed faults. `FieldLayout`, `Layout` and `FieldAddress` carry offsets, padding, profile byte order/strictness, stride and field identity for MEM-005/MEM-006.
+
+Checks — focused `brievc check src/layout.bv` and `structure-layout` 5/5 passed. The full `make test` Briev portion passed **112/112 tests across 17 suites** and 6/6 format-checker tests. `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `git diff --check` and `praetor validate --warn` passed.
+
+Blocker — Chromium/QEMU smoke has not passed on this exact tree yet. `make test` reached smoke after all 112 Briev tests, then Playwright's unchanged 3-second action timeout expired under heavy concurrent host load (8 cores, load average 125–280 from unrelated Briev test suites); two direct smoke retries timed out at different steps with no assertion failures. Reproduce with `NODE_PATH=../briev-lang/node_modules BRIEVC=../briev-lang/target/release/brievc node smoke.cjs` at normal host load. MEM-004 does not yet wire layout into the browser app, so the smoke failure is environmental, but the gate remains open.
+
+Next — rerun unmodified `make test` when host load is normal; if green, mark MEM-004 done and commit that state. Then start MEM-005 / MEM-006.
+
+## Sibling Briev guard fix · done · 2026-12-19T09:02:48+01:00 · codex
+
+Commit — Briev `18f4c06bf` (`Preserve when-table guards in statement-position codegen`). Staged only the guard-preservation hunk in `src/backend/llvm/emit_stmt.rs` and new `tests/when_condition_table_codegen.rs`; all unrelated dirty Briev files were left unstaged.
+
+Behavior — statement-position `when { cond => ... }` tables now pass arm guards into `emit_statement_match` instead of dropping them. Verified manually with the clean patched compiler: regression fixture prints `2` then `20`; the pre-fix compiler prints `1` then `10`. Rebuilt shared compiler SHA-256 `dce1ec3077ec7c9122ac2afcdb07a54c600687ad6c05fb331ae62784cab6b23e`; `brievc freshness` reports up to date.

@@ -1,0 +1,388 @@
+// MEM-004: structure layout engine. Field layouts are pure facts derived from
+// ordered field sizes/alignments, natural or explicit packed packing, and the
+// selected machine profile. Byte storage and access instructions stay in MEM-001
+// through MEM-003 and later packages.
+import { I64_MAX } from "std/constants.bv";
+import { is_ok } from "std/result";
+import { to_string } from "std/string";
+import { Diagnostic, makeDiagnostic } from "./program.bv";
+import {
+    AccessProfile,
+    accessProfile,
+    profileSpec
+} from "./profiles.bv";
+
+struct FieldSpec {
+    name: String;
+    width: Int;
+    alignment: Int;
+};
+
+struct FieldLayout {
+    name: String;
+    width: Int;
+    declaredAlignment: Int;
+    effectiveAlignment: Int;
+    offset: Int;
+    paddingBefore: Int;
+};
+
+struct Layout {
+    fields: List<FieldLayout>;
+    packing: String;
+    profileId: Int;
+    profileName: String;
+    byteOrder: String;
+    strictAlignment: Bool;
+    maxAlignment: Int;
+    stride: Int;
+    payloadBytes: Int;
+    paddingBytes: Int;
+};
+
+struct FieldAddress {
+    address: Int;
+    base: Int;
+    index: Int;
+    rowOffset: Int;
+    relativeOffset: Int;
+    fieldName: String;
+    fieldOffset: Int;
+    width: Int;
+    effectiveAlignment: Int;
+};
+
+defn layoutFault(code: String, message: String, subject: String) -> Diagnostic {
+    term makeDiagnostic(code, message, subject);
+};
+
+defn oneFault(code: String, message: String, subject: String) -> List<Diagnostic> {
+    let errors: List<Diagnostic> = [];
+    errors <- layoutFault(code, message, subject);
+    term errors;
+};
+
+defn supportedFieldWidth(width: Int) -> Bool {
+    term match width {
+        1 => true,
+        2 => true,
+        4 => true,
+        8 => true,
+        _ => false,
+    };
+};
+
+defn maxLayoutAlignment() -> Int {
+    term 8;
+};
+
+defn powerOfTwo(value: Int) -> Bool {
+    term value > 0 && (value & (value - 1)) == 0;
+};
+
+defn unsupportedPacking(packing: String) -> Bool {
+    term packing != "natural" && packing != "packed";
+};
+
+defn fieldNameSeen(names: List<String>, name: String) -> Bool {
+    foreach existing in names {
+        when existing == name { term true; };
+    };
+    term false;
+};
+
+// Round a nonnegative byte count up to an alignment while rejecting overflow.
+defn alignUp(
+    value: Int,
+    alignment: Int,
+    subject: String
+) -> Result<Int, List<Diagnostic>> {
+    when value < 0 {
+        term Err(oneFault(
+            "layout-overflow",
+            "A layout byte count cannot be negative.",
+            subject
+        ));
+    };
+    let remainder: Int = value % alignment;
+    when remainder == 0 { term Ok(value); };
+    let padding: Int = alignment - remainder;
+    when value > I64_MAX - padding {
+        term Err(oneFault(
+            "layout-overflow",
+            "The aligned layout size overflows the supported integer range.",
+            subject
+        ));
+    };
+    term Ok(value + padding);
+};
+
+// Build a field layout and checked bounds facts. Natural layout aligns each
+// field to its declared alignment and rounds final stride to maximum alignment;
+// packed layout places fields contiguously and reports effective alignment 1.
+defn layout(
+    fields: List<FieldSpec>,
+    packing: String,
+    profile: Int
+) -> Result<Layout, List<Diagnostic>> {
+    when !profileSpec(profile).known {
+        term Err(oneFault(
+            "unknown-profile",
+            "The selected layout profile is not defined.",
+            to_string(profile)
+        ));
+    };
+    when unsupportedPacking(packing) {
+        term Err(oneFault(
+            "unsupported-packing",
+            "Packing must be natural or packed.",
+            packing
+        ));
+    };
+    when fields::Length == 0 {
+        term Err(oneFault(
+            "empty-layout",
+            "A layout needs at least one field.",
+            "layout"
+        ));
+    };
+
+    let profileInfo: AccessProfile = accessProfile(profile);
+    let result: List<FieldLayout> = [];
+    let names: List<String> = [];
+    let cursor: Int = 0;
+    let payloadBytes: Int = 0;
+    let maxAlignment: Int = 1;
+
+    foreach i in 0..fields::Length {
+        let field: FieldSpec = fields[i];
+        when field.name::Length == 0 {
+            term Err(oneFault(
+                "missing-field-name",
+                "Every layout field needs a nonempty name.",
+                "field " + to_string(i)
+            ));
+        };
+        when fieldNameSeen(names, field.name) {
+            term Err(oneFault(
+                "duplicate-field",
+                "Field names must be unique within a layout.",
+                field.name
+            ));
+        };
+        when !supportedFieldWidth(field.width) {
+            term Err(oneFault(
+                "unsupported-field-width",
+                "Layout fields support one, two, four or eight bytes.",
+                field.name
+            ));
+        };
+        when !powerOfTwo(field.alignment) {
+            term Err(oneFault(
+                "invalid-alignment",
+                "Field alignment must be a positive power of two.",
+                field.name
+            ));
+        };
+        when field.alignment > maxLayoutAlignment() {
+            term Err(oneFault(
+                "unsupported-alignment",
+                "Field alignment above 8 bytes is not supported by this layout model.",
+                field.name
+            ));
+        };
+
+        let effectiveAlignment: Int = 1;
+        when packing == "natural" { effectiveAlignment = field.alignment; };
+
+        let offset: Int = cursor;
+        let paddingBefore: Int = 0;
+        when packing == "natural" {
+            let aligned: Result<Int, List<Diagnostic>> = alignUp(
+                cursor,
+                effectiveAlignment,
+                field.name
+            );
+            match aligned {
+                Ok(value) => {
+                    offset = value;
+                    paddingBefore = value - cursor;
+                },
+                Err(errors) => { term Err(errors); },
+            };
+        };
+        when offset > I64_MAX - field.width {
+            term Err(oneFault(
+                "layout-overflow",
+                "The field end overflows the supported integer range.",
+                field.name
+            ));
+        };
+        let nextCursor: Int = offset + field.width;
+        when payloadBytes > I64_MAX - field.width {
+            term Err(oneFault(
+                "layout-overflow",
+                "The layout payload overflows the supported integer range.",
+                "layout"
+            ));
+        };
+        payloadBytes = payloadBytes + field.width;
+        cursor = nextCursor;
+        when effectiveAlignment > maxAlignment { maxAlignment = effectiveAlignment; };
+
+        result <- FieldLayout {
+            name: field.name,
+            width: field.width,
+            declaredAlignment: field.alignment,
+            effectiveAlignment: effectiveAlignment,
+            offset: offset,
+            paddingBefore: paddingBefore,
+        };
+        names <- field.name;
+    };
+
+    let stride: Int = cursor;
+    when packing == "natural" {
+        let rounded: Result<Int, List<Diagnostic>> = alignUp(
+            cursor,
+            maxAlignment,
+            "layout"
+        );
+        match rounded {
+            Ok(value) => { stride = value; },
+            Err(errors) => { term Err(errors); },
+        };
+    };
+    term Ok(Layout {
+        fields: result,
+        packing: packing,
+        profileId: profileInfo.id,
+        profileName: profileInfo.name,
+        byteOrder: profileInfo.byteOrder,
+        strictAlignment: profileInfo.strictAlignment,
+        maxAlignment: maxAlignment,
+        stride: stride,
+        payloadBytes: payloadBytes,
+        paddingBytes: stride - payloadBytes,
+    });
+};
+
+defn fieldAt(layout: Layout, name: String) -> Result<FieldLayout, List<Diagnostic>> {
+    foreach field in layout.fields {
+        when field.name == name { term Ok(field); };
+    };
+    term Err(oneFault(
+        "unknown-field",
+        "The layout has no field named '" + name + "'.",
+        name
+    ));
+};
+
+// Return the checked byte offset of one record inside an array. Index bounds
+// and stride multiplication are checked before exposing a row offset.
+defn indexedOffset(
+    layout: Layout,
+    index: Int,
+    count: Int
+) -> Result<Int, List<Diagnostic>> {
+    when layout.stride <= 0 {
+        term Err(oneFault(
+            "invalid-layout",
+            "The layout stride must be positive.",
+            "layout"
+        ));
+    };
+    when count < 0 {
+        term Err(oneFault(
+            "invalid-element-count",
+            "An array element count cannot be negative.",
+            to_string(count)
+        ));
+    };
+    when index < 0 || index >= count {
+        term Err(oneFault(
+            "index-out-of-range",
+            "Array index " + to_string(index) + " is outside 0.." + to_string(count - 1) + ".",
+            to_string(index)
+        ));
+    };
+    when index > I64_MAX / layout.stride {
+        term Err(oneFault(
+            "offset-overflow",
+            "The indexed byte offset overflows the supported integer range.",
+            to_string(index)
+        ));
+    };
+    term Ok(index * layout.stride);
+};
+
+// Resolve one field of one array element to an absolute address. Strict
+// profiles require the array base to respect the layout's maximum alignment;
+// packed layouts report effective alignment 1 and place that policy in the
+// returned facts for the access layer.
+defn fieldAddress(
+    layout: Layout,
+    base: Int,
+    index: Int,
+    count: Int,
+    fieldName: String
+) -> Result<FieldAddress, List<Diagnostic>> {
+    when base < 0 {
+        term Err(oneFault(
+            "invalid-address",
+            "A layout base address cannot be negative.",
+            to_string(base)
+        ));
+    };
+    when layout.strictAlignment && layout.maxAlignment > 1
+        && base % layout.maxAlignment != 0 {
+        term Err(oneFault(
+            "misaligned-layout-base",
+            "Strict profile '" + layout.profileName + "' requires a base aligned to "
+                + to_string(layout.maxAlignment) + " bytes.",
+            to_string(base)
+        ));
+    };
+
+    let row: Result<Int, List<Diagnostic>> = indexedOffset(layout, index, count);
+    let rowOffset: Int = match row {
+        Ok(value) => value,
+        Err(errors) => { term Err(errors); },
+    };
+    let selected: Result<FieldLayout, List<Diagnostic>> = fieldAt(layout, fieldName);
+    let field: FieldLayout = match selected {
+        Ok(value) => value,
+        Err(errors) => { term Err(errors); },
+    };
+    when rowOffset > I64_MAX - field.offset {
+        term Err(oneFault(
+            "offset-overflow",
+            "The field's relative offset overflows the supported integer range.",
+            fieldName
+        ));
+    };
+    let relativeOffset: Int = rowOffset + field.offset;
+    when base > I64_MAX - relativeOffset {
+        term Err(oneFault(
+            "address-overflow",
+            "The computed field address overflows the supported integer range.",
+            fieldName
+        ));
+    };
+    term Ok(FieldAddress {
+        address: base + relativeOffset,
+        base: base,
+        index: index,
+        rowOffset: rowOffset,
+        relativeOffset: relativeOffset,
+        fieldName: field.name,
+        fieldOffset: field.offset,
+        width: field.width,
+        effectiveAlignment: field.effectiveAlignment,
+    });
+};
+
+defn emptyFieldSpecs() -> List<FieldSpec> {
+    let fields: List<FieldSpec> = [];
+    term fields;
+};
