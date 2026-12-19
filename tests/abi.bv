@@ -1,0 +1,89 @@
+import { Ok, Err } from "std/result";
+import { AbiCallSite, AbiSignature, planCall } from "../src/abi.bv";
+
+test scalar_calls_use_profile_lanes_and_stack_alignment {
+    let names: List<String> = [];
+    let signature: AbiSignature = AbiSignature {
+        argumentCount: 2, returnsValue: true, frameBytes: 16, clobbers: names,
+    };
+    let arm: AbiCallSite = AbiCallSite { profile: 1, stackPointer: 32752, live: names };
+    let rv: AbiCallSite = AbiCallSite { profile: 2, stackPointer: 32752, live: names };
+    match planCall(signature, arm) {
+        Ok(plan) => {
+            expect plan.arguments[0] == "x0";
+            expect plan.arguments[1] == "x1";
+            expect plan.result == "x0";
+            expect plan.alignment == 16;
+            expect plan.stackDelta == -16;
+        },
+        Err(_) => { expect false; },
+    };
+    match planCall(signature, rv) {
+        Ok(plan) => {
+            expect plan.arguments[0] == "a0";
+            expect plan.arguments[1] == "a1";
+            expect plan.result == "a0";
+            expect plan.alignment == 16;
+            expect plan.stackDelta == -16;
+        },
+        Err(_) => { expect false; },
+    };
+};
+
+test call_rejects_misaligned_pointer_and_frame {
+    let names: List<String> = [];
+    let signature: AbiSignature = AbiSignature {
+        argumentCount: 0, returnsValue: false, frameBytes: 8, clobbers: names,
+    };
+    let misaligned: AbiCallSite = AbiCallSite { profile: 1, stackPointer: 32744, live: names };
+    let aligned: AbiCallSite = AbiCallSite { profile: 1, stackPointer: 32752, live: names };
+    match planCall(signature, misaligned) {
+        Err(fault) => { expect fault.code == "misaligned-call"; },
+        Ok(_) => { expect false; },
+    };
+    match planCall(signature, aligned) {
+        Err(fault) => { expect fault.code == "misaligned-frame"; },
+        Ok(_) => { expect false; },
+    };
+};
+
+test call_reports_first_live_alias_clobbered_by_setup_or_body {
+    let clobbers: List<String> = ["w9"];
+    let liveNames: List<String> = ["x19", "x9", "w0"];
+    let signature: AbiSignature = AbiSignature {
+        argumentCount: 1, returnsValue: true, frameBytes: 0, clobbers: clobbers,
+    };
+    let site: AbiCallSite = AbiCallSite { profile: 1, stackPointer: 32752, live: liveNames };
+    match planCall(signature, site) {
+        Err(fault) => {
+            expect fault.code == "clobbered-live-register";
+            expect fault.register == "x9";
+        },
+        Ok(_) => { expect false; },
+    };
+    let liveResult: List<String> = ["w0"];
+    let resultSite: AbiCallSite = AbiCallSite { profile: 1, stackPointer: 32752, live: liveResult };
+    match planCall(signature, resultSite) {
+        Err(fault) => {
+            expect fault.code == "clobbered-live-register";
+            expect fault.register == "w0";
+        },
+        Ok(_) => { expect false; },
+    };
+};
+
+test declared_clobbers_cannot_waive_callee_preservation {
+    let clobbers: List<String> = ["s1"];
+    let liveNames: List<String> = [];
+    let signature: AbiSignature = AbiSignature {
+        argumentCount: 0, returnsValue: false, frameBytes: 0, clobbers: clobbers,
+    };
+    let site: AbiCallSite = AbiCallSite { profile: 2, stackPointer: 32752, live: liveNames };
+    match planCall(signature, site) {
+        Err(fault) => {
+            expect fault.code == "callee-preservation-required";
+            expect fault.register == "s1";
+        },
+        Ok(_) => { expect false; },
+    };
+};

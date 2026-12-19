@@ -34,7 +34,7 @@ Allowed states are queued, active, review, blocked and done. Transition from que
 | MEM-010 | III | MEM-008 MEM-009 | done | [Reversible memory history](packages/memory.md#mem-010) |
 | ACA-003 | III | ACA-002 MEM-010 | done | [Inventory project](packages/memory.md#aca-003) |
 | DEF-001 | IV | FLOW-001 SAVE-001 | done | [Reusable parameterized definitions](packages/projects.md#def-001) |
-| ABI-001 | IV | DEF-001 MEM-008 | queued | [Callable functions and contracts](packages/projects.md#abi-001) |
+| ABI-001 | IV | DEF-001 MEM-008 | active | [Callable functions and contracts](packages/projects.md#abi-001) |
 | PROJ-001 | IV | DEF-001 SAVE-002 | queued | [Multi-file projects](packages/projects.md#proj-001) |
 | SRC-002 | IV | PROJ-001 | queued | [Lossless import experiment](packages/projects.md#src-002) |
 | LIB-001 | IV | PROJ-001 ABI-001 | queued | [Inspectable library interface](packages/projects.md#lib-001) |

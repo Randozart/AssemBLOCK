@@ -1,0 +1,92 @@
+// ABI-001: plan scalar call boundaries against the existing register and stack profiles.
+import { Ok, Err } from "std/result";
+import { RegisterSpec, ResolvedRegister, logicalRegisterSpec, resolveRegister } from "./profiles.bv";
+import { StackProfile, stackProfile } from "./stack.bv";
+
+struct AbiSignature {
+    argumentCount: Int;
+    returnsValue: Bool;
+    frameBytes: Int;
+    clobbers: List<String>;
+};
+
+struct AbiCallSite {
+    profile: Int;
+    stackPointer: Int;
+    live: List<String>;
+};
+
+struct AbiCallPlan {
+    arguments: List<String>;
+    result: String;
+    alignment: Int;
+    stackDelta: Int;
+};
+
+struct AbiFault {
+    code: String;
+    register: String;
+};
+
+// Match register storage so an alias cannot conceal a clobber.
+defn abiClobbersStorage(clobbers: List<String>, profile: Int, storage: String) -> Bool {
+    foreach name in clobbers {
+        when resolveRegister(profile, name).storageId == storage { term true; };
+    };
+    term false;
+};
+
+// The caller passes live-through values in diagnostic order. Argument setup and
+// writing a result both overwrite their ABI lanes even in a leaf routine.
+defn abiLiveFault(site: AbiCallSite, signature: AbiSignature) -> AbiFault {
+    let writtenLanes: Int = signature.argumentCount;
+    when signature.returnsValue && writtenLanes == 0 { writtenLanes = 1; };
+    foreach name in site.live {
+        let liveRegister: ResolvedRegister = resolveRegister(site.profile, name);
+        when !liveRegister.ok { term AbiFault { code: "unknown-live-register", register: name }; };
+        let laneWritten: Bool = liveRegister.logical >= 0 && liveRegister.logical < writtenLanes;
+        when laneWritten || abiClobbersStorage(signature.clobbers, site.profile, liveRegister.storageId) {
+            term AbiFault { code: "clobbered-live-register", register: name };
+        };
+    };
+    term AbiFault { code: "", register: "" };
+};
+
+// Plan integer arguments in AssemBLOCK's two tracked lanes and validate effects
+// before a call may change program state.
+defn planCall(signature: AbiSignature, site: AbiCallSite) -> Result<AbiCallPlan, AbiFault> {
+    let stack: StackProfile = stackProfile(site.profile);
+    when !stack.known { term Err(AbiFault { code: "unknown-profile", register: "" }); };
+    when signature.argumentCount < 0 || signature.argumentCount > 2 {
+        term Err(AbiFault { code: "unsupported-arity", register: "" });
+    };
+    when site.stackPointer < 0 || site.stackPointer % stack.alignment != 0 {
+        term Err(AbiFault { code: "misaligned-call", register: stack.pointerName });
+    };
+    when signature.frameBytes < 0 || signature.frameBytes % stack.alignment != 0 {
+        term Err(AbiFault { code: "misaligned-frame", register: stack.pointerName });
+    };
+    foreach name in signature.clobbers {
+        let reg: ResolvedRegister = resolveRegister(site.profile, name);
+        when !reg.ok || !reg.destinationAllowed || reg.canonical == stack.pointerName
+            || reg.preserved == "special" {
+            term Err(AbiFault { code: "invalid-clobber", register: name });
+        };
+        when reg.preserved == "callee" {
+            term Err(AbiFault { code: "callee-preservation-required", register: name });
+        };
+    };
+    let fault: AbiFault = abiLiveFault(site, signature);
+    when fault.code != "" { term Err(fault); };
+    let locations: List<String> = [];
+    foreach i in 0..signature.argumentCount {
+        let argument: RegisterSpec = logicalRegisterSpec(site.profile, i);
+        locations <- argument.canonical;
+    };
+    let result: String = "";
+    when signature.returnsValue { result = logicalRegisterSpec(site.profile, 0).canonical; };
+    term Ok(AbiCallPlan {
+        arguments: locations, result: result, alignment: stack.alignment,
+        stackDelta: stack.direction * signature.frameBytes,
+    });
+};

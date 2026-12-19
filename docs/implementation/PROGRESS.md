@@ -922,3 +922,12 @@ Checks — `make build` and `make format-check` passed; all 23 Briev suites pass
 Evidence — portable label `def-001-parameterized-definitions`; full logs remain private outside the checkout.
 Blockers — none. Undoing/flattening a definition that contains local control flow is explicitly rejected as `labeled-definition-unextract`; calls within definitions are inlined and ABI stack frames remain ABI-001.
 Next — ABI-001 (`packages/projects.md#abi-001`) or PROJ-001 (`packages/projects.md#proj-001`).
+
+## ABI-001 · active · 2026-12-19T18:29:40+01:00 · codex
+
+Baseline and plan — `f604ac79c365c88fe809c6910d2bee8a7d720640`; [callable functions plan](../plans/2026-12-19-182940-abi-001-callable-functions.md).
+Scope — actual nested calls distinct from inline definitions, including argument/result locations, register effects, aligned frames, replay and matching target emission.
+Behavior — `src/abi.bv` plans scalar arguments and an optional result for the two tracked lanes. It rejects bad alignment, invalid clobbers, violations of callee preservation and the first clobbered live value. Register alias checks compare storage identities.
+Checks — the focused planner suite covers both native profiles, stack alignment, aliasing and callee preservation. The package remains active until model, editor, persistence, execution and native harness gates are complete.
+Blockers — the released Briev compiler rejects link-register operands in checked portable stack operations. The isolated upstream change adds a portable name for the AArch64 and RV64 link registers.
+Next — integrate the planner into a persisted callable-routine model and the debugger, then verify AssemBLOCK's emitted nested call against the emulator and the browser.
