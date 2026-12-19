@@ -450,5 +450,7 @@ package adds the engine API; no history workbench UI is added yet.
 
 ## License
 
+Source: <https://github.com/Randozart/AssemBLOCK>
+
 AssemBLOCK is licensed under the GNU General Public License, version 2 only
 (`GPL-2.0-only`). See [`LICENSE`](LICENSE) for the complete license text.

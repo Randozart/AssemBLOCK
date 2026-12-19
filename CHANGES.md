@@ -103,6 +103,7 @@ Legacy single-module project fixtures remain byte-identical.
 
 ## 2026-12-19 23:45 CET
 
-Added the GPL-2.0-only license, linked the reproduced Briev nested-list
-`foreach` compiler panic as upstream issue #327, and prepared the public
-source release.
+Added the GPL-2.0-only license, filed the reproduced Briev nested-list
+`foreach` compiler panic as upstream issue #327, published the public source
+repository at https://github.com/Randozart/AssemBLOCK, and deployed the
+PROJ-001 build to https://assemblock.randoz.art.
