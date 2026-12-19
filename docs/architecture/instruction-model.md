@@ -137,3 +137,32 @@ the resolved label name.
 rows only when the key is not found there. This keeps the straight-line editor
 hot path at the same allocation profile as before FLOW-001; `catalogue()` still
 returns the complete reviewed list for inspection and tests.
+
+
+## Memory forms (MEM-006, 2026-12-19)
+
+`src/instructions.bv` adds a separate memory-form catalogue so the existing
+legacy instruction encoding and v1 project fixtures stay unchanged.
+`AddressExpression` form `0` is raw `base + index*scale + displacement` (only
+`1/2/4/8` scales are legal); form `1` is a layout-typed field expression whose
+stride and field offset come from MEM-004. `addressPlan` derives a single
+shared formula for validation, emission and execution; `resolveAddress`
+returns `ResolvedAddress` with the block ID, layout type, field identity,
+address, width, row/field/relative offsets and effective alignment.
+
+`memoryCatalogue()` contains `load.u8`, `load.s8`, `load.u16`, `load.s16`,
+`load.u32`, `load.s32`, `store.u8`, `store.s8`, `store.u16`, `store.s16`,
+`store.u32` and `store.s32`, all with profile mask `3` (Portable, AArch64 and
+RV64) and 1/2/4-byte widths. `memoryLookup` applies profile availability;
+`validateMemoryOp` rejects unknown or unavailable forms, invalid value
+registers, unsupported widths and typed width mismatches. Target spellings
+follow Briev's `.bad` core memory family (`ldrb`/`ldrsb`/`ldrh`/`ldrsh`,
+`lbu`/`lb`/`lhu`/`lh`, `strb`/`strh`/`str`, `sb`/`sh`/`sw`) and portable
+mnemonics (`ldub`, `lduh`, `lduw`, `stb`, `sth`, `stw`).
+
+`Pointer` is a layout-typed liveness token. Before a typed access, execution
+checks the pointer's layout generation, stride, region identity/bounds and
+base-register agreement. Stale, unmapped, edited-layout and out-of-range
+pointers fail before reading or writing any byte. Saturation lives in explicit
+`saturateValue`/`saturatingAdd` helpers, so stores never silently clamp or
+widen a field.

@@ -73,3 +73,18 @@ RV64 `j`; a label becomes `name:`. Every label and branch has a half-open
 profile span lists. A missing target, duplicate label, invalid control shape or
 inline-definition control flow rejects emission before source bytes are
 published. Existing straight-line bytes and spans remain unchanged.
+
+
+## Typed load/store emission (MEM-006, 2026-12-19)
+
+`src/emit.bv` now exposes `renderMemoryInstruction(instruction, layout, target)`
+and `emitMemory(instructions, layout, profiles) -> MemoryEmitResult`. Both
+consume `addressPlan`, so source emission and execution share the exact
+validated formula and field width. Portable output uses the readable form
+`ldub r0, [r1 + guest[7].hunger]` (or a raw bracket expression). AArch64 and
+RV64 lower an address into an explicit scratch (`x16` on AArch64, `t0` on
+RV64): power-of-two scales use a shift/add, non-power-of-two layout strides
+use a multiply/add sequence, and the final access uses the narrowest profile
+instruction (`ldrb`/`strb`, `lbu`/`sb`, etc.). Typed field width mismatches are
+rejected before any source line is returned, so a store never widens beyond
+the requested field.

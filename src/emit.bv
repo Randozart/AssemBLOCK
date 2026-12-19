@@ -13,11 +13,19 @@ import {
     findBodyIndex
 } from "./program.bv";
 import {
+    AddressExpression,
+    AddressPlan,
+    MemoryInstruction,
+    MemoryOpSpec,
+    addressPlan,
     listingEncoded,
     lookupByKind,
+    memoryLookup,
     overrideMask,
-    registerName
+    registerName,
+    validateMemoryOp
 } from "./instructions.bv";
+import { Layout } from "./layout.bv";
 import {
     labelNameInBody,
     validateBodyFlow
@@ -464,5 +472,227 @@ defn emit(document: Document, profiles: List<String>) -> EmitResult {
         spans: spans,
         profiles: profileSources,
         diagnostics: errors,
+    };
+};
+
+// ── MEM-006: profile-supported typed load/store emission ──────────────────
+
+struct MemoryEmitResult {
+    portable: String;
+    profiles: List<ProfileSource>;
+    diagnostics: List<Diagnostic>;
+};
+
+defn emptySourceSpans() -> List<SourceSpan> {
+    let spans: List<SourceSpan> = [];
+    term spans;
+};
+
+defn portableAddressText(
+    instruction: MemoryInstruction,
+    plan: AddressPlan
+) -> String {
+    let address: AddressExpression = instruction.address;
+    let baseName: String = registerName(0, address.baseReg);
+    when plan.typed {
+        let indexText: String = to_string(address.indexImmediate);
+        when address.indexReg >= 0 { indexText = registerName(0, address.indexReg); };
+        term "[" + baseName + " + " + address.layoutTypeId + "[" + indexText
+            + "]." + address.fieldName + "]";
+    };
+    let text: String = "[" + baseName;
+    when address.indexReg >= 0 {
+        text = text + " + " + registerName(0, address.indexReg) + "*" + to_string(plan.scale);
+    };
+    when address.indexReg < 0 && address.indexImmediate != 0 {
+        text = text + " + " + to_string(address.indexImmediate * plan.scale);
+    };
+    when plan.displacement > 0 {
+        text = text + " + " + to_string(plan.displacement);
+    };
+    when plan.displacement < 0 {
+        text = text + " - " + to_string(0 - plan.displacement);
+    };
+    term text + "]";
+};
+
+defn targetAddressLines(
+    instruction: MemoryInstruction,
+    plan: AddressPlan,
+    target: Int
+) -> String {
+    let address: AddressExpression = instruction.address;
+    let baseName: String = registerName(target, address.baseReg);
+    let indexName: String = "";
+    when address.indexReg >= 0 { indexName = registerName(target, address.indexReg); };
+    let prefix: String = match target { 1 => "x16", _ => "t0", };
+    let lines: String = "";
+    when address.indexReg < 0 {
+        let offset: Int = plan.constantOffset;
+        when target == 1 {
+            when offset == 0 { lines = "mov x16, " + baseName; };
+            when offset > 0 { lines = "add x16, " + baseName + ", #" + to_string(offset); };
+            when offset < 0 { lines = "sub x16, " + baseName + ", #" + to_string(0 - offset); };
+        };
+        when target == 2 {
+            when offset == 0 { lines = "mv t0, " + baseName; };
+            when offset != 0 { lines = "addi t0, " + baseName + ", " + to_string(offset); };
+        };
+        term lines;
+    };
+
+    when target == 1 {
+        when plan.scale == 1 { lines = "add x16, " + baseName + ", " + indexName; };
+        when plan.scale == 2 { lines = "add x16, " + baseName + ", " + indexName + ", lsl #1"; };
+        when plan.scale == 4 { lines = "add x16, " + baseName + ", " + indexName + ", lsl #2"; };
+        when plan.scale == 8 { lines = "add x16, " + baseName + ", " + indexName + ", lsl #3"; };
+        when plan.scale != 1 && plan.scale != 2 && plan.scale != 4 && plan.scale != 8 {
+            lines = "mov x16, #" + to_string(plan.scale) + "\n"
+                + "mul x16, " + indexName + ", x16\n"
+                + "add x16, " + baseName + ", x16";
+        };
+        when plan.displacement > 0 {
+            lines = lines + "\nadd x16, x16, #" + to_string(plan.displacement);
+        };
+        when plan.displacement < 0 {
+            lines = lines + "\nsub x16, x16, #" + to_string(0 - plan.displacement);
+        };
+        term lines;
+    };
+
+    when plan.scale == 1 {
+        lines = "add t0, " + baseName + ", " + indexName;
+    };
+    when plan.scale == 2 || plan.scale == 4 || plan.scale == 8 {
+        let shift: Int = match plan.scale { 2 => 1, 4 => 2, _ => 3, };
+        lines = "slli t0, " + indexName + ", " + to_string(shift) + "\n"
+            + "add t0, t0, " + baseName;
+    };
+    when plan.scale != 1 && plan.scale != 2 && plan.scale != 4 && plan.scale != 8 {
+        lines = "li t0, " + to_string(plan.scale) + "\n"
+            + "mul t0, " + indexName + ", t0\n"
+            + "add t0, t0, " + baseName;
+    };
+    when plan.displacement > 0 {
+        lines = lines + "\naddi t0, t0, " + to_string(plan.displacement);
+    };
+    when plan.displacement < 0 {
+        lines = lines + "\naddi t0, t0, " + to_string(plan.displacement);
+    };
+    term lines;
+};
+
+defn renderMemoryInstruction(
+    instruction: MemoryInstruction,
+    layoutValue: Layout,
+    target: Int
+) -> Result<String, List<Diagnostic>> {
+    let planned: Result<AddressPlan, List<Diagnostic>> = addressPlan(
+        instruction.address, layoutValue
+    );
+    let plan: AddressPlan = match planned {
+        Ok(value) => value,
+        Err(errors) => { term Err(errors); },
+    };
+    let opSpec: MemoryOpSpec = memoryLookup(instruction.op, target);
+    let errors: List<Diagnostic> = validateMemoryOp(
+        opSpec, instruction, plan, target
+    );
+    when errors::Length > 0 { term Err(errors); };
+    when target == 0 {
+        let addressText: String = portableAddressText(instruction, plan);
+        term Ok(opSpec.portable + " " + registerName(0, instruction.register)
+            + ", " + addressText);
+    };
+    let setup: String = targetAddressLines(instruction, plan, target);
+    let access: String = "";
+    when target == 1 {
+        let registerText: String = "w" + to_string(instruction.register);
+        when !opSpec.isStore && opSpec.signedness == 1 {
+            registerText = "x" + to_string(instruction.register);
+        };
+        access = opSpec.aarch64 + " " + registerText + ", [x16]";
+    };
+    when target == 2 {
+        access = opSpec.riscv64 + " " + registerName(2, instruction.register) + ", 0(t0)";
+    };
+    let combined: String = setup;
+    when combined::Length > 0 { combined = combined + "\n"; };
+    term Ok(combined + access);
+};
+
+defn renderMemoryList(
+    instructions: List<MemoryInstruction>,
+    layoutValue: Layout,
+    target: Int
+) -> Result<String, List<Diagnostic>> {
+    let text: String = "";
+    foreach instruction in instructions {
+        let rendered: Result<String, List<Diagnostic>> = renderMemoryInstruction(
+            instruction, layoutValue, target
+        );
+        let part: String = match rendered {
+            Ok(value) => value,
+            Err(errors) => { term Err(errors); },
+        };
+        when text::Length > 0 { text = text + "\n"; };
+        text = text + part;
+    };
+    term Ok(text);
+};
+
+defn emitMemory(
+    instructions: List<MemoryInstruction>,
+    layoutValue: Layout,
+    profiles: List<String>
+) -> MemoryEmitResult {
+    let diagnostics: List<Diagnostic> = [];
+    let portableText: String = "";
+    let portable: Result<String, List<Diagnostic>> = renderMemoryList(
+        instructions, layoutValue, 0
+    );
+    match portable {
+        Ok(value) => { portableText = value; },
+        Err(errors) => {
+            foreach error in errors { diagnostics <- error; };
+        },
+    };
+    let profileSources: List<ProfileSource> = [];
+    foreach profile in profiles {
+        let target: Int = match profile {
+            "aarch64" => 1,
+            "riscv64" => 2,
+            _ => 0,
+        };
+        when target == 0 {
+            let error: Diagnostic = emitError(
+                "unsupported-profile",
+                "The requested target profile is not supported.",
+                profile
+            );
+            diagnostics <- error;
+        };
+        when target != 0 {
+            let rendered: Result<String, List<Diagnostic>> = renderMemoryList(
+                instructions, layoutValue, target
+            );
+            match rendered {
+                Ok(value) => {
+                    profileSources <- ProfileSource {
+                        profile: profile,
+                        source: value,
+                        spans: emptySourceSpans(),
+                    };
+                },
+                Err(errors) => {
+                    foreach error in errors { diagnostics <- error; };
+                },
+            };
+        };
+    };
+    term MemoryEmitResult {
+        portable: portableText,
+        profiles: profileSources,
+        diagnostics: diagnostics,
     };
 };

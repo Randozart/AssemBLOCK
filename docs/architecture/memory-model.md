@@ -19,7 +19,7 @@ Reference guest uses offsets 0, 2, 4, 5, 6, 7 and 8 with widths 2, 2, 1, 1, 1, 1
 
 A profile specifies growth direction, frame alignment, return mechanism and preserved registers. Check stack bounds on push, frame entry and return. Distinguish saved state from inferred views. Pools and arenas invalidate outstanding handles on release or reset. Track generation or equivalent evidence to catch stale handles. Device-backed memory must declare replay behavior before permitting reversal. See [memory packages](../implementation/packages/memory.md).
 
-## Current implementation (MEM-001 + MEM-002 + MEM-003 + MEM-004 + MEM-005, 2026-12-19)
+## Current implementation (MEM-001 + MEM-002 + MEM-003 + MEM-004 + MEM-005 + MEM-006, 2026-12-19)
 
 `src/memory.bv` is the first pure address-space implementation. Addresses are
 nonnegative unsigned values in Briev's `Int` carrier with explicit widths 8,
@@ -153,3 +153,46 @@ rehydrates layouts and uses from the project. The optional project `layout`
 extension uses stable slug ids (`guest`, `guest-compiler`,
 `use-guest-hunger`, …) and is omitted when empty. Typed field accesses remain
 MEM-006.
+
+
+## Typed address expressions and pointers (MEM-006, 2026-12-19)
+
+`src/instructions.bv` now defines `AddressExpression`, `AddressPlan`,
+`ResolvedAddress`, `RegisterValues`, `MemoryInstruction`, `MemoryOpSpec` and
+`Pointer`, plus `addressPlan`, `resolveAddress`, `memoryCatalogue`,
+`memoryLookup`, `validateMemoryOp`, `saturateValue`, `saturatingAdd` and
+`memoryStoreBits`. Address form `0` is an explicit raw LEA:
+`base + index*scale + displacement`, with the architectural scale set
+`1/2/4/8` enforced as `invalid-scale` and checked unsigned/index arithmetic
+returning `address-overflow` or `address-underflow` before any memory lookup.
+Form `1` is a typed layout field expression: it names a layout type, field,
+base/index registers (or an immediate index) and array count; stride and field
+offset are derived from the selected MEM-004 `Layout`, so callers cannot widen
+or shift a field by accident. Typed resolution returns the block ID, layout
+type, field name, exact address, field width, row/field/relative offsets and
+effective alignment. Guest 7 hunger resolves to relative offset 89
+(`7*12 + 5`), absolute `4096 + 89 = 4185` with width 1.
+
+A `Pointer` records its id, region id, base, region start/length, layout type,
+layout generation, stride and element count. `validatePointer` checks the
+pointer's generation, region liveness/bounds and stride before an access.
+Unmapped regions, replaced bounds, edited layout generations, pointer bases
+outside the region, a span crossing the region end, or a pointer base that
+disagrees with the live base register fail with `stale-pointer`,
+`pointer-out-of-range`, `misaligned-layout-base`, `address-overflow`, `layout-mismatch` or
+`pointer-base-mismatch`. No register, byte or initialization bit changes on a
+fault.
+
+`memoryCatalogue()` publishes twelve profile-supported typed forms:
+`load.u8/s8/u16/s16/u32/s32` and `store.u8/s8/u16/s16/u32/s32`. Portable
+rendering uses `ldub/ldb/lduh/ldh/lduw/ldw` and
+`stb/stb/sth/sth/stw/stw`; AArch64 renders `ldrb/ldrsb/ldrh/ldrsh/ldr/ldrsw`
+and `strb/strh/str`, while RV64 renders `lbu/lb/lhu/lh/lwu/lw` and
+`sb/sh/sw`. Validation rejects unavailable profiles, unsupported widths,
+bad registers and any typed access whose requested width differs from the
+field width (`width-mismatch`), so a store can never silently emit wider than
+requested. The runtime applies MEM-003 alignment and byte-order policy through
+the existing `loadWithPolicy`/`storeValueWithPolicy` paths. Saturation is
+explicit rather than an implicit truncation: `saturateValue(254, 1, 0)` stays
+254, `saturatingAdd(254, 1, 1, 0)` yields 255, and further increments clamp at
+255.

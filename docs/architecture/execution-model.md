@@ -162,3 +162,26 @@ program therefore returns `RunResult.stop == "budget"` promptly, which is
 reported as `timeout: execution budget exhausted` and earns no stars. The
 evaluator is pure and `check_academy` stores only positive-star snapshots, so a
 timeout leaves the current program and the saved best attempt intact.
+
+
+## Bounded memory execution (MEM-006, 2026-12-19)
+
+`src/execution.bv` adds a separate `MemorySession`, `MemoryAccessEvent`,
+`MemoryStepResult` and `executeMemory(session, instruction, pointer)` API
+alongside the existing RUN-001 `Session` (which remains unchanged for legacy
+programs). `MemorySession` carries the profile, immutable `AddressSpace`,
+selected `Layout`, layout type/generation and logical registers. `executeMemory`
+validates the address expression, memory form and pointer before any state is
+published, resolves the typed/raw address, then invokes MEM-003's
+`loadWithPolicy` or `storeValueWithPolicy` under the selected profile policy.
+
+A successful step returns the new session and a `MemoryAccessEvent` containing
+the instruction ID, block ID, layout type, field name, address, width, op key,
+read/written bits and the exact `MemoryDelta`. A fault returns `ok == false`, a
+typed code such as `stale-pointer`, `invalid-scale`, `address-overflow`,
+`width-mismatch` or `misaligned-access`, and leaves registers, pages,
+initialization masks and neighbor bytes unchanged. The focused suite seeds a
+complete surrounding 12-byte guest record plus adjacent bytes, reads hunger
+254 through a pointer and typed expression, increments with `saturatingAdd` to
+255, stores one byte and verifies the complete 36-byte window and every other
+field across Portable, AArch64 and RV64.

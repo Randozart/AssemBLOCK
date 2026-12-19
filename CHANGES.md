@@ -23,3 +23,11 @@ Added SAVE-002 local persistence: debounced generation autosave with verified re
 ## 2026-12-18 14:30 CET
 
 Removed the browser workarounds for Briev GAP-2026-12-17-07/08/09 after the fixed compiler branch landed: project/storage decimal fields use `to_int` after canonical validation, the 16 KiB JSON-parser guard and **Large draft** state are gone, and transactions consume typed `SaveAttempt`/`RecoveryAttempt`/`ImportAttempt` values instead of primitive status snapshots. The 512-instruction browser autosave, reload, export and paste-import path is covered end to end.
+
+
+## 2026-12-19 10:00 CET
+
+Added MEM-006 typed address and pointer operands. Raw checked LEA expressions,
+layout-typed field expressions, pointer liveness/generation checks, profile
+load/store catalogue and emission, explicit saturating arithmetic helpers and
+bounded memory execution with exact record-preservation tests.

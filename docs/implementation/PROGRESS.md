@@ -717,3 +717,32 @@ Final verification — `make test` passed: 6/6 format tests, **117/117 Briev tes
 Result — MEM-005 is complete: optional validated project layout persistence, pure layout preview diff/affected-use API, reorder/width/alignment draft controls, field/padding byte ruler, apply/undo/autosave/reopen, hidden-profile track behavior and repairable blocked deletion are all verified. `nextId` and existing project fixtures are unchanged when layout data is absent; default sample layouts use stable slug ids.
 
 Next — `MEM-006` (`packages/memory.md#mem-006`), *Address and pointer operands*.
+
+## MEM-006 · active · 2026-12-19T10:00:21+01:00 · codex
+
+Baseline and plan — `5a7ef2d` (MEM-005 complete); clean tracked tree; plan [mem-006-address-pointer-operands](../plans/2026-12-19-100021-mem-006-address-pointer-operands.md).
+Scope — typed address expressions, pointer liveness checks, profile-supported load/store validation/rendering and bounded memory execution with saturation helpers; preserve existing RUN-001 sessions, legacy instruction encodings and project fixtures.
+Checks — focused Briev checks and new memory tests pending; full `make test`, docs check, syntax/diff checks and Praetor pending.
+Evidence — portable label `mem-006-address-pointer-operands`; logs remain private outside the checkout.
+Blockers — none.
+Next — implement `src/instructions.bv`, `src/emit.bv`, `src/execution.bv` and `tests/memory/address-pointer.bv`, then run focused and full gates.
+
+## MEM-006 · review · 2026-12-19T10:11:00+01:00 · codex
+
+Baseline and plan — `5a7ef2d` (MEM-005 complete); plan [mem-006-address-pointer-operands](../plans/2026-12-19-100021-mem-006-address-pointer-operands.md).
+Changed files — `src/instructions.bv`, `src/emit.bv`, `src/execution.bv`, `tests/memory/address-pointer.bv`, `Makefile`, architecture docs, README and `CHANGES.md`.
+Behavior — `AddressExpression` raw/typed forms resolve through a shared `addressPlan`; typed guest 7 hunger maps to block `block-guest`, layout `guest`, field `hunger`, relative offset 89 (address 4185) and width 1. Checked scale/overflow resolution, `Pointer` liveness checks, 12 profile-supported load/store forms, width-mismatch rejection, target-specific emission with explicit address scratches and explicit `saturateValue`/`saturatingAdd` helpers are implemented. `executeMemory` runs over the immutable MEM-003 space and returns block/field events plus exact deltas; the focused test reads hunger 254, saturates +1 to 255, stores one byte and verifies the full 36-byte surrounding region across Portable, AArch64 and RV64.
+Checks — focused `brievc check` on modules/tests, `tests/memory/address-pointer.bv` 7/7, full Briev suite 124/124 across 18 suites, `make build`, `node tools/check-format.cjs`, `node docs/implementation/check.cjs --test`, `node --check smoke.cjs` and `praetor validate --warn` passed. Chromium smoke was not runnable in the sandbox and still needs the escalated full `make test` gate.
+Evidence — portable label `mem-006-address-pointer-operands`; local logs remain outside the checkout.
+Blockers — none in code; full Chromium/QEMU smoke gate pending.
+Next — freeze the review state, run escalated `make test` and final checks, then record done.
+
+## MEM-006 · done · 2026-12-19T10:13:00+01:00 · codex
+
+Baseline and plan — `5a7ef2d` (MEM-005 complete); clean baseline plus this package; plan [mem-006-address-pointer-operands](../plans/2026-12-19-100021-mem-006-address-pointer-operands.md).
+Changed files — `src/instructions.bv`, `src/emit.bv`, `src/execution.bv`, `tests/memory/address-pointer.bv`, `Makefile`, `docs/architecture/memory-model.md`, `docs/architecture/instruction-model.md`, `docs/architecture/execution-model.md`, `docs/architecture/source-generation.md`, `README.md`, `CHANGES.md`, queue/handoff records and the plan.
+Behavior — implemented typed and raw `AddressExpression` planning/resolution with block/layout/field identity, checked raw scales/overflow, layout-typed guest 7 hunger at relative 89/address 4185, `Pointer` liveness tokens that reject stale/unmapped/generation-mismatched bases and layout mismatches, twelve profile-supported load/store forms with width-mismatch refusal, explicit `saturateValue`/`saturatingAdd` helpers, profile-specific source emission with explicit address scratches and `executeMemory` over the immutable MEM-003 space returning block/field access events and exact deltas. The preservation test loads hunger 254, saturates +1 to 255 and stores one byte while comparing a complete 36-byte surrounding window on Portable, AArch64 and RV64.
+Checks — focused Briev checks and `tests/memory/address-pointer.bv` 7/7; full `make test` passed 6/6 format tests, 124/124 Briev tests across 18 suites, 20 legacy byte-exact fixtures with 38 QEMU AArch64/RV64 target runs, and all Chromium smoke checks (including MEM-005 layout, FLOW-002, DBG-001 and Academy); `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `git diff --check` and `praetor validate --warn` passed.
+Evidence — portable label `mem-006-address-pointer-operands`; complete logs remain private outside the checkout.
+Blockers — none. The MEM-006 layer is intentionally not yet wired into the browser canvas or project schema; MEM-007 owns the memory inspector/UI integration and the existing v1 project fixtures remain byte-identical.
+Next — MEM-007 (`packages/memory.md#mem-007`), *Memory inspector*, or DEF-001 on the independent branch.

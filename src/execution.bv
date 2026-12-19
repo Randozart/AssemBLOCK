@@ -13,13 +13,35 @@ import {
     findBodyIndex
 } from "./program.bv";
 import {
+    AddressPlan,
     EvalResult,
+    MemoryInstruction,
+    MemoryOpSpec,
+    Pointer,
+    RegisterValues,
+    ResolvedAddress,
+    addressPlan,
     canonicalBits,
     evaluateEncoded,
+    memoryLookup,
+    memoryStoreBits,
+    resolveAddress,
     signednessSupported,
+    validateMemoryOp,
     widthSupported
 } from "./instructions.bv";
 import { validateDocument } from "./edits.bv";
+import { AccessProfile, accessProfile } from "./profiles.bv";
+import { Layout, maxLayoutBytes, layoutOneFault: oneFault } from "./layout.bv";
+import {
+    AddressSpace,
+    LoadedValue,
+    MemoryDelta,
+    StoreResult,
+    loadWithPolicy,
+    memoryOneFault: oneFault,
+    storeValueWithPolicy
+} from "./memory.bv";
 import {
     FlowCursor,
     FlowResult,
@@ -894,4 +916,424 @@ defn replayPrefix(document: Document, fixture: Fixture, limits: Limits, blocks: 
         false => state.stop,
     };
     term execStateWithStop(state, stop);
+};
+
+// ── MEM-006: bounded memory execution over typed address/pointer operands ──
+
+struct MemorySession {
+    profile: Int;
+    space: AddressSpace;
+    layout: Layout;
+    layoutTypeId: String;
+    layoutGeneration: Int;
+    r0: Int;
+    r1: Int;
+    halted: Bool;
+    error: String;
+};
+
+struct MemoryAccessEvent {
+    instructionId: String;
+    blockId: String;
+    layoutTypeId: String;
+    fieldName: String;
+    address: Int;
+    width: Int;
+    op: String;
+    readBits: Int;
+    writtenBits: Int;
+    delta: MemoryDelta;
+};
+
+struct MemoryStepResult {
+    session: MemorySession;
+    access: MemoryAccessEvent;
+    ok: Bool;
+    fault: String;
+    message: String;
+};
+
+defn emptyMemoryDelta() -> MemoryDelta {
+    let bytes: List<Int> = [];
+    let initialized: List<Bool> = [];
+    term MemoryDelta {
+        regionId: "",
+        address: 0,
+        width: 0,
+        beforeBytes: bytes,
+        beforeInitialized: initialized,
+        afterBytes: bytes,
+    };
+};
+
+defn emptyMemoryAccess(
+    instruction: MemoryInstruction,
+    address: Int,
+    width: Int
+) -> MemoryAccessEvent {
+    term MemoryAccessEvent {
+        instructionId: instruction.id,
+        blockId: instruction.blockId,
+        layoutTypeId: instruction.address.layoutTypeId,
+        fieldName: instruction.address.fieldName,
+        address: address,
+        width: width,
+        op: instruction.op,
+        readBits: 0,
+        writtenBits: 0,
+        delta: emptyMemoryDelta(),
+    };
+};
+
+defn makeMemorySession(
+    profile: Int,
+    space: AddressSpace,
+    layoutValue: Layout,
+    layoutTypeId: String,
+    layoutGeneration: Int,
+    r0: Int,
+    r1: Int
+) -> MemorySession {
+    term MemorySession {
+        profile: profile,
+        space: space,
+        layout: layoutValue,
+        layoutTypeId: layoutTypeId,
+        layoutGeneration: layoutGeneration,
+        r0: r0,
+        r1: r1,
+        halted: false,
+        error: "",
+    };
+};
+
+defn memorySessionFault(
+    session: MemorySession,
+    instruction: MemoryInstruction,
+    code: String,
+    message: String,
+    address: Int,
+    width: Int
+) -> MemoryStepResult {
+    let stopped: MemorySession = MemorySession {
+        profile: session.profile,
+        space: session.space,
+        layout: session.layout,
+        layoutTypeId: session.layoutTypeId,
+        layoutGeneration: session.layoutGeneration,
+        r0: session.r0,
+        r1: session.r1,
+        halted: true,
+        error: message,
+    };
+    term MemoryStepResult {
+        session: stopped,
+        access: emptyMemoryAccess(instruction, address, width),
+        ok: false,
+        fault: code,
+        message: message,
+    };
+};
+
+defn memoryDiagnostic(code: String, message: String, subject: String) -> Diagnostic {
+    term Diagnostic { code: code, message: message, subject: subject };
+};
+
+defn regionStartById(space: AddressSpace, regionId: String) -> Int {
+    foreach region in space.regions {
+        when region.id == regionId { term region.start; };
+    };
+    term 0 - 1;
+};
+
+defn regionLengthById(space: AddressSpace, regionId: String) -> Int {
+    foreach region in space.regions {
+        when region.id == regionId { term region.length; };
+    };
+    term 0;
+};
+
+// Validate the pointer's liveness token against the current space and layout.
+// The token is stale when its generation, region identity or layout stride
+// changed; the access is rejected before any register, byte or flag is written.
+defn validatePointer(
+    pointer: Pointer,
+    space: AddressSpace,
+    layoutValue: Layout,
+    layoutTypeId: String,
+    layoutGeneration: Int
+) -> List<Diagnostic> {
+    let errors: List<Diagnostic> = [];
+    when pointer.id::Length == 0 {
+        errors <- memoryDiagnostic(
+            "missing-pointer",
+            "A pointer access needs a nonempty pointer id.",
+            pointer.regionId
+        );
+        term errors;
+    };
+    when pointer.layoutTypeId != layoutTypeId
+        || pointer.layoutGeneration != layoutGeneration
+        || pointer.stride != layoutValue.stride {
+        errors <- memoryDiagnostic(
+            "stale-pointer",
+            "The pointer was created for a different layout generation or stride.",
+            pointer.id
+        );
+        term errors;
+    };
+    let regionStart: Int = regionStartById(space, pointer.regionId);
+    when regionStart < 0 {
+        errors <- memoryDiagnostic(
+            "stale-pointer",
+            "The pointer's region is no longer mapped.",
+            pointer.id
+        );
+        term errors;
+    };
+    let regionLength: Int = regionLengthById(space, pointer.regionId);
+    when regionStart != pointer.regionStart || regionLength != pointer.regionLength {
+        errors <- memoryDiagnostic(
+            "stale-pointer",
+            "The pointer's region was replaced with different bounds.",
+            pointer.id
+        );
+        term errors;
+    };
+    when pointer.base < 0 || pointer.base < regionStart {
+        errors <- memoryDiagnostic(
+            "pointer-out-of-range",
+            "The pointer base lies outside its region.",
+            pointer.id
+        );
+        term errors;
+    };
+    when pointer.count <= 0 {
+        errors <- memoryDiagnostic(
+            "invalid-pointer",
+            "A pointer needs a positive element count.",
+            pointer.id
+        );
+        term errors;
+    };
+    when pointer.stride <= 0 {
+        errors <- memoryDiagnostic(
+            "invalid-pointer",
+            "A pointer needs a positive layout stride.",
+            pointer.id
+        );
+        term errors;
+    };
+    when pointer.count > maxLayoutBytes() / pointer.stride {
+        errors <- memoryDiagnostic(
+            "address-overflow",
+            "The pointer's array span overflows the supported byte range.",
+            pointer.id
+        );
+        term errors;
+    };
+    let span: Int = pointer.count * pointer.stride;
+    let regionEnd: Int = regionStart + regionLength;
+    when pointer.base > maxLayoutBytes() - span || pointer.base + span > regionEnd {
+        errors <- memoryDiagnostic(
+            "pointer-out-of-range",
+            "The pointer's array span crosses the region end.",
+            pointer.id
+        );
+        term errors;
+    };
+    when layoutValue.strictAlignment && layoutValue.maxAlignment > 1
+        && pointer.base % layoutValue.maxAlignment != 0 {
+        errors <- memoryDiagnostic(
+            "misaligned-layout-base",
+            "The pointer base does not satisfy the layout's strict alignment.",
+            pointer.id
+        );
+    };
+    term errors;
+};
+
+defn sessionRegisterValue(session: MemorySession, register: Int) -> Int {
+    when register == 0 { term session.r0; };
+    term session.r1;
+};
+
+// Execute one typed load or store over the immutable memory space. Successful
+// events publish block/layout/field identity and exact byte deltas; faults
+// leave registers, bytes and initialization masks unchanged.
+defn executeMemory(
+    session: MemorySession,
+    instruction: MemoryInstruction,
+    pointer: Pointer
+) -> MemoryStepResult {
+    when session.halted {
+        term memorySessionFault(
+            session, instruction, "halted", "The memory session is already halted.", 0, 0
+        );
+    };
+    let planned: Result<AddressPlan, List<Diagnostic>> = addressPlan(
+        instruction.address, session.layout
+    );
+    let plan: AddressPlan = match planned {
+        Ok(value) => value,
+        Err(errors) => {
+            let first: Diagnostic = match errors::Length {
+                0 => memoryDiagnostic("invalid-address", "Address resolution failed.", instruction.id),
+                _ => errors[0],
+            };
+            term memorySessionFault(
+                session, instruction, first.code, first.message, 0, 0
+            );
+        },
+    };
+    when plan.typed && instruction.address.layoutTypeId != session.layoutTypeId {
+        term memorySessionFault(
+            session,
+            instruction,
+            "layout-mismatch",
+            "The typed address belongs to a different layout type than the session.",
+            0,
+            plan.width
+        );
+    };
+    let opSpec: MemoryOpSpec = memoryLookup(instruction.op, session.profile);
+    let opErrors: List<Diagnostic> = validateMemoryOp(
+        opSpec, instruction, plan, session.profile
+    );
+    when opErrors::Length > 0 {
+        let first: Diagnostic = opErrors[0];
+        term memorySessionFault(
+            session, instruction, first.code, first.message, 0, 0
+        );
+    };
+    when pointer.id::Length > 0 {
+        let pointerErrors: List<Diagnostic> = validatePointer(
+            pointer,
+            session.space,
+            session.layout,
+            session.layoutTypeId,
+            session.layoutGeneration
+        );
+        when pointerErrors::Length > 0 {
+            let first: Diagnostic = pointerErrors[0];
+            term memorySessionFault(
+                session, instruction, first.code, first.message, 0, 0
+            );
+        };
+    };
+    let registers: RegisterValues = RegisterValues { r0: session.r0, r1: session.r1 };
+    let resolvedResult: Result<ResolvedAddress, List<Diagnostic>> = resolveAddress(
+        instruction.address, registers, session.layout
+    );
+    let resolved: ResolvedAddress = match resolvedResult {
+        Ok(value) => value,
+        Err(errors) => {
+            let first: Diagnostic = match errors::Length {
+                0 => memoryDiagnostic("invalid-address", "Address resolution failed.", instruction.id),
+                _ => errors[0],
+            };
+            term memorySessionFault(
+                session, instruction, first.code, first.message, 0, 0
+            );
+        },
+    };
+    when pointer.id::Length > 0 && resolved.base != pointer.base {
+        term memorySessionFault(
+            session,
+            instruction,
+            "pointer-base-mismatch",
+            "The base register does not match the pointer's live base address.",
+            resolved.address,
+            opSpec.width
+        );
+    };
+    let profileInfo: AccessProfile = accessProfile(session.profile);
+
+    when opSpec.isStore {
+        let rawValue: Int = sessionRegisterValue(session, instruction.register);
+        let bits: Int = memoryStoreBits(rawValue, opSpec.width);
+        let stored: Result<StoreResult, List<Diagnostic>> = storeValueWithPolicy(
+            session.space, resolved.address, bits, opSpec.width, profileInfo
+        );
+        let outcome: StoreResult = match stored {
+            Ok(value) => value,
+            Err(errors) => {
+                let first: Diagnostic = errors[0];
+                term memorySessionFault(
+                    session, instruction, first.code, first.message,
+                    resolved.address, opSpec.width
+                );
+            },
+        };
+        let nextSession: MemorySession = MemorySession {
+            profile: session.profile,
+            space: outcome.space,
+            layout: session.layout,
+            layoutTypeId: session.layoutTypeId,
+            layoutGeneration: session.layoutGeneration,
+            r0: session.r0,
+            r1: session.r1,
+            halted: false,
+            error: "",
+        };
+        let access: MemoryAccessEvent = MemoryAccessEvent {
+            instructionId: instruction.id,
+            blockId: resolved.blockId,
+            layoutTypeId: resolved.layoutTypeId,
+            fieldName: resolved.fieldName,
+            address: resolved.address,
+            width: opSpec.width,
+            op: opSpec.key,
+            readBits: 0,
+            writtenBits: bits,
+            delta: outcome.delta,
+        };
+        term MemoryStepResult {
+            session: nextSession, access: access, ok: true, fault: "", message: "",
+        };
+    };
+
+    let loaded: Result<LoadedValue, List<Diagnostic>> = loadWithPolicy(
+        session.space, resolved.address, opSpec.width, opSpec.signedness, profileInfo
+    );
+    let value: LoadedValue = match loaded {
+        Ok(inner) => inner,
+        Err(errors) => {
+            let first: Diagnostic = errors[0];
+            term memorySessionFault(
+                session, instruction, first.code, first.message,
+                resolved.address, opSpec.width
+            );
+        },
+    };
+    let nextR0: Int = session.r0;
+    let nextR1: Int = session.r1;
+    when instruction.register == 0 { nextR0 = value.value; };
+    when instruction.register == 1 { nextR1 = value.value; };
+    let nextSession: MemorySession = MemorySession {
+        profile: session.profile,
+        space: session.space,
+        layout: session.layout,
+        layoutTypeId: session.layoutTypeId,
+        layoutGeneration: session.layoutGeneration,
+        r0: nextR0,
+        r1: nextR1,
+        halted: false,
+        error: "",
+    };
+    let access: MemoryAccessEvent = MemoryAccessEvent {
+        instructionId: instruction.id,
+        blockId: resolved.blockId,
+        layoutTypeId: resolved.layoutTypeId,
+        fieldName: resolved.fieldName,
+        address: resolved.address,
+        width: opSpec.width,
+        op: opSpec.key,
+        readBits: value.bits,
+        writtenBits: 0,
+        delta: emptyMemoryDelta(),
+    };
+    term MemoryStepResult {
+        session: nextSession, access: access, ok: true, fault: "", message: "",
+    };
 };

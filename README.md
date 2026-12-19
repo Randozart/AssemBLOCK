@@ -293,3 +293,16 @@ Deleting a referenced field is rejected with a repairable diagnostic and
 leaves the last valid saved layout unchanged; **Reset draft** restores it.
 Target profile labels follow the existing hidden-until-added architecture
 track visibility.
+
+
+## Typed memory operands (MEM-006)
+
+The core engine now exposes `AddressExpression`, raw `base + index*scale +
+displacement` resolution, layout-typed field resolution, pointer liveness
+checks and profile-supported load/store forms (`load.u8` … `store.s32`).
+`resolveAddress` maps guest 7 hunger to byte `4185` (`base + 89`) with width 1,
+and `executeMemory` performs policy-aware reads/writes over the immutable
+sparse memory space. Explicit `saturateValue`/`saturatingAdd` helpers clamp
+254 + 1 to 255 without widening a store. This layer is pure and testable; the
+browser memory inspector and its reconnect to the shared simulator remain
+MEM-007.

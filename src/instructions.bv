@@ -5,6 +5,14 @@
 import { contains, to_string } from "std/string";
 import { Diagnostic } from "./program.bv";
 import { RegisterSpec, logicalRegisterSpec } from "./profiles.bv";
+import {
+    FieldAddress,
+    Layout,
+    fieldAddress,
+    fieldAt,
+    indexedOffset,
+    maxLayoutBytes
+} from "./layout.bv";
 
 struct OpSpec {
     key: String;
@@ -866,4 +874,696 @@ defn searchMatches(key: String, query: String) -> Bool {
     let opSpec: OpSpec = lookup(key, 0);
     when !opSpec.known { term false; };
     term contains(opSpec.search, query);
+};
+
+// ── MEM-006: typed address expressions, pointers and memory forms ──────────
+
+struct RegisterValues {
+    r0: Int;
+    r1: Int;
+};
+
+// form 0 is a raw LEA (base + index*scale + displacement), with scale restricted
+// to the architectural 1/2/4/8 set. form 1 is a typed layout field expression:
+// stride and field offset come from the selected Layout, so scale/displacement
+// are canonical zero while the resolved facts carry the derived values.
+struct AddressExpression {
+    blockId: String;
+    form: Int;
+    baseReg: Int;
+    indexReg: Int;
+    indexImmediate: Int;
+    scale: Int;
+    displacement: Int;
+    layoutTypeId: String;
+    fieldName: String;
+    count: Int;
+};
+
+struct AddressPlan {
+    typed: Bool;
+    scale: Int;
+    displacement: Int;
+    width: Int;
+    fieldName: String;
+    layoutTypeId: String;
+    effectiveAlignment: Int;
+    constantOffset: Int;
+    hasIndexRegister: Bool;
+    indexImmediate: Int;
+};
+
+struct ResolvedAddress {
+    blockId: String;
+    address: Int;
+    width: Int;
+    fieldName: String;
+    layoutTypeId: String;
+    base: Int;
+    index: Int;
+    scale: Int;
+    displacement: Int;
+    rowOffset: Int;
+    fieldOffset: Int;
+    relativeOffset: Int;
+    effectiveAlignment: Int;
+    typed: Bool;
+};
+
+struct MemoryInstruction {
+    id: String;
+    blockId: String;
+    op: String;
+    register: Int;
+    address: AddressExpression;
+};
+
+struct MemoryOpSpec {
+    key: String;
+    mnemonic: String;
+    width: Int;
+    signedness: Int;
+    isStore: Bool;
+    profileMask: Int;
+    aarch64: String;
+    riscv64: String;
+    portable: String;
+    search: String;
+    known: Bool;
+    available: Bool;
+};
+
+// A pointer is an explicit liveness token for a layout-typed region. The base
+// register must still carry `base`; generation, region bounds and stride are
+// checked before an access so unmapped, remapped or edited layouts fail loudly.
+struct Pointer {
+    id: String;
+    regionId: String;
+    base: Int;
+    regionStart: Int;
+    regionLength: Int;
+    layoutTypeId: String;
+    layoutGeneration: Int;
+    stride: Int;
+    count: Int;
+};
+
+defn addressError(code: String, message: String, subject: String) -> Diagnostic {
+    term Diagnostic { code: code, message: message, subject: subject };
+};
+
+defn oneAddressError(code: String, message: String, subject: String) -> List<Diagnostic> {
+    let errors: List<Diagnostic> = [];
+    errors <- addressError(code, message, subject);
+    term errors;
+};
+
+defn memoryWidthSupported(width: Int) -> Bool {
+    term width == 1 || width == 2 || width == 4;
+};
+
+defn validAddressScale(scale: Int) -> Bool {
+    term scale == 1 || scale == 2 || scale == 4 || scale == 8;
+};
+
+defn memoryRegisterValue(
+    registers: RegisterValues,
+    register: Int,
+    role: String
+) -> Result<Int, List<Diagnostic>> {
+    when register == 0 { term Ok(registers.r0); };
+    when register == 1 { term Ok(registers.r1); };
+    term Err(oneAddressError(
+        "invalid-register",
+        role + " register must be r0 or r1.",
+        to_string(register)
+    ));
+};
+
+defn checkedAddressAdd(
+    left: Int,
+    right: Int,
+    subject: String
+) -> Result<Int, List<Diagnostic>> {
+    when left < 0 || right < 0 {
+        term Err(oneAddressError(
+            "invalid-address",
+            "An address calculation cannot use a negative term.",
+            subject
+        ));
+    };
+    when left > maxLayoutBytes() - right {
+        term Err(oneAddressError(
+            "address-overflow",
+            "The computed address exceeds the supported byte range.",
+            subject
+        ));
+    };
+    term Ok(left + right);
+};
+
+defn checkedSignedOffset(
+    base: Int,
+    displacement: Int,
+    subject: String
+) -> Result<Int, List<Diagnostic>> {
+    when base < 0 {
+        term Err(oneAddressError(
+            "invalid-address",
+            "A computed address cannot be negative.",
+            subject
+        ));
+    };
+    when displacement >= 0 {
+        term checkedAddressAdd(base, displacement, subject);
+    };
+    let magnitude: Int = 0 - displacement;
+    when base < magnitude {
+        term Err(oneAddressError(
+            "address-underflow",
+            "The displacement would make the address negative.",
+            subject
+        ));
+    };
+    term Ok(base - magnitude);
+};
+
+defn checkedIndexScale(
+    index: Int,
+    scale: Int,
+    subject: String
+) -> Result<Int, List<Diagnostic>> {
+    when index < 0 {
+        term Err(oneAddressError(
+            "invalid-address",
+            "An array or memory index cannot be negative.",
+            subject
+        ));
+    };
+    when scale <= 0 {
+        term Err(oneAddressError(
+            "invalid-scale",
+            "Address scale must be 1, 2, 4 or 8 bytes for raw expressions.",
+            subject
+        ));
+    };
+    when index > maxLayoutBytes() / scale {
+        term Err(oneAddressError(
+            "address-overflow",
+            "The scaled index exceeds the supported byte range.",
+            subject
+        ));
+    };
+    term Ok(index * scale);
+};
+
+// Derive the byte formula and field facts from a typed address expression.
+// Emission uses the same plan as execution, so a field width or stride cannot
+// drift between source lowering, validation and the simulator.
+defn addressPlan(
+    expression: AddressExpression,
+    layoutValue: Layout
+) -> Result<AddressPlan, List<Diagnostic>> {
+    when expression.form != 0 && expression.form != 1 {
+        term Err(oneAddressError(
+            "invalid-address-expression",
+            "Address expression form must be raw (0) or typed (1).",
+            expression.blockId
+        ));
+    };
+    let hasIndexRegister: Bool = expression.indexReg >= 0;
+    when hasIndexRegister && expression.indexReg != 0 && expression.indexReg != 1 {
+        term Err(oneAddressError(
+            "invalid-index-register",
+            "Index register must be r0 or r1 when present.",
+            expression.blockId
+        ));
+    };
+    when !hasIndexRegister && expression.indexImmediate < 0 {
+        term Err(oneAddressError(
+            "invalid-address-expression",
+            "An immediate index cannot be negative.",
+            expression.blockId
+        ));
+    };
+
+    when expression.form == 1 {
+        when expression.layoutTypeId::Length == 0 || expression.fieldName::Length == 0 {
+            term Err(oneAddressError(
+                "invalid-address-expression",
+                "A typed address needs a layout type and field name.",
+                expression.blockId
+            ));
+        };
+        when expression.scale != 0 || expression.displacement != 0 {
+            term Err(oneAddressError(
+                "invalid-address-expression",
+                "Typed field expressions derive scale and displacement from the layout.",
+                expression.blockId
+            ));
+        };
+        let selected: Result<FieldAddress, List<Diagnostic>> = fieldAddress(
+            layoutValue,
+            0,
+            0,
+            1,
+            expression.fieldName
+        );
+        let field: FieldAddress = match selected {
+            Ok(value) => value,
+            Err(_) => {
+                let plain: Result<FieldAddress, List<Diagnostic>> = fieldAt(
+                    layoutValue, expression.fieldName
+                );
+                match plain {
+                    Ok(value) => value,
+                    Err(errors) => { term Err(errors); },
+                }
+            },
+        };
+        when !memoryWidthSupported(field.width) {
+            term Err(oneAddressError(
+                "unsupported-access-width",
+                "Memory forms support one, two or four-byte fields; "
+                    + expression.fieldName + " is " + to_string(field.width) + " bytes.",
+                expression.fieldName
+            ));
+        };
+        let probeIndex: Int = 0;
+        when !hasIndexRegister { probeIndex = expression.indexImmediate; };
+        let row: Result<Int, List<Diagnostic>> = indexedOffset(
+            layoutValue, probeIndex, expression.count
+        );
+        match row {
+            Ok(_) => {},
+            Err(errors) => { term Err(errors); },
+        };
+        let constantOffset: Int = 0;
+        when !hasIndexRegister {
+            let scaled: Result<Int, List<Diagnostic>> = checkedIndexScale(
+                expression.indexImmediate, layoutValue.stride, expression.blockId
+            );
+            let product: Int = match scaled {
+                Ok(value) => value,
+                Err(errors) => { term Err(errors); },
+            };
+            let combined: Result<Int, List<Diagnostic>> = checkedAddressAdd(
+                product, field.fieldOffset, expression.blockId
+            );
+            constantOffset = match combined {
+                Ok(value) => value,
+                Err(errors) => { term Err(errors); },
+            };
+        };
+        term Ok(AddressPlan {
+            typed: true,
+            scale: layoutValue.stride,
+            displacement: field.fieldOffset,
+            width: field.width,
+            fieldName: field.fieldName,
+            layoutTypeId: expression.layoutTypeId,
+            effectiveAlignment: field.effectiveAlignment,
+            constantOffset: constantOffset,
+            hasIndexRegister: hasIndexRegister,
+            indexImmediate: expression.indexImmediate,
+        });
+    };
+
+    when expression.layoutTypeId::Length > 0 || expression.fieldName::Length > 0 {
+        term Err(oneAddressError(
+            "invalid-address-expression",
+            "A raw address expression cannot name a layout field.",
+            expression.blockId
+        ));
+    };
+    when !validAddressScale(expression.scale) {
+        term Err(oneAddressError(
+            "invalid-scale",
+            "Raw address scale must be 1, 2, 4 or 8 bytes.",
+            expression.blockId
+        ));
+    };
+    let constantOffset: Int = expression.displacement;
+    when !hasIndexRegister {
+        let scaled: Result<Int, List<Diagnostic>> = checkedIndexScale(
+            expression.indexImmediate, expression.scale, expression.blockId
+        );
+        let product: Int = match scaled {
+            Ok(value) => value,
+            Err(errors) => { term Err(errors); },
+        };
+        when expression.displacement >= 0 {
+            let combined: Result<Int, List<Diagnostic>> = checkedAddressAdd(
+                product, expression.displacement, expression.blockId
+            );
+            constantOffset = match combined {
+                Ok(value) => value,
+                Err(errors) => { term Err(errors); },
+            };
+        };
+        when expression.displacement < 0 {
+            let magnitude: Int = 0 - expression.displacement;
+            when magnitude > maxLayoutBytes() {
+                term Err(oneAddressError(
+                    "address-overflow",
+                    "The displacement exceeds the supported byte range.",
+                    expression.blockId
+                ));
+            };
+            constantOffset = product - magnitude;
+        };
+    };
+    term Ok(AddressPlan {
+        typed: false,
+        scale: expression.scale,
+        displacement: expression.displacement,
+        width: 0,
+        fieldName: "",
+        layoutTypeId: "",
+        effectiveAlignment: 1,
+        constantOffset: constantOffset,
+        hasIndexRegister: hasIndexRegister,
+        indexImmediate: expression.indexImmediate,
+    });
+};
+
+// Resolve an address expression against register values and the selected
+// layout. Typed expressions delegate array indexing and field identity to
+// MEM-004's fieldAddress; raw expressions perform checked non-wrapping
+// arithmetic over the browser-safe byte range.
+defn resolveAddress(
+    expression: AddressExpression,
+    registers: RegisterValues,
+    layoutValue: Layout
+) -> Result<ResolvedAddress, List<Diagnostic>> {
+    let planned: Result<AddressPlan, List<Diagnostic>> = addressPlan(expression, layoutValue);
+    let plan: AddressPlan = match planned {
+        Ok(value) => value,
+        Err(errors) => { term Err(errors); },
+    };
+    let baseResult: Result<Int, List<Diagnostic>> = memoryRegisterValue(
+        registers, expression.baseReg, "Base"
+    );
+    let base: Int = match baseResult {
+        Ok(value) => value,
+        Err(errors) => { term Err(errors); },
+    };
+    when base < 0 {
+        term Err(oneAddressError(
+            "invalid-address",
+            "Base address register holds a negative value.",
+            expression.blockId
+        ));
+    };
+    let index: Int = expression.indexImmediate;
+    when expression.indexReg >= 0 {
+        let indexResult: Result<Int, List<Diagnostic>> = memoryRegisterValue(
+            registers, expression.indexReg, "Index"
+        );
+        index = match indexResult {
+            Ok(value) => value,
+            Err(errors) => { term Err(errors); },
+        };
+    };
+    when index < 0 {
+        term Err(oneAddressError(
+            "invalid-address",
+            "Index register or immediate cannot be negative.",
+            expression.blockId
+        ));
+    };
+
+    when plan.typed {
+        let located: Result<FieldAddress, List<Diagnostic>> = fieldAddress(
+            layoutValue,
+            base,
+            index,
+            expression.count,
+            expression.fieldName
+        );
+        let field: FieldAddress = match located {
+            Ok(value) => value,
+            Err(errors) => { term Err(errors); },
+        };
+        term Ok(ResolvedAddress {
+            blockId: expression.blockId,
+            address: field.address,
+            width: field.width,
+            fieldName: field.fieldName,
+            layoutTypeId: expression.layoutTypeId,
+            base: field.base,
+            index: field.index,
+            scale: layoutValue.stride,
+            displacement: field.fieldOffset,
+            rowOffset: field.rowOffset,
+            fieldOffset: field.fieldOffset,
+            relativeOffset: field.relativeOffset,
+            effectiveAlignment: field.effectiveAlignment,
+            typed: true,
+        });
+    };
+
+    let scaled: Result<Int, List<Diagnostic>> = checkedIndexScale(
+        index, plan.scale, expression.blockId
+    );
+    let product: Int = match scaled {
+        Ok(value) => value,
+        Err(errors) => { term Err(errors); },
+    };
+    let basePlus: Result<Int, List<Diagnostic>> = checkedAddressAdd(
+        base, product, expression.blockId
+    );
+    let partial: Int = match basePlus {
+        Ok(value) => value,
+        Err(errors) => { term Err(errors); },
+    };
+    let finalAddress: Result<Int, List<Diagnostic>> = checkedSignedOffset(
+        partial, plan.displacement, expression.blockId
+    );
+    let addressValue: Int = match finalAddress {
+        Ok(value) => value,
+        Err(errors) => { term Err(errors); },
+    };
+    term Ok(ResolvedAddress {
+        blockId: expression.blockId,
+        address: addressValue,
+        width: 0,
+        fieldName: "",
+        layoutTypeId: "",
+        base: base,
+        index: index,
+        scale: plan.scale,
+        displacement: plan.displacement,
+        rowOffset: 0,
+        fieldOffset: 0,
+        relativeOffset: addressValue - base,
+        effectiveAlignment: 1,
+        typed: false,
+    });
+};
+
+defn memoryOpRow(
+    key: String,
+    mnemonic: String,
+    width: Int,
+    signedness: Int,
+    isStore: Bool,
+    aarch64: String,
+    riscv64: String,
+    portable: String,
+    search: String
+) -> MemoryOpSpec {
+    term MemoryOpSpec {
+        key: key,
+        mnemonic: mnemonic,
+        width: width,
+        signedness: signedness,
+        isStore: isStore,
+        profileMask: 3,
+        aarch64: aarch64,
+        riscv64: riscv64,
+        portable: portable,
+        search: search,
+        known: true,
+        available: true,
+    };
+};
+
+defn memoryCatalogue() -> List<MemoryOpSpec> {
+    let ops: List<MemoryOpSpec> = [];
+    ops <- memoryOpRow(
+        "load.u8", "ldub", 1, 0, false, "ldrb", "lbu", "ldub", "load byte unsigned zero extend"
+    );
+    ops <- memoryOpRow(
+        "load.s8", "ldb", 1, 1, false, "ldrsb", "lb", "ldb", "load byte signed sign extend"
+    );
+    ops <- memoryOpRow(
+        "load.u16", "lduh", 2, 0, false, "ldrh", "lhu", "lduh", "load halfword unsigned"
+    );
+    ops <- memoryOpRow(
+        "load.s16", "ldh", 2, 1, false, "ldrsh", "lh", "ldh", "load halfword signed"
+    );
+    ops <- memoryOpRow(
+        "load.u32", "lduw", 4, 0, false, "ldr", "lwu", "lduw", "load word unsigned"
+    );
+    ops <- memoryOpRow(
+        "load.s32", "ldw", 4, 1, false, "ldrsw", "lw", "ldw", "load word signed"
+    );
+    ops <- memoryOpRow(
+        "store.u8", "stb", 1, 0, true, "strb", "sb", "stb", "store byte unsigned"
+    );
+    ops <- memoryOpRow(
+        "store.s8", "stb", 1, 1, true, "strb", "sb", "stb", "store byte signed"
+    );
+    ops <- memoryOpRow(
+        "store.u16", "sth", 2, 0, true, "strh", "sh", "sth", "store halfword unsigned"
+    );
+    ops <- memoryOpRow(
+        "store.s16", "sth", 2, 1, true, "strh", "sh", "sth", "store halfword signed"
+    );
+    ops <- memoryOpRow(
+        "store.u32", "stw", 4, 0, true, "str", "sw", "stw", "store word unsigned"
+    );
+    ops <- memoryOpRow(
+        "store.s32", "stw", 4, 1, true, "str", "sw", "stw", "store word signed"
+    );
+    term ops;
+};
+
+defn withMemoryAvailability(opSpec: MemoryOpSpec, profile: Int) -> MemoryOpSpec {
+    let available: Bool = profileSupports(opSpec.profileMask, profile);
+    term MemoryOpSpec {
+        key: opSpec.key,
+        mnemonic: opSpec.mnemonic,
+        width: opSpec.width,
+        signedness: opSpec.signedness,
+        isStore: opSpec.isStore,
+        profileMask: opSpec.profileMask,
+        aarch64: opSpec.aarch64,
+        riscv64: opSpec.riscv64,
+        portable: opSpec.portable,
+        search: opSpec.search,
+        known: true,
+        available: available,
+    };
+};
+
+defn memoryLookup(key: String, profile: Int) -> MemoryOpSpec {
+    foreach opSpec in memoryCatalogue() {
+        when opSpec.key == key { term withMemoryAvailability(opSpec, profile); };
+    };
+    term MemoryOpSpec {
+        key: key,
+        mnemonic: "",
+        width: 0,
+        signedness: 0,
+        isStore: false,
+        profileMask: 0,
+        aarch64: "",
+        riscv64: "",
+        portable: "",
+        search: "",
+        known: false,
+        available: false,
+    };
+};
+
+defn memorySearchMatches(key: String, query: String) -> Bool {
+    let opSpec: MemoryOpSpec = memoryLookup(key, 0);
+    when !opSpec.known { term false; };
+    term contains(opSpec.search, query);
+};
+
+defn validateMemoryOp(
+    opSpec: MemoryOpSpec,
+    instruction: MemoryInstruction,
+    plan: AddressPlan,
+    profile: Int
+) -> List<Diagnostic> {
+    let errors: List<Diagnostic> = [];
+    when !opSpec.known {
+        errors <- addressError(
+            "unknown-memory-op",
+            "Unknown load/store form: " + instruction.op,
+            instruction.id
+        );
+        term errors;
+    };
+    when !opSpec.available {
+        errors <- addressError(
+            "unavailable-profile",
+            "Memory form " + opSpec.key + " is unavailable for this profile.",
+            instruction.id
+        );
+    };
+    when instruction.register != 0 && instruction.register != 1 {
+        errors <- addressError(
+            "bad-register-class",
+            "Memory value register must be r0 or r1.",
+            instruction.id
+        );
+    };
+    when !memoryWidthSupported(opSpec.width) {
+        errors <- addressError(
+            "unsupported-access-width",
+            "Memory forms support one, two or four-byte accesses.",
+            instruction.id
+        );
+    };
+    when plan.typed && plan.width != opSpec.width {
+        errors <- addressError(
+            "width-mismatch",
+            "Typed memory access width must match field '" + plan.fieldName
+                + "' (" + to_string(plan.width) + " bytes).",
+            instruction.id
+        );
+    };
+    term errors;
+};
+
+// Saturating arithmetic is explicit: it is a pure helper used by the
+// simulator and later arithmetic lowering, not an implicit store truncation.
+defn saturateValue(value: Int, width: Int, signedness: Int) -> Int {
+    when width == 1 {
+        when signedness == 1 {
+            when value < 0 - 128 { term 0 - 128; };
+            when value > 127 { term 127; };
+            term value;
+        };
+        when value < 0 { term 0; };
+        when value > 255 { term 255; };
+        term value;
+    };
+    when width == 2 {
+        when signedness == 1 {
+            when value < 0 - 32768 { term 0 - 32768; };
+            when value > 32767 { term 32767; };
+            term value;
+        };
+        when value < 0 { term 0; };
+        when value > 65535 { term 65535; };
+        term value;
+    };
+    when width == 4 && signedness == 1 {
+        when value < 0 - 2147483648 { term 0 - 2147483648; };
+        when value > 2147483647 { term 2147483647; };
+        term value;
+    };
+    when width == 4 && signedness == 0 {
+        when value < 0 { term 0; };
+        when value > 4294967295 { term 4294967295; };
+        term value;
+    };
+    term value;
+};
+
+defn saturatingAdd(value: Int, delta: Int, width: Int, signedness: Int) -> Int {
+    term saturateValue(value + delta, width, signedness);
+};
+
+defn memoryStoreBits(value: Int, width: Int) -> Int {
+    when width == 1 { term value & 255; };
+    when width == 2 { term value & 65535; };
+    when width == 4 { term value & 4294967295; };
+    term value;
 };

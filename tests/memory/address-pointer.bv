@@ -1,0 +1,449 @@
+// MEM-006: typed layout-aware address expressions, pointer liveness, profile
+// load/store forms, saturating arithmetic and record-preserving execution.
+import { unwrap } from "std/result";
+import { Diagnostic } from "../../src/program.bv";
+import {
+    FieldSpec,
+    Layout,
+    layout,
+    layoutOneFault: oneFault,
+    maxLayoutBytes
+} from "../../src/layout.bv";
+import {
+    AddressExpression,
+    MemoryInstruction,
+    Pointer,
+    RegisterValues,
+    ResolvedAddress,
+    addressPlan,
+    memoryCatalogue,
+    memoryLookup,
+    memorySearchMatches,
+    memoryStoreBits,
+    resolveAddress,
+    saturateValue,
+    saturatingAdd,
+    validateMemoryOp
+} from "../../src/instructions.bv";
+import {
+    MemorySession,
+    MemoryStepResult,
+    executeMemory,
+    makeMemorySession,
+    validatePointer
+} from "../../src/execution.bv";
+import {
+    AddressSpace,
+    LoadedValue,
+    StoreResult,
+    loadWithPolicy,
+    map,
+    memoryOneFault: oneFault,
+    newAddressSpace,
+    ramRegion,
+    storeWithPolicy,
+    unmap
+} from "../../src/memory.bv";
+import { accessProfile } from "../../src/profiles.bv";
+import { emitMemory, renderMemoryInstruction } from "../../src/emit.bv";
+
+defn fieldSpec(name: String, width: Int, alignment: Int) -> FieldSpec {
+    term FieldSpec { name: name, width: width, alignment: alignment };
+};
+
+defn teachingFields() -> List<FieldSpec> {
+    let fields: List<FieldSpec> = [];
+    fields <- fieldSpec("position_x", 2, 2);
+    fields <- fieldSpec("position_y", 2, 2);
+    fields <- fieldSpec("happiness", 1, 1);
+    fields <- fieldSpec("hunger", 1, 1);
+    fields <- fieldSpec("energy", 1, 1);
+    fields <- fieldSpec("state", 1, 1);
+    fields <- fieldSpec("money", 4, 4);
+    term fields;
+};
+
+defn teachingLayout(profile: Int) -> Layout {
+    term unwrap(layout(teachingFields(), "natural", profile));
+};
+
+defn guestHungerExpression() -> AddressExpression {
+    term AddressExpression {
+        blockId: "block-guest",
+        form: 1,
+        baseReg: 1,
+        indexReg: 0 - 1,
+        indexImmediate: 7,
+        scale: 0,
+        displacement: 0,
+        layoutTypeId: "guest",
+        fieldName: "hunger",
+        count: 10,
+    };
+};
+
+defn guestFieldExpression(fieldName: String) -> AddressExpression {
+    term AddressExpression {
+        blockId: "block-guest",
+        form: 1,
+        baseReg: 1,
+        indexReg: 0 - 1,
+        indexImmediate: 7,
+        scale: 0,
+        displacement: 0,
+        layoutTypeId: "guest",
+        fieldName: fieldName,
+        count: 10,
+    };
+};
+
+defn rawExpression(
+    indexReg: Int,
+    indexImmediate: Int,
+    scale: Int,
+    displacement: Int
+) -> AddressExpression {
+    term AddressExpression {
+        blockId: "block-raw",
+        form: 0,
+        baseReg: 1,
+        indexReg: indexReg,
+        indexImmediate: indexImmediate,
+        scale: scale,
+        displacement: displacement,
+        layoutTypeId: "",
+        fieldName: "",
+        count: 0,
+    };
+};
+
+defn resolveFault(result: Result<ResolvedAddress, List<Diagnostic>>) -> String {
+    term match result {
+        Ok(_) => "",
+        Err(errors) => match errors::Length {
+            0 => "",
+            _ => errors[0].code,
+        },
+    };
+};
+
+defn renderFault(result: Result<String, List<Diagnostic>>) -> String {
+    term match result {
+        Ok(_) => "",
+        Err(errors) => match errors::Length {
+            0 => "",
+            _ => errors[0].code,
+        },
+    };
+};
+
+defn pointerFault(errors: List<Diagnostic>) -> String {
+    when errors::Length == 0 { term ""; };
+    term errors[0].code;
+};
+
+defn oneByte(value: Int) -> List<Int> {
+    let bytes: List<Int> = [];
+    bytes <- value;
+    term bytes;
+};
+
+defn seedByte(index: Int) -> Int {
+    when index == 17 { term 254; };
+    term (index * 7 + 3) % 256;
+};
+
+defn seedSurrounding(space: AddressSpace, profile: Int) -> AddressSpace {
+    let current: AddressSpace = space;
+    foreach i in 0..36 {
+        let stored: StoreResult = unwrap(storeWithPolicy(
+            current,
+            4168 + i,
+            oneByte(seedByte(i)),
+            accessProfile(profile)
+        ));
+        current = stored.space;
+    };
+    term current;
+};
+
+defn readRange(space: AddressSpace, profile: Int, start: Int, count: Int) -> List<Int> {
+    let bytes: List<Int> = [];
+    foreach i in 0..count {
+        let loaded: LoadedValue = unwrap(loadWithPolicy(
+            space, start + i, 1, 0, accessProfile(profile)
+        ));
+        bytes <- loaded.bits;
+    };
+    term bytes;
+};
+
+defn recordsMatch(before: List<Int>, after: List<Int>) -> Bool {
+    when before::Length != after::Length { term false; };
+    let matched: Bool = true;
+    foreach i in 0..before::Length {
+        let expected: Int = before[i];
+        when i == 17 { expected = 255; };
+        when after[i] != expected { matched = false; };
+    };
+    term matched;
+};
+
+defn guestPointer() -> Pointer {
+    term Pointer {
+        id: "ptr-guest",
+        regionId: "ram",
+        base: 4096,
+        regionStart: 4096,
+        regionLength: 256,
+        layoutTypeId: "guest",
+        layoutGeneration: 1,
+        stride: 12,
+        count: 10,
+    };
+};
+
+test memory_catalogue_exposes_profile_forms {
+    expect memoryCatalogue()::Length >= 12;
+    expect memoryLookup("load.u8", 0).known;
+    expect memoryLookup("load.u8", 0).available;
+    expect memoryLookup("load.u8", 1).available;
+    expect memoryLookup("load.u8", 2).available;
+    expect !memoryLookup("load.u8", 3).available;
+    expect memoryLookup("store.u8", 1).aarch64 == "strb";
+    expect memoryLookup("load.s8", 2).riscv64 == "lb";
+    expect !memoryLookup("missing.form", 0).known;
+    expect memorySearchMatches("load.u8", "byte");
+};
+
+test typed_address_maps_guest_hunger_to_block_and_field {
+    let layoutValue: Layout = teachingLayout(1);
+    let registers: RegisterValues = RegisterValues { r0: 0, r1: 4096 };
+    let resolved: ResolvedAddress = unwrap(resolveAddress(
+        guestHungerExpression(), registers, layoutValue
+    ));
+    expect resolved.blockId == "block-guest";
+    expect resolved.layoutTypeId == "guest";
+    expect resolved.fieldName == "hunger";
+    expect resolved.address == 4185;
+    expect resolved.base == 4096;
+    expect resolved.index == 7;
+    expect resolved.scale == 12;
+    expect resolved.displacement == 5;
+    expect resolved.rowOffset == 84;
+    expect resolved.fieldOffset == 5;
+    expect resolved.relativeOffset == 89;
+    expect resolved.width == 1;
+    expect resolved.effectiveAlignment == 1;
+    expect resolved.typed;
+};
+
+test raw_addresses_validate_scale_and_overflow {
+    let layoutValue: Layout = teachingLayout(1);
+    let registers: RegisterValues = RegisterValues { r0: 3, r1: 4096 };
+    let resolved: ResolvedAddress = unwrap(resolveAddress(
+        rawExpression(0, 0, 4, 8), registers, layoutValue
+    ));
+    expect resolved.address == 4116;
+    expect resolved.blockId == "block-raw";
+    expect resolved.typed == false;
+    expect resolved.width == 0;
+
+    expect resolveFault(resolveAddress(rawExpression(0, 0, 3, 0), registers, layoutValue))
+        == "invalid-scale";
+
+    let overflowRegisters: RegisterValues = RegisterValues { r0: 1, r1: maxLayoutBytes() };
+    expect resolveFault(resolveAddress(
+        rawExpression(0, 0, 8, 0), overflowRegisters, layoutValue
+    )) == "address-overflow";
+};
+
+test stale_unmapped_and_mismatched_pointers_are_rejected {
+    let layoutValue: Layout = teachingLayout(1);
+    let mapped: AddressSpace = unwrap(map(
+        newAddressSpace("ram", 16),
+        ramRegion("ram", "RAM", 4096, 256)
+    ));
+    let pointer: Pointer = guestPointer();
+    expect validatePointer(pointer, mapped, layoutValue, "guest", 1)::Length == 0;
+    expect pointerFault(validatePointer(pointer, mapped, layoutValue, "guest", 2))
+        == "stale-pointer";
+
+    let instruction: MemoryInstruction = MemoryInstruction {
+        id: "load-guest",
+        blockId: "block-guest",
+        op: "load.u8",
+        register: 0,
+        address: guestHungerExpression(),
+    };
+    let staleSession: MemorySession = makeMemorySession(
+        1, mapped, layoutValue, "guest", 2, 0, 4096
+    );
+    let staleStep: MemoryStepResult = executeMemory(staleSession, instruction, pointer);
+    expect staleStep.ok == false;
+    expect staleStep.fault == "stale-pointer";
+    expect staleStep.session.r0 == 0;
+    expect staleStep.session.r1 == 4096;
+
+    let mismatched: MemorySession = makeMemorySession(
+        1, mapped, layoutValue, "guest", 1, 0, 4100
+    );
+    let mismatchStep: MemoryStepResult = executeMemory(mismatched, instruction, pointer);
+    expect mismatchStep.ok == false;
+    expect mismatchStep.fault == "pointer-base-mismatch";
+
+    let wrongLayout: MemorySession = makeMemorySession(
+        1, mapped, layoutValue, "guest-compiler", 1, 0, 4096
+    );
+    let layoutStep: MemoryStepResult = executeMemory(wrongLayout, instruction, pointer);
+    expect layoutStep.ok == false;
+    expect layoutStep.fault == "layout-mismatch";
+
+    let unmapped: AddressSpace = unwrap(unmap(mapped, "ram"));
+    expect pointerFault(validatePointer(pointer, unmapped, layoutValue, "guest", 1))
+        == "stale-pointer";
+};
+
+test hunger_read_saturate_store_preserves_surrounding_record {
+    let profiles: List<Int> = [];
+    profiles <- 0;
+    profiles <- 1;
+    profiles <- 2;
+    foreach profile in profiles {
+        let layoutValue: Layout = teachingLayout(profile);
+        let mapped: AddressSpace = unwrap(map(
+            newAddressSpace("ram", 16),
+            ramRegion("ram", "RAM", 4096, 256)
+        ));
+        let space: AddressSpace = seedSurrounding(mapped, profile);
+        let before: List<Int> = readRange(space, profile, 4168, 36);
+        let pointer: Pointer = guestPointer();
+        let session: MemorySession = makeMemorySession(
+            profile, space, layoutValue, "guest", 1, 0, 4096
+        );
+        let loadInstruction: MemoryInstruction = MemoryInstruction {
+            id: "load-hunger",
+            blockId: "block-guest",
+            op: "load.u8",
+            register: 0,
+            address: guestHungerExpression(),
+        };
+        let loaded: MemoryStepResult = executeMemory(session, loadInstruction, pointer);
+        expect loaded.ok;
+        expect loaded.session.r0 == 254;
+        expect loaded.session.r1 == 4096;
+        expect loaded.access.address == 4185;
+        expect loaded.access.width == 1;
+        expect loaded.access.blockId == "block-guest";
+        expect loaded.access.fieldName == "hunger";
+        expect loaded.access.readBits == 254;
+
+        let increased: Int = saturatingAdd(loaded.session.r0, 1, 1, 0);
+        expect increased == 255;
+        let storeSession: MemorySession = MemorySession {
+            profile: loaded.session.profile,
+            space: loaded.session.space,
+            layout: loaded.session.layout,
+            layoutTypeId: loaded.session.layoutTypeId,
+            layoutGeneration: loaded.session.layoutGeneration,
+            r0: increased,
+            r1: loaded.session.r1,
+            halted: false,
+            error: "",
+        };
+        let storeInstruction: MemoryInstruction = MemoryInstruction {
+            id: "store-hunger",
+            blockId: "block-guest",
+            op: "store.u8",
+            register: 0,
+            address: guestHungerExpression(),
+        };
+        let stored: MemoryStepResult = executeMemory(storeSession, storeInstruction, pointer);
+        expect stored.ok;
+        expect stored.session.r0 == 255;
+        expect stored.access.address == 4185;
+        expect stored.access.width == 1;
+        expect stored.access.writtenBits == 255;
+        expect stored.access.delta.width == 1;
+        expect stored.access.delta.afterBytes[0] == 255;
+
+        let after: List<Int> = readRange(stored.session.space, profile, 4168, 36);
+        expect recordsMatch(before, after);
+    };
+};
+
+test memory_emission_matches_profile_and_never_widens_store {
+    let layoutValue: Layout = teachingLayout(1);
+    let load: MemoryInstruction = MemoryInstruction {
+        id: "load-hunger",
+        blockId: "block-guest",
+        op: "load.u8",
+        register: 0,
+        address: guestHungerExpression(),
+    };
+    expect unwrap(renderMemoryInstruction(load, layoutValue, 0))
+        == "ldub r0, [r1 + guest[7].hunger]";
+    expect unwrap(renderMemoryInstruction(load, layoutValue, 1))
+        == "add x16, x1, #89\nldrb w0, [x16]";
+    expect unwrap(renderMemoryInstruction(load, layoutValue, 2))
+        == "addi t0, a1, 89\nlbu a0, 0(t0)";
+
+    let store: MemoryInstruction = MemoryInstruction {
+        id: "store-hunger",
+        blockId: "block-guest",
+        op: "store.u8",
+        register: 0,
+        address: guestHungerExpression(),
+    };
+    expect unwrap(renderMemoryInstruction(store, layoutValue, 0))
+        == "stb r0, [r1 + guest[7].hunger]";
+    expect unwrap(renderMemoryInstruction(store, layoutValue, 1))
+        == "add x16, x1, #89\nstrb w0, [x16]";
+    expect unwrap(renderMemoryInstruction(store, layoutValue, 2))
+        == "addi t0, a1, 89\nsb a0, 0(t0)";
+
+    let tooNarrow: MemoryInstruction = MemoryInstruction {
+        id: "store-mismatch",
+        blockId: "block-guest",
+        op: "store.u8",
+        register: 0,
+        address: guestFieldExpression("position_x"),
+    };
+    expect renderFault(renderMemoryInstruction(tooNarrow, layoutValue, 1))
+        == "width-mismatch";
+
+    let badScale: MemoryInstruction = MemoryInstruction {
+        id: "bad-scale",
+        blockId: "block-raw",
+        op: "load.u8",
+        register: 0,
+        address: rawExpression(0, 0, 3, 0),
+    };
+    expect renderFault(renderMemoryInstruction(badScale, layoutValue, 1))
+        == "invalid-scale";
+
+    let badProfile: MemoryInstruction = load;
+    expect renderFault(renderMemoryInstruction(badProfile, layoutValue, 3))
+        == "unavailable-profile";
+
+    let instructions: List<MemoryInstruction> = [];
+    instructions <- load;
+    let emitted = emitMemory(instructions, layoutValue, ["aarch64", "unknown"]);
+    expect emitted.portable == "ldub r0, [r1 + guest[7].hunger]";
+    expect emitted.profiles::Length == 1;
+    expect emitted.profiles[0].profile == "aarch64";
+    expect emitted.profiles[0].source == "add x16, x1, #89\nldrb w0, [x16]";
+    expect emitted.diagnostics::Length == 1;
+    expect emitted.diagnostics[0].code == "unsupported-profile";
+};
+
+test saturation_helpers_clamp_before_store {
+    expect saturateValue(254, 1, 0) == 254;
+    expect saturatingAdd(254, 1, 1, 0) == 255;
+    expect saturatingAdd(255, 1, 1, 0) == 255;
+    expect saturatingAdd(0, 0 - 1, 1, 0) == 0;
+    expect saturatingAdd(127, 1, 1, 1) == 127;
+    expect saturatingAdd(0 - 128, 0 - 1, 1, 1) == 0 - 128;
+    expect memoryStoreBits(0 - 1, 1) == 255;
+    expect memoryStoreBits(0 - 1, 2) == 65535;
+};
