@@ -447,3 +447,8 @@ reconstructs the same state non-destructively for deterministic replay.
 `memorySnapshotForHistory` and `memorySessionFromHistory` in
 `src/execution.bv` connect the MEM-006 memory session to this history. This
 package adds the engine API; no history workbench UI is added yet.
+
+## License
+
+AssemBLOCK is licensed under the GNU General Public License, version 2 only
+(`GPL-2.0-only`). See [`LICENSE`](LICENSE) for the complete license text.

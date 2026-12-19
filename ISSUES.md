@@ -195,4 +195,4 @@ A single string replacement encoded only the first newline. The RBV download bui
 - **Minimal shape:** a transaction whose `foreach` source is a nested struct-field list rather than a typed local or range aborts in lowering with `foreach iterable must be a range, a String/Blob, or a vector field with the iterable contract ... got Applied("List", [Custom("Body")])`.
 - **Workaround and risk:** bind the nested list to a typed local first or use indexed loops over `0..list::Length`. PROJ-001 also keeps module reconciliation loops on indexed access. The workaround is verified by the full build and browser smoke, but future transaction code must remember this constraint.
 - **Closing regression:** a WASM/RBV txn fixture must compile and iterate nested `List<Struct>` fields without panicking, then the local indexed-loop workarounds can be simplified.
-- **GitHub:** not filed.
+- **GitHub:** https://github.com/Randozart/briev-lang/issues/327
