@@ -19,12 +19,16 @@ import {
     ProjectAsset,
     ProjectFixture,
     ProjectLimits,
-    ProjectModule,
     decode,
     defaultProjectLimits,
     encode,
     validateProject
 } from "./project.bv";
+import {
+    ProjectModule,
+    emptyModuleImports,
+    moduleHasBody
+} from "./modules.bv";
 
 const STORAGE_SCHEMA: Int = 1;
 const DEFAULT_QUOTA_BYTES: Int = 16777216;
@@ -519,7 +523,9 @@ defn emptyRecoveredProject() -> Project {
     let bodies: List<Body> = [];
     bodies <- Body { id: "2", kind: "entry", name: "shipment", instructions: instructions };
     let modules: List<ProjectModule> = [];
-    modules <- ProjectModule { id: "1", name: "main", bodies: bodies };
+    modules <- ProjectModule {
+        id: "1", name: "main", path: "", imports: emptyModuleImports(), bodies: bodies,
+    };
     let definitions: List<Definition> = [];
     let profiles: List<String> = [];
     let fixtures: List<ProjectFixture> = [];
@@ -702,6 +708,81 @@ defn recover(state: StorageState, projectId: String) -> RecoveryOutcome {
 
 // ── Document adapter with stable module identity ───────────────────────────
 
+// Preserve the full module partition while reconstructing body contents from
+// the live flattened Document. Newly extracted bodies (for example inline or
+// callable definitions) belong to the active module. This prevents a multi-file
+// project from silently collapsing to one module on autosave.
+defn projectFromDocumentWithModules(
+    document: Document,
+    modules: List<ProjectModule>,
+    entryBodyId: String,
+    activeModuleId: String,
+    profiles: List<String>,
+    fixtures: List<ProjectFixture>,
+    assets: List<ProjectAsset>,
+    layouts: List<LayoutType>,
+    layoutUses: List<LayoutUse>
+) -> Result<Project, List<Diagnostic>>
+{
+    when modules::Length == 0 {
+        term Err([storageDiagnostic("missing-module", "A project needs at least one module.")]);
+    };
+    when entryBodyId::Length == 0 || entryBodyId::Length > STORAGE_MAX_ID_DIGITS {
+        term Err([storageDiagnostic("invalid-entry", "The project entry body id is not valid.")]);
+    };
+    let activeExists: Bool = false;
+    foreach module in modules {
+        when module.id == activeModuleId { activeExists = true; };
+    };
+    let targetModuleId: String = activeModuleId;
+    when !activeExists { targetModuleId = modules[0].id; };
+    let nextNumber: Int = document.nextId;
+    let updated: List<ProjectModule> = [];
+    foreach module in modules {
+        let moduleNumber: Int = to_int(module.id);
+        when moduleNumber >= nextNumber { nextNumber = moduleNumber + 1; };
+        let currentBodies: List<Body> = [];
+        foreach templateBody in module.bodies {
+            foreach currentBody in document.bodies {
+                when currentBody.id == templateBody.id {
+                    currentBodies <- currentBody;
+                };
+            };
+        };
+        when module.id == targetModuleId {
+            foreach currentBody in document.bodies {
+                let alreadyOwned: Bool = false;
+                foreach other in modules {
+                    when moduleHasBody(other, currentBody.id) { alreadyOwned = true; };
+                };
+                when !alreadyOwned { currentBodies <- currentBody; };
+            };
+        };
+        updated <- ProjectModule {
+            id: module.id,
+            name: module.name,
+            path: module.path,
+            imports: module.imports,
+            bodies: currentBodies,
+        };
+    };
+    let project: Project = Project {
+        schema: 1,
+        nextId: to_string(nextNumber),
+        entry: entryBodyId,
+        modules: updated,
+        definitions: document.definitions,
+        profiles: profiles,
+        fixtures: fixtures,
+        assets: assets,
+        layouts: layouts,
+        layoutUses: layoutUses,
+    };
+    let errors: List<Diagnostic> = validateProject(project, defaultProjectLimits());
+    when errors::Length > 0 { term Err(errors); };
+    term Ok(project);
+};
+
 // Keep the live adapter's module id and project high-water mark stable across
 // saves. Document.nextId may lag behind the project module id on first save;
 // the project nextId is raised past both, and projectToDocument restores it.
@@ -723,7 +804,10 @@ defn projectFromDocumentStableWithLayouts(
     let nextNumber: Int = document.nextId;
     when nextNumber <= moduleNumber { nextNumber = moduleNumber + 1; };
     let modules: List<ProjectModule> = [];
-    modules <- ProjectModule { id: moduleId, name: moduleName, bodies: document.bodies };
+    modules <- ProjectModule {
+        id: moduleId, name: moduleName, path: "", imports: emptyModuleImports(),
+        bodies: document.bodies,
+    };
     let project: Project = Project {
         schema: 1,
         nextId: to_string(nextNumber),

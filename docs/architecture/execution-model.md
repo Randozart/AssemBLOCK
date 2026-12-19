@@ -273,3 +273,13 @@ the target harness. `ExecState` exposes `profile`, `stackPointer` and
 call/return sequence deterministically. Browser smoke checks a nested call's
 result and stack restoration, and the AArch64/RV64 QEMU harness also validates
 stack pointer restoration and callee-saved register survival.
+
+## Multi-module project execution (PROJ-001, 2026-12-19)
+
+`projectToDocument` flattens validated modules in dependency-first resolution
+order while keeping the project entry body authoritative. Cross-module calls
+therefore enter the existing definition expansion and callable ABI machinery
+unchanged. Opening another module in Developer changes only the active editor
+body; the project entry, execution root and autosave export remain tied to
+`projectEntryBodyId`. Switching modules or returning to Academy resets the
+execution readout so it can never describe the previously opened body.

@@ -29,15 +29,27 @@ import {
     ProjectAsset,
     ProjectFixture,
     ProjectLimits,
-    ProjectModule,
     decode,
     defaultProjectLimits,
     documentToProject,
     documentToProjectAuto,
     encode,
+    projectResolution,
     projectToDocument,
     validateProject
 } from "../src/project.bv";
+import {
+    ModuleImport,
+    ProjectModule,
+    emptyModuleImports,
+    makeModuleImport
+} from "../src/modules.bv";
+import {
+    Fixture,
+    prepare,
+    run,
+    starterLimits
+} from "../src/execution.bv";
 
 defn shipmentJson() -> String {
     term "{\n  \"schema\": 1,\n  \"nextId\": \"5\",\n  \"entry\": \"2\",\n  \"modules\": [\n    {\n      \"id\": \"1\",\n      \"name\": \"main\",\n      \"bodies\": [\n        {\n          \"id\": \"2\",\n          \"kind\": \"entry\",\n          \"name\": \"shipment\",\n          \"exit\": \"ret\",\n          \"instructions\": [\n            {\"id\":\"3\",\"op\":\"mov\",\"args\":[{\"reg\":\"r0\"},{\"imm\":\"6\"}],\"overrides\":{}},\n            {\"id\":\"4\",\"op\":\"add\",\"args\":[{\"reg\":\"r0\"},{\"reg\":\"r0\"},{\"reg\":\"r0\"}],\"overrides\":{}}\n          ]\n        }\n      ]\n    }\n  ],\n  \"profiles\": [],\n  \"fixtures\": [],\n  \"assets\": []\n}\n";
@@ -73,6 +85,7 @@ defn tightLimits(maxBytes: Int, maxDepth: Int, maxInstructions: Int) -> ProjectL
         maxBytes: maxBytes,
         maxDepth: maxDepth,
         maxModules: 16,
+        maxModuleImports: 64,
         maxBodies: 256,
         maxInstructions: maxInstructions,
         maxDefinitions: 128,
@@ -101,7 +114,9 @@ defn projectWithAsset(path: String, digest: String, size: String) -> Project {
     let bodies: List<Body> = [];
     bodies <- Body { id: "2", kind: "entry", name: "shipment", instructions: instructions };
     let modules: List<ProjectModule> = [];
-    modules <- ProjectModule { id: "1", name: "main", bodies: bodies };
+    modules <- ProjectModule {
+        id: "1", name: "main", path: "", imports: emptyModuleImports(), bodies: bodies,
+    };
     let definitions: List<Definition> = [];
     let profiles: List<String> = [];
     let fixtures: List<ProjectFixture> = [];
@@ -217,7 +232,9 @@ test round_trips_rich_v1_extensions {
     bodies <- Body { id: "2", kind: "entry", name: "shipment", instructions: entryInstructions };
     bodies <- Body { id: "10", kind: "inline", name: "Double", instructions: inlineInstructions };
     let modules: List<ProjectModule> = [];
-    modules <- ProjectModule { id: "1", name: "main", bodies: bodies };
+    modules <- ProjectModule {
+        id: "1", name: "main", path: "", imports: emptyModuleImports(), bodies: bodies,
+    };
     let definitions: List<Definition> = [];
     let noParameters: List<Parameter> = [];
     definitions <- Definition { id: "6", name: "Double", bodyId: "10", parameters: noParameters };
@@ -687,4 +704,172 @@ test callable_definition_kind_round_trips_through_v1_project {
     let restored: Result<Document, List<Diagnostic>> = projectToDocument(unwrap(decoded));
     expect is_ok(restored);
     expect unwrap(restored).bodies[1].kind == "callable";
+};
+
+defn twoModuleProject() -> Project {
+    let mainInstructions: List<Instruction> = [];
+    mainInstructions <- Instruction {
+        id: "3", kind: 1, dst: 0, lhs: 0, rhs: 0, literal: 6,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+    mainInstructions <- Instruction {
+        id: "4", kind: 10, dst: 65536, lhs: 0, rhs: 0, literal: 1,
+        overrideMask: 0, symbol: "8", authored: "",
+    };
+    let mathInstructions: List<Instruction> = [];
+    mathInstructions <- Instruction {
+        id: "7", kind: 2, dst: 2, lhs: 2, rhs: 2, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+    let mainBodies: List<Body> = [];
+    mainBodies <- Body { id: "2", kind: "entry", name: "shipment", instructions: mainInstructions };
+    let mathBodies: List<Body> = [];
+    mathBodies <- Body {
+        id: "6", kind: "callable", name: "Double", instructions: mathInstructions,
+    };
+    let mainImports: List<ModuleImport> = [];
+    mainImports <- makeModuleImport("5", "math");
+    let modules: List<ProjectModule> = [];
+    modules <- ProjectModule {
+        id: "1", name: "main", path: "src/main.bad", imports: mainImports, bodies: mainBodies,
+    };
+    modules <- ProjectModule {
+        id: "5", name: "Math", path: "src/math.bad", imports: emptyModuleImports(),
+        bodies: mathBodies,
+    };
+    let parameters: List<Parameter> = [];
+    parameters <- Parameter { name: "x", typeName: "reg" };
+    let definitions: List<Definition> = [];
+    definitions <- Definition { id: "8", name: "Double", bodyId: "6", parameters: parameters };
+    let profiles: List<String> = [];
+    profiles <- "aarch64";
+    let fixtures: List<ProjectFixture> = [];
+    let assets: List<ProjectAsset> = [];
+    assets <- ProjectAsset { path: "assets/level.bin", sha256: DIGEST64, size: "1" };
+    let layouts: List<LayoutType> = [];
+    let layoutUses: List<LayoutUse> = [];
+    term Project {
+        schema: 1, nextId: "9", entry: "2", modules: modules,
+        definitions: definitions, profiles: profiles, fixtures: fixtures, assets: assets,
+        layouts: layouts, layoutUses: layoutUses,
+    };
+};
+
+defn projectReplaceModule(
+    project: Project,
+    moduleId: String,
+    newName: String,
+    newPath: String,
+    newImports: List<ModuleImport>
+) -> Project {
+    let modules: List<ProjectModule> = [];
+    foreach module in project.modules {
+        when module.id == moduleId {
+            modules <- ProjectModule {
+                id: module.id, name: newName, path: newPath,
+                imports: newImports, bodies: module.bodies,
+            };
+        };
+        when module.id != moduleId { modules <- module; };
+    };
+    term Project {
+        schema: project.schema, nextId: project.nextId, entry: project.entry,
+        modules: modules, definitions: project.definitions,
+        profiles: project.profiles, fixtures: project.fixtures,
+        assets: project.assets, layouts: project.layouts,
+        layoutUses: project.layoutUses,
+    };
+};
+
+defn runProjectDocument(document: Document) -> Int {
+    let fixture: Fixture = Fixture { r0: 0, r1: 0, width: 32, signedness: 1 };
+    let result = run(prepare(document, fixture, starterLimits()), 1, 100);
+    term result.session.r0;
+};
+
+test multi_module_project_round_trips_resolves_and_executes {
+    let project: Project = twoModuleProject();
+    let encoded: Result<String, List<Diagnostic>> = encode(project);
+    expect is_ok(encoded);
+    let text: String = unwrap(encoded);
+    expect contains(text, "\"path\": \"src/main.bad\"");
+    expect contains(text, "\"imports\": [");
+    expect contains(text, "\"module\":\"5\"");
+    expect contains(text, "\"alias\":\"math\"");
+
+    let decoded: Result<Project, List<Diagnostic>> = decode(text, defaultProjectLimits());
+    expect is_ok(decoded);
+    let restored: Project = unwrap(decoded);
+    expect restored.modules::Length == 2;
+    expect restored.modules[0].path == "src/main.bad";
+    expect restored.modules[0].imports[0].moduleId == "5";
+    expect restored.modules[0].imports[0].alias == "math";
+    expect restored.modules[1].path == "src/math.bad";
+
+    let resolved = projectResolution(restored);
+    expect resolved.diagnostics::Length == 0;
+    expect resolved.graph.order[0] == "5";
+    expect resolved.graph.order[1] == "1";
+    expect resolved.qualifiedNames[0].text == "Math.Double";
+
+    let document: Document = unwrap(projectToDocument(restored));
+    expect document.entryBodyId == "2";
+    expect document.bodies::Length == 2;
+    expect document.bodies[0].id == "6";
+    expect document.bodies[1].id == "2";
+    expect runProjectDocument(document) == 12;
+
+    let importAgain: Result<Project, List<Diagnostic>> = decode(
+        unwrap(encode(restored)), defaultProjectLimits()
+    );
+    expect unwrap(encode(unwrap(importAgain))) == text;
+};
+
+test renamed_module_keeps_stable_ids_and_cross_module_call {
+    let base: Project = twoModuleProject();
+    let renamed: Project = projectReplaceModule(
+        base, "5", "Arithmetic", "src/math.bad", emptyModuleImports()
+    );
+    let encoded: Result<String, List<Diagnostic>> = encode(renamed);
+    expect is_ok(encoded);
+    let decoded: Project = unwrap(decode(unwrap(encoded), defaultProjectLimits()));
+    expect decoded.modules[1].id == "5";
+    expect decoded.modules[1].name == "Arithmetic";
+    expect decoded.modules[0].imports[0].moduleId == "5";
+    let resolved = projectResolution(decoded);
+    expect resolved.diagnostics::Length == 0;
+    expect resolved.qualifiedNames[0].text == "Arithmetic.Double";
+    let document: Document = unwrap(projectToDocument(decoded));
+    expect runProjectDocument(document) == 12;
+};
+
+test multi_module_project_rejects_graph_collisions_and_unsafe_paths {
+    let base: Project = twoModuleProject();
+    let noImports: List<ModuleImport> = emptyModuleImports();
+    let missingImport: Project = projectReplaceModule(
+        base, "1", "main", "src/main.bad", noImports
+    );
+    expect errorCodeEncoding(encode(missingImport)) == "missing-module-import";
+
+    let backImports: List<ModuleImport> = [];
+    backImports <- makeModuleImport("1", "main");
+    let cycle: Project = projectReplaceModule(
+        base, "5", "Math", "src/math.bad", backImports
+    );
+    expect errorCodeEncoding(encode(cycle)) == "import-cycle";
+
+    let unsafe: Project = projectReplaceModule(
+        base, "5", "Math", "../escape.bad", emptyModuleImports()
+    );
+    expect errorCodeEncoding(encode(unsafe)) == "unsafe-module-path";
+
+    let duplicatePath: Project = projectReplaceModule(
+        base, "5", "Math", "src/main.bad", emptyModuleImports()
+    );
+    expect errorCodeEncoding(encode(duplicatePath)) == "duplicate-module-path";
+
+    let duplicateName: Project = projectReplaceModule(
+        base, "5", "main", "src/math.bad", emptyModuleImports()
+    );
+    expect errorCodeEncoding(encode(duplicateName)) == "duplicate-module-name";
 };

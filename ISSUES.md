@@ -186,3 +186,13 @@ A single string replacement encoded only the first newline. The RBV download bui
 - **Local `fieldAddress` shadowing runtime failure:** not reproduced on main `f14bb8549`. Reconstructed `inventoryFixture` and txn probes with `let fieldAddress: Int = ...` returned correct addresses (`4154`) and quantities without runtime errors. Keep the clearer `quantityAddress` name, but do not file a speculative issue.
 - **Two private `oneError`/`oneFault` helpers:** fixed by #307; see GAP-2026-12-17-09 recheck. The remaining explicit alias shape is GAP-2026-12-19-02.
 - **FLOW-001 both-successor test fixture:** `tests/flow.bv` reused one `jz` document after moves set both registers to zero, so both sessions had to take the same successor. The fixture now parameterizes `branchDocument(branchKind)` and uses `jnz` for the fallthrough case; `tests/flow.bv` passes 11/11 on current main. This was a local test defect, not an upstream issue.
+
+### 2026-12-19 23:00 CET · GAP-2026-12-19-04 · Nested struct-field list `foreach` panics during RBV txn lowering
+
+- **Classification:** Briev RBV/txn lowering defect; PROJ-001 workaround is local to `index.rbv` and does not change project semantics.
+- **Versions:** Briev main `08e9211b6394d947cdc6b77541d7d1b0abfa22e4`; scratch release `brievc` SHA-256 `cf2121299b5cd55a6f0675b5425f528d421a63c21e2f4e4df7427428e081402b`; Linux x86-64.
+- **Affected:** PROJ-001 module-tree transactions in `index.rbv` when a `foreach` iterates a nested aggregate field list (for example `file.module.bodies` or `resolved.graph.order`).
+- **Minimal shape:** a transaction whose `foreach` source is a nested struct-field list rather than a typed local or range aborts in lowering with `foreach iterable must be a range, a String/Blob, or a vector field with the iterable contract ... got Applied("List", [Custom("Body")])`.
+- **Workaround and risk:** bind the nested list to a typed local first or use indexed loops over `0..list::Length`. PROJ-001 also keeps module reconciliation loops on indexed access. The workaround is verified by the full build and browser smoke, but future transaction code must remember this constraint.
+- **Closing regression:** a WASM/RBV txn fixture must compile and iterate nested `List<Struct>` fields without panicking, then the local indexed-loop workarounds can be simplified.
+- **GitHub:** not filed.

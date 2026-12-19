@@ -204,3 +204,21 @@ marker, the callee body with parameter placeholders mapped to ABI lanes, and a
 synthetic return marker (internal kind 23) after the body. Nested callable
 calls preserve their own boundary and provenance. Inline definitions continue
 to expand without call/return markers.
+
+## Multi-file project resolution (PROJ-001, 2026-12-19)
+
+`src/modules.bv` projects the ordered module list into an explicit dependency
+graph. `ProjectModule` owns `{ id, name, path, imports, bodies }`; imports bind
+an existing module id to a local identifier alias. `moduleContainingBody` and
+`definitionOwnerModule` derive ownership from stable body identities.
+`resolveProject(manifest, files)` checks relative paths, duplicate
+module/name/path/alias identities, entry ownership, cross-module call imports
+and cycles, then returns `ModuleGraph`, dependency-first `BuildInput` rows,
+`QualifiedName` rows (`module.definition`) and diagnostics.
+
+The flattened `Document` remains the execution and emission boundary.
+`projectToDocument` consumes the resolved order; cross-module calls still use
+the stable definition ID and therefore need no new instruction kind. The editor
+may open another module by changing the active `Document.entryBodyId`; the
+project root is retained separately as `projectEntryBodyId`, so saving and
+Academy evaluation continue to use the original entry.

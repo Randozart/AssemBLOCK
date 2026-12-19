@@ -820,6 +820,352 @@ async function abiLab(page) {
     console.log('Passed ABI-001 callable extraction, nested browser execution and reload');
 }
 
+const PROJ_TWO_FILE_JSON = `{
+  "schema": 1,
+  "nextId": "30",
+  "entry": "1",
+  "modules": [
+    {
+      "id": "20",
+      "name": "Main",
+      "path": "src/main.assemblock",
+      "imports": [{"module":"21","alias":"math"}],
+      "bodies": [
+        {
+          "id": "1",
+          "kind": "entry",
+          "name": "shipment",
+          "exit": "ret",
+          "instructions": [
+            {"id":"2","op":"mov","args":[{"reg":"r0"},{"imm":"6"}],"overrides":{}},
+            {"id":"3","op":"call","args":[{"def":"7"},{"reg":"r0"}],"overrides":{}}
+          ]
+        }
+      ]
+    },
+    {
+      "id": "21",
+      "name": "Math",
+      "path": "src/math.assemblock",
+      "bodies": [
+        {
+          "id": "10",
+          "kind": "callable",
+          "name": "Double",
+          "exit": "ret",
+          "instructions": [
+            {"id":"11","op":"add","args":[{"param":"0"},{"param":"0"},{"param":"0"}],"overrides":{}}
+          ]
+        },
+        {
+          "id": "12",
+          "kind": "entry",
+          "name": "math_entry",
+          "exit": "ret",
+          "instructions": [
+            {"id":"13","op":"mov","args":[{"reg":"r0"},{"imm":"7"}],"overrides":{}}
+          ]
+        }
+      ]
+    }
+  ],
+  "definitions": [
+    {"id":"7","name":"Double","body":"10","params":[{"name":"x","type":"reg"}]}
+  ],
+  "profiles": ["aarch64"],
+  "fixtures": [],
+  "assets": []
+}`;
+
+async function projLab(page) {
+    const click = id => page.click('#' + id);
+    const sourceHas = async text => page.waitForFunction(
+        value => (document.querySelector('#source')?.textContent || '').includes(value),
+        text,
+        { timeout: 15000 }
+    );
+    const openProjectIo = async () => {
+        const io = page.locator('details.projectIO');
+        if (!(await io.evaluate(el => el.open))) await io.locator('summary').click();
+    };
+
+    await freshPage(page);
+    await click('dev');
+    await page.waitForFunction(
+        () => document.querySelectorAll('.moduleOpen').length === 1,
+        undefined,
+        { timeout: 15000 }
+    );
+    assert.match(await page.locator('.moduleOpen').first().innerText(), /main/i);
+
+    await openProjectIo();
+    await page.fill('#importProject', PROJ_TWO_FILE_JSON);
+    await page.waitForTimeout(80);
+    await click('importProjectBtn');
+    await page.waitForFunction(
+        () => (document.querySelector('.ioNotice')?.textContent || '').includes('Project validated and imported'),
+        undefined,
+        { timeout: 15000 }
+    );
+    await sourceHas('call assemblock_abi_7');
+    await page.waitForFunction(
+        () => document.querySelectorAll('.moduleOpen').length === 2,
+        undefined,
+        { timeout: 15000 }
+    );
+    const rowsText = (await page.locator('.moduleOpen').allInnerTexts()).join('\n');
+    assert.match(rowsText, /src\/main\.assemblock/);
+    assert.match(rowsText, /src\/math\.assemblock/);
+    assert.equal((await page.textContent('#moduleCount')).trim(), '2');
+    assert.match(await page.innerText('.moduleSummary'), /2 module files · 1 targets · 0 assets/);
+    assert.match(await page.locator('.moduleOpen.chosen').first().innerText(), /Active/);
+
+    await click('run');
+    await page.waitForFunction(
+        () => document.querySelector('#value')?.textContent === '12',
+        undefined,
+        { timeout: 15000 }
+    );
+
+    await page.locator('.moduleOpen').nth(1).click();
+    await page.waitForFunction(
+        () => (document.querySelector('.moduleNotice')?.textContent || '').includes('Opened Math'),
+        undefined,
+        { timeout: 15000 }
+    );
+    await page.waitForFunction(
+        () => document.querySelector('article.source')?.getAttribute('data-model-count') === '1',
+        undefined,
+        { timeout: 15000 }
+    );
+    assert.match(await page.innerText('#source'), /mov r0, 7/);
+
+    // Running a non-root module then returning to Academy must clear the old
+    // execution result and restore the project entry.
+    await click('run');
+    await page.waitForFunction(
+        () => document.querySelector('#value')?.textContent === '7',
+        undefined,
+        { timeout: 15000 }
+    );
+    await click('academy');
+    await page.waitForFunction(
+        () => document.querySelector('#academy')?.classList.contains('chosen'),
+        undefined,
+        { timeout: 15000 }
+    );
+    await click('dev');
+    await page.waitForFunction(
+        () => document.querySelector('#value')?.textContent === '0'
+            && (document.querySelector('.status')?.textContent || '').includes('Executed 0')
+            && (document.querySelector('#source')?.textContent || '').includes('call assemblock_abi_7'),
+        undefined,
+        { timeout: 15000 }
+    );
+
+    // Module ownership follows live bodies through extraction and undo/redo,
+    // so the tree never reports a removed body.
+    await page.locator('.moduleOpen').nth(1).click();
+    await page.waitForFunction(
+        () => (document.querySelector('.moduleNotice')?.textContent || '').includes('Opened Math'),
+        undefined,
+        { timeout: 15000 }
+    );
+    await page.waitForFunction(
+        () => (document.querySelectorAll('.moduleOpen')[1]?.textContent || '').includes('2 bodies'),
+        undefined,
+        { timeout: 15000 }
+    );
+    await page.fill('#signature', '');
+    await page.fill('#name', 'MathBlock');
+    await click('define');
+    await page.waitForFunction(
+        () => (document.querySelectorAll('.moduleOpen')[1]?.textContent || '').includes('3 bodies'),
+        undefined,
+        { timeout: 15000 }
+    );
+    await click('undo');
+    await page.waitForFunction(
+        () => (document.querySelectorAll('.moduleOpen')[1]?.textContent || '').includes('2 bodies'),
+        undefined,
+        { timeout: 15000 }
+    );
+
+    // Redo from another module must restore the body to its original owner,
+    // not reassign it to whichever module is currently active.
+    await page.locator('.moduleOpen').nth(0).click();
+    await page.waitForFunction(
+        () => (document.querySelector('.moduleNotice')?.textContent || '').includes('Opened Main'),
+        undefined,
+        { timeout: 15000 }
+    );
+    await page.waitForFunction(
+        () => (document.querySelectorAll('.moduleOpen')[0]?.textContent || '').includes('1 bodies'),
+        undefined,
+        { timeout: 15000 }
+    );
+    await click('redo');
+    await page.waitForFunction(
+        () => (document.querySelectorAll('.moduleOpen')[0]?.textContent || '').includes('1 bodies')
+            && (document.querySelectorAll('.moduleOpen')[1]?.textContent || '').includes('3 bodies'),
+        undefined,
+        { timeout: 15000 }
+    );
+    await click('undo');
+    await page.waitForFunction(
+        () => (document.querySelectorAll('.moduleOpen')[0]?.textContent || '').includes('1 bodies')
+            && (document.querySelectorAll('.moduleOpen')[1]?.textContent || '').includes('2 bodies'),
+        undefined,
+        { timeout: 15000 }
+    );
+    await page.locator('.moduleOpen').nth(1).click();
+    await page.waitForFunction(
+        () => (document.querySelector('.moduleNotice')?.textContent || '').includes('Opened Math'),
+        undefined,
+        { timeout: 15000 }
+    );
+
+    await page.fill('#moduleName', 'Arithmetic');
+    await click('moduleRename');
+    await page.waitForFunction(
+        () => (document.querySelector('.moduleNotice')?.textContent || '').includes('Renamed module'),
+        undefined,
+        { timeout: 15000 }
+    );
+    assert.match(await page.locator('.moduleOpen').nth(1).innerText(), /Arithmetic[\s\S]*src\/math\.assemblock/);
+    await page.waitForFunction(
+        () => (document.querySelector('.saveStrip')?.textContent || '').includes('Saved'),
+        undefined,
+        { timeout: 20000 }
+    );
+
+    const exported = await page.evaluate(() => {
+        const href = document.querySelector('#projectDownload')?.getAttribute('href') || '';
+        return decodeURIComponent(href.slice(href.indexOf(',') + 1));
+    });
+    const parsed = JSON.parse(exported);
+    assert.equal(parsed.entry, '1');
+    assert.equal(parsed.modules.length, 2);
+    const mainModule = parsed.modules.find(module => module.id === '20');
+    const mathModule = parsed.modules.find(module => module.id === '21');
+    assert.equal(mainModule.name, 'Main');
+    assert.equal(mainModule.path, 'src/main.assemblock');
+    assert.deepEqual(mainModule.imports, [{ module: '21', alias: 'math' }]);
+    assert.equal(mathModule.name, 'Arithmetic');
+    assert.equal(mathModule.path, 'src/math.assemblock');
+    assert.equal(mathModule.bodies[0].instructions[0].op, 'add');
+
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await click('dev');
+    await page.waitForFunction(
+        () => document.querySelectorAll('.moduleOpen').length === 2,
+        undefined,
+        { timeout: 15000 }
+    );
+    await sourceHas('call assemblock_abi_7');
+    assert.match((await page.locator('.moduleOpen').allInnerTexts()).join('\n'), /Arithmetic/);
+    await page.waitForFunction(
+        () => (document.querySelector('.saveStrip')?.textContent || '').includes('Saved'),
+        undefined,
+        { timeout: 15000 }
+    );
+    await click('run');
+    await page.waitForFunction(
+        () => document.querySelector('#value')?.textContent === '12',
+        undefined,
+        { timeout: 15000 }
+    );
+
+    // Re-import the exported relative-file project explicitly; export and
+    // import must rebuild both modules without collapsing the partition.
+    await openProjectIo();
+    await page.fill('#importProject', exported);
+    await page.waitForTimeout(80);
+    await click('importProjectBtn');
+    await page.waitForFunction(
+        () => (document.querySelector('.ioNotice')?.textContent || '').includes('Project validated and imported'),
+        undefined,
+        { timeout: 15000 }
+    );
+    await sourceHas('call assemblock_abi_7');
+    assert.equal(await page.locator('.moduleOpen').count(), 2);
+    await click('run');
+    await page.waitForFunction(
+        () => document.querySelector('#value')?.textContent === '12',
+        undefined,
+        { timeout: 15000 }
+    );
+
+    const beforeRejectedImport = await page.textContent('#source');
+    const cycle = JSON.parse(JSON.stringify(parsed));
+    cycle.modules.find(module => module.id === '21').imports = [{ module: '20', alias: 'hub' }];
+    await openProjectIo();
+    await page.fill('#importProject', JSON.stringify(cycle, null, 2));
+    await page.waitForTimeout(80);
+    await click('importProjectBtn');
+    await page.waitForFunction(
+        () => /Import rejected:/.test(document.querySelector('.ioNotice')?.textContent || ''),
+        undefined,
+        { timeout: 15000 }
+    );
+    assert.match(await page.innerText('.ioNotice'), /import-cycle/);
+    assert.equal(await page.locator('.moduleOpen').count(), 2);
+    assert.equal(await page.textContent('#source'), beforeRejectedImport);
+
+    const traversal = JSON.parse(JSON.stringify(parsed));
+    traversal.modules.find(module => module.id === '21').path = '../escape.assemblock';
+    await page.fill('#importProject', JSON.stringify(traversal, null, 2));
+    await page.waitForTimeout(80);
+    await click('importProjectBtn');
+    await page.waitForFunction(
+        () => /Import rejected:/.test(document.querySelector('.ioNotice')?.textContent || ''),
+        undefined,
+        { timeout: 15000 }
+    );
+    assert.match(await page.innerText('.ioNotice'), /unsafe-module-path/);
+    assert.equal(await page.locator('.moduleOpen').count(), 2);
+
+    const dangling = JSON.parse(JSON.stringify(parsed));
+    dangling.modules.find(module => module.id === '20').imports = [{ module: '999', alias: 'missing' }];
+    await page.fill('#importProject', JSON.stringify(dangling, null, 2));
+    await page.waitForTimeout(80);
+    await click('importProjectBtn');
+    await page.waitForFunction(
+        () => /Import rejected:/.test(document.querySelector('.ioNotice')?.textContent || ''),
+        undefined,
+        { timeout: 15000 }
+    );
+    assert.match(await page.innerText('.ioNotice'), /dangling-module-import/);
+    assert.equal(await page.locator('.moduleOpen').count(), 2);
+
+    for (const width of [320, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        await page.waitForTimeout(120);
+        const geometry = await page.evaluate(() => {
+            const tree = document.querySelector('details.projectTree')?.getBoundingClientRect();
+            const controls = [
+                ...document.querySelectorAll('.moduleOpen'),
+                document.querySelector('#moduleName'),
+                document.querySelector('#moduleRename'),
+            ].filter(Boolean).map(node => node.getBoundingClientRect());
+            return {
+                overflow: document.documentElement.scrollWidth > innerWidth,
+                tree: tree ? { left: tree.left, right: tree.right } : null,
+                controls: controls.map(box => ({ left: box.left, right: box.right })),
+            };
+        });
+        assert.equal(geometry.overflow, false, 'PROJ-001 overflow at ' + width);
+        assert(geometry.tree && geometry.tree.left >= -1 && geometry.tree.right <= width + 1,
+            'module tree escapes viewport at ' + width);
+        for (const box of geometry.controls) {
+            assert(box.left >= -1 && box.right <= width + 1,
+                'module control escapes viewport at ' + width + ': ' + JSON.stringify(box));
+        }
+    }
+    await page.setViewportSize({ width: 360, height: 800 });
+    console.log('Passed PROJ-001 multi-module import, navigation, rename, reload and rejection checks');
+}
+
 async function developer(page) {
     const click = id => page.click('#' + id);
     const select = (id, value) => page.selectOption('#' + id, String(value));
@@ -3172,6 +3518,7 @@ async function main() {
         await registerBanks(page);
         await definitionsLab(page);
         await abiLab(page);
+        await projLab(page);
         await editModel(page);
         await executionView(page);
         await uiWindow(page);

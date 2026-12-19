@@ -129,6 +129,26 @@ pointers and frames are rejected. Callable routines stay callable rather than
 being flattened by undo, and `.assemblock` projects persist them through the
 `callable` body kind.
 
+### Multi-file projects (PROJ-001)
+
+The Developer source panel includes a **Project modules** tree. Each row shows
+the module name, relative file path, body count, import targets and a build
+manifest summary (module files, target profiles and assets). Selecting a module
+row switches the editor and source preview to that module while leaving the
+project root entry unchanged; **Rename** updates the module name (and therefore
+its resolver-qualified names) without renumbering IDs, paths, imports or calls.
+Imported multi-module projects survive autosave, reload and export through the
+module-preserving storage adapter.
+
+A module can declare `"path": "src/main.assemblock"` and
+`"imports": [{"module":"21","alias":"math"}]`. Paths are relative and
+traversal-free; module names and paths are unique; import aliases are local
+identifiers; and imports must exist without self-edges or cycles. A call from
+one module to a definition owned by another must import the owning module.
+Definitions and calls retain stable global numeric IDs; `module.definition`
+qualified names are resolved for display and build inputs. Existing one-module
+projects omit the new fields and remain byte-identical.
+
 ## Portable project exchange (SAVE-001)
 
 `src/project.bv` implements the v1 JSON project contract without tying it to

@@ -47,6 +47,11 @@ emitted exactly once by the source emitter. A `callable` body belongs to an ABI
 routine whose calls and returns are emitted as real control transfer rather than
 inline expansion.
 
+A module may also carry optional `path` and `imports` fields. `path` is a clean
+relative file path; `imports` is an ordered array of
+`{"module":"<module-id>","alias":"<identifier>"}` entries. Both fields are
+omitted when empty, so legacy fixtures remain byte-identical.
+
 `instructions[].op` uses the reviewed portable operation names and typed operand payloads:
 
 - `mov` takes a destination `reg` and either an `imm` (MOV immediate) or a `reg` (register move).
@@ -217,3 +222,58 @@ v1 fixture remains byte-identical.
   fields (`maxLayoutFields`, default 128) and layout uses (`maxLayoutUses`,
   default 256). Unknown keys, duplicate ids, invalid packing/profile/fields and
   invalid references are rejected before live state changes.
+
+## Multi-file module graph (PROJ-001, 2026-12-19)
+
+Modules remain global-ID records over `src/program.bv` bodies and definitions,
+but each module may declare a relative file path and explicit dependencies:
+
+```json
+{
+  "id": "20",
+  "name": "Main",
+  "path": "src/main.assemblock",
+  "imports": [{"module":"21","alias":"math"}],
+  "bodies": []
+}
+```
+
+- Module paths are relative, clean and traversal-free (no leading separator,
+  backslash, colon, empty segment, `.` or `..`). Paths must be unique across
+  modules. Module names must also be unique so qualified display names are
+  unambiguous.
+- Each import target must be an existing module id. A module may import another
+  module once, import aliases are unique identifiers within the importer, and
+  self-imports are rejected. Import cycles are reported as `import-cycle`.
+- Definitions and calls continue to use stable project-global numeric IDs.
+  `moduleName.definitionName` is a deterministic qualified-name projection;
+  allowing duplicate short definition names in separate modules is deferred.
+  A call from one module to a definition owned by another requires a direct
+  import of the owner module (`missing-module-import` otherwise).
+- `src/modules.bv` owns `ProjectModule`, `ModuleImport`, `ModuleFile`,
+  `BuildManifest`, `ModuleGraph`, `BuildInput`, `QualifiedName` and
+  `resolveProject(manifest, files)`. The manifest is derived from a project
+  (`entryModule`, `entryBody`, relative `files`, `profiles`, `assets`) rather
+  than duplicated in persisted JSON. Resolution returns dependency-first
+  `graph.order` with independent modules tied by manifest file order,
+  deterministic `buildInputs`, qualified names in the same manifest order, and
+  diagnostics.
+- `projectToDocument` validates the graph and flattens module bodies in
+  dependency-first order. `projectFromDocumentWithModules` reconstructs current
+  module bodies from the flattened Document by stable body identity while
+  preserving module paths/imports; newly extracted bodies attach to the active
+  module. The live Developer partition retains in-session ownership records
+  for bodies temporarily absent after undo, derives visible counts and entry
+  selection from the authoritative Document, and attaches newly created
+  unowned bodies to the active module. This keeps cross-module redo on the
+  original owner without exposing stale counts. `index.rbv` uses this adapter
+  so autosave and export never collapse a multi-module project to one module.
+- Missing manifest file paths, duplicate module/name/path/alias identities,
+  traversal, dangling imports and missing cross-module imports reject before
+  live state changes. The Developer **Project modules** tree exposes module
+  names, relative paths, import summaries, a build-manifest summary and a
+  validated rename flow while preserving the project root entry.
+
+Compatibility: modules without `path` or `imports` retain the exact previous
+v1 encoding. The resolver derives a stable internal relative path for legacy
+single-module projects without writing it to disk.

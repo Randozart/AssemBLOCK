@@ -1,7 +1,7 @@
 // SAVE-002: generation storage, verification, conflict, quota, recovery and
 // independent forks. The project fixtures are reviewed SAVE-001 shapes.
 import { is_err, is_ok, unwrap } from "std/result";
-import { Diagnostic, Document } from "../src/program.bv";
+import { Body, Definition, Diagnostic, Document, Instruction } from "../src/program.bv";
 import {
     Project,
     decode,
@@ -10,6 +10,12 @@ import {
     encode,
     projectToDocument
 } from "../src/project.bv";
+import {
+    ModuleImport,
+    ProjectModule,
+    emptyModuleImports,
+    makeModuleImport
+} from "../src/modules.bv";
 import {
     GenerationIndex,
     RecoveryOutcome,
@@ -25,6 +31,7 @@ import {
     indexKey,
     preferencesKey,
     projectFromDocumentStable,
+    projectFromDocumentWithModules,
     recover,
     save,
     storageDenied,
@@ -208,4 +215,80 @@ test stable_document_adapter_keeps_module_identity {
     expect is_ok(roundTrip);
     let restored: Document = unwrap(roundTrip);
     expect restored.nextId == 1000000001;
+};
+
+defn moduleTestBodies() -> List<Body> {
+    let instructions: List<Instruction> = [];
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "2", kind: "entry", name: "shipment", instructions: instructions };
+    bodies <- Body { id: "4", kind: "entry", name: "worker", instructions: instructions };
+    term bodies;
+};
+
+defn moduleTestModules() -> List<ProjectModule> {
+    let mainBodies: List<Body> = [];
+    let mainInstructions: List<Instruction> = [];
+    mainBodies <- Body {
+        id: "2", kind: "entry", name: "shipment", instructions: mainInstructions,
+    };
+    let workerBodies: List<Body> = [];
+    let workerInstructions: List<Instruction> = [];
+    workerBodies <- Body {
+        id: "4", kind: "entry", name: "worker", instructions: workerInstructions,
+    };
+    let imports: List<ModuleImport> = [];
+    imports <- makeModuleImport("200", "worker");
+    let modules: List<ProjectModule> = [];
+    modules <- ProjectModule {
+        id: "100", name: "main", path: "src/main.bad", imports: imports,
+        bodies: mainBodies,
+    };
+    modules <- ProjectModule {
+        id: "200", name: "worker", path: "src/worker.bad",
+        imports: emptyModuleImports(), bodies: workerBodies,
+    };
+    term modules;
+};
+
+defn moduleTestDocument(withOrphan: Bool) -> Document {
+    let bodies: List<Body> = moduleTestBodies();
+    when withOrphan {
+        let extraInstructions: List<Instruction> = [];
+        bodies <- Body {
+            id: "6", kind: "inline", name: "Extracted",
+            instructions: extraInstructions,
+        };
+    };
+    let noDefinitions: List<Definition> = [];
+    term Document {
+        revision: 0, nextId: 7, entryBodyId: "2",
+        bodies: bodies, definitions: noDefinitions,
+    };
+};
+
+test module_preserving_adapter_keeps_boundaries_and_assigns_orphans {
+    let baseDocument: Document = moduleTestDocument(false);
+    let modules: List<ProjectModule> = moduleTestModules();
+    let baseResult: Result<Project, List<Diagnostic>> = projectFromDocumentWithModules(
+        baseDocument, modules, "2", "100", [], [], [], [], []
+    );
+    expect is_ok(baseResult);
+    let baseProject: Project = unwrap(baseResult);
+    expect baseProject.modules::Length == 2;
+    expect baseProject.modules[0].path == "src/main.bad";
+    expect baseProject.modules[0].imports[0].moduleId == "200";
+    expect baseProject.modules[0].bodies[0].id == "2";
+    expect baseProject.modules[1].bodies[0].id == "4";
+    expect baseProject.nextId == "201";
+
+    let orphanDocument: Document = moduleTestDocument(true);
+    let orphanResult: Result<Project, List<Diagnostic>> = projectFromDocumentWithModules(
+        orphanDocument, modules, "2", "100", [], [], [], [], []
+    );
+    expect is_ok(orphanResult);
+    let orphanProject: Project = unwrap(orphanResult);
+    expect orphanProject.modules[0].bodies::Length == 2;
+    expect orphanProject.modules[0].bodies[1].id == "6";
+    expect orphanProject.modules[1].bodies::Length == 1;
+    expect is_ok(encode(orphanProject));
 };

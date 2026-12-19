@@ -39,11 +39,26 @@ import {
     LayoutUse,
     layout
 } from "./layout.bv";
+import {
+    BuildManifest,
+    ModuleFile,
+    ModuleImport,
+    ProjectModule,
+    ResolvedProject,
+    effectiveModulePath,
+    emptyModuleImports,
+    makeModuleImport,
+    moduleHasBody,
+    resolveProject,
+    safeRelativePath,
+    validModuleAlias
+} from "./modules.bv";
 
 struct ProjectLimits {
     maxBytes: Int;
     maxDepth: Int;
     maxModules: Int;
+    maxModuleImports: Int;
     maxBodies: Int;
     maxInstructions: Int;
     maxDefinitions: Int;
@@ -55,12 +70,6 @@ struct ProjectLimits {
     maxLayoutUses: Int;
     maxStringLength: Int;
     maxIdDigits: Int;
-};
-
-struct ProjectModule {
-    id: String;
-    name: String;
-    bodies: List<Body>;
 };
 
 struct ProjectFixture {
@@ -108,6 +117,7 @@ defn defaultProjectLimits() -> ProjectLimits {
         maxBytes: 2097152,
         maxDepth: 32,
         maxModules: 16,
+        maxModuleImports: 64,
         maxBodies: 256,
         maxInstructions: 4096,
         maxDefinitions: 128,
@@ -269,6 +279,16 @@ defn optionalArray(pairs: List<(String, JsonValue)>, key: String, path: String)
         term Ok(empty);
     };
     term expectArray(pairs[index].1, path + "." + key);
+};
+
+defn optionalString(
+    pairs: List<(String, JsonValue)>,
+    key: String,
+    path: String
+) -> Result<String, List<Diagnostic>> {
+    let index: Int = fieldIndex(pairs, key);
+    when index < 0 { term Ok(""); };
+    term expectString(pairs[index].1, path + "." + key);
 };
 
 defn optionalObject(
@@ -1256,10 +1276,43 @@ defn decodeBody(value: JsonValue, path: String, limits: ProjectLimits)
     term Ok(Body { id: id, kind: kind, name: name, instructions: instructions });
 };
 
+defn decodeModuleImport(value: JsonValue, path: String, limits: ProjectLimits)
+    -> Result<ModuleImport, List<Diagnostic>>
+{
+    let shape: Result<List<(String, JsonValue)>, List<Diagnostic>> = validateObject(
+        value, ["module", "alias"], path
+    );
+    let fields: List<(String, JsonValue)> = match shape {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let moduleId: String = match requiredString(fields, "module", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when !isPositiveDecimal(moduleId, limits.maxIdDigits) {
+        term Err(oneError("invalid-id", "Imported module must be a canonical positive module id.", path + ".module"));
+    };
+    let alias: String = match requiredString(fields, "alias", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when !validModuleAlias(alias) {
+        term Err(oneError(
+            "invalid-module-alias",
+            "Import aliases use a short identifier beginning with a letter or underscore.",
+            path + ".alias"
+        ));
+    };
+    term Ok(makeModuleImport(moduleId, alias));
+};
+
 defn decodeModule(value: JsonValue, path: String, limits: ProjectLimits)
     -> Result<ProjectModule, List<Diagnostic>>
 {
-    let shape: Result<List<(String, JsonValue)>, List<Diagnostic>> = validateObject(value, ["id", "name", "bodies"], path);
+    let shape: Result<List<(String, JsonValue)>, List<Diagnostic>> = validateObject(
+        value, ["id", "name", "path", "imports", "bodies"], path
+    );
     let fields: List<(String, JsonValue)> = match shape {
         Ok(inner) => inner,
         Err(errors) => { term Err(errors); },
@@ -1274,6 +1327,35 @@ defn decodeModule(value: JsonValue, path: String, limits: ProjectLimits)
     let name: String = match requiredString(fields, "name", path) {
         Ok(inner) => inner,
         Err(errors) => { term Err(errors); },
+    };
+    let modulePath: String = match optionalString(fields, "path", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when modulePath::Length > 0 && !safeRelativePath(modulePath, limits.maxStringLength) {
+        term Err(oneError(
+            "unsafe-module-path",
+            "Module paths must be relative, clean and fetch-free.",
+            path + ".path"
+        ));
+    };
+    let imports: List<ModuleImport> = [];
+    let importValues: List<JsonValue> = match optionalArray(fields, "imports", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when importValues::Length > limits.maxModuleImports {
+        term Err(oneError("limit-module-imports", "Module import count exceeds the configured limit.", path + ".imports"));
+    };
+    foreach i in 0..importValues::Length {
+        let decodedImport: Result<ModuleImport, List<Diagnostic>> = decodeModuleImport(
+            importValues[i], path + ".imports[" + to_string(i) + "]", limits
+        );
+        let item: ModuleImport = match decodedImport {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        imports <- item;
     };
     let bodyValues: List<JsonValue> = match requiredArray(fields, "bodies", path) {
         Ok(inner) => inner,
@@ -1290,7 +1372,9 @@ defn decodeModule(value: JsonValue, path: String, limits: ProjectLimits)
         };
         bodies <- body;
     };
-    term Ok(ProjectModule { id: id, name: name, bodies: bodies });
+    term Ok(ProjectModule {
+        id: id, name: name, path: modulePath, imports: imports, bodies: bodies,
+    });
 };
 
 defn decodeParameter(value: JsonValue, path: String, limits: ProjectLimits)
@@ -1885,6 +1969,38 @@ defn checkModules(project: Project, limits: ProjectLimits) -> Diagnostic {
         when problem.code::Length == 0 && (module.name::Length == 0 || module.name::Length > limits.maxStringLength) {
             problem = projectDiagnostic("invalid-name", "Module name must be nonempty and within the string limit.", modulePath + ".name");
         };
+        when problem.code::Length == 0 && module.path::Length > 0
+            && !safeRelativePath(module.path, limits.maxStringLength) {
+            problem = projectDiagnostic(
+                "unsafe-module-path",
+                "Module paths must be relative, clean and fetch-free.",
+                modulePath + ".path"
+            );
+        };
+        when problem.code::Length == 0 && module.imports::Length > limits.maxModuleImports {
+            problem = projectDiagnostic(
+                "limit-module-imports",
+                "Module import count exceeds the configured limit.",
+                modulePath + ".imports"
+            );
+        };
+        foreach pi in 0..mi {
+            when problem.code::Length == 0 && project.modules[pi].name == module.name {
+                problem = projectDiagnostic(
+                    "duplicate-module-name",
+                    "Module names must be unique for qualified references.",
+                    modulePath + ".name"
+                );
+            };
+            when problem.code::Length == 0
+                && effectiveModulePath(project.modules[pi]) == effectiveModulePath(module) {
+                problem = projectDiagnostic(
+                    "duplicate-module-path",
+                    "Module file paths must be unique.",
+                    modulePath + ".path"
+                );
+            };
+        };
         foreach bi in 0..module.bodies::Length {
             bodyCount += 1;
             let body: Body = module.bodies[bi];
@@ -1977,6 +2093,74 @@ defn allProjectBodies(project: Project) -> List<Body> {
         foreach body in module.bodies { bodies <- body; };
     };
     term bodies;
+};
+
+defn projectModuleOwner(project: Project, bodyId: String) -> String {
+    foreach module in project.modules {
+        when moduleHasBody(module, bodyId) { term module.id; };
+    };
+    term "";
+};
+
+defn projectModuleFiles(project: Project) -> List<ModuleFile> {
+    let files: List<ModuleFile> = [];
+    foreach module in project.modules {
+        let moduleDefinitions: List<Definition> = [];
+        foreach definition in project.definitions {
+            when moduleHasBody(module, definition.bodyId) {
+                moduleDefinitions <- definition;
+            };
+        };
+        files <- ModuleFile {
+            path: effectiveModulePath(module),
+            module: module,
+            definitions: moduleDefinitions,
+        };
+    };
+    term files;
+};
+
+defn projectBuildManifest(project: Project) -> BuildManifest {
+    let files: List<String> = [];
+    foreach module in project.modules {
+        files <- effectiveModulePath(module);
+    };
+    let profiles: List<String> = [];
+    foreach profile in project.profiles { profiles <- profile; };
+    let assets: List<String> = [];
+    foreach asset in project.assets { assets <- asset.path; };
+    let entryModule: String = projectModuleOwner(project, project.entry);
+    term BuildManifest {
+        entryModule: entryModule,
+        entryBody: project.entry,
+        files: files,
+        profiles: profiles,
+        assets: assets,
+    };
+};
+
+defn projectResolution(project: Project) -> ResolvedProject {
+    term resolveProject(projectBuildManifest(project), projectModuleFiles(project));
+};
+
+defn projectPathForModule(project: Project, moduleId: String) -> String {
+    foreach i in 0..project.modules::Length {
+        when project.modules[i].id == moduleId {
+            term "$.modules[" + to_string(i) + "]";
+        };
+    };
+    term "$.modules";
+};
+
+defn checkModuleGraph(project: Project) -> Diagnostic {
+    let resolved: ResolvedProject = projectResolution(project);
+    when resolved.diagnostics::Length == 0 { term emptyProblem(); };
+    let first: Diagnostic = resolved.diagnostics[0];
+    term projectDiagnostic(
+        first.code,
+        first.message,
+        projectPathForModule(project, first.subject)
+    );
 };
 
 defn projectPathForSubject(project: Project, subject: String) -> String {
@@ -2247,6 +2431,8 @@ defn validateProject(project: Project, limits: ProjectLimits) -> List<Diagnostic
     when problem.code::Length > 0 { term oneError(problem.code, problem.message, problem.subject); };
     problem = firstProblem(problem, checkIdentitySet(project, limits));
     when problem.code::Length > 0 { term oneError(problem.code, problem.message, problem.subject); };
+    problem = firstProblem(problem, checkModuleGraph(project));
+    when problem.code::Length > 0 { term oneError(problem.code, problem.message, problem.subject); };
     let errors: List<Diagnostic> = [];
     term errors;
 };
@@ -2432,6 +2618,23 @@ defn encodeProjectText(project: Project) -> String {
         b = append_str(b, "    {\n");
         b = append_str(b, "      \"id\": " + quoteJson(module.id) + ",\n");
         b = append_str(b, "      \"name\": " + quoteJson(module.name) + ",\n");
+        when module.path::Length > 0 {
+            b = append_str(b, "      \"path\": " + quoteJson(module.path) + ",\n");
+        };
+        when module.imports::Length > 0 {
+            b = append_str(b, "      \"imports\": [\n");
+            foreach ii in 0..module.imports::Length {
+                let imported: ModuleImport = module.imports[ii];
+                b = append_str(
+                    b,
+                    "        {\"module\":" + quoteJson(imported.moduleId)
+                        + ",\"alias\":" + quoteJson(imported.alias) + "}"
+                );
+                when ii + 1 < module.imports::Length { b = append_str(b, ","); };
+                b = append_str(b, "\n");
+            };
+            b = append_str(b, "      ],\n");
+        };
         when module.bodies::Length == 0 {
             b = append_str(b, "      \"bodies\": []\n");
         };
@@ -2588,7 +2791,10 @@ defn documentToProjectWithLayouts(
     layoutUses: List<LayoutUse>
 ) -> Result<Project, List<Diagnostic>> {
     let modules: List<ProjectModule> = [];
-    modules <- ProjectModule { id: moduleId, name: moduleName, bodies: document.bodies };
+    modules <- ProjectModule {
+        id: moduleId, name: moduleName, path: "", imports: emptyModuleImports(),
+        bodies: document.bodies,
+    };
     let project: Project = Project {
         schema: 1,
         nextId: to_string(document.nextId),
@@ -2632,7 +2838,10 @@ defn documentToProjectAutoWithLayouts(
 ) -> Result<Project, List<Diagnostic>> {
     let moduleId: String = to_string(document.nextId);
     let modules: List<ProjectModule> = [];
-    modules <- ProjectModule { id: moduleId, name: moduleName, bodies: document.bodies };
+    modules <- ProjectModule {
+        id: moduleId, name: moduleName, path: "", imports: emptyModuleImports(),
+        bodies: document.bodies,
+    };
     let project: Project = Project {
         schema: 1,
         nextId: to_string(document.nextId + 1),
@@ -2667,11 +2876,15 @@ defn documentToProjectAuto(
 defn projectToDocument(project: Project) -> Result<Document, List<Diagnostic>> {
     let errors: List<Diagnostic> = validateProject(project, defaultProjectLimits());
     when errors::Length > 0 { term Err(errors); };
+    let resolved: ResolvedProject = projectResolution(project);
+    when resolved.diagnostics::Length > 0 { term Err(resolved.diagnostics); };
     let bodies: List<Body> = [];
-    foreach mi in 0..project.modules::Length {
-        let module: ProjectModule = project.modules[mi];
-        foreach bi in 0..module.bodies::Length {
-            bodies <- module.bodies[bi];
+    let order: List<String> = resolved.graph.order;
+    foreach moduleId in order {
+        foreach module in project.modules {
+            when module.id == moduleId {
+                foreach body in module.bodies { bodies <- body; };
+            };
         };
     };
     let nextId: Int = to_int(project.nextId);

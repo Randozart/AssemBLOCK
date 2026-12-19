@@ -1,0 +1,310 @@
+// PROJ-001: relative module files, import resolution, cycles, qualified names
+// and deterministic build inputs.
+import {
+    Body,
+    Definition,
+    Diagnostic,
+    Instruction,
+    Parameter
+} from "../src/program.bv";
+import {
+    BuildManifest,
+    ModuleFile,
+    ModuleImport,
+    ProjectModule,
+    ResolvedProject,
+    emptyModuleImports,
+    makeModuleImport,
+    moduleContainingBody,
+    qualifiedDefinitionText,
+    resolveProject,
+    safeRelativePath,
+    validModuleAlias
+} from "../src/modules.bv";
+
+defn modMov(id: String, literal: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: 1, dst: 0, lhs: 0, rhs: 0, literal: literal,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
+defn modCall(id: String, definitionId: String) -> Instruction {
+    term Instruction {
+        id: id, kind: 10, dst: 0, lhs: 0, rhs: 0, literal: 0,
+        overrideMask: 0, symbol: definitionId, authored: "",
+    };
+};
+
+defn modBody(id: String, kind: String, name: String, instructions: List<Instruction>) -> Body {
+    term Body { id: id, kind: kind, name: name, instructions: instructions };
+};
+
+defn modDefinition(id: String, name: String, bodyId: String) -> Definition {
+    term Definition {
+        id: id, name: name, bodyId: bodyId, parameters: [],
+    };
+};
+
+defn modModule(
+    id: String,
+    name: String,
+    path: String,
+    imports: List<ModuleImport>,
+    bodies: List<Body>
+) -> ProjectModule {
+    term ProjectModule {
+        id: id, name: name, path: path, imports: imports, bodies: bodies,
+    };
+};
+
+defn modFile(path: String, module: ProjectModule, definitions: List<Definition>) -> ModuleFile {
+    term ModuleFile { path: path, module: module, definitions: definitions };
+};
+
+defn modManifest(
+    entryModule: String,
+    entryBody: String,
+    files: List<String>
+) -> BuildManifest {
+    let profiles: List<String> = [];
+    let assets: List<String> = [];
+    term BuildManifest {
+        entryModule: entryModule, entryBody: entryBody, files: files,
+        profiles: profiles, assets: assets,
+    };
+};
+
+defn hasModuleCode(errors: List<Diagnostic>, code: String) -> Bool {
+    foreach error in errors {
+        when error.code == code { term true; };
+    };
+    term false;
+};
+
+defn mainMathModule(id: String, name: String, path: String, imports: List<ModuleImport>) -> ProjectModule {
+    let instructions: List<Instruction> = [];
+    instructions <- modMov("10", 6);
+    instructions <- modCall("11", "5");
+    let bodies: List<Body> = [];
+    bodies <- modBody("1", "entry", "shipment", instructions);
+    term modModule(id, name, path, imports, bodies);
+};
+
+defn mathFile() -> ModuleFile {
+    let instructions: List<Instruction> = [];
+    instructions <- modMov("6", 6);
+    let bodies: List<Body> = [];
+    bodies <- modBody("4", "inline", "Double", instructions);
+    let imports: List<ModuleImport> = emptyModuleImports();
+    let module: ProjectModule = modModule("3", "Math", "src/math.bad", imports, bodies);
+    let definitions: List<Definition> = [];
+    definitions <- modDefinition("5", "Double", "4");
+    term modFile("src/math.bad", module, definitions);
+};
+
+defn filesToModules(files: List<ModuleFile>) -> List<ProjectModule> {
+    let modules: List<ProjectModule> = [];
+    foreach file in files { modules <- file.module; };
+    term modules;
+};
+
+defn mainFile(imports: List<ModuleImport>) -> ModuleFile {
+    let module: ProjectModule = mainMathModule("2", "Main", "src/main.bad", imports);
+    let definitions: List<Definition> = [];
+    term modFile("src/main.bad", module, definitions);
+};
+
+defn mainMathFiles(imports: List<ModuleImport>) -> List<ModuleFile> {
+    let files: List<ModuleFile> = [];
+    files <- mainFile(imports);
+    files <- mathFile();
+    term files;
+};
+
+defn mainMathManifest() -> BuildManifest {
+    let files: List<String> = [];
+    files <- "src/main.bad";
+    files <- "src/math.bad";
+    term modManifest("2", "1", files);
+};
+
+defn independentFile(id: String, name: String, path: String, bodyId: String) -> ModuleFile {
+    let instructions: List<Instruction> = [];
+    let bodies: List<Body> = [];
+    bodies <- modBody(bodyId, "entry", name, instructions);
+    let definitions: List<Definition> = [];
+    let imports: List<ModuleImport> = emptyModuleImports();
+    term modFile(path, modModule(id, name, path, imports, bodies), definitions);
+};
+
+test resolver_orders_dependencies_and_exports_qualified_names {
+    let imports: List<ModuleImport> = [];
+    imports <- makeModuleImport("3", "math");
+    let files: List<ModuleFile> = mainMathFiles(imports);
+    let resolved: ResolvedProject = resolveProject(mainMathManifest(), files);
+    expect resolved.diagnostics::Length == 0;
+    expect resolved.graph.order::Length == 2;
+    expect resolved.graph.order[0] == "3";
+    expect resolved.graph.order[1] == "2";
+    expect resolved.buildInputs[0].moduleId == "3";
+    expect resolved.buildInputs[0].path == "src/math.bad";
+    expect resolved.buildInputs[1].moduleId == "2";
+    expect resolved.buildInputs[0].bodyIds[0] == "4";
+    expect resolved.buildInputs[0].definitionIds[0] == "5";
+    expect qualifiedDefinitionText(files, "5") == "Math.Double";
+    expect resolved.qualifiedNames[0].text == "Math.Double";
+    expect moduleContainingBody(filesToModules(files), "4") == "3";
+};
+
+test resolver_ties_follow_manifest_file_order {
+    let paths: List<String> = [];
+    paths <- "src/main.bad";
+    paths <- "src/math.bad";
+    let manifest: BuildManifest = modManifest("2", "1", paths);
+    let mainBase: ModuleFile = independentFile("2", "Main", "src/main.bad", "1");
+    let mainDefinitions: List<Definition> = [];
+    mainDefinitions <- modDefinition("6", "Entry", "1");
+    let mainFile: ModuleFile = modFile("src/main.bad", mainBase.module, mainDefinitions);
+    let mathBase: ModuleFile = independentFile("3", "Math", "src/math.bad", "4");
+    let mathDefinitions: List<Definition> = [];
+    mathDefinitions <- modDefinition("5", "Double", "4");
+    let mathFile: ModuleFile = modFile("src/math.bad", mathBase.module, mathDefinitions);
+    let files: List<ModuleFile> = [];
+    files <- mathFile;
+    files <- mainFile;
+    let resolved: ResolvedProject = resolveProject(manifest, files);
+    expect resolved.diagnostics::Length == 0;
+    expect resolved.graph.order[0] == "2";
+    expect resolved.graph.order[1] == "3";
+    expect resolved.buildInputs[0].path == "src/main.bad";
+    expect resolved.buildInputs[1].path == "src/math.bad";
+    expect resolved.qualifiedNames[0].definitionId == "6";
+    expect resolved.qualifiedNames[1].definitionId == "5";
+};
+
+test resolver_requires_import_for_cross_module_call {
+    let imports: List<ModuleImport> = emptyModuleImports();
+    let missing: ResolvedProject = resolveProject(mainMathManifest(), mainMathFiles(imports));
+    expect hasModuleCode(missing.diagnostics, "missing-module-import");
+    let allowed: List<ModuleImport> = [];
+    allowed <- makeModuleImport("3", "math");
+    let resolved: ResolvedProject = resolveProject(mainMathManifest(), mainMathFiles(allowed));
+    expect !hasModuleCode(resolved.diagnostics, "missing-module-import");
+};
+
+test resolver_reports_import_cycles_and_self_imports {
+    let mathModule: ModuleFile = mathFile();
+    let importsB: List<ModuleImport> = [];
+    importsB <- makeModuleImport("3", "math");
+    let mainModule: ModuleFile = mainFile(importsB);
+    let backImports: List<ModuleImport> = [];
+    backImports <- makeModuleImport("2", "main");
+    let mathCycleModule: ProjectModule = modModule(
+        "3", "Math", "src/math.bad", backImports, mathModule.module.bodies
+    );
+    let mathCycle: ModuleFile = modFile("src/math.bad", mathCycleModule, mathModule.definitions);
+    let cycleFiles: List<ModuleFile> = [];
+    cycleFiles <- mainModule;
+    cycleFiles <- mathCycle;
+    let cycle: ResolvedProject = resolveProject(mainMathManifest(), cycleFiles);
+    expect hasModuleCode(cycle.diagnostics, "import-cycle");
+
+    let selfImports: List<ModuleImport> = [];
+    selfImports <- makeModuleImport("2", "main");
+    let selfFile: ModuleFile = mainFile(selfImports);
+    let selfFiles: List<ModuleFile> = [];
+    selfFiles <- selfFile;
+    selfFiles <- mathFile();
+    let selfResolved: ResolvedProject = resolveProject(mainMathManifest(), selfFiles);
+    expect hasModuleCode(selfResolved.diagnostics, "self-module-import");
+};
+
+test resolver_rejects_unsafe_duplicate_and_missing_paths {
+    expect !safeRelativePath("../escape.bad", 4096);
+    expect !safeRelativePath("/absolute.bad", 4096);
+    expect !safeRelativePath("src/../escape.bad", 4096);
+    expect !safeRelativePath("C:\\escape.bad", 4096);
+    expect safeRelativePath("src/main.bad", 4096);
+
+    let files: List<ModuleFile> = mainMathFiles(emptyModuleImports());
+    let badPaths: List<String> = [];
+    badPaths <- "src/main.bad";
+    badPaths <- "../escape.bad";
+    badPaths <- "src/missing.bad";
+    let manifest: BuildManifest = modManifest("2", "1", badPaths);
+    let resolved: ResolvedProject = resolveProject(manifest, files);
+    expect hasModuleCode(resolved.diagnostics, "unsafe-module-path");
+    expect hasModuleCode(resolved.diagnostics, "missing-module-file");
+    expect hasModuleCode(resolved.diagnostics, "unexpected-module-file");
+
+    let duplicateManifest: BuildManifest = mainMathManifest();
+    let duplicateFiles: List<String> = [];
+    duplicateFiles <- "src/main.bad";
+    duplicateFiles <- "src/main.bad";
+    let duplicate: ResolvedProject = resolveProject(
+        modManifest("2", "1", duplicateFiles),
+        mainMathFiles(emptyModuleImports())
+    );
+    expect hasModuleCode(duplicate.diagnostics, "duplicate-module-path");
+};
+
+test resolver_rejects_duplicate_names_aliases_and_dangling_imports {
+    let imports: List<ModuleImport> = [];
+    imports <- makeModuleImport("3", "math");
+    imports <- makeModuleImport("3", "other");
+    let duplicateImportFiles: List<ModuleFile> = mainMathFiles(imports);
+    let duplicateImport: ResolvedProject = resolveProject(
+        mainMathManifest(), duplicateImportFiles
+    );
+    expect hasModuleCode(duplicateImport.diagnostics, "duplicate-module-import");
+
+    let aliasImports: List<ModuleImport> = [];
+    aliasImports <- makeModuleImport("3", "same");
+    aliasImports <- makeModuleImport("99", "same");
+    let aliasResolved: ResolvedProject = resolveProject(
+        mainMathManifest(), mainMathFiles(aliasImports)
+    );
+    expect hasModuleCode(aliasResolved.diagnostics, "duplicate-module-import-alias");
+    expect hasModuleCode(aliasResolved.diagnostics, "dangling-module-import");
+    expect !validModuleAlias("1bad");
+    expect validModuleAlias("math_1");
+
+    let math: ModuleFile = mathFile();
+    let duplicateName: ProjectModule = modModule(
+        "3", "Main", "src/math.bad", emptyModuleImports(), math.module.bodies
+    );
+    let duplicateFiles: List<ModuleFile> = [];
+    duplicateFiles <- mainFile(emptyModuleImports());
+    duplicateFiles <- modFile("src/math.bad", duplicateName, math.definitions);
+    let duplicateNames: ResolvedProject = resolveProject(mainMathManifest(), duplicateFiles);
+    expect hasModuleCode(duplicateNames.diagnostics, "duplicate-module-name");
+};
+
+test resolver_checks_entry_module_and_body {
+    let files: List<ModuleFile> = mainMathFiles(emptyModuleImports());
+    let unknown: ResolvedProject = resolveProject(modManifest("99", "1", mainMathManifest().files), files);
+    expect hasModuleCode(unknown.diagnostics, "unknown-entry-module");
+    let wrongBody: ResolvedProject = resolveProject(modManifest("2", "4", mainMathManifest().files), files);
+    expect hasModuleCode(wrongBody.diagnostics, "entry-module-mismatch");
+};
+
+test resolver_checks_profiles_and_assets_in_the_manifest {
+    let profiles: List<String> = [];
+    profiles <- "aarch64";
+    profiles <- "aarch64";
+    profiles <- "mips64";
+    let assets: List<String> = [];
+    assets <- "assets/level.bin";
+    assets <- "assets/../escape.bin";
+    assets <- "assets/level.bin";
+    let manifest: BuildManifest = BuildManifest {
+        entryModule: "2", entryBody: "1", files: mainMathManifest().files,
+        profiles: profiles, assets: assets,
+    };
+    let resolved: ResolvedProject = resolveProject(manifest, mainMathFiles(emptyModuleImports()));
+    expect hasModuleCode(resolved.diagnostics, "duplicate-profile");
+    expect hasModuleCode(resolved.diagnostics, "unsupported-profile");
+    expect hasModuleCode(resolved.diagnostics, "unsafe-asset-path");
+    expect hasModuleCode(resolved.diagnostics, "duplicate-asset-path");
+};

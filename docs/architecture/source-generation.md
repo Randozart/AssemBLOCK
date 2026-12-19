@@ -123,3 +123,11 @@ register, so a leaf call inside a caller returns to the right instruction.
 The portable source is byte-pinned by `tests/abi.bv`, and `smoke.cjs` compiles
 it through `brievc bad` for both targets before checking the result, stack
 pointer and callee-saved registers under QEMU.
+
+## Multi-module source projection (PROJ-001, 2026-12-19)
+
+Source emission remains one deterministic program built from the resolved entry
+and flattened body/definition graph. Module relative paths identify inputs and
+form the build manifest; they do not introduce extra output files or module
+syntax into `.bad` source. Calls to definitions in imported modules resolve
+through their stable IDs and retain the existing target/portable call rules.

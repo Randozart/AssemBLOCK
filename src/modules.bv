@@ -1,0 +1,581 @@
+// PROJ-001: multi-file project resolution. Modules keep stable global IDs,
+// relative file paths and explicit imports. This module owns the pure graph,
+// build-input and qualified-name projection; src/project.bv owns JSON and
+// Document/Project adapters.
+import { Body, Definition, Diagnostic, makeDiagnostic } from "./program.bv";
+
+const MODULE_PATH_LIMIT: Int = 4096;
+const MODULE_ID_DIGITS: Int = 18;
+
+struct ModuleImport {
+    moduleId: String;
+    alias: String;
+};
+
+struct ProjectModule {
+    id: String;
+    name: String;
+    path: String;
+    imports: List<ModuleImport>;
+    bodies: List<Body>;
+};
+
+struct ModuleFile {
+    path: String;
+    module: ProjectModule;
+    definitions: List<Definition>;
+};
+
+struct BuildManifest {
+    entryModule: String;
+    entryBody: String;
+    files: List<String>;
+    profiles: List<String>;
+    assets: List<String>;
+};
+
+struct ModuleEdge {
+    fromId: String;
+    toId: String;
+    alias: String;
+};
+
+struct ModuleGraph {
+    order: List<String>;
+    edges: List<ModuleEdge>;
+};
+
+struct BuildInput {
+    moduleId: String;
+    name: String;
+    path: String;
+    bodyIds: List<String>;
+    definitionIds: List<String>;
+};
+
+struct QualifiedName {
+    moduleId: String;
+    definitionId: String;
+    text: String;
+};
+
+struct ResolvedProject {
+    manifest: BuildManifest;
+    graph: ModuleGraph;
+    buildInputs: List<BuildInput>;
+    qualifiedNames: List<QualifiedName>;
+    diagnostics: List<Diagnostic>;
+};
+
+defn emptyModuleImports() -> List<ModuleImport> {
+    let imports: List<ModuleImport> = [];
+    term imports;
+};
+
+defn makeModuleImport(moduleId: String, alias: String) -> ModuleImport {
+    term ModuleImport { moduleId: moduleId, alias: alias };
+};
+
+defn moduleDiagnostic(code: String, message: String, subject: String) -> Diagnostic {
+    term makeDiagnostic(code, message, subject);
+};
+
+defn moduleStringContains(items: List<String>, value: String) -> Bool {
+    foreach item in items {
+        when item == value { term true; };
+    };
+    term false;
+};
+
+defn moduleIsDigit(value: Int) -> Bool {
+    term value >= 48 && value <= 57;
+};
+
+defn validModuleId(value: String) -> Bool {
+    when value::Length == 0 || value::Length > MODULE_ID_DIGITS { term false; };
+    let first: Int = byte_at(value, 0);
+    when first < 49 || first > 57 { term false; };
+    foreach i in 1..value::Length {
+        when !moduleIsDigit(byte_at(value, i)) { term false; };
+    };
+    term true;
+};
+
+// Import aliases are local identifiers, not file paths. Keep the same simple
+// first-character rule as definition parameters while allowing short names.
+defn validModuleAlias(value: String) -> Bool {
+    when value::Length == 0 || value::Length > 64 { term false; };
+    let first: Int = byte_at(value, 0);
+    let firstOk: Bool = (first >= 65 && first <= 90)
+        || (first >= 97 && first <= 122) || first == 95;
+    when !firstOk { term false; };
+    foreach i in 1..value::Length {
+        let c: Int = byte_at(value, i);
+        let ok: Bool = (c >= 65 && c <= 90)
+            || (c >= 97 && c <= 122) || moduleIsDigit(c) || c == 95;
+        when !ok { term false; };
+    };
+    term true;
+};
+
+// Relative module and asset inputs share one strict path policy: no leading
+// separator, no backslashes, no colons, no empty/dot/dotdot segments and no
+// control bytes. Do not normalize traversal into a different file.
+defn safeRelativePath(path: String, maxLength: Int) -> Bool {
+    when path::Length == 0 || path::Length > maxLength { term false; };
+    when byte_at(path, 0) == 47 || byte_at(path, 0) == 92 { term false; };
+    let segmentLength: Int = 0;
+    foreach i in 0..path::Length {
+        let b: Int = byte_at(path, i);
+        when b < 32 || b == 58 || b == 92 { term false; };
+        when b == 47 {
+            when segmentLength == 0 { term false; };
+            let start: Int = i - segmentLength;
+            let segment: String = path[start:i];
+            when segment == "." || segment == ".." { term false; };
+            segmentLength = 0;
+        };
+        when b != 47 { segmentLength += 1; };
+    };
+    when segmentLength == 0 { term false; };
+    let finalStart: Int = path::Length - segmentLength;
+    let finalSegment: String = path[finalStart:path::Length];
+    when finalSegment == "." || finalSegment == ".." { term false; };
+    term true;
+};
+
+// Legacy single-module projects omit path. Resolution still needs a stable
+// relative input path, so derive one without changing the stored project bytes.
+defn effectiveModulePath(module: ProjectModule) -> String {
+    when module.path::Length > 0 { term module.path; };
+    term "modules/" + module.id + ".assemblock";
+};
+
+defn moduleHasBody(module: ProjectModule, bodyId: String) -> Bool {
+    foreach body in module.bodies {
+        when body.id == bodyId { term true; };
+    };
+    term false;
+};
+
+defn moduleContainingBody(modules: List<ProjectModule>, bodyId: String) -> String {
+    foreach module in modules {
+        when moduleHasBody(module, bodyId) { term module.id; };
+    };
+    term "";
+};
+
+defn fileIndexByModule(files: List<ModuleFile>, moduleId: String) -> Int {
+    foreach i in 0..files::Length {
+        when files[i].module.id == moduleId { term i; };
+    };
+    term 0 - 1;
+};
+
+defn fileIndexByPath(files: List<ModuleFile>, path: String) -> Int {
+    foreach i in 0..files::Length {
+        when files[i].path == path { term i; };
+    };
+    term 0 - 1;
+};
+
+defn manifestOrderedFiles(files: List<ModuleFile>, paths: List<String>) -> List<ModuleFile> {
+    let ordered: List<ModuleFile> = [];
+    let seen: List<String> = [];
+    foreach pathIndex in 0..paths::Length {
+        let index: Int = fileIndexByPath(files, paths[pathIndex]);
+        when index >= 0 {
+            let file: ModuleFile = files[index];
+            when !moduleStringContains(seen, file.module.id) {
+                ordered <- file;
+                seen <- file.module.id;
+            };
+        };
+    };
+    foreach fileIndex in 0..files::Length {
+        let file: ModuleFile = files[fileIndex];
+        when !moduleStringContains(seen, file.module.id) {
+            ordered <- file;
+            seen <- file.module.id;
+        };
+    };
+    term ordered;
+};
+
+defn definitionOwnerModule(files: List<ModuleFile>, definitionId: String) -> String {
+    foreach file in files {
+        foreach definition in file.definitions {
+            when definition.id == definitionId { term file.module.id; };
+        };
+    };
+    term "";
+};
+
+defn qualifiedName(moduleName: String, localName: String) -> String {
+    when moduleName::Length == 0 { term localName; };
+    term moduleName + "." + localName;
+};
+
+defn qualifiedDefinitionText(files: List<ModuleFile>, definitionId: String) -> String {
+    foreach file in files {
+        foreach definition in file.definitions {
+            when definition.id == definitionId {
+                term qualifiedName(file.module.name, definition.name);
+            };
+        };
+    };
+    term "";
+};
+
+defn moduleImportsTarget(module: ProjectModule, moduleId: String) -> Bool {
+    foreach imported in module.imports {
+        when imported.moduleId == moduleId { term true; };
+    };
+    term false;
+};
+
+defn importsAreBuilt(moduleId: String, edges: List<ModuleEdge>, order: List<String>) -> Bool {
+    foreach edge in edges {
+        when edge.fromId == moduleId && !moduleStringContains(order, edge.toId) {
+            term false;
+        };
+    };
+    term true;
+};
+
+// Deterministic Kahn-like passes over files already ordered by the manifest.
+// Dependencies precede consumers; ties follow manifest file order. A partial
+// result means at least one valid edge cycle remains after excluding missing,
+// duplicate and self imports.
+defn topologicalModuleOrder(files: List<ModuleFile>, edges: List<ModuleEdge>) -> List<String> {
+    let order: List<String> = [];
+    foreach pass in 0..files::Length {
+        foreach fi in 0..files::Length {
+            let moduleId: String = files[fi].module.id;
+            when !moduleStringContains(order, moduleId)
+                && importsAreBuilt(moduleId, edges, order) {
+                order <- moduleId;
+            };
+        };
+    };
+    term order;
+};
+
+defn remainingModuleNames(files: List<ModuleFile>, order: List<String>) -> String {
+    let names: String = "";
+    foreach file in files {
+        when !moduleStringContains(order, file.module.id) {
+            when names::Length > 0 { names = names + " -> "; };
+            names = names + file.module.name;
+        };
+    };
+    when names::Length == 0 { term "module cycle"; };
+    term names;
+};
+
+defn buildInputFor(file: ModuleFile) -> BuildInput {
+    let bodyIds: List<String> = [];
+    let bodies: List<Body> = file.module.bodies;
+    foreach body in bodies { bodyIds <- body.id; };
+    let definitionIds: List<String> = [];
+    foreach definition in file.definitions { definitionIds <- definition.id; };
+    term BuildInput {
+        moduleId: file.module.id,
+        name: file.module.name,
+        path: file.path,
+        bodyIds: bodyIds,
+        definitionIds: definitionIds,
+    };
+};
+
+defn qualifiedNamesFor(files: List<ModuleFile>) -> List<QualifiedName> {
+    let names: List<QualifiedName> = [];
+    foreach file in files {
+        foreach definition in file.definitions {
+            names <- QualifiedName {
+                moduleId: file.module.id,
+                definitionId: definition.id,
+                text: qualifiedName(file.module.name, definition.name),
+            };
+        };
+    };
+    term names;
+};
+
+// Resolve a build manifest against relative module files. The result always
+// carries the complete graph projection and all diagnostics for an importable
+// candidate; callers must refuse adoption when diagnostics is non-empty.
+defn resolveProject(manifest: BuildManifest, files: List<ModuleFile>) -> ResolvedProject {
+    let errors: List<Diagnostic> = [];
+    let filesByModule: List<String> = [];
+    let filesByPath: List<String> = [];
+
+    foreach fi in 0..files::Length {
+        let file: ModuleFile = files[fi];
+        let module: ProjectModule = file.module;
+        let subject: String = module.id;
+        when !validModuleId(module.id) {
+            errors <- moduleDiagnostic(
+                "invalid-module-id",
+                "Module ids must be canonical positive decimal strings.",
+                subject
+            );
+        };
+        when moduleStringContains(filesByModule, module.id) {
+            errors <- moduleDiagnostic(
+                "duplicate-module-id",
+                "Module ids must be unique.",
+                subject
+            );
+        };
+        filesByModule <- module.id;
+        when module.name::Length == 0 || module.name::Length > MODULE_PATH_LIMIT {
+            errors <- moduleDiagnostic(
+                "invalid-module-name",
+                "Module names must be nonempty and bounded.",
+                subject
+            );
+        };
+        foreach pi in 0..fi {
+            when files[pi].module.name == module.name {
+                errors <- moduleDiagnostic(
+                    "duplicate-module-name",
+                    "Module names must be unique for qualified references.",
+                    subject
+                );
+            };
+        };
+        when !safeRelativePath(file.path, MODULE_PATH_LIMIT) {
+            errors <- moduleDiagnostic(
+                "unsafe-module-path",
+                "Module paths must be relative, clean and fetch-free.",
+                subject
+            );
+        };
+        when moduleStringContains(filesByPath, file.path) {
+            errors <- moduleDiagnostic(
+                "duplicate-module-path",
+                "Module file paths must be unique.",
+                subject
+            );
+        };
+        filesByPath <- file.path;
+        when module.path::Length > 0 && module.path != file.path {
+            errors <- moduleDiagnostic(
+                "module-path-mismatch",
+                "The module path must match its resolved file path.",
+                subject
+            );
+        };
+    };
+
+    // The manifest names expected relative inputs. Missing or extra files are
+    // rejected rather than silently dropped from the build.
+    let expectedPaths: List<String> = [];
+    foreach ei in 0..manifest.files::Length {
+        let expected: String = manifest.files[ei];
+        when !safeRelativePath(expected, MODULE_PATH_LIMIT) {
+            errors <- moduleDiagnostic(
+                "unsafe-module-path",
+                "Manifest file paths must be relative, clean and fetch-free.",
+                expected
+            );
+        };
+        when moduleStringContains(expectedPaths, expected) {
+            errors <- moduleDiagnostic(
+                "duplicate-module-path",
+                "Manifest file paths must be unique.",
+                expected
+            );
+        };
+        when !moduleStringContains(expectedPaths, expected) {
+            when fileIndexByPath(files, expected) < 0 {
+                errors <- moduleDiagnostic(
+                    "missing-module-file",
+                    "The manifest references a module file that was not supplied.",
+                    expected
+                );
+            };
+            expectedPaths <- expected;
+        };
+    };
+    foreach file in files {
+        when !moduleStringContains(manifest.files, file.path) {
+            errors <- moduleDiagnostic(
+                "unexpected-module-file",
+                "A supplied module file is not listed in the manifest.",
+                file.path
+            );
+        };
+    };
+
+    let entryIndex: Int = fileIndexByModule(files, manifest.entryModule);
+    when entryIndex < 0 {
+        errors <- moduleDiagnostic(
+            "unknown-entry-module",
+            "The build manifest entry module does not exist.",
+            manifest.entryModule
+        );
+    };
+    when entryIndex >= 0 && !moduleHasBody(files[entryIndex].module, manifest.entryBody) {
+        errors <- moduleDiagnostic(
+            "entry-module-mismatch",
+            "The project entry body is not owned by the manifest entry module.",
+            manifest.entryModule
+        );
+    };
+
+    let edges: List<ModuleEdge> = [];
+    foreach file in files {
+        let module: ProjectModule = file.module;
+        foreach ii in 0..module.imports::Length {
+            let imported: ModuleImport = module.imports[ii];
+            let aliasOk: Bool = validModuleAlias(imported.alias);
+            when !aliasOk {
+                errors <- moduleDiagnostic(
+                    "invalid-module-alias",
+                    "Import aliases use a short identifier beginning with a letter or underscore.",
+                    module.id
+                );
+            };
+            let duplicateAlias: Bool = false;
+            foreach j in 0..ii {
+                when module.imports[j].alias == imported.alias { duplicateAlias = true; };
+            };
+            when aliasOk && duplicateAlias {
+                errors <- moduleDiagnostic(
+                    "duplicate-module-import-alias",
+                    "Import aliases must be unique within a module.",
+                    module.id
+                );
+            };
+            let duplicateTarget: Bool = false;
+            foreach j in 0..ii {
+                when module.imports[j].moduleId == imported.moduleId { duplicateTarget = true; };
+            };
+            let selfImport: Bool = imported.moduleId == module.id;
+            let targetIndex: Int = fileIndexByModule(files, imported.moduleId);
+            when selfImport {
+                errors <- moduleDiagnostic(
+                    "self-module-import",
+                    "A module cannot import itself.",
+                    module.id
+                );
+            };
+            when !selfImport && targetIndex < 0 {
+                errors <- moduleDiagnostic(
+                    "dangling-module-import",
+                    "An import references a module that is not in this project.",
+                    module.id
+                );
+            };
+            when !selfImport && targetIndex >= 0 && duplicateTarget {
+                errors <- moduleDiagnostic(
+                    "duplicate-module-import",
+                    "A module may import another module only once.",
+                    module.id
+                );
+            };
+            when !selfImport && targetIndex >= 0 && !duplicateTarget {
+                edges <- ModuleEdge {
+                    fromId: module.id,
+                    toId: imported.moduleId,
+                    alias: imported.alias,
+                };
+            };
+        };
+    };
+
+    // Build manifests carry the explicit targets and relative assets used by
+    // the reproducible build. Validate them here so resolveProject is the one
+    // complete input boundary for project and external build callers.
+    let seenProfiles: List<String> = [];
+    foreach profile in manifest.profiles {
+        when profile != "aarch64" && profile != "riscv64" {
+            errors <- moduleDiagnostic(
+                "unsupported-profile",
+                "Build manifest profile is not a reviewed target.",
+                profile
+            );
+        };
+        when moduleStringContains(seenProfiles, profile) {
+            errors <- moduleDiagnostic(
+                "duplicate-profile",
+                "Build manifest profiles must be unique.",
+                profile
+            );
+        };
+        seenProfiles <- profile;
+    };
+    let seenAssets: List<String> = [];
+    foreach asset in manifest.assets {
+        when !safeRelativePath(asset, MODULE_PATH_LIMIT) {
+            errors <- moduleDiagnostic(
+                "unsafe-asset-path",
+                "Build asset paths must be relative, clean and fetch-free.",
+                asset
+            );
+        };
+        when moduleStringContains(seenAssets, asset) {
+            errors <- moduleDiagnostic(
+                "duplicate-asset-path",
+                "Build asset paths must be unique.",
+                asset
+            );
+        };
+        seenAssets <- asset;
+    };
+
+    // Cross-module definition references stay numeric on disk. Requiring a
+    // matching import keeps dependencies explicit without changing calls or ABI.
+    foreach file in files {
+        let bodies: List<Body> = file.module.bodies;
+        foreach body in bodies {
+            foreach instruction in body.instructions {
+                when instruction.kind == 10 {
+                    let owner: String = definitionOwnerModule(files, instruction.symbol);
+                    when owner::Length > 0 && owner != file.module.id
+                        && !moduleImportsTarget(file.module, owner) {
+                        errors <- moduleDiagnostic(
+                            "missing-module-import",
+                            "A cross-module call requires an import of the defining module.",
+                            file.module.id
+                        );
+                    };
+                };
+            };
+        };
+    };
+
+    // Supplied file lists may be in any order. Ties in the import graph follow
+    // the manifest's declared input order so builds stay reproducible.
+    let orderedFiles: List<ModuleFile> = manifestOrderedFiles(files, manifest.files);
+    let order: List<String> = topologicalModuleOrder(orderedFiles, edges);
+    when order::Length < orderedFiles::Length {
+        let cycleNames: String = remainingModuleNames(orderedFiles, order);
+        let subject: String = match orderedFiles::Length {
+            0 => "",
+            _ => orderedFiles[0].module.id,
+        };
+        errors <- moduleDiagnostic(
+            "import-cycle",
+            "Module imports form a cycle: " + cycleNames + ".",
+            subject
+        );
+    };
+
+    let buildInputs: List<BuildInput> = [];
+    foreach moduleId in order {
+        let index: Int = fileIndexByModule(orderedFiles, moduleId);
+        when index >= 0 { buildInputs <- buildInputFor(orderedFiles[index]); };
+    };
+
+    let graph: ModuleGraph = ModuleGraph { order: order, edges: edges };
+    term ResolvedProject {
+        manifest: manifest,
+        graph: graph,
+        buildInputs: buildInputs,
+        qualifiedNames: qualifiedNamesFor(orderedFiles),
+        diagnostics: errors,
+    };
+};

@@ -91,3 +91,12 @@ for nested calls, argument staging, declared clobbers and first clobbered-live
 faults, callable-body project persistence, real `call`/`bl` target emission,
 browser call/return replay, the callable extraction control and AArch64/RV64
 QEMU stack/preserved-register checks.
+
+## 2026-12-19 22:20 CET
+
+Added PROJ-001 multi-file project resolution: optional relative module paths
+and explicit import aliases, deterministic dependency-first module graphs,
+qualified definition names, derived build manifests, cross-module call import
+enforcement, cycle/collision/traversal diagnostics, module-preserving storage
+and a portrait-safe Developer project tree with module navigation and rename.
+Legacy single-module project fixtures remain byte-identical.

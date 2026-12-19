@@ -21,6 +21,9 @@ These reviewed JSON files exercise the v1 project exchange contract in
 - `bodies`: ordered array of `{ "id", "kind", "name", "exit", "instructions" }`.
   v1 accepts `kind` values `entry`, `inline` and `callable`, and `exit` value
   `ret`. A `callable` body is an ABI routine with real call/return semantics.
+- Modules may also carry optional `path` and `imports` fields. `path` is a clean
+  relative input path; `imports` is an ordered array of
+  `{"module":"<id>","alias":"<identifier>"}`. Both are omitted when empty.
 - `instructions`: ordered array of `{ "id", "op", "args", "overrides" }` plus an
   optional `authored` string. v1 operations are `mov`, `add`, `sub`, `and`,
   `or`, `xor`, `sexth` and `call`. Each operand object has exactly one key:

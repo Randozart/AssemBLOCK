@@ -950,3 +950,13 @@ Checks — `make build` and `make format-check` passed; all 24 Briev suites pass
 Evidence — portable label `abi-001-callable-functions`; final logs remain private outside the checkout.
 Blockers — none.
 Next — PROJ-001 (`packages/projects.md#proj-001`), *Multi-file projects*.
+
+## PROJ-001 · done · 2026-12-19T23:18:38+01:00 · codex
+
+Baseline and plan — `56ac228b3d0d9063bee27393d186d42f8ee7b2c0`; plan [proj-001-multi-file-projects](../plans/2026-12-19-202113-proj-001-multi-file-projects.md); Briev compiler `08e9211b6394d947cdc6b77541d7d1b0abfa22e4` (scratch release `brievc` SHA-256 `cf2121299b5cd55a6f0675b5425f528d421a63c21e2f4e4df7427428e081402b`).
+Changed files — `Makefile`, `README.md`, `CHANGES.md`, `ISSUES.md`, `index.rbv`, `smoke.cjs`, `src/modules.bv`, `src/project.bv`, `src/storage.bv`, `tests/modules.bv`, `tests/project.bv`, `tests/storage.bv`, `tests/projects/README.md`, architecture docs, queue/handoff records and the PROJ-001 plan.
+Behavior — added optional relative module paths and explicit import aliases, deterministic dependency-first resolution with independent ties in `manifest.files` order, qualified-name projections, derived build manifests, cross-module call import enforcement, cycle/collision/traversal diagnostics, module-preserving storage, and a portrait-safe Developer project tree with module selection, live body counts, navigation and validated rename. Execution resets when Academy restores the project entry; in-session ownership records preserve redone bodies across module switches while live counts and entry selection follow the authoritative Document. Legacy single-module fixtures remain byte-identical.
+Checks — `make test` passed on the final tree: build, 6/6 format tests over 50 files, all 25 Briev suites (**186/186 tests**), Chromium smoke including PROJ-001 import/navigation/rename/reload/rejection, Academy execution reset and cross-module undo/redo ownership, 20 legacy fixtures with 38 QEMU AArch64/RV64 target runs, and portrait/editor checks. A focused PROJ-001 browser run also passed. `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `praetor validate --warn` and `git diff --check` passed.
+Evidence — portable label `proj-001-multi-file-projects`; complete logs remain private outside the checkout.
+Blockers — none. Recorded Briev GAP-2026-12-19-04 in `ISSUES.md`: nested struct-field list `foreach` panics during RBV transaction lowering, so transaction loops bind typed locals or use indexed ranges. No upstream issue was filed.
+Next — SRC-002 (`packages/projects.md#src-002`), *Lossless import experiment*.

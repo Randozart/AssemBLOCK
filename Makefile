@@ -15,6 +15,7 @@ test: build format-check
 	$(BRIEVC) test $(CURDIR)/tests/instructions.bv
 	$(BRIEVC) test $(CURDIR)/tests/calculator.bv
 	$(BRIEVC) test $(CURDIR)/tests/profiles.bv
+	$(BRIEVC) test $(CURDIR)/tests/modules.bv
 	$(BRIEVC) test $(CURDIR)/tests/project.bv
 	$(BRIEVC) test $(CURDIR)/tests/storage.bv
 	$(BRIEVC) test $(CURDIR)/tests/definitions.bv
