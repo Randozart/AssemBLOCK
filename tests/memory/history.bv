@@ -1,0 +1,482 @@
+// MEM-010: reversible memory history. Tests cover exact snapshots and deltas
+// for memory, initialization, registers, PC and stack, bounded retention,
+// branch-after-rewind replay, and monotonic device/external effects.
+import { unwrap } from "std/result";
+import { Diagnostic } from "../../src/program.bv";
+import { FieldLayout, Layout } from "../../src/layout.bv";
+import {
+    MemorySession,
+    makeMemorySession,
+    memorySessionFromHistory,
+    memorySnapshotForHistory
+} from "../../src/execution.bv";
+import {
+    StackEventResult,
+    StackMachine,
+    StackOp,
+    newStackMachine,
+    stackEvent
+} from "../../src/stack.bv";
+import {
+    AddressSpace,
+    LoadedValue,
+    MemoryDelta,
+    StoreResult,
+    loadWithPolicy,
+    map,
+    newAddressSpace,
+    ramRegion,
+    storeValueWithPolicy
+} from "../../src/memory.bv";
+import {
+    HistoryRecord,
+    HistoryReplay,
+    HistoryRewind,
+    HistorySnapshot,
+    ReversibleSession,
+    historyCurrent,
+    historyNew,
+    historyRecord,
+    historyReplay,
+    rewind
+} from "../../src/history.bv";
+import { accessProfile } from "../../src/profiles.bv";
+
+defn rawLayout(profile: Int) -> Layout {
+    let fields: List<FieldLayout> = [];
+    term Layout {
+        fields: fields,
+        packing: "natural",
+        profileId: profile,
+        profileName: "Raw",
+        byteOrder: "little",
+        strictAlignment: profile != 0,
+        maxAlignment: 1,
+        stride: 1,
+        payloadBytes: 1,
+        paddingBytes: 0,
+    };
+};
+
+defn mappedSpace() -> AddressSpace {
+    term unwrap(map(
+        newAddressSpace("ram", 16),
+        ramRegion("ram", "RAM", 4096, 64)
+    ));
+};
+
+defn initialSpace(profile: Int) -> AddressSpace {
+    let mapped: AddressSpace = mappedSpace();
+    let wallet: StoreResult = unwrap(storeValueWithPolicy(
+        mapped, 4096, 100, 4, accessProfile(profile)
+    ));
+    let marker: StoreResult = unwrap(storeValueWithPolicy(
+        wallet.space, 4108, 63, 1, accessProfile(profile)
+    ));
+    term marker.space;
+};
+
+defn valueAt(
+    space: AddressSpace,
+    address: Int,
+    width: Int,
+    profile: Int
+) -> Int {
+    let loaded: LoadedValue = unwrap(loadWithPolicy(
+        space, address, width, 0, accessProfile(profile)
+    ));
+    term loaded.bits;
+};
+
+defn loadFault(
+    space: AddressSpace,
+    address: Int,
+    width: Int,
+    profile: Int
+) -> String {
+    let loaded: Result<LoadedValue, List<Diagnostic>> = loadWithPolicy(
+        space, address, width, 0, accessProfile(profile)
+    );
+    term match loaded {
+        Ok(_) => "",
+        Err(errors) => match errors::Length {
+            0 => "",
+            _ => errors[0].code,
+        },
+    };
+};
+
+defn pushStack(machine: StackMachine, value: Int) -> StackMachine {
+    let op: StackOp = StackOp {
+        kind: "push", value: value, frameId: "", frameSize: 0, returnAddress: 0,
+    };
+    let outcome: StackEventResult = stackEvent(1, op, machine);
+    term StackMachine {
+        pointer: outcome.pointerAfter,
+        regionStart: machine.regionStart,
+        regionLength: machine.regionLength,
+        direction: machine.direction,
+        alignment: machine.alignment,
+        bytes: outcome.bytes,
+        initialized: outcome.initialized,
+        observed: outcome.observed,
+    };
+};
+
+defn initialSnapshot(profile: Int) -> HistorySnapshot {
+    let memory: MemorySession = makeMemorySession(
+        profile, initialSpace(profile), rawLayout(profile), "raw", 1, 7, 4096
+    );
+    let stack: StackMachine = pushStack(newStackMachine(profile), 5);
+    term memorySnapshotForHistory(memory, stack, 16, 1);
+};
+
+defn oneDelta(delta: MemoryDelta) -> List<MemoryDelta> {
+    let deltas: List<MemoryDelta> = [];
+    deltas <- delta;
+    term deltas;
+};
+
+// Record one wallet change as a complete snapshot plus its store delta.
+defn recordWalletEvent(
+    session: ReversibleSession,
+    profile: Int,
+    value: Int,
+    pc: Int,
+    revision: Int,
+    instructionId: String,
+    external: Bool
+) -> ReversibleSession {
+    let before: HistorySnapshot = historyCurrent(session);
+    let stored: StoreResult = unwrap(storeValueWithPolicy(
+        before.space, 4096, value, 4, accessProfile(profile)
+    ));
+    let after: HistorySnapshot = HistorySnapshot {
+        revision: revision,
+        pc: pc,
+        r0: value,
+        r1: 4096,
+        space: stored.space,
+        stack: before.stack,
+    };
+    term historyRecord(session, HistoryRecord {
+        snapshot: after,
+        memoryDeltas: oneDelta(stored.delta),
+        instructionId: instructionId,
+        blockId: "block-" + instructionId,
+        kind: "wallet",
+        external: external,
+    });
+};
+
+test history_rewinds_sale_and_restores_wallet_ledger_stack_and_uninitialized_bytes {
+    let profile: Int = 1;
+    let layoutValue: Layout = rawLayout(profile);
+    let walletSpace: AddressSpace = initialSpace(profile);
+    let initialStack: StackMachine = pushStack(newStackMachine(profile), 5);
+    let memory: MemorySession = makeMemorySession(
+        profile, walletSpace, layoutValue, "raw", 1, 7, 4096
+    );
+    let initial: HistorySnapshot = memorySnapshotForHistory(
+        memory, initialStack, 16, 1
+    );
+    expect loadFault(initial.space, 4100, 2, profile) == "uninitialized";
+    expect valueAt(initial.space, 4096, 4, profile) == 100;
+
+    // A sale moves the wallet and writes previously uninitialized ledger
+    // bytes, while a stack push and register/PC advance happen in the session.
+    let walletSale: StoreResult = unwrap(storeValueWithPolicy(
+        initial.space, 4096, 60, 4, accessProfile(profile)
+    ));
+    let ledgerSale: StoreResult = unwrap(storeValueWithPolicy(
+        walletSale.space, 4100, 222, 2, accessProfile(profile)
+    ));
+    let deltas: List<MemoryDelta> = [];
+    deltas <- walletSale.delta;
+    deltas <- ledgerSale.delta;
+    let soldStack: StackMachine = pushStack(initialStack, 25);
+    let after: HistorySnapshot = HistorySnapshot {
+        revision: 2,
+        pc: 20,
+        r0: 60,
+        r1: 4100,
+        space: ledgerSale.space,
+        stack: soldStack,
+    };
+    let workspace: ReversibleSession = historyNew(initial, 8);
+    let sold: ReversibleSession = historyRecord(workspace, HistoryRecord {
+        snapshot: after,
+        memoryDeltas: deltas,
+        instructionId: "sale",
+        blockId: "block-sale",
+        kind: "sale",
+        external: false,
+    });
+    expect workspace.events::Length == 0;
+    expect sold.nextIndex == 1;
+    expect sold.events::Length == 1;
+    expect sold.events[0].index == 1;
+    expect sold.events[0].instructionId == "sale";
+    expect sold.events[0].blockId == "block-sale";
+    expect sold.events[0].delta.memory::Length == 2;
+    expect sold.events[0].delta.memory[0].address == 4096;
+    expect sold.events[0].delta.memory[0].width == 4;
+    expect sold.events[0].delta.memory[0].beforeBytes[0] == 100;
+    expect sold.events[0].delta.memory[0].beforeInitialized[0];
+    expect sold.events[0].delta.memory[0].afterBytes[0] == 60;
+    expect sold.events[0].delta.memory[1].address == 4100;
+    expect sold.events[0].delta.memory[1].width == 2;
+    expect sold.events[0].delta.memory[1].beforeInitialized[0] == false;
+    expect sold.events[0].delta.memory[1].beforeInitialized[1] == false;
+    expect sold.events[0].delta.memory[1].afterBytes[0] == 222;
+    expect sold.events[0].delta.pcBefore == 16;
+    expect sold.events[0].delta.pcAfter == 20;
+    expect sold.events[0].delta.r0Before == 7;
+    expect sold.events[0].delta.r0After == 60;
+    expect sold.events[0].delta.stackPointerBefore == initialStack.pointer;
+    expect sold.events[0].delta.stackPointerAfter == soldStack.pointer;
+    expect sold.events[0].delta.stackBytesBefore[224] == 5;
+    expect sold.events[0].delta.stackBytesAfter[208] == 25;
+    expect sold.events[0].delta.stackInitializedBefore[208] == false;
+    expect sold.events[0].delta.stackInitializedAfter[208];
+    expect sold.externalEffects == 0;
+
+    let current: HistorySnapshot = historyCurrent(sold);
+    expect current.revision == 2;
+    expect current.pc == 20;
+    expect current.r0 == 60;
+    expect current.r1 == 4100;
+    expect valueAt(current.space, 4096, 4, profile) == 60;
+    expect valueAt(current.space, 4100, 2, profile) == 222;
+    expect valueAt(current.space, 4108, 1, profile) == 63;
+    expect current.stack.pointer == soldStack.pointer;
+    expect current.stack.bytes[208] == 25;
+    expect current.stack.initialized[208];
+
+    // The MEM-010 adapter restores exact bytes/registers into a MemorySession.
+    let live: MemorySession = memorySessionFromHistory(memory, current);
+    expect live.profile == profile;
+    expect live.r0 == 60;
+    expect live.r1 == 4100;
+    expect valueAt(live.space, 4100, 2, profile) == 222;
+
+    let rewound: HistoryRewind = rewind(sold, 0);
+    expect rewound.ok;
+    expect rewound.fault == "";
+    expect rewound.oldestRetained == 0;
+    expect rewound.newestRetained == 0;
+    expect rewound.suppressedExternal == 0;
+    expect rewound.session.events::Length == 0;
+    expect rewound.session.nextIndex == 0;
+    let restored: HistorySnapshot = rewound.state;
+    expect restored.revision == 1;
+    expect restored.pc == 16;
+    expect restored.r0 == 7;
+    expect restored.r1 == 4096;
+    expect valueAt(restored.space, 4096, 4, profile) == 100;
+    expect loadFault(restored.space, 4100, 2, profile) == "uninitialized";
+    expect valueAt(restored.space, 4108, 1, profile) == 63;
+    expect restored.stack.pointer == initialStack.pointer;
+    expect restored.stack.bytes[224] == 5;
+    expect restored.stack.initialized[224];
+    expect restored.stack.bytes[208] == 0;
+    expect restored.stack.initialized[208] == false;
+    expect restored.stack.observed::Length == 1;
+
+    let restoredLive: MemorySession = memorySessionFromHistory(live, restored);
+    expect valueAt(restoredLive.space, 4096, 4, profile) == 100;
+    expect loadFault(restoredLive.space, 4100, 2, profile) == "uninitialized";
+
+    // Replay is non-destructive and reconstructs the exact post-sale state.
+    let replay: HistoryReplay = historyReplay(sold, 1);
+    expect replay.ok;
+    expect replay.eventsReplayed == 1;
+    expect replay.suppressedExternal == 0;
+    expect replay.externalEffects == 0;
+    expect replay.state.revision == 2;
+    expect replay.state.pc == 20;
+    expect replay.state.r0 == 60;
+    expect valueAt(replay.state.space, 4096, 4, profile) == 60;
+    expect valueAt(replay.state.space, 4100, 2, profile) == 222;
+    expect replay.state.stack.pointer == soldStack.pointer;
+    expect replay.state.stack.bytes[208] == 25;
+    expect replay.state.stack.initialized[208];
+    let replayAgain: HistoryReplay = historyReplay(sold, 1);
+    expect replayAgain.eventsReplayed == 1;
+    expect valueAt(replayAgain.state.space, 4096, 4, profile) == 60;
+};
+
+test history_branch_after_rewind_replaces_future_state {
+    let initial: HistorySnapshot = initialSnapshot(1);
+    let session: ReversibleSession = historyNew(initial, 8);
+    let first: ReversibleSession = recordWalletEvent(
+        session, 1, 90, 18, 1, "sale-a", false
+    );
+    let second: ReversibleSession = recordWalletEvent(
+        first, 1, 80, 20, 1, "sale-b", false
+    );
+    expect second.nextIndex == 2;
+    expect second.events::Length == 2;
+    expect valueAt(historyCurrent(second).space, 4096, 4, 1) == 80;
+
+    let rewound: HistoryRewind = rewind(second, 1);
+    expect rewound.ok;
+    expect rewound.state.pc == 18;
+    expect valueAt(rewound.state.space, 4096, 4, 1) == 90;
+    expect rewound.session.events::Length == 1;
+    expect rewound.session.nextIndex == 1;
+
+    // Edit the program revision and record a different second event. It
+    // replaces the discarded future instead of replaying the old sale.
+    let branch: ReversibleSession = recordWalletEvent(
+        rewound.session, 1, 70, 22, 2, "sale-branch", false
+    );
+    expect branch.events::Length == 2;
+    expect branch.nextIndex == 2;
+    expect branch.events[0].instructionId == "sale-a";
+    expect branch.events[1].instructionId == "sale-branch";
+    expect branch.events[1].snapshot.revision == 2;
+    expect branch.base.revision == 1;
+    expect valueAt(historyCurrent(branch).space, 4096, 4, 1) == 70;
+
+    let branchReplay: HistoryReplay = historyReplay(branch, 2);
+    expect branchReplay.ok;
+    expect branchReplay.eventsReplayed == 2;
+    expect branchReplay.state.revision == 2;
+    expect branchReplay.state.pc == 22;
+    expect branchReplay.state.r0 == 70;
+    expect valueAt(branchReplay.state.space, 4096, 4, 1) == 70;
+
+    let earlier: HistoryReplay = historyReplay(branch, 1);
+    expect earlier.ok;
+    expect earlier.state.revision == 1;
+    expect earlier.state.pc == 18;
+    expect valueAt(earlier.state.space, 4096, 4, 1) == 90;
+
+    // The old session is immutable and still replays its original future.
+    let oldReplay: HistoryReplay = historyReplay(second, 2);
+    expect oldReplay.ok;
+    expect oldReplay.state.revision == 1;
+    expect valueAt(oldReplay.state.space, 4096, 4, 1) == 80;
+};
+
+test bounded_history_rejects_rewind_beyond_retained_boundary {
+    let initial: HistorySnapshot = initialSnapshot(1);
+    let session: ReversibleSession = historyNew(initial, 2);
+    let one: ReversibleSession = recordWalletEvent(
+        session, 1, 80, 18, 1, "sale-1", false
+    );
+    let two: ReversibleSession = recordWalletEvent(
+        one, 1, 60, 20, 1, "sale-2", false
+    );
+    let three: ReversibleSession = recordWalletEvent(
+        two, 1, 40, 22, 1, "sale-3", false
+    );
+    expect three.limit == 2;
+    expect three.dropped == 1;
+    expect three.nextIndex == 3;
+    expect three.events::Length == 2;
+    expect three.events[0].index == 2;
+    expect three.events[1].index == 3;
+    expect three.base.r0 == 80;
+    expect valueAt(three.base.space, 4096, 4, 1) == 80;
+    expect historyCurrent(three).r0 == 40;
+
+    let boundary: HistoryRewind = rewind(three, 0);
+    expect boundary.ok == false;
+    expect boundary.fault == "history-boundary";
+    expect boundary.oldestRetained == 1;
+    expect boundary.newestRetained == 3;
+    expect boundary.session.events::Length == 2;
+    expect valueAt(boundary.state.space, 4096, 4, 1) == 40;
+
+    let future: HistoryRewind = rewind(three, 4);
+    expect future.ok == false;
+    expect future.fault == "future-boundary";
+    expect future.oldestRetained == 1;
+    expect future.newestRetained == 3;
+
+    let retained: HistoryRewind = rewind(three, 1);
+    expect retained.ok;
+    expect retained.oldestRetained == 1;
+    expect retained.newestRetained == 1;
+    expect retained.suppressedExternal == 0;
+    expect retained.state.r0 == 80;
+    expect valueAt(retained.state.space, 4096, 4, 1) == 80;
+    expect retained.session.events::Length == 0;
+    expect retained.session.nextIndex == 1;
+    expect retained.session.dropped == 1;
+
+    let middle: HistoryReplay = historyReplay(three, 2);
+    expect middle.ok;
+    expect middle.eventsReplayed == 1;
+    expect middle.oldestRetained == 1;
+    expect middle.newestRetained == 3;
+    expect middle.state.r0 == 60;
+    expect valueAt(middle.state.space, 4096, 4, 1) == 60;
+    expect historyReplay(three, 0).fault == "history-boundary";
+};
+
+test external_device_events_are_not_reissued_by_replay_or_rewind {
+    let initial: HistorySnapshot = initialSnapshot(1);
+    let session: ReversibleSession = historyNew(initial, 8);
+    let one: ReversibleSession = recordWalletEvent(
+        session, 1, 90, 18, 1, "sale-1", false
+    );
+    let two: ReversibleSession = recordWalletEvent(
+        one, 1, 85, 20, 1, "device-sale", true
+    );
+    let three: ReversibleSession = recordWalletEvent(
+        two, 1, 80, 22, 1, "sale-3", false
+    );
+    expect three.externalEffects == 1;
+    expect three.events[1].external;
+
+    let prefix: HistoryReplay = historyReplay(three, 2);
+    expect prefix.ok;
+    expect prefix.eventsReplayed == 2;
+    expect prefix.suppressedExternal == 1;
+    expect prefix.externalEffects == 1;
+    expect prefix.state.r0 == 85;
+    expect valueAt(prefix.state.space, 4096, 4, 1) == 85;
+
+    let repeated: HistoryReplay = historyReplay(three, 2);
+    expect repeated.externalEffects == 1;
+    expect repeated.suppressedExternal == 1;
+    expect valueAt(repeated.state.space, 4096, 4, 1) == 85;
+
+    let all: HistoryReplay = historyReplay(three, 3);
+    expect all.ok;
+    expect all.eventsReplayed == 3;
+    expect all.suppressedExternal == 1;
+    expect all.externalEffects == 1;
+    expect all.state.r0 == 80;
+
+    // Rewinding across the device event discards the future but keeps the
+    // already-applied external effect count; replay does not increment it.
+    let rewound: HistoryRewind = rewind(three, 1);
+    expect rewound.ok;
+    expect rewound.state.r0 == 90;
+    expect valueAt(rewound.state.space, 4096, 4, 1) == 90;
+    expect rewound.suppressedExternal == 1;
+    expect rewound.session.externalEffects == 1;
+    expect rewound.session.events::Length == 1;
+    expect rewound.session.nextIndex == 1;
+
+    let afterRewind: HistoryReplay = historyReplay(rewound.session, 1);
+    expect afterRewind.ok;
+    expect afterRewind.eventsReplayed == 1;
+    expect afterRewind.suppressedExternal == 0;
+    expect afterRewind.externalEffects == 1;
+    expect afterRewind.state.r0 == 90;
+
+    let branch: ReversibleSession = recordWalletEvent(
+        rewound.session, 1, 75, 22, 2, "branch-after-device", false
+    );
+    expect branch.externalEffects == 1;
+    let branchReplay: HistoryReplay = historyReplay(branch, 2);
+    expect branchReplay.ok;
+    expect branchReplay.suppressedExternal == 0;
+    expect branchReplay.externalEffects == 1;
+    expect branchReplay.state.r0 == 75;
+};

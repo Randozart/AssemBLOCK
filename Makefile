@@ -29,6 +29,7 @@ test: build format-check
 	$(BRIEVC) test $(CURDIR)/tests/memory/endianness-alignment.bv
 	$(BRIEVC) test $(CURDIR)/tests/memory/address-pointer.bv
 	$(BRIEVC) test $(CURDIR)/tests/memory/watchpoints.bv
+	$(BRIEVC) test $(CURDIR)/tests/memory/history.bv
 	$(BRIEVC) test $(CURDIR)/tests/inspect.bv
 	$(BRIEVC) test $(CURDIR)/tests/stack.bv
 	$(BRIEVC) test $(CURDIR)/tests/layout/structure-layout.bv

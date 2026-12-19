@@ -200,3 +200,26 @@ block is carried on `access.blockId`. Failed memory steps stop with `"fault"`,
 zero hits and an uncommitted access, so neither failed stores nor uncommitted
 inspector reads can trigger the debugger. Existing register-session debugging
 in DBG-001 remains unchanged.
+
+## Reversible memory history (MEM-010, 2026-12-19)
+
+`src/history.bv` adds a bounded `ReversibleSession` independent of the legacy
+register `Session` and the MEM-006 `MemorySession`. It retains a movable base
+snapshot plus per-event post-snapshots and explicit deltas for memory bytes,
+initialization masks, PC, registers, stack pointer, stack bytes and stack
+initialization. `rewind(session, eventIndex)` restores the exact prefix,
+truncates the future (so a new edit records a branch), rejects beyond the
+retained boundary with `history-boundary` or ahead of the tip with
+`future-boundary`, and reports external events in `suppressedExternal` without
+changing the monotonic `externalEffects` count. `historyReplay` performs the
+same reconstruction without modifying the session, so deterministic dry-run
+replay cannot duplicate device events.
+
+`src/execution.bv` provides `memorySnapshotForHistory(session, stack, pc,
+revision)` and `memorySessionFromHistory(session, snapshot)` adapters. The
+focused suite records a sale that moves a wallet, writes previously
+uninitialized ledger bytes, pushes a stack value and advances registers/PC;
+rewinding restores the wallet, restores ledger bytes to uninitialized, clears
+the pushed stack slot and restores the pointer/registers/PC exactly. Replay
+reproduces the post-sale state, bounded history rejects old prefixes, and a
+branch recorded after a rewind/edit replaces the discarded future.

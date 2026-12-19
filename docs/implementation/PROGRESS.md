@@ -833,3 +833,32 @@ Checks — final review-tree `make test` with reviewed compiler `dce1ec3077ec7c9
 Evidence — portable label `mem-009-memory-watchpoints`; complete logs remain private outside the checkout.
 Blockers — none. This package adds the engine/debugger API only; no workbench UI was added because its files are `src/debug.bv` and `src/memory.bv`.
 Next — MEM-010 (`packages/memory.md#mem-010`), *Reversible memory history*.
+
+## MEM-010 · active · 2026-12-19T13:05:14+01:00 · codex
+
+Baseline and plan — `2ab0b80` (MEM-009 complete); plan [mem-010-reversible-memory-history](../plans/2026-12-19-130438-mem-010-reversible-memory-history.md).
+Scope — bounded snapshots/deltas over bytes, initialization, registers, PC and stack in `src/history.bv`; memory-session adapters in `src/execution.bv`; history tests and docs.
+Checks — implementation and focused tests pending; full reviewed-compiler gates pending.
+Evidence — portable label `mem-010-reversible-memory-history`; logs remain private outside the checkout.
+Blockers — none.
+Next — implement exact snapshots, deltas, rewind/replay and branch handling, then verify sale restoration and external-effect suppression.
+
+## MEM-010 · review · 2026-12-19T13:07:44+01:00 · codex
+
+Baseline and plan — `2ab0b80` (MEM-009 complete); plan [mem-010-reversible-memory-history](../plans/2026-12-19-130438-mem-010-reversible-memory-history.md).
+Changed files — `src/history.bv`, `src/execution.bv`, `tests/memory/history.bv`, `Makefile`, architecture/model docs, README, CHANGES and queue/handoff records.
+Behavior — added bounded `ReversibleSession` snapshots and deltas over memory bytes, initialization masks, registers, PC and stack; `historyRecord` enforces retention and tracks monotonic external effects; `rewind` restores exact prefixes, truncates futures for branches, reports `history-boundary`/`future-boundary`, and suppresses external reissue; `historyReplay` is deterministic and non-destructive. `memorySnapshotForHistory`/`memorySessionFromHistory` adapt MEM-006 sessions without changing legacy execution.
+Checks — focused `brievc check src/history.bv` and `src/execution.bv`; `tests/memory/history.bv` 4/4; full reviewed-compiler `make test`, docs check, syntax/format/diff checks and Praetor pending on this review tree.
+Evidence — portable label `mem-010-reversible-memory-history`; logs remain private outside the checkout.
+Blockers — none; this package is engine/history-level and adds no workbench UI.
+Next — run the full reviewed-compiler gates, record done, amend the plan and commit.
+
+## MEM-010 · done · 2026-12-19T13:11:35+01:00 · codex
+
+Baseline and plan — `2ab0b80` (MEM-009 complete); plan [mem-010-reversible-memory-history](../plans/2026-12-19-130438-mem-010-reversible-memory-history.md).
+Changed files — `src/history.bv`, `src/execution.bv`, `tests/memory/history.bv`, `Makefile`, `docs/architecture/memory-model.md`, `docs/architecture/execution-model.md`, `README.md`, `CHANGES.md`, queue/handoff records and the MEM-010 plan.
+Behavior — added bounded `ReversibleSession` snapshots and deltas over memory bytes, initialization masks, registers, PC and stack; `historyRecord` enforces retention and tracks monotonic external effects; `rewind` restores exact prefixes, truncates futures for branches, rejects `history-boundary`/`future-boundary`, and suppresses external reissue; `historyReplay` is deterministic and non-destructive. `memorySnapshotForHistory`/`memorySessionFromHistory` adapt MEM-006 sessions without changing legacy execution.
+Checks — final review-tree `make test` with reviewed compiler `dce1ec3077ec7c9122ac2afcdb07a54c600687ad6c05fb331ae62784cab6b23e` passed 6/6 format tests, **147/147 Briev tests across 22 suites**, 20 legacy fixtures with 38 QEMU AArch64/RV64 target runs, and all Chromium smoke checks. `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `node tools/check-format.cjs`, `git diff --check` and `praetor validate --warn` passed.
+Evidence — portable label `mem-010-reversible-memory-history`; complete logs remain private outside the checkout.
+Blockers — none. This package adds the engine/history API only; no workbench UI was added.
+Next — ACA-003 (`packages/memory.md#aca-003`), *Inventory project*.

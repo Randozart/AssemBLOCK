@@ -1,0 +1,329 @@
+// MEM-010: bounded reversible memory history. A reversible session stores one
+// base snapshot plus retained post-event snapshots and deltas for memory
+// bytes, initialization, registers, PC and stack. Rewind restores an exact
+// prefix and discards the future so later work forms a branch; replay is
+// non-destructive. Device/external effects are counted monotonically and are
+// never reissued by replay or rewind.
+import { to_string } from "std/string";
+import {
+    AddressSpace,
+    MemoryDelta
+} from "./memory.bv";
+import { StackMachine } from "./stack.bv";
+
+struct HistorySnapshot {
+    revision: Int;
+    pc: Int;
+    r0: Int;
+    r1: Int;
+    space: AddressSpace;
+    stack: StackMachine;
+};
+
+struct HistoryDelta {
+    memory: List<MemoryDelta>;
+    pcBefore: Int;
+    pcAfter: Int;
+    r0Before: Int;
+    r0After: Int;
+    r1Before: Int;
+    r1After: Int;
+    stackPointerBefore: Int;
+    stackPointerAfter: Int;
+    stackBytesBefore: List<Int>;
+    stackBytesAfter: List<Int>;
+    stackInitializedBefore: List<Bool>;
+    stackInitializedAfter: List<Bool>;
+};
+
+struct HistoryEvent {
+    index: Int;
+    instructionId: String;
+    blockId: String;
+    kind: String;
+    external: Bool;
+    delta: HistoryDelta;
+    snapshot: HistorySnapshot;
+};
+
+struct ReversibleSession {
+    base: HistorySnapshot;
+    events: List<HistoryEvent>;
+    dropped: Int;
+    nextIndex: Int;
+    limit: Int;
+    externalEffects: Int;
+};
+
+struct HistoryRecord {
+    snapshot: HistorySnapshot;
+    memoryDeltas: List<MemoryDelta>;
+    instructionId: String;
+    blockId: String;
+    kind: String;
+    external: Bool;
+};
+
+struct HistoryRewind {
+    ok: Bool;
+    fault: String;
+    message: String;
+    state: HistorySnapshot;
+    session: ReversibleSession;
+    oldestRetained: Int;
+    newestRetained: Int;
+    suppressedExternal: Int;
+};
+
+struct HistoryReplay {
+    ok: Bool;
+    fault: String;
+    message: String;
+    state: HistorySnapshot;
+    eventsReplayed: Int;
+    suppressedExternal: Int;
+    externalEffects: Int;
+    oldestRetained: Int;
+    newestRetained: Int;
+};
+
+defn historyNew(initial: HistorySnapshot, limit: Int) -> ReversibleSession {
+    let max: Int = limit;
+    when max < 0 { max = 0; };
+    let events: List<HistoryEvent> = [];
+    term ReversibleSession {
+        base: initial,
+        events: events,
+        dropped: 0,
+        nextIndex: 0,
+        limit: max,
+        externalEffects: 0,
+    };
+};
+
+defn historyCopyMemoryDeltas(items: List<MemoryDelta>) -> List<MemoryDelta> {
+    let copied: List<MemoryDelta> = [];
+    foreach item in items { copied <- item; };
+    term copied;
+};
+
+defn historyEventDelta(
+    before: HistorySnapshot,
+    after: HistorySnapshot,
+    memoryDeltas: List<MemoryDelta>
+) -> HistoryDelta {
+    let memory: List<MemoryDelta> = historyCopyMemoryDeltas(memoryDeltas);
+    term HistoryDelta {
+        memory: memory,
+        pcBefore: before.pc,
+        pcAfter: after.pc,
+        r0Before: before.r0,
+        r0After: after.r0,
+        r1Before: before.r1,
+        r1After: after.r1,
+        stackPointerBefore: before.stack.pointer,
+        stackPointerAfter: after.stack.pointer,
+        stackBytesBefore: before.stack.bytes,
+        stackBytesAfter: after.stack.bytes,
+        stackInitializedBefore: before.stack.initialized,
+        stackInitializedAfter: after.stack.initialized,
+    };
+};
+
+defn historyCurrent(session: ReversibleSession) -> HistorySnapshot {
+    when session.events::Length == 0 { term session.base; };
+    term session.events[session.events::Length - 1].snapshot;
+};
+
+defn historyRecord(
+    session: ReversibleSession,
+    record: HistoryRecord
+) -> ReversibleSession {
+    let before: HistorySnapshot = historyCurrent(session);
+    let delta: HistoryDelta = historyEventDelta(
+        before, record.snapshot, record.memoryDeltas
+    );
+    let nextIndex: Int = session.nextIndex + 1;
+    let event: HistoryEvent = HistoryEvent {
+        index: nextIndex,
+        instructionId: record.instructionId,
+        blockId: record.blockId,
+        kind: record.kind,
+        external: record.external,
+        delta: delta,
+        snapshot: record.snapshot,
+    };
+    let events: List<HistoryEvent> = [];
+    foreach existing in session.events { events <- existing; };
+    events <- event;
+    let externalEffects: Int = session.externalEffects;
+    when record.external { externalEffects += 1; };
+    let base: HistorySnapshot = session.base;
+    let dropped: Int = session.dropped;
+
+    when session.limit == 0 {
+        base = record.snapshot;
+        dropped = nextIndex;
+        events = [];
+    };
+    when session.limit > 0 && events::Length > session.limit {
+        let oldest: HistoryEvent = events[0];
+        base = oldest.snapshot;
+        dropped += 1;
+        let trimmed: List<HistoryEvent> = [];
+        foreach i in 1..events::Length { trimmed <- events[i]; };
+        events = trimmed;
+    };
+    term ReversibleSession {
+        base: base,
+        events: events,
+        dropped: dropped,
+        nextIndex: nextIndex,
+        limit: session.limit,
+        externalEffects: externalEffects,
+    };
+};
+
+defn historySnapshotAt(
+    session: ReversibleSession,
+    eventIndex: Int
+) -> HistorySnapshot {
+    let kept: Int = eventIndex - session.dropped;
+    when kept <= 0 { term session.base; };
+    term session.events[kept - 1].snapshot;
+};
+
+defn historyCountExternal(
+    events: List<HistoryEvent>,
+    from: Int,
+    until: Int
+) -> Int {
+    let count: Int = 0;
+    foreach i in from..until {
+        when events[i].external { count += 1; };
+    };
+    term count;
+};
+
+defn historyRewindFailure(
+    session: ReversibleSession,
+    code: String,
+    message: String
+) -> HistoryRewind {
+    term HistoryRewind {
+        ok: false,
+        fault: code,
+        message: message,
+        state: historyCurrent(session),
+        session: session,
+        oldestRetained: session.dropped,
+        newestRetained: session.nextIndex,
+        suppressedExternal: 0,
+    };
+};
+
+// Restore the state after `eventIndex` committed events and discard the
+// future so a later record forms a branch. Device effects already performed
+// are retained in externalEffects; discarded external events are reported as
+// suppressed and are not reissued.
+defn rewind(
+    session: ReversibleSession,
+    eventIndex: Int
+) -> HistoryRewind {
+    when eventIndex < session.dropped {
+        term historyRewindFailure(
+            session,
+            "history-boundary",
+            "Cannot rewind before retained history event "
+                + to_string(session.dropped) + "."
+        );
+    };
+    when eventIndex > session.nextIndex {
+        term historyRewindFailure(
+            session,
+            "future-boundary",
+            "Cannot rewind beyond the latest event " + to_string(session.nextIndex) + "."
+        );
+    };
+    let kept: Int = eventIndex - session.dropped;
+    let state: HistorySnapshot = historySnapshotAt(session, eventIndex);
+    let suppressed: Int = historyCountExternal(
+        session.events, kept, session.events::Length
+    );
+    let events: List<HistoryEvent> = [];
+    foreach i in 0..kept { events <- session.events[i]; };
+    let next: ReversibleSession = ReversibleSession {
+        base: session.base,
+        events: events,
+        dropped: session.dropped,
+        nextIndex: eventIndex,
+        limit: session.limit,
+        externalEffects: session.externalEffects,
+    };
+    term HistoryRewind {
+        ok: true,
+        fault: "",
+        message: "Rewound to event " + to_string(eventIndex) + ".",
+        state: state,
+        session: next,
+        oldestRetained: session.dropped,
+        newestRetained: eventIndex,
+        suppressedExternal: suppressed,
+    };
+};
+
+defn historyReplayFailure(
+    session: ReversibleSession,
+    code: String,
+    message: String
+) -> HistoryReplay {
+    term HistoryReplay {
+        ok: false,
+        fault: code,
+        message: message,
+        state: historyCurrent(session),
+        eventsReplayed: 0,
+        suppressedExternal: 0,
+        externalEffects: session.externalEffects,
+        oldestRetained: session.dropped,
+        newestRetained: session.nextIndex,
+    };
+};
+
+// Deterministically reconstruct an earlier prefix without changing the
+// session or reissuing device side effects. External events in the replayed
+// prefix are reported as suppressed, while externalEffects remains monotonic.
+defn historyReplay(
+    session: ReversibleSession,
+    eventIndex: Int
+) -> HistoryReplay {
+    when eventIndex < session.dropped {
+        term historyReplayFailure(
+            session,
+            "history-boundary",
+            "Cannot replay before retained history event "
+                + to_string(session.dropped) + "."
+        );
+    };
+    when eventIndex > session.nextIndex {
+        term historyReplayFailure(
+            session,
+            "future-boundary",
+            "Cannot replay beyond the latest event " + to_string(session.nextIndex) + "."
+        );
+    };
+    let kept: Int = eventIndex - session.dropped;
+    let state: HistorySnapshot = historySnapshotAt(session, eventIndex);
+    let suppressed: Int = historyCountExternal(session.events, 0, kept);
+    term HistoryReplay {
+        ok: true,
+        fault: "",
+        message: "Replayed " + to_string(kept) + " retained event(s).",
+        state: state,
+        eventsReplayed: kept,
+        suppressedExternal: suppressed,
+        externalEffects: session.externalEffects,
+        oldestRetained: session.dropped,
+        newestRetained: session.nextIndex,
+    };
+};

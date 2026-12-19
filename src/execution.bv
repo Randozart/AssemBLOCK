@@ -51,6 +51,8 @@ import {
     nextPCResolved,
     resolveLabels
 } from "./flow.bv";
+import { HistorySnapshot } from "./history.bv";
+import { StackMachine } from "./stack.bv";
 
 struct Fixture {
     r0: Int;
@@ -1335,5 +1337,45 @@ defn executeMemory(
     };
     term MemoryStepResult {
         session: nextSession, access: access, ok: true, fault: "", message: "",
+    };
+};
+
+// ── MEM-010: reversible memory-session adapters ──────────────────────────
+
+// Capture the exact memory/register/stack/PC state owned by a MEM-006 session
+// for MEM-010 history. PC and revision are supplied by the caller because the
+// memory session itself intentionally has no program cursor.
+defn memorySnapshotForHistory(
+    session: MemorySession,
+    stack: StackMachine,
+    pc: Int,
+    revision: Int
+) -> HistorySnapshot {
+    term HistorySnapshot {
+        revision: revision,
+        pc: pc,
+        r0: session.r0,
+        r1: session.r1,
+        space: session.space,
+        stack: stack,
+    };
+};
+
+// Restore exact memory bytes, initialization masks and logical registers into
+// the current memory session, preserving its profile/layout metadata.
+defn memorySessionFromHistory(
+    session: MemorySession,
+    snapshot: HistorySnapshot
+) -> MemorySession {
+    term MemorySession {
+        profile: session.profile,
+        space: snapshot.space,
+        layout: session.layout,
+        layoutTypeId: session.layoutTypeId,
+        layoutGeneration: session.layoutGeneration,
+        r0: snapshot.r0,
+        r1: snapshot.r1,
+        halted: false,
+        error: "",
     };
 };

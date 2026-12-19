@@ -372,3 +372,22 @@ typed MEM-006 memory step and pauses once after the committed access with
 the responsible block. A failed store returns `stop == "fault"` with zero
 hits and leaves memory and registers unchanged. This package adds the
 engine/debugger API; a watchpoint authoring workbench is not added yet.
+
+## Reversible memory history (MEM-010)
+
+`src/history.bv` now provides a bounded `ReversibleSession` with exact
+`HistorySnapshot` state for memory bytes, initialization masks, registers, PC
+and `StackMachine`, plus per-event `HistoryDelta` details. `historyRecord`
+stores each committed event, moves the retained-history boundary when the
+limit is exceeded, and increments `externalEffects` only for external device
+events.
+
+`rewind(session, eventIndex)` restores the exact state after that event,
+discards later events so the next record is a branch, rejects indices before
+the retained boundary (`history-boundary`) or beyond the tip
+(`future-boundary`), and reports discarded external events without rolling
+back or reissuing their side effects. `historyReplay(session, eventIndex)`
+reconstructs the same state non-destructively for deterministic replay.
+`memorySnapshotForHistory` and `memorySessionFromHistory` in
+`src/execution.bv` connect the MEM-006 memory session to this history. This
+package adds the engine API; no history workbench UI is added yet.

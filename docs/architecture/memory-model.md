@@ -307,3 +307,36 @@ message. A failed store returns `ok == false`, `stop == "fault"`,
 `pauseCount == 0` and no hit IDs while leaving memory and registers unchanged.
 This provides one pause per committed access rather than one per matching byte
 or subscription; no workbench UI is added by this package.
+
+## Reversible memory history (MEM-010, 2026-12-19)
+
+`src/history.bv` defines `HistorySnapshot`, `HistoryDelta`, `HistoryEvent`,
+`ReversibleSession`, `HistoryRecord`, `HistoryRewind` and `HistoryReplay`.
+A snapshot captures revision, PC, `r0`/`r1`, the immutable `AddressSpace`
+(including every page's bytes and initialization mask) and the complete
+`StackMachine` (pointer, bytes, initialization flags and observed frames).
+A `HistoryDelta` records the `MemoryDelta` list plus before/after PC,
+registers, stack pointer, stack bytes and stack initialization flags.
+
+`historyRecord(session, record)` appends an event whose index is the new
+committed prefix length, computes its deltas from the previous and recorded
+snapshots, increments the monotonic `externalEffects` count for external
+device events, and enforces the session's event limit. When the limit is
+exceeded the oldest event is dropped, its snapshot becomes the new base and
+the retained-history boundary advances. The public state after every write,
+initialization change and stack operation is therefore exact, including bytes
+that were previously uninitialized.
+
+`rewind(session, eventIndex)` restores the snapshot after `eventIndex`
+committed events and truncates later events so subsequent recording forms a
+branch after an edit. An index below `dropped` returns `history-boundary` with
+the retained bounds; an index above `nextIndex` returns `future-boundary`.
+Discarded external events are reported in `suppressedExternal` but
+`externalEffects` stays monotonic. `historyReplay(session, eventIndex)` is the
+non-destructive equivalent for deterministic replay: it reconstructs the exact
+prefix, reports retained events replayed and suppressed external events in that
+prefix, and never increments or reissues external effects. `MemorySession`
+adapters live in `src/execution.bv`; `memorySnapshotForHistory` captures a
+memory session with caller-supplied PC/revision and `memorySessionFromHistory`
+restores exact space bytes, initialization, registers and preserves profile and
+layout metadata. No workbench UI is added by this package.

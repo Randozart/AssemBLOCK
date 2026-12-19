@@ -51,3 +51,10 @@ Added MEM-009 memory watchpoints: committed access/subscription matching by
 half-open range and read/write kind, unique ordered hit IDs, partial-overlap
 handling, after-commit pause wrapping over MEM-006 memory sessions, and tests
 for failed stores, adjacent ranges, inspector reads and overlapping watches.
+
+## 2026-12-19 13:07 CET
+
+Added MEM-010 reversible memory history: bounded snapshots and deltas for
+memory bytes, initialization, registers, PC and stack; exact rewind with
+branch truncation and retained-history boundaries; non-destructive replay;
+monotonic external-effect tracking; and MEM-006 memory-session adapters.
