@@ -264,7 +264,9 @@ test resolve_labels_maps_stable_identities_and_rejects_duplicates {
     let inlineBody: Body = Body {
         id: "8", kind: "inline", name: "LoopBlock", instructions: inlineInstructions,
     };
-    expect codeIn(validateBodyFlow(inlineBody), "inline-control-flow");
+    // DEF-001 expands local labels hygienically, so inline control flow is a
+    // valid body shape at FLOW validation time.
+    expect validateBodyFlow(inlineBody)::Length == 0;
 };
 
 test validation_rejects_bad_flow_before_execution_and_before_emission {

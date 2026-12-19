@@ -1,0 +1,322 @@
+// DEF-001: typed parameters, nested expansion, per-call label hygiene,
+// recursion rejection and deterministic parameterization.
+import { Ok, Err } from "std/result";
+import {
+    Body,
+    Definition,
+    Diagnostic,
+    Document,
+    Instruction,
+    Parameter
+} from "../src/program.bv";
+import {
+    ExpandedOperation,
+    ExpansionResult,
+    ParameterizedBody,
+    callInstructionFor,
+    expandDocument,
+    parseDefinitionSignature,
+    parameterizeInstructions,
+    registerArgument,
+    validateDefinitionModel
+} from "../src/definitions.bv";
+
+defn noParameters() -> List<Parameter> {
+    let items: List<Parameter> = [];
+    term items;
+};
+
+defn noDiagnostics() -> List<Diagnostic> {
+    let items: List<Diagnostic> = [];
+    term items;
+};
+
+defn movIns(id: String, dst: Int, literal: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: 1, dst: dst, lhs: 0, rhs: 0, literal: literal,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
+defn addIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: 2, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
+defn labelIns(id: String, name: String) -> Instruction {
+    term Instruction {
+        id: id, kind: 11, dst: 0, lhs: 0, rhs: 0, literal: 0,
+        overrideMask: 0, symbol: name, authored: "",
+    };
+};
+
+defn jnzIns(id: String, lhs: Int, rhs: Int, target: String) -> Instruction {
+    term Instruction {
+        id: id, kind: 14, dst: 0, lhs: lhs, rhs: rhs, literal: 0,
+        overrideMask: 0, symbol: target, authored: "",
+    };
+};
+
+defn defWithParameters(
+    id: String,
+    name: String,
+    bodyId: String,
+    parameters: List<Parameter>
+) -> Definition {
+    term Definition {
+        id: id, name: name, bodyId: bodyId, parameters: parameters,
+    };
+};
+
+defn doc(
+    entryInstructions: List<Instruction>,
+    bodies: List<Body>,
+    definitions: List<Definition>
+) -> Document {
+    let allBodies: List<Body> = [];
+    allBodies <- Body {
+        id: "1", kind: "entry", name: "shipment", instructions: entryInstructions,
+    };
+    foreach body in bodies { allBodies <- body; };
+    term Document {
+        revision: 1,
+        nextId: 100,
+        entryBodyId: "1",
+        bodies: allBodies,
+        definitions: definitions,
+    };
+};
+
+defn hasCode(errors: List<Diagnostic>, code: String) -> Bool {
+    foreach error in errors {
+        when error.code == code { term true; };
+    };
+    term false;
+};
+
+defn operationById(result: ExpansionResult, instructionId: String, expansionId: String) -> ExpandedOperation {
+    foreach operation in result.operations {
+        when operation.instructionId == instructionId
+            && operation.expansionId == expansionId { term operation; };
+    };
+    term ExpandedOperation {
+        instructionId: "", expansionId: "", blockId: "", callPath: "", depth: 0,
+        isCallSite: false, instruction: movIns("", 0, 0),
+    };
+};
+
+defn firstOperationFor(result: ExpansionResult, instructionId: String) -> ExpandedOperation {
+    foreach operation in result.operations {
+        when operation.instructionId == instructionId { term operation; };
+    };
+    term ExpandedOperation {
+        instructionId: "", expansionId: "", blockId: "", callPath: "", depth: 0,
+        isCallSite: false, instruction: movIns("", 0, 0),
+    };
+};
+
+test signature_parsing_and_invalid_names {
+    let parsed: Result<List<Parameter>, List<Diagnostic>> = parseDefinitionSignature("x:reg, n:imm16");
+    let params: List<Parameter> = match parsed {
+        Ok(value) => value,
+        Err(_) => noParameters(),
+    };
+    expect params::Length == 2;
+    expect params[0].name == "x";
+    expect params[0].typeName == "reg";
+    expect params[1].name == "n";
+    expect params[1].typeName == "imm16";
+    expect hasCode(match parseDefinitionSignature("x:word") {
+        Ok(_) => noDiagnostics(),
+        Err(errors) => errors,
+    }, "invalid-signature");
+    expect hasCode(match parseDefinitionSignature("x:reg, x:imm16") {
+        Ok(_) => noDiagnostics(),
+        Err(errors) => errors,
+    }, "duplicate-parameter");
+};
+
+test parameterized_mov_add_expands_with_typed_arguments {
+    let params: List<Parameter> = [];
+    params <- Parameter { name: "x", typeName: "reg" };
+    params <- Parameter { name: "n", typeName: "imm16" };
+    let template: List<Instruction> = [];
+    template <- movIns("7", 2, 65537);
+    template <- addIns("8", 2, 2, 2);
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "6", kind: "inline", name: "SetDouble", instructions: template };
+    let definitions: List<Definition> = [];
+    definitions <- defWithParameters("5", "SetDouble", "6", params);
+    let args: List<Int> = [];
+    args <- registerArgument(0);
+    args <- 6;
+    let entry: List<Instruction> = [];
+    entry <- callInstructionFor("3", "5", args);
+    let program: Document = doc(entry, bodies, definitions);
+    expect validateDefinitionModel(program.bodies, program.definitions)::Length == 0;
+    let expanded: Result<ExpansionResult, List<Diagnostic>> = expandDocument(program);
+    let result: ExpansionResult = match expanded {
+        Ok(value) => value,
+        Err(_) => ExpansionResult { operations: [], labels: [] },
+    };
+    expect result.operations::Length == 3;
+    expect result.operations[0].isCallSite;
+    expect result.operations[0].instructionId == "3";
+    let first: ExpandedOperation = operationById(result, "7", "3:7");
+    let second: ExpandedOperation = operationById(result, "8", "3:8");
+    expect first.instruction.kind == 1;
+    expect first.instruction.dst == 0;
+    expect first.instruction.literal == 6;
+    expect second.instruction.kind == 2;
+    expect second.instruction.dst == 0;
+    expect second.instruction.lhs == 0;
+    expect second.instruction.rhs == 0;
+    expect first.callPath == "3";
+    expect second.depth == 1;
+};
+
+test nested_definitions_forward_parameters_and_repeat_with_distinct_ids {
+    let innerParams: List<Parameter> = [];
+    innerParams <- Parameter { name: "v", typeName: "reg" };
+    let innerBodyInstructions: List<Instruction> = [];
+    innerBodyInstructions <- addIns("14", 2, 2, 2);
+    let outerParams: List<Parameter> = [];
+    outerParams <- Parameter { name: "x", typeName: "reg" };
+    outerParams <- Parameter { name: "n", typeName: "imm16" };
+    let outerBodyInstructions: List<Instruction> = [];
+    outerBodyInstructions <- movIns("12", 2, 65537);
+    let forwarded: List<Int> = [];
+    forwarded <- 0 - 1;
+    outerBodyInstructions <- callInstructionFor("13", "9", forwarded);
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "8", kind: "inline", name: "InnerDouble", instructions: innerBodyInstructions };
+    bodies <- Body { id: "11", kind: "inline", name: "OuterSetDouble", instructions: outerBodyInstructions };
+    let definitions: List<Definition> = [];
+    definitions <- defWithParameters("9", "InnerDouble", "8", innerParams);
+    definitions <- defWithParameters("10", "OuterSetDouble", "11", outerParams);
+    let firstArgs: List<Int> = [];
+    firstArgs <- registerArgument(0);
+    firstArgs <- 6;
+    let secondArgs: List<Int> = [];
+    secondArgs <- registerArgument(1);
+    secondArgs <- 9;
+    let entry: List<Instruction> = [];
+    entry <- callInstructionFor("3", "10", firstArgs);
+    entry <- callInstructionFor("4", "10", secondArgs);
+    let program: Document = doc(entry, bodies, definitions);
+    expect validateDefinitionModel(program.bodies, program.definitions)::Length == 0;
+    let expanded: Result<ExpansionResult, List<Diagnostic>> = expandDocument(program);
+    let result: ExpansionResult = match expanded {
+        Ok(value) => value,
+        Err(_) => ExpansionResult { operations: [], labels: [] },
+    };
+    let firstOuter: ExpandedOperation = operationById(result, "14", "3/13:14");
+    let secondOuter: ExpandedOperation = operationById(result, "14", "4/13:14");
+    expect firstOuter.expansionId != secondOuter.expansionId;
+    expect firstOuter.instruction.dst == 0;
+    expect firstOuter.instruction.lhs == 0;
+    expect secondOuter.instruction.dst == 1;
+    expect secondOuter.instruction.lhs == 1;
+    expect operationById(result, "12", "3:12").instruction.literal == 6;
+    expect operationById(result, "12", "4:12").instruction.literal == 9;
+    expect operationById(result, "14", "3/13:14").callPath == "3/13";
+};
+
+test repeated_labels_receive_distinct_hygienic_ids_and_names {
+    let params: List<Parameter> = [];
+    params <- Parameter { name: "v", typeName: "reg" };
+    let bodyInstructions: List<Instruction> = [];
+    bodyInstructions <- labelIns("12", "loop");
+    bodyInstructions <- addIns("13", 2, 2, 2);
+    bodyInstructions <- jnzIns("14", 2, 2, "12");
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "11", kind: "inline", name: "LoopDouble", instructions: bodyInstructions };
+    let definitions: List<Definition> = [];
+    definitions <- defWithParameters("10", "LoopDouble", "11", params);
+    let args0: List<Int> = [];
+    args0 <- registerArgument(0);
+    let args1: List<Int> = [];
+    args1 <- registerArgument(1);
+    let entry: List<Instruction> = [];
+    entry <- callInstructionFor("3", "10", args0);
+    entry <- callInstructionFor("4", "10", args1);
+    let program: Document = doc(entry, bodies, definitions);
+    let expanded: Result<ExpansionResult, List<Diagnostic>> = expandDocument(program);
+    let result: ExpansionResult = match expanded {
+        Ok(value) => value,
+        Err(_) => ExpansionResult { operations: [], labels: [] },
+    };
+    expect result.labels::Length == 2;
+    expect result.labels[0].labelId != result.labels[1].labelId;
+    expect result.labels[0].name != result.labels[1].name;
+    let firstLabel: ExpandedOperation = operationById(result, "12", "3:12");
+    let firstBranch: ExpandedOperation = operationById(result, "14", "3:14");
+    let secondLabel: ExpandedOperation = operationById(result, "12", "4:12");
+    let secondBranch: ExpandedOperation = operationById(result, "14", "4:14");
+    expect firstLabel.instruction.symbol == "3:12";
+    expect firstBranch.instruction.symbol == "3:12";
+    expect secondLabel.instruction.symbol == "4:12";
+    expect secondBranch.instruction.symbol == "4:12";
+};
+
+test wrong_argument_types_and_recursive_cycles_are_rejected {
+    let regParam: List<Parameter> = [];
+    regParam <- Parameter { name: "v", typeName: "reg" };
+    let immParam: List<Parameter> = [];
+    immParam <- Parameter { name: "n", typeName: "imm16" };
+    let bodyInstructions: List<Instruction> = [];
+    bodyInstructions <- addIns("7", 2, 2, 2);
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "6", kind: "inline", name: "Double", instructions: bodyInstructions };
+    let definitions: List<Definition> = [];
+    definitions <- defWithParameters("5", "Double", "6", regParam);
+    let wrongArgs: List<Int> = [];
+    wrongArgs <- 6;
+    let entry: List<Instruction> = [];
+    entry <- callInstructionFor("3", "5", wrongArgs);
+    let wrongProgram: Document = doc(entry, bodies, definitions);
+    expect hasCode(validateDefinitionModel(wrongProgram.bodies, wrongProgram.definitions), "argument-type");
+
+    let firstBody: List<Instruction> = [];
+    firstBody <- callInstructionFor("12", "9", []);
+    let secondBody: List<Instruction> = [];
+    secondBody <- callInstructionFor("14", "7", []);
+    let cycleBodies: List<Body> = [];
+    cycleBodies <- Body { id: "8", kind: "inline", name: "A", instructions: firstBody };
+    cycleBodies <- Body { id: "10", kind: "inline", name: "B", instructions: secondBody };
+    let cycleDefs: List<Definition> = [];
+    cycleDefs <- defWithParameters("7", "A", "8", []);
+    cycleDefs <- defWithParameters("9", "B", "10", []);
+    let entry2: List<Instruction> = [];
+    entry2 <- callInstructionFor("3", "7", []);
+    let cycleProgram: Document = doc(entry2, cycleBodies, cycleDefs);
+    expect hasCode(validateDefinitionModel(cycleProgram.bodies, cycleProgram.definitions), "recursive-definition");
+    expect hasCode(match expandDocument(cycleProgram) {
+        Ok(_) => noDiagnostics(),
+        Err(errors) => errors,
+    }, "recursive-definition");
+};
+
+test extraction_parameterization_maps_distinct_operands_in_order {
+    let params: List<Parameter> = [];
+    params <- Parameter { name: "x", typeName: "reg" };
+    params <- Parameter { name: "n", typeName: "imm16" };
+    let concrete: List<Instruction> = [];
+    concrete <- movIns("2", 0, 6);
+    concrete <- addIns("3", 0, 0, 0);
+    let result: Result<ParameterizedBody, List<Diagnostic>> = parameterizeInstructions(concrete, params);
+    let body: ParameterizedBody = match result {
+        Ok(value) => value,
+        Err(_) => ParameterizedBody { instructions: [], arguments: [] },
+    };
+    expect body.arguments::Length == 2;
+    expect body.arguments[0] == registerArgument(0);
+    expect body.arguments[1] == 6;
+    expect body.instructions[0].dst == 2;
+    expect body.instructions[0].literal == 65537;
+    expect body.instructions[1].dst == 2;
+    expect body.instructions[1].lhs == 2;
+    expect body.instructions[1].rhs == 2;
+};

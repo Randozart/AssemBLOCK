@@ -79,8 +79,9 @@ position; its ID is its identity. Moving or renaming a label therefore keeps
 the identity, while branches continue to reference that ID. `resolveLabels(body)
 -> Result<LabelMap, List<Diagnostic>>` returns `LabelBoundary { labelId, name,
 boundary }` entries and rejects duplicate or malformed names. `validateBodyFlow`
-also rejects missing targets, malformed branch shapes, source symbols on
-non-symbol operations and control flow inside inline definitions. The edit
+also rejects missing targets, malformed branch shapes and source symbols on
+non-symbol operations. Inline bodies may contain local labels and branches;
+DEF-001 expansion gives each call its own hygienic label namespace. The edit
 validator, project validator, emitter and execution preparation all run this
 validation before publishing or executing a candidate.
 
@@ -93,10 +94,41 @@ successor; falling past the body halts. Signed conditions (`jlt`, `jle`, `jgt`,
 `jhi`, `jhs`) order raw fixed-width bit patterns; equality is shared. A missing
 target is a fault rather than a silent fallthrough.
 
-Inline definitions remain straight-line in FLOW-001. Control flow in an inline
-body is rejected explicitly with `inline-control-flow`; reusable-routine
-expansion (DEF-001) will own its label hygiene rather than inheriting entry
-boundaries.
+DEF-001 owns inline label hygiene and parameterized expansion; see the next
+section.
+
+## Parameterized definitions (DEF-001, 2026-12-19)
+
+`Definition` carries `{ id, name, bodyId, parameters }`, where each
+`Parameter` is `{ name, typeName }` with type `reg` or `imm16`. Names are unique
+within a definition and a definition holds at most three parameters. Call
+instructions keep `symbol` as the definition id and use `dst`, `lhs`, `rhs` as
+up to three typed argument slots; `literal` records the supplied argument
+count. A concrete register is encoded as `65536 + index`, an immediate as
+`0..65535`, and an argument forwarded from the enclosing definition as
+`-1 - parameterIndex`.
+
+Inside a definition body, register placeholders use `2 + parameterIndex` in
+register fields and immediate placeholders use `65536 + parameterIndex` in
+`literal`. `parameterizeInstructions` binds first-seen distinct register and
+immediate values to the declared parameters and returns the concrete call
+arguments; `instantiateInstructions` performs the inverse substitution for
+unextract. `src/definitions.bv` owns the shared `expandDocument` /
+`expandDefinition` projection:
+
+- each call emits a call marker followed by its inlined body;
+- arguments are type-checked, substituted and forwarded through nested calls;
+- every operation carries `instructionId`, `expansionId`, `blockId`,
+  `callPath`, `depth` and `isCallSite`;
+- each expansion's local labels become hygienic ids and deterministic display
+  names (`loop_1`, `loop_2`, …), so repeated calls never collide;
+- recursion, depth overflow, argument-count errors and argument-type errors
+  return diagnostics before any caller mutation.
+
+The Developer library lists every definition and exposes positional argument
+inputs. Zero-parameter calls retain the legacy `def`-only JSON form, and
+definitions without parameters omit `params`, so existing v1 fixtures remain
+byte-identical.
 
 ## Control-flow graph (FLOW-002, 2026-12-18)
 

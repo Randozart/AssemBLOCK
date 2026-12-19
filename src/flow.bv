@@ -339,8 +339,8 @@ defn validateControlShape(instruction: Instruction) -> List<Diagnostic> {
             errors <- flowError("missing-label-target", "A conditional branch needs a target label.", instruction.id);
         };
         when hasUnexpectedFields(instruction)
-            || instruction.lhs < 0 || instruction.lhs > 1
-            || instruction.rhs < 0 || instruction.rhs > 1 {
+            || instruction.lhs < 0 || instruction.lhs > 4
+            || instruction.rhs < 0 || instruction.rhs > 4 {
             errors <- flowError(
                 "invalid-branch-shape",
                 "A compare-and-branch needs register A, register B and a target label.",
@@ -360,9 +360,10 @@ defn validateControlShape(instruction: Instruction) -> List<Diagnostic> {
     term errors;
 };
 
-// Validate every body before publication or execution. FLOW-001 executes
-// control flow in the entry body; inline bodies remain straight-line until
-// reusable-routine expansion owns label hygiene.
+// Validate every body before publication or execution. Labels are scoped to
+// their owning body; DEF-001 expansion assigns per-call hygienic identities
+// before target emission or execution, so inline bodies may use local control
+// flow without sharing the entry body's namespace.
 defn validateBodyFlow(body: Body) -> List<Diagnostic> {
     let errors: List<Diagnostic> = [];
     let hasControl: Bool = false;
@@ -371,14 +372,6 @@ defn validateBodyFlow(body: Body) -> List<Diagnostic> {
     };
     // The common straight-line path performs no per-instruction allocation.
     when !hasControl { term errors; };
-    when body.kind == "inline" && hasControl {
-        errors <- flowError(
-            "inline-control-flow",
-            "Control flow inside reusable definitions is not supported yet.",
-            body.id
-        );
-        term errors;
-    };
     let scan: LabelScan = scanLabels(body);
     foreach error in scan.errors { errors <- error; };
     foreach instruction in body.instructions {

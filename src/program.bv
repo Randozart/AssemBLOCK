@@ -41,10 +41,16 @@ struct Body {
     instructions: List<Instruction>;
 };
 
+struct Parameter {
+    name: String;
+    typeName: String;
+};
+
 struct Definition {
     id: String;
     name: String;
     bodyId: String;
+    parameters: List<Parameter>;
 };
 
 struct Document {
@@ -304,7 +310,13 @@ defn decodeLegacy(slots: List<LegacySlot>, definitions: List<LegacyDefinition>)
         };
         nextId = decoded.nextId;
         bodies <- decoded.body;
-        resolved <- Definition { id: definitionId, name: rawDefinition.name, bodyId: bodyId };
+        let noParameters: List<Parameter> = [];
+        resolved <- Definition {
+            id: definitionId,
+            name: rawDefinition.name,
+            bodyId: bodyId,
+            parameters: noParameters,
+        };
     };
     term Ok(Document {
         revision: 0,

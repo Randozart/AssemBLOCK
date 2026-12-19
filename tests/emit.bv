@@ -6,7 +6,8 @@ import {
     Definition,
     Diagnostic,
     Document,
-    Instruction
+    Instruction,
+    Parameter
 } from "../src/program.bv";
 import {
     EmitResult,
@@ -16,6 +17,10 @@ import {
     instructionLine,
     renderPreview
 } from "../src/emit.bv";
+import {
+    callInstructionFor,
+    registerArgument
+} from "../src/definitions.bv";
 
 defn movIns(id: String, dst: Int, literal: Int) -> Instruction {
     term Instruction {
@@ -79,7 +84,8 @@ defn inlineDocument() -> Document {
     bodies <- Body { id: "1", kind: "entry", name: "shipment", instructions: entry };
     bodies <- Body { id: "6", kind: "inline", name: "BlockTwice", instructions: inline };
     let definitions: List<Definition> = [];
-    definitions <- Definition { id: "5", name: "BlockTwice", bodyId: "6" };
+    let noParameters: List<Parameter> = [];
+    definitions <- Definition { id: "5", name: "BlockTwice", bodyId: "6", parameters: noParameters };
     term Document {
         revision: 1, nextId: 20, entryBodyId: "1", bodies: bodies, definitions: definitions,
     };
@@ -267,4 +273,86 @@ test unresolved_calls_and_profiles {
     expect unsupported.profiles::Length == 0;
     expect unsupported.diagnostics::Length == 1;
     expect unsupported.diagnostics[0].code == "unsupported-profile";
+};
+
+defn parameterizedEmitDocument() -> Document {
+    let params: List<Parameter> = [];
+    params <- Parameter { name: "x", typeName: "reg" };
+    params <- Parameter { name: "n", typeName: "imm16" };
+    let template: List<Instruction> = [];
+    template <- movIns("9", 2, 65537);
+    template <- addIns("10", 2, 2, 2);
+    let firstArgs: List<Int> = [];
+    firstArgs <- registerArgument(0);
+    firstArgs <- 6;
+    let secondArgs: List<Int> = [];
+    secondArgs <- registerArgument(1);
+    secondArgs <- 9;
+    let entry: List<Instruction> = [];
+    entry <- callInstructionFor("3", "7", firstArgs);
+    entry <- callInstructionFor("4", "7", secondArgs);
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "1", kind: "entry", name: "shipment", instructions: entry };
+    bodies <- Body { id: "8", kind: "inline", name: "SetDouble", instructions: template };
+    let definitions: List<Definition> = [];
+    definitions <- Definition { id: "7", name: "SetDouble", bodyId: "8", parameters: params };
+    term Document {
+        revision: 1, nextId: 20, entryBodyId: "1", bodies: bodies, definitions: definitions,
+    };
+};
+
+defn hygienicEmitDocument() -> Document {
+    let params: List<Parameter> = [];
+    params <- Parameter { name: "v", typeName: "reg" };
+    let template: List<Instruction> = [];
+    template <- Instruction {
+        id: "12", kind: 11, dst: 0, lhs: 0, rhs: 0, literal: 0,
+        overrideMask: 0, symbol: "local", authored: "",
+    };
+    template <- addIns("13", 2, 2, 2);
+    template <- Instruction {
+        id: "14", kind: 14, dst: 0, lhs: 2, rhs: 2, literal: 0,
+        overrideMask: 0, symbol: "12", authored: "",
+    };
+    let firstArgs: List<Int> = [];
+    firstArgs <- registerArgument(0);
+    let secondArgs: List<Int> = [];
+    secondArgs <- registerArgument(1);
+    let entry: List<Instruction> = [];
+    entry <- callInstructionFor("3", "10", firstArgs);
+    entry <- callInstructionFor("4", "10", secondArgs);
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "1", kind: "entry", name: "shipment", instructions: entry };
+    bodies <- Body { id: "11", kind: "inline", name: "LocalLoop", instructions: template };
+    let definitions: List<Definition> = [];
+    definitions <- Definition { id: "10", name: "LocalLoop", bodyId: "11", parameters: params };
+    term Document {
+        revision: 1, nextId: 20, entryBodyId: "1", bodies: bodies, definitions: definitions,
+    };
+};
+
+test parameterized_definitions_emit_signatures_calls_and_targets {
+    let profiles: List<String> = [];
+    profiles <- "aarch64";
+    profiles <- "riscv64";
+    let result: EmitResult = emit(parameterizedEmitDocument(), profiles);
+    expect result.diagnostics::Length == 0;
+    expect result.source == "section .text\nglobal shipment\nshipment:\n    SetDouble(r0, 6)\n    SetDouble(r1, 9)\n    ret\n\ndefn SetDouble(x: reg, n: imm16)\n    mov x, n\n    add x, x, x\n";
+    let arm: ProfileSource = profileNamed(result, "aarch64");
+    let rv: ProfileSource = profileNamed(result, "riscv64");
+    expect arm.source == "section .text\nglobal shipment\nshipment:\n    ldr x0, =6\n    add x0, x0, x0\n    ldr x1, =9\n    add x1, x1, x1\n    ret";
+    expect rv.source == "section .text\nglobal shipment\nshipment:\n    li a0, 6\n    add a0, a0, a0\n    li a1, 9\n    add a1, a1, a1\n    ret";
+    expect instructionLine(parameterizedEmitDocument(), callInstructionFor("3", "7", [registerArgument(0), 6])) == "SetDouble(r0, 6)";
+    expect renderPreview(parameterizedEmitDocument(), callInstructionFor("3", "7", [registerArgument(0), 6]), 1) == "ldr x0, =6\nadd x0, x0, x0";
+};
+
+test repeated_definition_labels_are_hygienic_in_targets {
+    let profiles: List<String> = [];
+    profiles <- "aarch64";
+    let result: EmitResult = emit(hygienicEmitDocument(), profiles);
+    expect result.diagnostics::Length == 0;
+    let arm: ProfileSource = profileNamed(result, "aarch64");
+    expect arm.source == "section .text\nglobal shipment\nshipment:\nlocal_1:\n    add x0, x0, x0\n    cmp x0, x0\n    b.ne local_1\nlocal_2:\n    add x1, x1, x1\n    cmp x1, x1\n    b.ne local_2\n    ret";
+    expect arm.spans::Length > 4;
+    expect renderPreview(hygienicEmitDocument(), callInstructionFor("3", "10", [registerArgument(0)]), 1) == "local_1:\nadd x0, x0, x0\ncmp x0, x0\nb.ne local_1";
 };

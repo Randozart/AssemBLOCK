@@ -48,7 +48,9 @@ IDs are unique, positive, canonical decimal strings across modules, bodies, inst
 - `mov` takes a destination `reg` and either an `imm` (MOV immediate) or a `reg` (register move).
 - `add`, `sub`, `and`, `or` and `xor` take three register operands: destination, source A and source B.
 - `sexth` takes destination and source registers.
-- `call` takes one `{"def":"<definition-id>"}` operand.
+- `call` takes `{"def":"<definition-id>"}` followed by zero to three typed
+  argument operands (`{"reg":"r0"}`, `{"imm":"6"}` or a forwarded
+  `{"param":"0"}`).
 
 Each operand object has exactly one tagged payload: `{"reg":"r0"|"r1"}`, `{"imm":"<canonical-non-negative-decimal>"}` or `{"def":"<positive-id>"}`. `overrides` is required and is `{}` except for ADD-double alternatives. `authored` is an optional instruction string, omitted when empty; it preserves the symbolic cargo sample's source text.
 
@@ -77,7 +79,12 @@ The sequence operands must match the instruction's destination and source A, the
 
 ### Definitions, profiles, fixtures and assets
 
-- `definitions` is optional and omitted when empty. Each entry is `{ "id", "name", "body" }`, where `body` resolves to a body ID in a module.
+- `definitions` is optional and omitted when empty. Each entry is
+  `{ "id", "name", "body" }` plus optional `params` when the definition takes
+  arguments. `body` resolves to a body ID in a module; `params` is a closed
+  ordered array of `{ "name", "type" }` entries (`reg` or `imm16`, at most
+  three, unique names). Because a missing `params` means zero parameters,
+  zero-parameter definitions keep their previous bytes exactly.
 - `profiles` is an explicit array of reviewed target IDs (`aarch64`, `riscv64`); duplicates are rejected. An empty array means portable only. UI track visibility never infers a hidden architecture.
 - `fixtures` entries have `{ "id", "name", "width", "signedness", "r0", "r1", "expected" }`. IDs are globally unique; `width` is a canonical positive decimal string, `signedness` is `"0"` or `"1"`, and register/expected values are canonical signed decimal strings.
 - `assets` entries have `{ "path", "sha256", "size" }`. `path` must be a clean relative path: no leading `/` or `\`, no empty, `.` or `..` segments, no control bytes or `:`, and therefore no absolute paths, parent traversal or external fetch URLs. `sha256` is 64 lowercase hex characters; `size` is a canonical non-negative decimal string. Duplicate asset paths are rejected.
@@ -132,11 +139,37 @@ ordinal or editable label name. A label marker's stable ID is its instruction
 `id`; its name lives in the `name` operand.
 
 Decoding, `validateProject` and the live `Document` validators check duplicate
-label names, missing targets, malformed branch operands and the inline-body
-control restriction before a candidate can replace state. No new fields are
-emitted for legacy operations, so the reviewed shipment and long fixtures
-continue to round-trip byte-for-byte. The 2 MiB native project limit and the
-browser's full 512-instruction autosave/import coverage remain in force.
+label names, missing targets and malformed branch operands before a candidate
+can replace state. Inline bodies may contain local labels; DEF-001 assigns
+hygienic labels at expansion. No new fields are emitted for legacy operations,
+so the reviewed shipment and long fixtures continue to round-trip
+byte-for-byte. The 2 MiB native project limit and the browser's full
+512-instruction autosave/import coverage remain in force.
+
+## Parameterized definition extension (DEF-001, 2026-12-19)
+
+The additive definition and call shapes are:
+
+```json
+"definitions": [{
+  "id":"7","name":"SetDouble","body":"8",
+  "params":[{"name":"x","type":"reg"},{"name":"n","type":"imm16"}]
+}]
+```
+
+```json
+{"id":"3","op":"call","args":[{"def":"7"},{"reg":"r0"},{"imm":"6"}],"overrides":{}}
+```
+
+Template operands serialize placeholders as `{"param":"0"}` where the
+instruction position determines whether the bound parameter is a register or an
+immediate. A call inside a definition may forward a parameter with the same
+operand tag; the JSON path uses the ordinal parameter index. Decode preserves
+the typed tag separately from the numeric value, and validation rejects
+argument-count mismatches, argument-type mismatches, placeholder use outside a
+definition, invalid parameter indices and recursive definition graphs before
+live state changes. Re-encoding emits only the supplied call arguments, so
+existing zero-parameter outputs do not acquire trailing arguments or fields.
 
 ## Memory layout extension (MEM-005, 2026-12-19)
 

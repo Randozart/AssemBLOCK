@@ -1,0 +1,1217 @@
+// DEF-001: reusable parameterized inline definitions. Definitions own named,
+// typed parameters; call arguments and template placeholders live in the
+// existing instruction operand slots so the core program record stays stable.
+// Expansion is the shared semantic projection for validation, target emission
+// and execution: it substitutes arguments, inlines nested calls and gives every
+// definition-local label a distinct hygienic identity per call site.
+import { to_string } from "std/string";
+import {
+    Body,
+    Definition,
+    Diagnostic,
+    Document,
+    Instruction,
+    Parameter,
+    findBodyIndex,
+    makeDiagnostic
+} from "./program.bv";
+import {
+    LabelBoundary,
+    LabelScan,
+    scanLabels
+} from "./flow.bv";
+
+struct ParameterizedBody {
+    instructions: List<Instruction>;
+    arguments: List<Int>;
+};
+
+struct HygienicLabel {
+    labelId: String;
+    name: String;
+};
+
+struct ExpandedOperation {
+    instructionId: String;
+    expansionId: String;
+    blockId: String;
+    callPath: String;
+    depth: Int;
+    isCallSite: Bool;
+    instruction: Instruction;
+};
+
+struct ExpansionResult {
+    operations: List<ExpandedOperation>;
+    labels: List<HygienicLabel>;
+};
+
+struct ExpansionWork {
+    operations: List<ExpandedOperation>;
+    labels: List<HygienicLabel>;
+    nextLabel: Int;
+};
+
+defn definitionError(code: String, message: String, subject: String) -> Diagnostic {
+    term makeDiagnostic(code, message, subject);
+};
+
+defn emptyParameters() -> List<Parameter> {
+    let parameters: List<Parameter> = [];
+    term parameters;
+};
+
+defn emptyDefinition() -> Definition {
+    let parameters: List<Parameter> = [];
+    term Definition { id: "", name: "", bodyId: "", parameters: parameters };
+};
+
+defn emptyInstruction() -> Instruction {
+    term Instruction {
+        id: "", kind: 0, dst: 0, lhs: 0, rhs: 0, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
+defn maxDefinitionParameters() -> Int {
+    term 3;
+};
+
+defn registerArgument(regIndex: Int) -> Int {
+    term 65536 + regIndex;
+};
+
+defn argumentIsRegister(value: Int) -> Bool {
+    term value >= 65536 && value <= 65537;
+};
+
+defn argumentIsImmediate(value: Int) -> Bool {
+    term value >= 0 && value <= 65535;
+};
+
+defn argumentIsParameterRef(value: Int) -> Bool {
+    term value < 0;
+};
+
+defn callArgumentAt(instruction: Instruction, index: Int) -> Int {
+    when index == 0 { term instruction.dst; };
+    when index == 1 { term instruction.lhs; };
+    when index == 2 { term instruction.rhs; };
+    term 0;
+};
+
+defn callInstructionFor(
+    id: String,
+    definitionId: String,
+    arguments: List<Int>
+) -> Instruction {
+    let a0: Int = 0;
+    let a1: Int = 0;
+    let a2: Int = 0;
+    foreach i in 0..arguments::Length {
+        when i == 0 { a0 = arguments[i]; };
+        when i == 1 { a1 = arguments[i]; };
+        when i == 2 { a2 = arguments[i]; };
+    };
+    let count: Int = arguments::Length;
+    term Instruction {
+        id: id, kind: 10, dst: a0, lhs: a1, rhs: a2, literal: count,
+        overrideMask: 0, symbol: definitionId, authored: "",
+    };
+};
+
+defn withInstructionSymbol(instruction: Instruction, symbol: String) -> Instruction {
+    term Instruction {
+        id: instruction.id, kind: instruction.kind,
+        dst: instruction.dst, lhs: instruction.lhs, rhs: instruction.rhs,
+        literal: instruction.literal, overrideMask: instruction.overrideMask,
+        symbol: symbol, authored: instruction.authored,
+    };
+};
+
+defn withInstructionArguments(
+    instruction: Instruction,
+    a0: Int,
+    a1: Int,
+    a2: Int
+) -> Instruction {
+    term Instruction {
+        id: instruction.id, kind: instruction.kind,
+        dst: a0, lhs: a1, rhs: a2, literal: instruction.literal,
+        overrideMask: instruction.overrideMask,
+        symbol: instruction.symbol, authored: instruction.authored,
+    };
+};
+
+defn findDefinitionIndexById(definitions: List<Definition>, definitionId: String) -> Int {
+    foreach i in 0..definitions::Length {
+        when definitions[i].id == definitionId { term i; };
+    };
+    term 0 - 1;
+};
+
+defn findDefinitionById(definitions: List<Definition>, definitionId: String) -> Definition {
+    let index: Int = findDefinitionIndexById(definitions, definitionId);
+    when index < 0 { term emptyDefinition(); };
+    term definitions[index];
+};
+
+defn findBodyById(bodies: List<Body>, bodyId: String) -> Body {
+    let index: Int = findBodyIndex(bodies, bodyId);
+    when index < 0 {
+        let instructions: List<Instruction> = [];
+        term Body { id: "", kind: "", name: "", instructions: instructions };
+    };
+    term bodies[index];
+};
+
+defn ownerDefinitionForBody(definitions: List<Definition>, bodyId: String) -> Definition {
+    foreach definition in definitions {
+        when definition.bodyId == bodyId { term definition; };
+    };
+    term emptyDefinition();
+};
+
+defn stringListContains(items: List<String>, value: String) -> Bool {
+    foreach item in items {
+        when item == value { term true; };
+    };
+    term false;
+};
+
+defn intListContains(items: List<Int>, value: Int) -> Bool {
+    foreach item in items {
+        when item == value { term true; };
+    };
+    term false;
+};
+
+defn appendStringValue(items: List<String>, value: String) -> List<String> {
+    let resultItems: List<String> = [];
+    foreach item in items { resultItems <- item; };
+    resultItems <- value;
+    term resultItems;
+};
+
+defn appendIntValue(items: List<Int>, value: Int) -> List<Int> {
+    let resultItems: List<Int> = [];
+    foreach item in items { resultItems <- item; };
+    resultItems <- value;
+    term resultItems;
+};
+
+defn isSpaceByte(value: Int) -> Bool {
+    term value == 32 || value == 9;
+};
+
+defn trimText(text: String) -> String {
+    let start: Int = 0;
+    let end: Int = text::Length;
+    foreach i in 0..text::Length {
+        when start == i && isSpaceByte(byte_at(text, i)) { start += 1; };
+    };
+    foreach i in 0..text::Length {
+        let index: Int = text::Length - 1 - i;
+        when end == index + 1 && isSpaceByte(byte_at(text, index)) { end = index; };
+    };
+    when start >= end { term ""; };
+    term text[start:end];
+};
+
+defn firstColon(text: String) -> Int {
+    foreach i in 0..text::Length {
+        when byte_at(text, i) == 58 { term i; };
+    };
+    term 0 - 1;
+};
+
+defn validParameterName(name: String) -> Bool {
+    when name::Length < 1 || name::Length > 20 { term false; };
+    let first: Int = byte_at(name, 0);
+    let firstOk: Bool = (first >= 65 && first <= 90)
+        || (first >= 97 && first <= 122) || first == 95;
+    when !firstOk { term false; };
+    foreach i in 1..name::Length {
+        let value: Int = byte_at(name, i);
+        let ok: Bool = (value >= 65 && value <= 90)
+            || (value >= 97 && value <= 122)
+            || (value >= 48 && value <= 57) || value == 95;
+        when !ok { term false; };
+    };
+    term true;
+};
+
+defn validParameterType(typeName: String) -> Bool {
+    term typeName == "reg" || typeName == "imm16";
+};
+
+defn parseParameterSegment(segment: String) -> Result<Parameter, List<Diagnostic>> {
+    let text: String = trimText(segment);
+    let colon: Int = firstColon(text);
+    when text::Length == 0 || colon < 0 {
+        let errors: List<Diagnostic> = [];
+        errors <- definitionError(
+            "invalid-signature",
+            "A parameter must have the form name:reg or name:imm16.",
+            "signature"
+        );
+        term Err(errors);
+    };
+    let name: String = trimText(text[0:colon]);
+    let typeName: String = trimText(text[colon + 1:text::Length]);
+    when !validParameterName(name) || !validParameterType(typeName) {
+        let errors: List<Diagnostic> = [];
+        errors <- definitionError(
+            "invalid-signature",
+            "Parameter names use 1–20 ASCII letters, digits or underscores and start with a letter or underscore; types are reg and imm16.",
+            name
+        );
+        term Err(errors);
+    };
+    term Ok(Parameter { name: name, typeName: typeName });
+};
+
+// Empty text means a zero-parameter definition. Commas separate typed
+// parameters; surrounding spaces and tabs are ignored.
+defn parseDefinitionSignature(text: String) -> Result<List<Parameter>, List<Diagnostic>> {
+    let parameters: List<Parameter> = [];
+    let errors: List<Diagnostic> = [];
+    let trimmed: String = trimText(text);
+    when trimmed::Length == 0 { term Ok(parameters); };
+    let start: Int = 0;
+    let signatureLength: Int = trimmed::Length + 1;
+    foreach i in 0..signatureLength {
+        let boundary: Bool = i == trimmed::Length || byte_at(trimmed, i) == 44;
+        when boundary {
+            let parsed: Result<Parameter, List<Diagnostic>> = parseParameterSegment(trimmed[start:i]);
+            match parsed {
+                Ok(value) => { parameters <- value; },
+                Err(items) => {
+                    foreach item in items { errors <- item; };
+                },
+            };
+            start = i + 1;
+        };
+    };
+    when parameters::Length > maxDefinitionParameters() {
+        errors <- definitionError(
+            "too-many-parameters",
+            "A definition supports at most three parameters.",
+            "signature"
+        );
+    };
+    let seen: List<String> = [];
+    foreach parameter in parameters {
+        when stringListContains(seen, parameter.name) {
+            errors <- definitionError(
+                "duplicate-parameter",
+                "Definition parameter names must be unique.",
+                parameter.name
+            );
+        };
+        seen <- parameter.name;
+    };
+    when errors::Length > 0 { term Err(errors); };
+    term Ok(parameters);
+};
+
+defn definitionSignature(definition: Definition) -> String {
+    let text: String = "";
+    foreach i in 0..definition.parameters::Length {
+        when i > 0 { text = text + ", "; };
+        let parameter: Parameter = definition.parameters[i];
+        text = text + parameter.name + ": " + parameter.typeName;
+    };
+    term text;
+};
+
+defn parseNonNegativeSmall(text: String, maximum: Int) -> Int {
+    let trimmed: String = trimText(text);
+    when trimmed::Length == 0 || trimmed::Length > 5 { term 0 - 1; };
+    let value: Int = 0;
+    foreach i in 0..trimmed::Length {
+        let digit: Int = byte_at(trimmed, i);
+        when digit < 48 || digit > 57 { term 0 - 1; };
+        value = value * 10 + digit - 48;
+    };
+    when value < 0 || value > maximum { term 0 - 1; };
+    term value;
+};
+
+defn parseCallArgument(text: String, typeName: String) -> Int {
+    let trimmed: String = trimText(text);
+    when typeName == "reg" {
+        when trimmed == "r0" || trimmed == "R0" || trimmed == "0" { term registerArgument(0); };
+        when trimmed == "r1" || trimmed == "R1" || trimmed == "1" { term registerArgument(1); };
+        term 0 - 1;
+    };
+    when typeName == "imm16" { term parseNonNegativeSmall(trimmed, 65535); };
+    term 0 - 1;
+};
+
+defn argumentText(value: Int, typeName: String) -> String {
+    when value < 0 { term "?"; };
+    when typeName == "reg" {
+        when argumentIsRegister(value) { term "r" + to_string(value - 65536); };
+        term "?";
+    };
+    when argumentIsImmediate(value) { term to_string(value); };
+    term "?";
+};
+
+defn pushOperand(
+    types: List<String>,
+    values: List<Int>,
+    typeName: String,
+    value: Int
+) -> (List<String>, List<Int>) {
+    let nextTypes: List<String> = [];
+    foreach item in types { nextTypes <- item; };
+    nextTypes <- typeName;
+    let nextValues: List<Int> = [];
+    foreach item in values { nextValues <- item; };
+    nextValues <- value;
+    term (nextTypes, nextValues);
+};
+
+defn collectInstructionOperands(
+    instruction: Instruction,
+    types: List<String>,
+    values: List<Int>
+) -> (List<String>, List<Int>) {
+    let currentTypes: List<String> = types;
+    let currentValues: List<Int> = values;
+    when instruction.kind == 1 {
+        let pair: (List<String>, List<Int>) = pushOperand(currentTypes, currentValues, "reg", instruction.dst);
+        currentTypes = pair.0; currentValues = pair.1;
+        let second: (List<String>, List<Int>) = pushOperand(currentTypes, currentValues, "imm16", instruction.literal);
+        currentTypes = second.0; currentValues = second.1;
+    };
+    when (instruction.kind >= 2 && instruction.kind <= 6) || instruction.kind == 8 {
+        let one: (List<String>, List<Int>) = pushOperand(currentTypes, currentValues, "reg", instruction.dst);
+        currentTypes = one.0; currentValues = one.1;
+        let two: (List<String>, List<Int>) = pushOperand(currentTypes, currentValues, "reg", instruction.lhs);
+        currentTypes = two.0; currentValues = two.1;
+        let three: (List<String>, List<Int>) = pushOperand(currentTypes, currentValues, "reg", instruction.rhs);
+        currentTypes = three.0; currentValues = three.1;
+    };
+    when instruction.kind == 7 || instruction.kind == 9 {
+        let one: (List<String>, List<Int>) = pushOperand(currentTypes, currentValues, "reg", instruction.dst);
+        currentTypes = one.0; currentValues = one.1;
+        let two: (List<String>, List<Int>) = pushOperand(currentTypes, currentValues, "reg", instruction.lhs);
+        currentTypes = two.0; currentValues = two.1;
+    };
+    term (currentTypes, currentValues);
+};
+
+defn parameterActualMatches(typeName: String, actual: Int, value: Int) -> Bool {
+    when typeName == "reg" { term argumentIsRegister(actual) && actual - 65536 == value; };
+    when typeName == "imm16" { term argumentIsImmediate(actual) && actual == value; };
+    term false;
+};
+
+defn parameterPlaceholderForValue(
+    parameters: List<Parameter>,
+    arguments: List<Int>,
+    typeName: String,
+    value: Int
+) -> Int {
+    foreach i in 0..parameters::Length {
+        when i < arguments::Length && parameters[i].typeName == typeName
+            && parameterActualMatches(typeName, arguments[i], value) {
+            when typeName == "reg" { term 2 + i; };
+            term 65536 + i;
+        };
+    };
+    term value;
+};
+
+defn parameterizeInstruction(
+    instruction: Instruction,
+    parameters: List<Parameter>,
+    arguments: List<Int>
+) -> Instruction {
+    let dst: Int = instruction.dst;
+    let lhs: Int = instruction.lhs;
+    let rhs: Int = instruction.rhs;
+    let literal: Int = instruction.literal;
+    when instruction.kind == 1 {
+        dst = parameterPlaceholderForValue(parameters, arguments, "reg", instruction.dst);
+        literal = parameterPlaceholderForValue(parameters, arguments, "imm16", instruction.literal);
+    };
+    when (instruction.kind >= 2 && instruction.kind <= 6) || instruction.kind == 8 {
+        dst = parameterPlaceholderForValue(parameters, arguments, "reg", instruction.dst);
+        lhs = parameterPlaceholderForValue(parameters, arguments, "reg", instruction.lhs);
+        rhs = parameterPlaceholderForValue(parameters, arguments, "reg", instruction.rhs);
+    };
+    when instruction.kind == 7 || instruction.kind == 9 {
+        dst = parameterPlaceholderForValue(parameters, arguments, "reg", instruction.dst);
+        lhs = parameterPlaceholderForValue(parameters, arguments, "reg", instruction.lhs);
+    };
+    term Instruction {
+        id: instruction.id, kind: instruction.kind,
+        dst: dst, lhs: lhs, rhs: rhs, literal: literal,
+        overrideMask: instruction.overrideMask,
+        symbol: instruction.symbol, authored: instruction.authored,
+    };
+};
+
+defn allOperandsCovered(
+    types: List<String>,
+    values: List<Int>,
+    parameters: List<Parameter>,
+    arguments: List<Int>
+) -> Bool {
+    foreach i in 0..types::Length {
+        let found: Bool = false;
+        foreach j in 0..parameters::Length {
+            when !found && j < arguments::Length && parameters[j].typeName == types[i]
+                && parameterActualMatches(types[i], arguments[j], values[i]) {
+                found = true;
+            };
+        };
+        when !found { term false; };
+    };
+    term true;
+};
+
+// Bind distinct register and immediate operand values to the declared
+// parameters in first-appearance order, then replace every concrete operand
+// with its typed placeholder. The returned arguments are the concrete values
+// needed to call the extracted definition with its original behaviour.
+defn parameterizeInstructions(
+    instructions: List<Instruction>,
+    parameters: List<Parameter>
+) -> Result<ParameterizedBody, List<Diagnostic>> {
+    let types: List<String> = [];
+    let values: List<Int> = [];
+    foreach instruction in instructions {
+        when instruction.kind < 1 || instruction.kind > 9 || instruction.kind == 10 {
+            let errors: List<Diagnostic> = [];
+            errors <- definitionError(
+                "parameterize-unsupported",
+                "Only straight-line instructions can be parameterized into a definition.",
+                instruction.id
+            );
+            term Err(errors);
+        };
+        let pair: (List<String>, List<Int>) = collectInstructionOperands(instruction, types, values);
+        types = pair.0; values = pair.1;
+    };
+    let arguments: List<Int> = [];
+    let usedRegs: List<Int> = [];
+    let usedImms: List<Int> = [];
+    foreach parameter in parameters {
+        when parameter.typeName == "reg" {
+            let found: Int = 0 - 1;
+            foreach i in 0..types::Length {
+                when found < 0 && types[i] == "reg" && !intListContains(usedRegs, values[i]) {
+                    found = values[i];
+                };
+            };
+            when found < 0 {
+                let errors: List<Diagnostic> = [];
+                errors <- definitionError(
+                    "unused-parameter",
+                    "Every declared parameter must map to a distinct operand value.",
+                    parameter.name
+                );
+                term Err(errors);
+            };
+            usedRegs <- found;
+            arguments <- registerArgument(found);
+        };
+        when parameter.typeName == "imm16" {
+            let found: Int = 0 - 1;
+            foreach i in 0..types::Length {
+                when found < 0 && types[i] == "imm16" && !intListContains(usedImms, values[i]) {
+                    found = values[i];
+                };
+            };
+            when found < 0 {
+                let errors: List<Diagnostic> = [];
+                errors <- definitionError(
+                    "unused-parameter",
+                    "Every declared parameter must map to a distinct operand value.",
+                    parameter.name
+                );
+                term Err(errors);
+            };
+            usedImms <- found;
+            arguments <- found;
+        };
+    };
+    when !allOperandsCovered(types, values, parameters, arguments) {
+        let errors: List<Diagnostic> = [];
+        errors <- definitionError(
+            "unbound-operand",
+            "The signature needs another parameter for each distinct operand value.",
+            "signature"
+        );
+        term Err(errors);
+    };
+    let templates: List<Instruction> = [];
+    foreach instruction in instructions {
+        templates <- parameterizeInstruction(instruction, parameters, arguments);
+    };
+    term Ok(ParameterizedBody { instructions: templates, arguments: arguments });
+};
+
+defn resolveRegisterPlaceholder(
+    value: Int,
+    parameters: List<Parameter>,
+    arguments: List<Int>
+) -> Int {
+    when value <= 1 { term value; };
+    let index: Int = value - 2;
+    when index >= 0 && index < parameters::Length && index < arguments::Length
+        && parameters[index].typeName == "reg"
+        && argumentIsRegister(arguments[index]) {
+        term arguments[index] - 65536;
+    };
+    term value;
+};
+
+defn resolveLiteralPlaceholder(
+    value: Int,
+    parameters: List<Parameter>,
+    arguments: List<Int>
+) -> Int {
+    when value < 65536 { term value; };
+    let index: Int = value - 65536;
+    when index >= 0 && index < parameters::Length && index < arguments::Length
+        && parameters[index].typeName == "imm16"
+        && argumentIsImmediate(arguments[index]) {
+        term arguments[index];
+    };
+    term value;
+};
+
+defn resolveCallArgument(value: Int, arguments: List<Int>) -> Int {
+    when value >= 0 { term value; };
+    let index: Int = 0 - value - 1;
+    when index >= 0 && index < arguments::Length { term arguments[index]; };
+    term value;
+};
+
+defn substituteInstructionValues(
+    instruction: Instruction,
+    params: List<Parameter>,
+    arguments: List<Int>
+) -> Instruction {
+    let dst: Int = instruction.dst;
+    let lhs: Int = instruction.lhs;
+    let rhs: Int = instruction.rhs;
+    let literal: Int = instruction.literal;
+    when instruction.kind == 10 {
+        dst = resolveCallArgument(instruction.dst, arguments);
+        lhs = resolveCallArgument(instruction.lhs, arguments);
+        rhs = resolveCallArgument(instruction.rhs, arguments);
+    };
+    when instruction.kind != 10 {
+        when instruction.kind == 1 {
+            dst = resolveRegisterPlaceholder(instruction.dst, params, arguments);
+            literal = resolveLiteralPlaceholder(instruction.literal, params, arguments);
+        };
+        when (instruction.kind >= 2 && instruction.kind <= 6) || instruction.kind == 8 {
+            dst = resolveRegisterPlaceholder(instruction.dst, params, arguments);
+            lhs = resolveRegisterPlaceholder(instruction.lhs, params, arguments);
+            rhs = resolveRegisterPlaceholder(instruction.rhs, params, arguments);
+        };
+        when instruction.kind == 7 || instruction.kind == 9 {
+            dst = resolveRegisterPlaceholder(instruction.dst, params, arguments);
+            lhs = resolveRegisterPlaceholder(instruction.lhs, params, arguments);
+        };
+        when instruction.kind >= 13 && instruction.kind <= 22 {
+            lhs = resolveRegisterPlaceholder(instruction.lhs, params, arguments);
+            rhs = resolveRegisterPlaceholder(instruction.rhs, params, arguments);
+        };
+    };
+    term Instruction {
+        id: instruction.id, kind: instruction.kind,
+        dst: dst, lhs: lhs, rhs: rhs, literal: literal,
+        overrideMask: instruction.overrideMask,
+        symbol: instruction.symbol, authored: instruction.authored,
+    };
+};
+
+defn instantiateInstructions(
+    instructions: List<Instruction>,
+    parameters: List<Parameter>,
+    arguments: List<Int>
+) -> Result<List<Instruction>, List<Diagnostic>> {
+    when arguments::Length != parameters::Length {
+        let errors: List<Diagnostic> = [];
+        errors <- definitionError(
+            "argument-count",
+            "The call does not supply the definition's declared argument count.",
+            ""
+        );
+        term Err(errors);
+    };
+    let instantiated: List<Instruction> = [];
+    foreach instruction in instructions {
+        instantiated <- substituteInstructionValues(instruction, parameters, arguments);
+    };
+    term Ok(instantiated);
+};
+
+defn registerFieldProblem(
+    value: Int,
+    owner: Definition,
+    subject: String
+) -> Diagnostic {
+    when value >= 0 && value <= 1 { term definitionError("", "", ""); };
+    when value >= 2 && value <= 4 {
+        let index: Int = value - 2;
+        when owner.id::Length == 0 {
+            term definitionError(
+                "parameter-outside-definition",
+                "A parameter placeholder is only valid inside a definition body.",
+                subject
+            );
+        };
+        when index >= owner.parameters::Length {
+            term definitionError(
+                "invalid-parameter-index",
+                "A register placeholder refers to a missing parameter.",
+                subject
+            );
+        };
+        when owner.parameters[index].typeName != "reg" {
+            term definitionError(
+                "parameter-type-mismatch",
+                "A register position must refer to a reg parameter.",
+                subject
+            );
+        };
+        term definitionError("", "", "");
+    };
+    term definitionError("invalid-register", "Register operands must be r0, r1 or a reg parameter.", subject);
+};
+
+defn literalFieldProblem(
+    value: Int,
+    owner: Definition,
+    subject: String
+) -> Diagnostic {
+    when value >= 0 && value <= 65535 { term definitionError("", "", ""); };
+    when value >= 65536 && value <= 65538 {
+        let index: Int = value - 65536;
+        when owner.id::Length == 0 {
+            term definitionError(
+                "parameter-outside-definition",
+                "A parameter placeholder is only valid inside a definition body.",
+                subject
+            );
+        };
+        when index >= owner.parameters::Length {
+            term definitionError(
+                "invalid-parameter-index",
+                "An immediate placeholder refers to a missing parameter.",
+                subject
+            );
+        };
+        when owner.parameters[index].typeName != "imm16" {
+            term definitionError(
+                "parameter-type-mismatch",
+                "An immediate position must refer to an imm16 parameter.",
+                subject
+            );
+        };
+        term definitionError("", "", "");
+    };
+    term definitionError("literal-range", "Immediate values must be between 0 and 65535.", subject);
+};
+
+defn callArgumentProblem(
+    value: Int,
+    expectedType: String,
+    owner: Definition,
+    subject: String
+) -> Diagnostic {
+    when value < 0 {
+        let index: Int = 0 - value - 1;
+        when owner.id::Length == 0 {
+            term definitionError(
+                "parameter-outside-definition",
+                "A forwarded parameter is only valid inside a definition body.",
+                subject
+            );
+        };
+        when index >= owner.parameters::Length {
+            term definitionError(
+                "invalid-parameter-index",
+                "A forwarded argument refers to a missing enclosing parameter.",
+                subject
+            );
+        };
+        when owner.parameters[index].typeName != expectedType {
+            term definitionError(
+                "argument-type",
+                "The forwarded parameter does not have the declared argument type.",
+                subject
+            );
+        };
+        term definitionError("", "", "");
+    };
+    when value >= 65536 {
+        when value > 65537 {
+            term definitionError("invalid-argument", "A register argument must be r0 or r1.", subject);
+        };
+        when expectedType != "reg" {
+            term definitionError(
+                "argument-type",
+                "A register argument cannot satisfy an imm16 parameter.",
+                subject
+            );
+        };
+        term definitionError("", "", "");
+    };
+    when value >= 0 && value <= 65535 {
+        when expectedType != "imm16" {
+            term definitionError(
+                "argument-type",
+                "An immediate argument cannot satisfy a reg parameter.",
+                subject
+            );
+        };
+        term definitionError("", "", "");
+    };
+    term definitionError("invalid-argument", "Unsupported definition argument value.", subject);
+};
+
+defn nonCallParameterProblem(
+    instruction: Instruction,
+    owner: Definition
+) -> Diagnostic {
+    let problem: Diagnostic = definitionError("", "", "");
+    when instruction.kind == 1 {
+        problem = registerFieldProblem(instruction.dst, owner, instruction.id);
+        when problem.code::Length == 0 {
+            problem = literalFieldProblem(instruction.literal, owner, instruction.id);
+        };
+    };
+    when (instruction.kind >= 2 && instruction.kind <= 6) || instruction.kind == 8 {
+        problem = registerFieldProblem(instruction.dst, owner, instruction.id);
+        when problem.code::Length == 0 { problem = registerFieldProblem(instruction.lhs, owner, instruction.id); };
+        when problem.code::Length == 0 { problem = registerFieldProblem(instruction.rhs, owner, instruction.id); };
+    };
+    when instruction.kind == 7 || instruction.kind == 9 {
+        problem = registerFieldProblem(instruction.dst, owner, instruction.id);
+        when problem.code::Length == 0 { problem = registerFieldProblem(instruction.lhs, owner, instruction.id); };
+    };
+    when instruction.kind >= 13 && instruction.kind <= 22 {
+        problem = registerFieldProblem(instruction.lhs, owner, instruction.id);
+        when problem.code::Length == 0 { problem = registerFieldProblem(instruction.rhs, owner, instruction.id); };
+    };
+    term problem;
+};
+
+defn callParameterProblem(
+    instruction: Instruction,
+    owner: Definition,
+    definitions: List<Definition>
+) -> Diagnostic {
+    let target: Definition = findDefinitionById(definitions, instruction.symbol);
+    when target.id::Length == 0 { term definitionError("", "", ""); };
+    when instruction.literal != target.parameters::Length {
+        term definitionError(
+            "argument-count",
+            "The call does not supply the definition's declared argument count.",
+            instruction.id
+        );
+    };
+    foreach i in 0..target.parameters::Length {
+        let raw: Int = callArgumentAt(instruction, i);
+        let problem: Diagnostic = callArgumentProblem(
+            raw, target.parameters[i].typeName, owner, instruction.id
+        );
+        when problem.code::Length > 0 { term problem; };
+    };
+    // Unused argument slots are canonical zeroes.
+    foreach i in target.parameters::Length..3 {
+        when callArgumentAt(instruction, i) != 0 {
+            term definitionError(
+                "invalid-instruction-shape",
+                "Unused call argument slots must be zero.",
+                instruction.id
+            );
+        };
+    };
+    term definitionError("", "", "");
+};
+
+defn definitionMetadataProblem(definition: Definition) -> Diagnostic {
+    when definition.name::Length == 0 {
+        term definitionError("invalid-definition", "An inline definition needs a name.", definition.id);
+    };
+    when definition.parameters::Length > maxDefinitionParameters() {
+        term definitionError(
+            "too-many-parameters",
+            "A definition supports at most three parameters.",
+            definition.id
+        );
+    };
+    let seen: List<String> = [];
+    foreach parameter in definition.parameters {
+        when !validParameterName(parameter.name) {
+            term definitionError(
+                "invalid-parameter",
+                "Parameter names use 1–20 ASCII letters, digits or underscores and start with a letter or underscore.",
+                definition.id
+            );
+        };
+        when !validParameterType(parameter.typeName) {
+            term definitionError(
+                "invalid-parameter-type",
+                "Parameter types must be reg or imm16.",
+                definition.id
+            );
+        };
+        when stringListContains(seen, parameter.name) {
+            term definitionError(
+                "duplicate-parameter",
+                "Definition parameter names must be unique.",
+                definition.id
+            );
+        };
+        seen <- parameter.name;
+    };
+    term definitionError("", "", "");
+};
+
+defn directDefinitionCalls(
+    definition: Definition,
+    bodies: List<Body>
+) -> List<String> {
+    let calls: List<String> = [];
+    let body: Body = findBodyById(bodies, definition.bodyId);
+    foreach instruction in body.instructions {
+        when instruction.kind == 10 { calls <- instruction.symbol; };
+    };
+    term calls;
+};
+
+defn cycleFromDefinition(
+    definitionId: String,
+    definitions: List<Definition>,
+    bodies: List<Body>,
+    stack: List<String>
+) -> Bool {
+    when stringListContains(stack, definitionId) { term true; };
+    let nextStack: List<String> = appendStringValue(stack, definitionId);
+    let definition: Definition = findDefinitionById(definitions, definitionId);
+    when definition.id::Length == 0 { term false; };
+    let calls: List<String> = directDefinitionCalls(definition, bodies);
+    foreach targetId in calls {
+        let target: Definition = findDefinitionById(definitions, targetId);
+        when target.id::Length > 0 && cycleFromDefinition(target.id, definitions, bodies, nextStack) {
+            term true;
+        };
+    };
+    term false;
+};
+
+defn definitionModelErrors(
+    bodies: List<Body>,
+    definitions: List<Definition>
+) -> List<Diagnostic> {
+    let errors: List<Diagnostic> = [];
+    foreach definition in definitions {
+        let metadata: Diagnostic = definitionMetadataProblem(definition);
+        when metadata.code::Length > 0 { errors <- metadata; };
+        when metadata.code::Length == 0
+            && findBodyIndex(bodies, definition.bodyId) < 0 {
+            errors <- definitionError(
+                "dangling-body",
+                "Definition references a missing body.",
+                definition.id
+            );
+        };
+    };
+    foreach i in 0..definitions::Length {
+        let nextOffset: Int = i + 1;
+        foreach j in nextOffset..definitions::Length {
+            when definitions[i].name == definitions[j].name {
+                errors <- definitionError(
+                    "duplicate-definition",
+                    "Definition names must be unique.",
+                    definitions[j].id
+                );
+            };
+        };
+    };
+    foreach body in bodies {
+        let owner: Definition = ownerDefinitionForBody(definitions, body.id);
+        foreach instruction in body.instructions {
+            let problem: Diagnostic = match instruction.kind {
+                10 => callParameterProblem(instruction, owner, definitions),
+                _ => nonCallParameterProblem(instruction, owner),
+            };
+            when problem.code::Length > 0 { errors <- problem; };
+        };
+    };
+    foreach definition in definitions {
+        when cycleFromDefinition(definition.id, definitions, bodies, []) {
+            errors <- definitionError(
+                "recursive-definition",
+                "Recursive definition expansion is not allowed.",
+                definition.id
+            );
+        };
+    };
+    term errors;
+};
+
+defn validateDefinitionModel(
+    bodies: List<Body>,
+    definitions: List<Definition>
+) -> List<Diagnostic> {
+    term definitionModelErrors(bodies, definitions);
+};
+
+defn lookupHygienicLabelId(originals: List<String>, hygienic: List<String>, value: String) -> String {
+    foreach i in 0..originals::Length {
+        when originals[i] == value { term hygienic[i]; };
+    };
+    term value;
+};
+
+defn appendExpansionWork(
+    target: ExpansionWork,
+    source: ExpansionWork
+) -> ExpansionWork {
+    let operations: List<ExpandedOperation> = [];
+    foreach operation in target.operations { operations <- operation; };
+    foreach operation in source.operations { operations <- operation; };
+    let labels: List<HygienicLabel> = [];
+    foreach label in target.labels { labels <- label; };
+    foreach label in source.labels { labels <- label; };
+    term ExpansionWork {
+        operations: operations,
+        labels: labels,
+        nextLabel: source.nextLabel,
+    };
+};
+
+defn expandCallBody(
+    document: Document,
+    definitionId: String,
+    arguments: List<Int>,
+    callPath: String,
+    blockId: String,
+    stack: List<String>,
+    depth: Int,
+    nextLabel: Int
+) -> Result<ExpansionWork, List<Diagnostic>> {
+    when stringListContains(stack, definitionId) {
+        let errors: List<Diagnostic> = [];
+        errors <- definitionError(
+            "recursive-definition",
+            "Recursive definition expansion is not allowed.",
+            definitionId
+        );
+        term Err(errors);
+    };
+    when depth > 8 {
+        let errors: List<Diagnostic> = [];
+        errors <- definitionError(
+            "definition-depth",
+            "Definition expansion exceeded the maximum depth.",
+            definitionId
+        );
+        term Err(errors);
+    };
+    let definition: Definition = findDefinitionById(document.definitions, definitionId);
+    when definition.id::Length == 0 {
+        let errors: List<Diagnostic> = [];
+        errors <- definitionError("unresolved-call", "A call instruction references a missing definition.", callPath);
+        term Err(errors);
+    };
+    let body: Body = findBodyById(document.bodies, definition.bodyId);
+    when body.id::Length == 0 {
+        let errors: List<Diagnostic> = [];
+        errors <- definitionError("unresolved-call", "A call definition references a missing body.", definition.id);
+        term Err(errors);
+    };
+    let scan: LabelScan = scanLabels(body);
+    let originalLabelIds: List<String> = [];
+    let hygienicLabelIds: List<String> = [];
+    let labels: List<HygienicLabel> = [];
+    let counter: Int = nextLabel;
+    foreach label in scan.labels {
+        let hygienicId: String = callPath + ":" + label.labelId;
+        let hygienicName: String = label.name + "_" + to_string(counter);
+        counter += 1;
+        originalLabelIds <- label.labelId;
+        hygienicLabelIds <- hygienicId;
+        labels <- HygienicLabel { labelId: hygienicId, name: hygienicName };
+    };
+    let operations: List<ExpandedOperation> = [];
+    let nextStack: List<String> = appendStringValue(stack, definition.id);
+    foreach instruction in body.instructions {
+        when instruction.kind == 10 {
+            let resolvedArgs: List<Int> = [];
+            foreach i in 0..instruction.literal {
+                let raw: Int = callArgumentAt(instruction, i);
+                resolvedArgs <- resolveCallArgument(raw, arguments);
+            };
+            let resolvedCall: Instruction = callInstructionFor(
+                instruction.id, instruction.symbol, resolvedArgs
+            );
+            let markerPath: String = callPath + ":" + instruction.id;
+            operations <- ExpandedOperation {
+                instructionId: instruction.id,
+                expansionId: markerPath,
+                blockId: blockId,
+                callPath: callPath,
+                depth: depth,
+                isCallSite: true,
+                instruction: resolvedCall,
+            };
+            let childPath: String = callPath + "/" + instruction.id;
+            let nested: Result<ExpansionWork, List<Diagnostic>> = expandCallBody(
+                document, instruction.symbol, resolvedArgs, childPath,
+                blockId, nextStack, depth + 1, counter
+            );
+            match nested {
+                Ok(value) => {
+                    foreach operation in value.operations { operations <- operation; };
+                    foreach label in value.labels { labels <- label; };
+                    counter = value.nextLabel;
+                },
+                Err(errors) => { term Err(errors); },
+            };
+        };
+        when instruction.kind != 10 {
+            let substituted: Instruction = substituteInstructionValues(
+                instruction, definition.parameters, arguments
+            );
+            let rewritten: Instruction = substituteInstructionValues(
+                instruction, definition.parameters, arguments
+            );
+            let rewrittenSymbol: String = substituted.symbol;
+            when instruction.kind == 11 {
+                rewrittenSymbol = lookupHygienicLabelId(
+                    originalLabelIds, hygienicLabelIds, instruction.id
+                );
+            };
+            when instruction.kind >= 12 && instruction.kind <= 22 {
+                rewrittenSymbol = lookupHygienicLabelId(
+                    originalLabelIds, hygienicLabelIds, instruction.symbol
+                );
+            };
+            let finalInstruction: Instruction = withInstructionSymbol(substituted, rewrittenSymbol);
+            operations <- ExpandedOperation {
+                instructionId: instruction.id,
+                expansionId: callPath + ":" + instruction.id,
+                blockId: blockId,
+                callPath: callPath,
+                depth: depth,
+                isCallSite: false,
+                instruction: finalInstruction,
+            };
+        };
+    };
+    term Ok(ExpansionWork {
+        operations: operations,
+        labels: labels,
+        nextLabel: counter,
+    });
+};
+
+defn expandDocument(document: Document) -> Result<ExpansionResult, List<Diagnostic>> {
+    let modelErrors: List<Diagnostic> = validateDefinitionModel(
+        document.bodies, document.definitions
+    );
+    when modelErrors::Length > 0 { term Err(modelErrors); };
+    let entry: Body = findBodyById(document.bodies, document.entryBodyId);
+    let operations: List<ExpandedOperation> = [];
+    let labels: List<HygienicLabel> = [];
+    let scan: LabelScan = scanLabels(entry);
+    foreach label in scan.labels {
+        labels <- HygienicLabel { labelId: label.labelId, name: label.name };
+    };
+    let counter: Int = 1;
+    foreach instruction in entry.instructions {
+        when instruction.kind == 10 {
+            let resolvedArgs: List<Int> = [];
+            foreach i in 0..instruction.literal {
+                let raw: Int = callArgumentAt(instruction, i);
+                when raw < 0 {
+                    let errors: List<Diagnostic> = [];
+                    errors <- definitionError(
+                        "parameter-outside-definition",
+                        "A forwarded parameter is only valid inside a definition body.",
+                        instruction.id
+                    );
+                    term Err(errors);
+                };
+                resolvedArgs <- raw;
+            };
+            operations <- ExpandedOperation {
+                instructionId: instruction.id,
+                expansionId: instruction.id,
+                blockId: instruction.id,
+                callPath: "",
+                depth: 0,
+                isCallSite: true,
+                instruction: callInstructionFor(instruction.id, instruction.symbol, resolvedArgs),
+            };
+            let expanded: Result<ExpansionWork, List<Diagnostic>> = expandCallBody(
+                document, instruction.symbol, resolvedArgs, instruction.id,
+                instruction.id, [], 1, counter
+            );
+            match expanded {
+                Ok(value) => {
+                    foreach operation in value.operations { operations <- operation; };
+                    foreach label in value.labels { labels <- label; };
+                    counter = value.nextLabel;
+                },
+                Err(errors) => { term Err(errors); },
+            };
+        };
+        when instruction.kind != 10 {
+            operations <- ExpandedOperation {
+                instructionId: instruction.id,
+                expansionId: instruction.id,
+                blockId: instruction.id,
+                callPath: "",
+                depth: 0,
+                isCallSite: false,
+                instruction: instruction,
+            };
+        };
+    };
+    term Ok(ExpansionResult { operations: operations, labels: labels });
+};
+
+defn expandDefinition(
+    document: Document,
+    definitionId: String,
+    arguments: List<Int>,
+    callPath: String
+) -> Result<ExpansionResult, List<Diagnostic>> {
+    let modelErrors: List<Diagnostic> = validateDefinitionModel(
+        document.bodies, document.definitions
+    );
+    when modelErrors::Length > 0 { term Err(modelErrors); };
+    let expanded: Result<ExpansionWork, List<Diagnostic>> = expandCallBody(
+        document, definitionId, arguments, callPath, "", [], 1, 1
+    );
+    term match expanded {
+        Ok(value) => Ok(ExpansionResult {
+            operations: value.operations,
+            labels: value.labels,
+        }),
+        Err(errors) => Err(errors),
+    };
+};
+
+defn hygienicLabelName(labels: List<HygienicLabel>, labelId: String) -> String {
+    foreach label in labels {
+        when label.labelId == labelId { term label.name; };
+    };
+    term "";
+};

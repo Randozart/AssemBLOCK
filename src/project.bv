@@ -17,9 +17,20 @@ import {
     Diagnostic,
     Document,
     Instruction,
+    Parameter,
     makeDiagnostic
 } from "./program.bv";
 import { validateBodyFlow } from "./flow.bv";
+import {
+    argumentIsImmediate,
+    argumentIsRegister,
+    callArgumentAt,
+    definitionModelErrors,
+    findDefinitionById,
+    maxDefinitionParameters,
+    validParameterName,
+    validParameterType
+} from "./definitions.bv";
 import {
     FieldSpec,
     Layout,
@@ -595,13 +606,25 @@ defn decodeArgFields(fields: List<(String, JsonValue)>, path: String, limits: Pr
         };
         term Ok(DecodedArg { tag: "label", regIndex: 0 - 1, text: text });
     };
+    when key == "param" {
+        let text: String = match expectString(value, path + ".param") {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        when !isNonNegativeDecimal(text, limits.maxIdDigits) {
+            term Err(oneError("invalid-parameter-reference", "Parameter reference must be a canonical non-negative decimal index.", path + ".param"));
+        };
+        term Ok(DecodedArg { tag: "param", regIndex: 0 - 1, text: text });
+    };
     term Err(oneError("invalid-operand-tag", "Unsupported operand payload.", path));
 };
 
 defn decodeArg(value: JsonValue, path: String, limits: ProjectLimits)
     -> Result<DecodedArg, List<Diagnostic>>
 {
-    let shape: Result<List<(String, JsonValue)>, List<Diagnostic>> = validateObject(value, ["reg", "imm", "def", "name", "label"], path);
+    let shape: Result<List<(String, JsonValue)>, List<Diagnostic>> = validateObject(
+        value, ["reg", "imm", "def", "name", "label", "param"], path
+    );
     let fields: List<(String, JsonValue)> = match shape {
         Ok(inner) => inner,
         Err(errors) => { term Err(errors); },
@@ -659,6 +682,55 @@ defn argAsLabel(arg: DecodedArg, path: String) -> Result<String, List<Diagnostic
         term Err(oneError("expected-label-reference", "Expected a stable label reference.", path));
     };
     term Ok(arg.text);
+};
+
+defn argAsRegisterOperand(arg: DecodedArg, path: String) -> Result<Int, List<Diagnostic>> {
+    when arg.tag == "reg" { term Ok(arg.regIndex); };
+    when arg.tag == "param" {
+        let index: Int = to_int(arg.text);
+        when index < 0 || index > 3 {
+            term Err(oneError("invalid-parameter-reference", "Parameter placeholders support indices 0 to 3.", path));
+        };
+        term Ok(2 + index);
+    };
+    term Err(oneError("expected-register", "Expected a register or reg parameter placeholder.", path));
+};
+
+defn argAsImmediateOperand(arg: DecodedArg, path: String) -> Result<Int, List<Diagnostic>> {
+    when arg.tag == "imm" {
+        let parsed: Result<Int, List<Diagnostic>> = parseSmallNonNegative(arg.text, 65535, path);
+        term match parsed {
+            Ok(value) => Ok(value),
+            Err(errors) => Err(errors),
+        };
+    };
+    when arg.tag == "param" {
+        let index: Int = to_int(arg.text);
+        when index < 0 || index > 3 {
+            term Err(oneError("invalid-parameter-reference", "Parameter placeholders support indices 0 to 3.", path));
+        };
+        term Ok(65536 + index);
+    };
+    term Err(oneError("expected-immediate", "Expected an immediate or imm16 parameter placeholder.", path));
+};
+
+defn argAsCallArgument(arg: DecodedArg, path: String) -> Result<Int, List<Diagnostic>> {
+    when arg.tag == "reg" { term Ok(65536 + arg.regIndex); };
+    when arg.tag == "imm" {
+        let parsed: Result<Int, List<Diagnostic>> = parseSmallNonNegative(arg.text, 65535, path);
+        term match parsed {
+            Ok(value) => Ok(value),
+            Err(errors) => Err(errors),
+        };
+    };
+    when arg.tag == "param" {
+        let index: Int = to_int(arg.text);
+        when index < 0 || index > 3 {
+            term Err(oneError("invalid-parameter-reference", "Forwarded parameter indices support 0 to 3.", path));
+        };
+        term Ok(0 - 1 - index);
+    };
+    term Err(oneError("expected-definition", "Expected a typed definition argument.", path));
 };
 
 defn parseSmallNonNegative(text: String, maximum: Int, path: String) -> Result<Int, List<Diagnostic>> {
@@ -742,11 +814,11 @@ defn decodeOverrideSequence(
         Ok(inner) => inner,
         Err(errors) => { term Err(errors); },
     };
-    let first: Int = match argAsReg(args[0], path + ".args[0]") {
+    let first: Int = match argAsRegisterOperand(args[0], path + ".args[0]") {
         Ok(inner) => inner,
         Err(errors) => { term Err(errors); },
     };
-    let second: Int = match argAsReg(args[1], path + ".args[1]") {
+    let second: Int = match argAsRegisterOperand(args[1], path + ".args[1]") {
         Ok(inner) => inner,
         Err(errors) => { term Err(errors); },
     };
@@ -886,7 +958,7 @@ defn decodeInstructionFields(fields: List<(String, JsonValue)>, path: String, li
             Ok(inner) => inner,
             Err(errors) => { term Err(errors); },
         };
-        let dst: Int = match argAsReg(args[0], path + ".args[0]") {
+        let dst: Int = match argAsRegisterOperand(args[0], path + ".args[0]") {
             Ok(inner) => inner,
             Err(errors) => { term Err(errors); },
         };
@@ -894,8 +966,8 @@ defn decodeInstructionFields(fields: List<(String, JsonValue)>, path: String, li
             Ok(inner) => inner,
             Err(errors) => { term Err(errors); },
         };
-        when args[1].tag == "imm" {
-            let literal: Int = match parseSmallNonNegative(args[1].text, 65535, path + ".args[1].imm") {
+        when args[1].tag == "imm" || args[1].tag == "param" {
+            let literal: Int = match argAsImmediateOperand(args[1], path + ".args[1]") {
                 Ok(inner) => inner,
                 Err(errors) => { term Err(errors); },
             };
@@ -910,7 +982,7 @@ defn decodeInstructionFields(fields: List<(String, JsonValue)>, path: String, li
                  overrideMask: 0, symbol: "", authored: authored,
              });
         };
-        term Err(oneError("invalid-mov-operand", "MOV expects an immediate or register source.", path + ".args[1]"));
+        term Err(oneError("invalid-mov-operand", "MOV expects an immediate, register or parameter placeholder source.", path + ".args[1]"));
     };
 
     when op == "add" {
@@ -918,15 +990,15 @@ defn decodeInstructionFields(fields: List<(String, JsonValue)>, path: String, li
             Ok(inner) => inner,
             Err(errors) => { term Err(errors); },
         };
-        let dst: Int = match argAsReg(args[0], path + ".args[0]") {
+        let dst: Int = match argAsRegisterOperand(args[0], path + ".args[0]") {
             Ok(inner) => inner,
             Err(errors) => { term Err(errors); },
         };
-        let lhs: Int = match argAsReg(args[1], path + ".args[1]") {
+        let lhs: Int = match argAsRegisterOperand(args[1], path + ".args[1]") {
             Ok(inner) => inner,
             Err(errors) => { term Err(errors); },
         };
-        let rhs: Int = match argAsReg(args[2], path + ".args[2]") {
+        let rhs: Int = match argAsRegisterOperand(args[2], path + ".args[2]") {
             Ok(inner) => inner,
             Err(errors) => { term Err(errors); },
         };
@@ -946,15 +1018,15 @@ defn decodeInstructionFields(fields: List<(String, JsonValue)>, path: String, li
             Ok(inner) => inner,
             Err(errors) => { term Err(errors); },
         };
-        let dst: Int = match argAsReg(args[0], path + ".args[0]") {
+        let dst: Int = match argAsRegisterOperand(args[0], path + ".args[0]") {
             Ok(inner) => inner,
             Err(errors) => { term Err(errors); },
         };
-        let lhs: Int = match argAsReg(args[1], path + ".args[1]") {
+        let lhs: Int = match argAsRegisterOperand(args[1], path + ".args[1]") {
             Ok(inner) => inner,
             Err(errors) => { term Err(errors); },
         };
-        let rhs: Int = match argAsReg(args[2], path + ".args[2]") {
+        let rhs: Int = match argAsRegisterOperand(args[2], path + ".args[2]") {
             Ok(inner) => inner,
             Err(errors) => { term Err(errors); },
         };
@@ -974,11 +1046,11 @@ defn decodeInstructionFields(fields: List<(String, JsonValue)>, path: String, li
             Ok(inner) => inner,
             Err(errors) => { term Err(errors); },
         };
-        let dst: Int = match argAsReg(args[0], path + ".args[0]") {
+        let dst: Int = match argAsRegisterOperand(args[0], path + ".args[0]") {
             Ok(inner) => inner,
             Err(errors) => { term Err(errors); },
         };
-        let lhs: Int = match argAsReg(args[1], path + ".args[1]") {
+        let lhs: Int = match argAsRegisterOperand(args[1], path + ".args[1]") {
             Ok(inner) => inner,
             Err(errors) => { term Err(errors); },
         };
@@ -993,20 +1065,45 @@ defn decodeInstructionFields(fields: List<(String, JsonValue)>, path: String, li
     };
 
     when op == "call" {
-        let arity: Bool = match requireArity(args, 1, op, path) {
-            Ok(inner) => inner,
-            Err(errors) => { term Err(errors); },
+        when args::Length < 1 || args::Length > 4 {
+            term Err(oneError(
+                "wrong-arity",
+                "A call has one definition operand followed by up to three typed arguments.",
+                path + ".args"
+            ));
         };
         let targetId: String = match argAsDef(args[0], path + ".args[0]") {
             Ok(inner) => inner,
             Err(errors) => { term Err(errors); },
+        };
+        let callCount: Int = args::Length - 1;
+        let a0: Int = 0;
+        let a1: Int = 0;
+        let a2: Int = 0;
+        when callCount >= 1 {
+            a0 = match argAsCallArgument(args[1], path + ".args[1]") {
+                Ok(inner) => inner,
+                Err(errors) => { term Err(errors); },
+            };
+        };
+        when callCount >= 2 {
+            a1 = match argAsCallArgument(args[2], path + ".args[2]") {
+                Ok(inner) => inner,
+                Err(errors) => { term Err(errors); },
+            };
+        };
+        when callCount >= 3 {
+            a2 = match argAsCallArgument(args[3], path + ".args[3]") {
+                Ok(inner) => inner,
+                Err(errors) => { term Err(errors); },
+            };
         };
         let unusedMask: Int = match decodeOverrides(overridesValue, path + ".overrides", false, 0, 0, 0, limits) {
             Ok(inner) => inner,
             Err(errors) => { term Err(errors); },
         };
         term Ok(Instruction {
-             id: id, kind: 10, dst: 0, lhs: 0, rhs: 0, literal: 0,
+             id: id, kind: 10, dst: a0, lhs: a1, rhs: a2, literal: callCount,
              overrideMask: 0, symbol: targetId, authored: authored,
          });
     };
@@ -1056,11 +1153,11 @@ defn decodeInstructionFields(fields: List<(String, JsonValue)>, path: String, li
             Ok(inner) => inner,
             Err(errors) => { term Err(errors); },
         };
-        let lhs: Int = match argAsReg(args[0], path + ".args[0]") {
+        let lhs: Int = match argAsRegisterOperand(args[0], path + ".args[0]") {
             Ok(inner) => inner,
             Err(errors) => { term Err(errors); },
         };
-        let rhs: Int = match argAsReg(args[1], path + ".args[1]") {
+        let rhs: Int = match argAsRegisterOperand(args[1], path + ".args[1]") {
             Ok(inner) => inner,
             Err(errors) => { term Err(errors); },
         };
@@ -1191,10 +1288,47 @@ defn decodeModule(value: JsonValue, path: String, limits: ProjectLimits)
     term Ok(ProjectModule { id: id, name: name, bodies: bodies });
 };
 
+defn decodeParameter(value: JsonValue, path: String, limits: ProjectLimits)
+    -> Result<Parameter, List<Diagnostic>>
+{
+    let shape: Result<List<(String, JsonValue)>, List<Diagnostic>> = validateObject(
+        value, ["name", "type"], path
+    );
+    let fields: List<(String, JsonValue)> = match shape {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    let name: String = match requiredString(fields, "name", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when !validParameterName(name) {
+        term Err(oneError(
+            "invalid-parameter",
+            "Parameter names use 1–20 ASCII letters, digits or underscores and start with a letter or underscore.",
+            path + ".name"
+        ));
+    };
+    let typeName: String = match requiredString(fields, "type", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when !validParameterType(typeName) {
+        term Err(oneError(
+            "invalid-parameter-type",
+            "Parameter type must be reg or imm16.",
+            path + ".type"
+        ));
+    };
+    term Ok(Parameter { name: name, typeName: typeName });
+};
+
 defn decodeDefinition(value: JsonValue, path: String, limits: ProjectLimits)
     -> Result<Definition, List<Diagnostic>>
 {
-    let shape: Result<List<(String, JsonValue)>, List<Diagnostic>> = validateObject(value, ["id", "name", "body"], path);
+    let shape: Result<List<(String, JsonValue)>, List<Diagnostic>> = validateObject(
+        value, ["id", "name", "body", "params"], path
+    );
     let fields: List<(String, JsonValue)> = match shape {
         Ok(inner) => inner,
         Err(errors) => { term Err(errors); },
@@ -1217,7 +1351,38 @@ defn decodeDefinition(value: JsonValue, path: String, limits: ProjectLimits)
     when !isPositiveDecimal(bodyId, limits.maxIdDigits) {
         term Err(oneError("invalid-id", "Definition body reference must be a canonical positive decimal id.", path + ".body"));
     };
-    term Ok(Definition { id: id, name: name, bodyId: bodyId });
+    let parameterValues: List<JsonValue> = match optionalArray(fields, "params", path) {
+        Ok(inner) => inner,
+        Err(errors) => { term Err(errors); },
+    };
+    when parameterValues::Length > maxDefinitionParameters() {
+        term Err(oneError(
+            "too-many-parameters",
+            "A definition supports at most three parameters.",
+            path + ".params"
+        ));
+    };
+    let parameters: List<Parameter> = [];
+    foreach i in 0..parameterValues::Length {
+        let decoded: Result<Parameter, List<Diagnostic>> = decodeParameter(
+            parameterValues[i], path + ".params[" + to_string(i) + "]", limits
+        );
+        let parameter: Parameter = match decoded {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        foreach existing in parameters {
+            when existing.name == parameter.name {
+                term Err(oneError(
+                    "duplicate-parameter",
+                    "Definition parameter names must be unique.",
+                    path + ".params[" + to_string(i) + "].name"
+                ));
+            };
+        };
+        parameters <- parameter;
+    };
+    term Ok(Definition { id: id, name: name, bodyId: bodyId, parameters: parameters });
 };
 
 defn decodeProfile(value: JsonValue, path: String) -> Result<String, List<Diagnostic>> {
@@ -1566,6 +1731,18 @@ defn checkHeader(project: Project, limits: ProjectLimits) -> Diagnostic {
     term emptyProblem();
 };
 
+defn validRegisterField(value: Int) -> Bool {
+    term value >= 0 && value <= 4;
+};
+
+defn validLiteralField(value: Int) -> Bool {
+    term value >= 0 && value <= 65538;
+};
+
+defn validCallArgumentField(value: Int) -> Bool {
+    term value >= 0 - 3 && value <= 65537;
+};
+
 defn checkInstructionShape(instruction: Instruction, path: String, limits: ProjectLimits) -> Diagnostic {
     when !isPositiveDecimal(instruction.id, limits.maxIdDigits) {
         term projectDiagnostic("invalid-id", "Instruction id must be a canonical positive decimal string.", path + ".id");
@@ -1573,14 +1750,11 @@ defn checkInstructionShape(instruction: Instruction, path: String, limits: Proje
     when instruction.authored::Length > limits.maxStringLength {
         term projectDiagnostic("string-too-long", "Authored text exceeds the configured string limit.", path + ".authored");
     };
-    let badRegister: Bool = instruction.dst < 0 || instruction.dst > 1
-        || instruction.lhs < 0 || instruction.lhs > 1
-        || instruction.rhs < 0 || instruction.rhs > 1;
     when instruction.kind == 1 {
-        when instruction.dst < 0 || instruction.dst > 1 {
-            term projectDiagnostic("invalid-register", "MOV destination must be r0 or r1.", path + ".args[0]");
+        when !validRegisterField(instruction.dst) {
+            term projectDiagnostic("invalid-register", "MOV destination must be r0, r1 or a reg parameter placeholder.", path + ".args[0]");
         };
-        when instruction.literal < 0 || instruction.literal > 65535 {
+        when !validLiteralField(instruction.literal) {
             term projectDiagnostic("literal-range", "MOV literal must be between 0 and 65535.", path + ".args[1].imm");
         };
         when instruction.lhs != 0 || instruction.rhs != 0
@@ -1590,8 +1764,9 @@ defn checkInstructionShape(instruction: Instruction, path: String, limits: Proje
         term emptyProblem();
     };
     when instruction.kind >= 2 && instruction.kind <= 6 {
-        when badRegister {
-            term projectDiagnostic("invalid-register", "Binary operations must use r0 or r1.", path + ".args");
+        when !validRegisterField(instruction.dst) || !validRegisterField(instruction.lhs)
+            || !validRegisterField(instruction.rhs) {
+            term projectDiagnostic("invalid-register", "Binary operation registers must be r0, r1 or reg placeholders.", path + ".args");
         };
         when instruction.literal != 0 || instruction.overrideMask != 0 || instruction.symbol::Length > 0 {
             term projectDiagnostic("invalid-instruction-shape", "Binary operation has unused fields set.", path);
@@ -1599,8 +1774,8 @@ defn checkInstructionShape(instruction: Instruction, path: String, limits: Proje
         term emptyProblem();
     };
     when instruction.kind == 7 {
-        when instruction.dst < 0 || instruction.dst > 1 || instruction.lhs < 0 || instruction.lhs > 1 {
-            term projectDiagnostic("invalid-register", "SEXTH must use r0 or r1.", path + ".args");
+        when !validRegisterField(instruction.dst) || !validRegisterField(instruction.lhs) {
+            term projectDiagnostic("invalid-register", "SEXTH must use r0, r1 or reg placeholders.", path + ".args");
         };
         when instruction.rhs != 0 || instruction.literal != 0
             || instruction.overrideMask != 0 || instruction.symbol::Length > 0 {
@@ -1609,8 +1784,9 @@ defn checkInstructionShape(instruction: Instruction, path: String, limits: Proje
         term emptyProblem();
     };
     when instruction.kind == 8 {
-        when badRegister {
-            term projectDiagnostic("invalid-register", "Target-shift ADD must use r0 or r1.", path + ".args");
+        when !validRegisterField(instruction.dst) || !validRegisterField(instruction.lhs)
+            || !validRegisterField(instruction.rhs) {
+            term projectDiagnostic("invalid-register", "Target-shift ADD must use r0, r1 or reg placeholders.", path + ".args");
         };
         when instruction.lhs != instruction.rhs {
             term projectDiagnostic("invalid-override-inputs", "Target shift overrides require matching ADD inputs.", path + ".args");
@@ -1624,8 +1800,8 @@ defn checkInstructionShape(instruction: Instruction, path: String, limits: Proje
         term emptyProblem();
     };
     when instruction.kind == 9 {
-        when instruction.dst < 0 || instruction.dst > 1 || instruction.lhs < 0 || instruction.lhs > 1 {
-            term projectDiagnostic("invalid-register", "Register MOV must use r0 or r1.", path + ".args");
+        when !validRegisterField(instruction.dst) || !validRegisterField(instruction.lhs) {
+            term projectDiagnostic("invalid-register", "Register MOV must use r0, r1 or reg placeholders.", path + ".args");
         };
         when instruction.rhs != 0 || instruction.literal != 0
             || instruction.overrideMask != 0 || instruction.symbol::Length > 0 {
@@ -1634,9 +1810,21 @@ defn checkInstructionShape(instruction: Instruction, path: String, limits: Proje
         term emptyProblem();
     };
     when instruction.kind == 10 {
-        when instruction.dst != 0 || instruction.lhs != 0 || instruction.rhs != 0
-            || instruction.literal != 0 || instruction.overrideMask != 0 {
-            term projectDiagnostic("invalid-instruction-shape", "Call instruction has unused operand fields set.", path);
+        when instruction.overrideMask != 0 {
+            term projectDiagnostic("invalid-instruction-shape", "Call instruction cannot carry overrides.", path + ".overrides");
+        };
+        when instruction.literal < 0 || instruction.literal > 3 {
+            term projectDiagnostic("invalid-call-arguments", "A call supplies between zero and three arguments.", path + ".args");
+        };
+        when !validCallArgumentField(instruction.dst)
+            || !validCallArgumentField(instruction.lhs)
+            || !validCallArgumentField(instruction.rhs) {
+            term projectDiagnostic("invalid-call-arguments", "A call argument is not a typed operand value.", path + ".args");
+        };
+        when (instruction.literal < 1 && instruction.dst != 0)
+            || (instruction.literal < 2 && instruction.lhs != 0)
+            || (instruction.literal < 3 && instruction.rhs != 0) {
+            term projectDiagnostic("invalid-instruction-shape", "Unused call argument slots must be zero.", path + ".args");
         };
         when !isPositiveDecimal(instruction.symbol, limits.maxIdDigits) {
             term projectDiagnostic("invalid-definition-reference", "Call target must be a canonical positive decimal definition id.", path + ".args[0].def");
@@ -1664,7 +1852,8 @@ defn checkInstructionShape(instruction: Instruction, path: String, limits: Proje
         term emptyProblem();
     };
     when instruction.kind >= 13 && instruction.kind <= 22 {
-        when badRegister || instruction.dst != 0 {
+        when instruction.dst != 0 || !validRegisterField(instruction.lhs)
+            || !validRegisterField(instruction.rhs) {
             term projectDiagnostic("invalid-register", "A compare-and-branch uses register A and register B.", path + ".args");
         };
         when instruction.literal != 0 || instruction.overrideMask != 0 {
@@ -1770,6 +1959,48 @@ defn checkReferences(project: Project) -> Diagnostic {
         };
     };
     term emptyProblem();
+};
+
+defn allProjectBodies(project: Project) -> List<Body> {
+    let bodies: List<Body> = [];
+    foreach module in project.modules {
+        foreach body in module.bodies { bodies <- body; };
+    };
+    term bodies;
+};
+
+defn projectPathForSubject(project: Project, subject: String) -> String {
+    foreach mi in 0..project.modules::Length {
+        let module: ProjectModule = project.modules[mi];
+        foreach bi in 0..module.bodies::Length {
+            let body: Body = module.bodies[bi];
+            foreach ii in 0..body.instructions::Length {
+                when body.instructions[ii].id == subject {
+                    term "$.modules[" + to_string(mi) + "].bodies[" + to_string(bi)
+                        + "].instructions[" + to_string(ii) + "]";
+                };
+            };
+        };
+    };
+    foreach di in 0..project.definitions::Length {
+        when project.definitions[di].id == subject {
+            term "$.definitions[" + to_string(di) + "].id";
+        };
+    };
+    term "$.definitions";
+};
+
+defn checkDefinitionSemantics(project: Project) -> Diagnostic {
+    let errors: List<Diagnostic> = definitionModelErrors(
+        allProjectBodies(project), project.definitions
+    );
+    when errors::Length == 0 { term emptyProblem(); };
+    let first: Diagnostic = errors[0];
+    term projectDiagnostic(
+        first.code,
+        first.message,
+        projectPathForSubject(project, first.subject)
+    );
 };
 
 defn checkProfiles(project: Project, limits: ProjectLimits) -> Diagnostic {
@@ -1993,6 +2224,8 @@ defn validateProject(project: Project, limits: ProjectLimits) -> List<Diagnostic
     when problem.code::Length > 0 { term oneError(problem.code, problem.message, problem.subject); };
     problem = firstProblem(problem, checkReferences(project));
     when problem.code::Length > 0 { term oneError(problem.code, problem.message, problem.subject); };
+    problem = firstProblem(problem, checkDefinitionSemantics(project));
+    when problem.code::Length > 0 { term oneError(problem.code, problem.message, problem.subject); };
     problem = firstProblem(problem, checkProfiles(project, limits));
     when problem.code::Length > 0 { term oneError(problem.code, problem.message, problem.subject); };
     problem = firstProblem(problem, checkFixtures(project, limits));
@@ -2016,8 +2249,29 @@ defn spaces(count: Int) -> String {
 };
 
 defn regArgText(index: Int) -> String {
+    when index >= 2 {
+        term "{\"param\":" + quoteJson(to_string(index - 2)) + "}";
+    };
     let name: String = match index { 0 => "r0", _ => "r1", };
     term "{\"reg\":\"" + name + "\"}";
+};
+
+defn literalArgText(value: Int) -> String {
+    when value >= 65536 {
+        term "{\"param\":" + quoteJson(to_string(value - 65536)) + "}";
+    };
+    term "{\"imm\":" + quoteJson(to_string(value)) + "}";
+};
+
+defn callArgText(value: Int) -> String {
+    when value < 0 {
+        term "{\"param\":" + quoteJson(to_string(0 - value - 1)) + "}";
+    };
+    when value >= 65536 {
+        let name: String = match value - 65536 { 0 => "r0", _ => "r1", };
+        term "{\"reg\":\"" + name + "\"}";
+    };
+    term "{\"imm\":" + quoteJson(to_string(value)) + "}";
 };
 
 defn overrideStepText(op: String, dst: Int, lhs: Int) -> String {
@@ -2053,13 +2307,26 @@ defn twoRegisterArgs(instruction: Instruction) -> String {
     term regArgText(instruction.dst) + "," + regArgText(instruction.lhs);
 };
 
-defn instructionCompact(instruction: Instruction) -> String {
+defn projectDefinitionById(definitions: List<Definition>, definitionId: String) -> Definition {
+    let found: Definition = findDefinitionById(definitions, definitionId);
+    term found;
+};
+
+defn callArgsText(instruction: Instruction) -> String {
+    let text: String = "{\"def\":" + quoteJson(instruction.symbol) + "}";
+    let count: Int = instruction.literal;
+    foreach i in 0..count {
+        text = text + "," + callArgText(callArgumentAt(instruction, i));
+    };
+    term text;
+};
+
+defn instructionCompact(instruction: Instruction, definitions: List<Definition>) -> String {
     let op: String = "unknown";
     let args: String = "";
     when instruction.kind == 1 {
         op = "mov";
-        args = regArgText(instruction.dst)
-            + ",{\"imm\":" + quoteJson(to_string(instruction.literal)) + "}";
+        args = regArgText(instruction.dst) + "," + literalArgText(instruction.literal);
     };
     when instruction.kind == 2 || instruction.kind == 8 {
         op = "add";
@@ -2073,7 +2340,7 @@ defn instructionCompact(instruction: Instruction) -> String {
     when instruction.kind == 9 { op = "mov"; args = twoRegisterArgs(instruction); };
     when instruction.kind == 10 {
         op = "call";
-        args = "{\"def\":" + quoteJson(instruction.symbol) + "}";
+        args = callArgsText(instruction);
     };
     when instruction.kind == 11 {
         op = "label";
@@ -2130,6 +2397,18 @@ defn layoutUseCompact(usage: LayoutUse) -> String {
         + ",\"expression\":" + quoteJson(usage.expression) + "}";
 };
 
+defn definitionParamsText(definition: Definition) -> String {
+    when definition.parameters::Length == 0 { term ""; };
+    let text: String = ",\"params\":[";
+    foreach i in 0..definition.parameters::Length {
+        when i > 0 { text = text + ","; };
+        let parameter: Parameter = definition.parameters[i];
+        text = text + "{\"name\":" + quoteJson(parameter.name)
+            + ",\"type\":" + quoteJson(parameter.typeName) + "}";
+    };
+    term text + "]";
+};
+
 defn encodeProjectText(project: Project) -> String {
     let b: StringBuilder = new_builder();
     b = append_str(b, "{\n");
@@ -2160,7 +2439,7 @@ defn encodeProjectText(project: Project) -> String {
                 when body.instructions::Length > 0 {
                     b = append_str(b, "          \"instructions\": [\n");
                     foreach ii in 0..body.instructions::Length {
-                        b = append_str(b, "            " + instructionCompact(body.instructions[ii]));
+                        b = append_str(b, "            " + instructionCompact(body.instructions[ii], project.definitions));
                         when ii + 1 < body.instructions::Length { b = append_str(b, ","); };
                         b = append_str(b, "\n");
                     };
@@ -2183,7 +2462,8 @@ defn encodeProjectText(project: Project) -> String {
             let definition: Definition = project.definitions[di];
             b = append_str(b, "    {\"id\":" + quoteJson(definition.id)
                 + ",\"name\":" + quoteJson(definition.name)
-                + ",\"body\":" + quoteJson(definition.bodyId) + "}");
+                + ",\"body\":" + quoteJson(definition.bodyId)
+                + definitionParamsText(definition) + "}");
             when di + 1 < project.definitions::Length { b = append_str(b, ","); };
             b = append_str(b, "\n");
         };

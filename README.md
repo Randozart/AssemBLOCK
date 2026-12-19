@@ -101,15 +101,17 @@ interpretation.
 
 ## Edit a placed instruction
 
-Select a portable block in Developer. Its operand strip starts with the values already in the block. Tap **Write**, **A** or **B** to switch between r0 and r1, or type a new MOV literal. **Apply** updates that line and rewinds execution. **Cancel** discards the draft. To change the opcode, select a replacement from the library. Inline calls have no editable arguments and the symbolic example is fixed.
+Select a portable block in Developer. Its operand strip starts with the values already in the block. Tap **Write**, **A** or **B** to switch between r0 and r1, or type a new MOV literal. **Apply** updates that line and rewinds execution. **Cancel** discards the draft. To change the opcode, select a replacement from the library. Calls are inserted from the definitions list with the current call arguments; to retarget a call, delete or replace it. The symbolic example is fixed.
 
 The register inspector is generated from the same profile metadata that drives listing and emission. Logical r0 and r1 are the only live values; their chips show the enabled target mappings and overlapping aliases (`x0`/`w0`, `a0`/`x10`), bit range and ABI role. Reserved locations (for example AArch64 `x18`, `sp`, `xzr` and `pc`, or RV64 `zero`, `sp`, `gp`, `tp` and `pc`) are displayed as metadata only, never as fabricated live values. Operand selectors include the enabled target aliases, and an orange ring marks the logical row for the last committed write. The draft row shows reads and writes before applying an edit. Both legacy byte displays show the low eight bits, while the word-calculator panel adds full-width binary/hex, signed and unsigned readouts, carry/overflow and explicit target/export support. The mappings describe the preview, not live QEMU state.
 
-## Make a reusable block
+## Make reusable, parameterized blocks
 
-Start with just ADD r0, r0, r0. In **My definition**, enter `Twice` after the fixed `Block` prefix and choose **Make stack a defn**. The stack becomes one call to `BlockTwice`. Clear the caller, append MOV r0, 6, then use BlockTwice twice. Run to get 24. The exported inline sequence expands at each use. The simulator steps over one call at a time.
+Build a portable stack, enter a suffix after the fixed `Block` prefix, optionally enter a signature such as `x:reg, n:imm16`, and choose **Make stack a defn**. A blank signature creates a reusable zero-parameter block; for example, `ADD r0, r0, r0` with `Twice` becomes a call to `BlockTwice`. Clear the caller, append MOV r0, 6, and use BlockTwice twice to reach 24.
 
-One definition is available per session. A new one replaces it. Use 1–20 ASCII letters or digits for the suffix. The definition body contains the portable instructions extracted from the current stack. Target overrides, symbolic samples, nested definitions and parameters are not supported inside a definition yet.
+A signature gives named parameters with types `reg` or `imm16`. Extraction binds distinct operand values to parameters in first-appearance order, so MOV r0,6 plus ADD r0,r0,r0 with signature `x:reg, n:imm16` becomes `defn BlockSet(x: reg, n: imm16)` with body `mov x, n; add x, x, x`. The **Arg 1/2/3** inputs supply positional call arguments (`r0`/`r1` for `reg`, `0–65535` for `imm16`). Each definition gets its own call button in the library; using a call button with a selected block replaces it, otherwise it appends. Clear keeps definitions, and autosave/reload retains signatures, template bodies and call arguments.
+
+Definitions can call other definitions. Every call site gets a distinct stable expansion id (`callPath:instructionId`) and definition-local labels are renamed hygienically per expansion. Wrong argument types, argument-count mismatches and recursive definition cycles are rejected before the document, source or execution state changes. Overrides, symbolic samples and arbitrary extraction of calls are not supported inside a definition yet; undoing a definition with local control flow also requires keeping it callable.
 
 ## Portable project exchange (SAVE-001)
 
@@ -175,8 +177,8 @@ The shared typed program, project format, downloader and simulator now represent
 labels and Briev's portable compare-and-branch family: `label`, `jmp`, `jz`,
 `jnz`, `jlt`, `jle`, `jgt`, `jge`, `jlo`, `jls`, `jhi` and `jhs`. Branches
 reference stable label IDs, so moving or renaming a label does not silently
-retarget a branch. Duplicate labels, missing targets and control flow inside
-inline definitions are rejected before execution or export.
+retarget a branch. Duplicate labels and missing targets are rejected before
+execution or export; definition-local labels expand hygienically under DEF-001.
 
 A countdown can be written as `MOV r0,3; MOV r1,1; loop: SUB r0,r0,r1; JGE
 r0,r1,loop`, which reaches zero and then falls through. The simulator treats a

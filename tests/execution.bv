@@ -8,7 +8,8 @@ import {
     Definition,
     Diagnostic,
     Document,
-    Instruction
+    Instruction,
+    Parameter
 } from "../src/program.bv";
 import {
     EditResult,
@@ -16,6 +17,10 @@ import {
     PatchCommand,
     apply
 } from "../src/edits.bv";
+import {
+    callInstructionFor,
+    registerArgument
+} from "../src/definitions.bv";
 import {
     ExecState,
     RunResult,
@@ -47,6 +52,20 @@ defn addIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
          id: id, kind: 2, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
          overrideMask: 0, symbol: "", authored: "",
      };
+};
+
+defn labelIns(id: String, name: String) -> Instruction {
+    term Instruction {
+        id: id, kind: 11, dst: 0, lhs: 0, rhs: 0, literal: 0,
+        overrideMask: 0, symbol: name, authored: "",
+    };
+};
+
+defn jmpIns(id: String, target: String) -> Instruction {
+    term Instruction {
+        id: id, kind: 12, dst: 0, lhs: 0, rhs: 0, literal: 0,
+        overrideMask: 0, symbol: target, authored: "",
+    };
 };
 
 defn callIns(id: String, target: String) -> Instruction {
@@ -99,7 +118,8 @@ defn doubleDocument() -> Document {
     bodies <- Body { id: "1", kind: "entry", name: "shipment", instructions: entry };
     bodies <- Body { id: "6", kind: "inline", name: "Double", instructions: inline };
     let definitions: List<Definition> = [];
-    definitions <- Definition { id: "5", name: "Double", bodyId: "6" };
+    let noParameters: List<Parameter> = [];
+    definitions <- Definition { id: "5", name: "Double", bodyId: "6", parameters: noParameters };
     term documentWith(entry, definitions, bodies, 4);
 };
 
@@ -411,4 +431,57 @@ test unsupported_configuration_and_instruction_faults {
     let unspecified: Session = prepare(movTooWide, calculatorFixture(0, 0), starterLimits());
     expect unspecified.halted;
     expect unspecified.error == "unspecified-width";
+};
+
+test parameterized_definition_executes_and_labels_stay_local {
+    let params: List<Parameter> = [];
+    params <- Parameter { name: "x", typeName: "reg" };
+    params <- Parameter { name: "n", typeName: "imm16" };
+    let template: List<Instruction> = [];
+    template <- movIns("9", 2, 65537);
+    template <- addIns("10", 2, 2, 2);
+    let firstArgs: List<Int> = [];
+    firstArgs <- registerArgument(0);
+    firstArgs <- 6;
+    let secondArgs: List<Int> = [];
+    secondArgs <- registerArgument(1);
+    secondArgs <- 9;
+    let entry: List<Instruction> = [];
+    entry <- callInstructionFor("3", "11", firstArgs);
+    entry <- callInstructionFor("4", "11", secondArgs);
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "1", kind: "entry", name: "shipment", instructions: entry };
+    bodies <- Body { id: "8", kind: "inline", name: "SetDouble", instructions: template };
+    let definitions: List<Definition> = [];
+    definitions <- Definition { id: "11", name: "SetDouble", bodyId: "8", parameters: params };
+    let doc: Document = Document {
+        revision: 1, nextId: 20, entryBodyId: "1", bodies: bodies, definitions: definitions,
+    };
+    let result: RunResult = run(prepare(doc, runtimeFixture(32, 1), starterLimits()), 0, 10);
+    expect result.stop == "halted";
+    expect result.session.r0 == 12;
+    expect result.session.r1 == 18;
+    expect result.session.stepsExecuted == 4;
+
+    let loopInstructions: List<Instruction> = [];
+    loopInstructions <- labelIns("12", "again");
+    loopInstructions <- jmpIns("13", "12");
+    let loopEntry: List<Instruction> = [];
+    loopEntry <- callInstructionFor("3", "10", []);
+    let loopBodies: List<Body> = [];
+    loopBodies <- Body {
+        id: "1", kind: "entry", name: "shipment", instructions: loopEntry,
+    };
+    loopBodies <- Body {
+        id: "11", kind: "inline", name: "Spin", instructions: loopInstructions,
+    };
+    let loopDefs: List<Definition> = [];
+    let noParams: List<Parameter> = [];
+    loopDefs <- Definition { id: "10", name: "Spin", bodyId: "11", parameters: noParams };
+    let loopDoc: Document = Document {
+        revision: 1, nextId: 20, entryBodyId: "1", bodies: loopBodies, definitions: loopDefs,
+    };
+    let spun: RunResult = run(prepare(loopDoc, starterFixture(), starterLimits()), 1, 5);
+    expect spun.stop == "budget";
+    expect spun.session.blockIndex == 0;
 };

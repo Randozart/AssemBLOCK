@@ -11,11 +11,20 @@ import {
     Diagnostic,
     Document,
     Instruction,
+    Parameter,
     findBodyIndex,
     findInstructionIndex,
     makeDiagnostic
 } from "./program.bv";
 import { validateBodyFlow } from "./flow.bv";
+import {
+    ParameterizedBody,
+    callArgumentAt,
+    callInstructionFor,
+    instantiateInstructions,
+    parameterizeInstructions,
+    validateDefinitionModel
+} from "./definitions.bv";
 
 struct InsertCommand {
     bodyId: String;
@@ -55,6 +64,9 @@ struct ExtractCommand {
     definitionId: String;
     inlineBodyId: String;
     callId: String;
+    parameters: List<Parameter>;
+    templateInstructions: List<Instruction>;
+    callArguments: List<Int>;
 };
 
 struct UnextractCommand {
@@ -191,7 +203,8 @@ defn findDefinitionIndex(definitions: List<Definition>, definitionId: String) ->
 defn findDefinition(definitions: List<Definition>, definitionId: String) -> Definition {
     let index: Int = findDefinitionIndex(definitions, definitionId);
     when index < 0 {
-        term Definition { id: "", name: "", bodyId: "" };
+        let noParameters: List<Parameter> = [];
+        term Definition { id: "", name: "", bodyId: "", parameters: noParameters };
     };
     term definitions[index];
 };
@@ -272,6 +285,10 @@ defn validateDocument(document: Document) -> List<Diagnostic> {
             foreach flowError in flowErrors { errors <- flowError; };
         };
     };
+    let modelErrors: List<Diagnostic> = validateDefinitionModel(
+        document.bodies, document.definitions
+    );
+    foreach modelError in modelErrors { errors <- modelError; };
     term errors;
 };
 
@@ -685,7 +702,7 @@ defn finishExtract(
         term Err(oneError("invalid-definition", "An inline definition needs a name.", ""));
     };
     foreach definition in document.definitions {
-        when definition.name == payload.definitionName {
+        when definition.id != payload.definitionId && definition.name == payload.definitionName {
             term Err(oneError("duplicate-definition", "An inline definition already has that name.", payload.definitionName));
         };
     };
@@ -693,20 +710,39 @@ defn finishExtract(
     foreach i in 0..body.instructions::Length {
         when i >= startIndex && i <= endIndex { extracted <- body.instructions[i]; };
     };
-    let call: Instruction = Instruction {
-            id: ids.callId, kind: 10, dst: 0, lhs: 0, rhs: 0, literal: 0,
-            overrideMask: 0, symbol: ids.definitionId, authored: "",
+    let templateInstructions: List<Instruction> = extracted;
+    let callArguments: List<Int> = [];
+    when payload.parameters::Length > 0 {
+        let parameterized: Result<ParameterizedBody, List<Diagnostic>> =
+            parameterizeInstructions(extracted, payload.parameters);
+        let bodyTemplate: ParameterizedBody = match parameterized {
+            Ok(value) => value,
+            Err(errors) => { term Err(errors); },
         };
+        templateInstructions = bodyTemplate.instructions;
+        callArguments = bodyTemplate.arguments;
+    };
+    when payload.templateInstructions::Length > 0 {
+        templateInstructions = payload.templateInstructions;
+        callArguments = payload.callArguments;
+    };
+    let call: Instruction = callInstructionFor(ids.callId, ids.definitionId, callArguments);
     let nextInstructions: List<Instruction> = [];
     foreach i in 0..body.instructions::Length {
         when i == startIndex { nextInstructions <- call; };
         when i < startIndex || i > endIndex { nextInstructions <- body.instructions[i]; };
     };
     let nextBodies: List<Body> = replaceBodyInstructions(document.bodies, payload.bodyId, nextInstructions);
-    nextBodies <- Body { id: ids.inlineBodyId, kind: "inline", name: payload.definitionName, instructions: extracted };
+    nextBodies <- Body {
+        id: ids.inlineBodyId, kind: "inline", name: payload.definitionName,
+        instructions: templateInstructions,
+    };
     let nextDefinitions: List<Definition> = [];
     foreach definition in document.definitions { nextDefinitions <- definition; };
-    nextDefinitions <- Definition { id: ids.definitionId, name: payload.definitionName, bodyId: ids.inlineBodyId };
+    nextDefinitions <- Definition {
+        id: ids.definitionId, name: payload.definitionName,
+        bodyId: ids.inlineBodyId, parameters: payload.parameters,
+    };
     let candidate: Document = nextDocument(document, ids.nextId, nextBodies, nextDefinitions);
     let inverse: EditCommand = Unextract(UnextractCommand {
         bodyId: payload.bodyId, callId: ids.callId, definitionId: ids.definitionId,
@@ -764,6 +800,15 @@ defn applyUnextract(document: Document, payload: UnextractCommand) -> Result<Edi
     when inlineBody.id::Length == 0 {
         term Err(oneError("missing-body", "The inline definition body is missing.", definition.bodyId));
     };
+    foreach instruction in inlineBody.instructions {
+        when instruction.kind >= 11 {
+            term Err(oneError(
+                "labeled-definition-unextract",
+                "A definition with local control flow cannot be flattened into its caller.",
+                definition.id
+            ));
+        };
+    };
     when countCallsTo(document, payload.definitionId) > 1 {
         term Err(oneError("referenced-definition", "Other calls still reference this definition.", payload.definitionId));
     };
@@ -776,10 +821,20 @@ defn applyUnextract(document: Document, payload: UnextractCommand) -> Result<Edi
     when call.kind != 10 || call.symbol != payload.definitionId {
         term Err(oneError("invalid-call", "The selected instruction does not call that definition.", payload.callId));
     };
+    let callArguments: List<Int> = [];
+    foreach i in 0..call.literal {
+        callArguments <- callArgumentAt(call, i);
+    };
+    let instantiated: Result<List<Instruction>, List<Diagnostic>> =
+        instantiateInstructions(inlineBody.instructions, definition.parameters, callArguments);
+    let concrete: List<Instruction> = match instantiated {
+        Ok(value) => value,
+        Err(errors) => { term Err(errors); },
+    };
     let nextInstructions: List<Instruction> = [];
     foreach i in 0..body.instructions::Length {
         when i == callIndex {
-            foreach extracted in inlineBody.instructions { nextInstructions <- extracted; };
+            foreach extracted in concrete { nextInstructions <- extracted; };
         };
         when i != callIndex { nextInstructions <- body.instructions[i]; };
     };
@@ -816,9 +871,12 @@ defn applyUnextract(document: Document, payload: UnextractCommand) -> Result<Edi
         definitionId: definition.id,
         inlineBodyId: inlineBody.id,
         callId: payload.callId,
+        parameters: definition.parameters,
+        templateInstructions: inlineBody.instructions,
+        callArguments: callArguments,
     });
     let invalidated: List<String> = [];
-    foreach instruction in inlineBody.instructions { invalidated <- instruction.id; };
+    foreach instruction in concrete { invalidated <- instruction.id; };
     invalidated <- payload.callId;
     let changedIds: List<String> = [];
     changedIds <- payload.callId;

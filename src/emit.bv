@@ -9,6 +9,7 @@ import {
     Diagnostic,
     Document,
     Instruction,
+    Parameter,
     encodeInstruction,
     findBodyIndex
 } from "./program.bv";
@@ -27,9 +28,23 @@ import {
 } from "./instructions.bv";
 import { Layout } from "./layout.bv";
 import {
+    LabelBoundary,
     labelNameInBody,
+    scanLabels,
     validateBodyFlow
 } from "./flow.bv";
+import {
+    ExpandedOperation,
+    ExpansionResult,
+    HygienicLabel,
+    argumentText,
+    callArgumentAt,
+    expandDefinition,
+    expandDocument,
+    findDefinitionById,
+    hygienicLabelName,
+    validateDefinitionModel
+} from "./definitions.bv";
 
 struct SourceSpan {
     instructionId: String;
@@ -44,6 +59,13 @@ struct ProfileSource {
     profile: String;
     source: String;
     spans: List<SourceSpan>;
+};
+
+struct PendingExpansion {
+    instructionId: String;
+    callPath: String;
+    childPath: String;
+    start: Int;
 };
 
 struct EmitResult {
@@ -72,7 +94,10 @@ defn findDefinitionIndex(definitions: List<Definition>, definitionId: String) ->
 
 defn findDefinition(definitions: List<Definition>, definitionId: String) -> Definition {
     let index: Int = findDefinitionIndex(definitions, definitionId);
-    when index < 0 { term Definition { id: "", name: "", bodyId: "" }; };
+    when index < 0 {
+        let noParameters: List<Parameter> = [];
+        term Definition { id: "", name: "", bodyId: "", parameters: noParameters };
+    };
     term definitions[index];
 };
 
@@ -88,6 +113,173 @@ defn findBody(document: Document, bodyId: String) -> Body {
 defn callName(document: Document, definitionId: String) -> String {
     let definition: Definition = findDefinition(document.definitions, definitionId);
     term definition.name;
+};
+
+defn callArgumentsOf(instruction: Instruction) -> List<Int> {
+    let arguments: List<Int> = [];
+    foreach i in 0..instruction.literal {
+        arguments <- callArgumentAt(instruction, i);
+    };
+    term arguments;
+};
+
+defn callExpression(document: Document, instruction: Instruction) -> String {
+    let definition: Definition = findDefinition(document.definitions, instruction.symbol);
+    when definition.parameters::Length == 0 { term definition.name; };
+    let text: String = definition.name + "(";
+    foreach i in 0..definition.parameters::Length {
+        when i > 0 { text = text + ", "; };
+        let value: Int = callArgumentAt(instruction, i);
+        text = text + argumentText(value, definition.parameters[i].typeName);
+    };
+    term text + ")";
+};
+
+defn parameterNameAt(owner: Definition, index: Int) -> String {
+    when index >= 0 && index < owner.parameters::Length {
+        term owner.parameters[index].name;
+    };
+    term "";
+};
+
+defn templateRegisterName(owner: Definition, value: Int) -> String {
+    when value >= 2 && value <= 4 {
+        let name: String = parameterNameAt(owner, value - 2);
+        when name::Length > 0 { term name; };
+    };
+    term registerName(0, value);
+};
+
+defn templateLiteralText(owner: Definition, value: Int) -> String {
+    when value >= 65536 && value <= 65538 {
+        let name: String = parameterNameAt(owner, value - 65536);
+        when name::Length > 0 { term name; };
+    };
+    term to_string(value);
+};
+
+defn templateCallExpression(
+    document: Document,
+    owner: Definition,
+    instruction: Instruction
+) -> String {
+    let definition: Definition = findDefinition(document.definitions, instruction.symbol);
+    when definition.parameters::Length == 0 { term definition.name; };
+    let text: String = definition.name + "(";
+    foreach i in 0..definition.parameters::Length {
+        when i > 0 { text = text + ", "; };
+        let raw: Int = callArgumentAt(instruction, i);
+        when raw < 0 {
+            let name: String = parameterNameAt(owner, 0 - raw - 1);
+            when name::Length > 0 { text = text + name; };
+            when name::Length == 0 { text = text + "?"; };
+        };
+        when raw >= 0 {
+            text = text + argumentText(raw, definition.parameters[i].typeName);
+        };
+    };
+    term text + ")";
+};
+
+defn templateInstructionLine(
+    document: Document,
+    owner: Definition,
+    body: Body,
+    instruction: Instruction
+) -> String {
+    when instruction.kind == 11 { term instruction.symbol + ":"; };
+    when instruction.kind == 12 {
+        let targetName: String = labelNameInBody(body, instruction.symbol);
+        term "jmp " + targetName;
+    };
+    when instruction.kind >= 13 && instruction.kind <= 22 {
+        let targetName: String = labelNameInBody(body, instruction.symbol);
+        let opSpec: OpSpec = lookupByKind(instruction.kind, 0);
+        term opSpec.mnemonic + " " + templateRegisterName(owner, instruction.lhs)
+            + ", " + templateRegisterName(owner, instruction.rhs) + ", " + targetName;
+    };
+    when instruction.kind == 10 {
+        term templateCallExpression(document, owner, instruction);
+    };
+    when instruction.kind == 1 {
+        term "mov " + templateRegisterName(owner, instruction.dst)
+            + ", " + templateLiteralText(owner, instruction.literal);
+    };
+    when instruction.kind == 9 {
+        term "mov " + templateRegisterName(owner, instruction.dst)
+            + ", " + templateRegisterName(owner, instruction.lhs);
+    };
+    when instruction.kind == 7 {
+        term "sexth " + templateRegisterName(owner, instruction.dst)
+            + ", " + templateRegisterName(owner, instruction.lhs);
+    };
+    when instruction.kind >= 2 && instruction.kind <= 6 || instruction.kind == 8 {
+        let opSpec: OpSpec = lookupByKind(instruction.kind, 0);
+        term opSpec.mnemonic + " " + templateRegisterName(owner, instruction.dst)
+            + ", " + templateRegisterName(owner, instruction.lhs)
+            + ", " + templateRegisterName(owner, instruction.rhs);
+    };
+    term listingEncoded(encodeInstruction(instruction), 0);
+};
+
+defn expandedLabelText(labels: List<HygienicLabel>, labelId: String) -> String {
+    let name: String = hygienicLabelName(labels, labelId);
+    when name::Length > 0 { term name; };
+    term labelId;
+};
+
+defn expandedListingInstruction(
+    instruction: Instruction,
+    target: Int,
+    labels: List<HygienicLabel>
+) -> String {
+    when instruction.kind == 11 { term expandedLabelText(labels, instruction.symbol) + ":"; };
+    when instruction.kind == 12 {
+        let targetName: String = expandedLabelText(labels, instruction.symbol);
+        when target == 1 { term "b " + targetName; };
+        when target == 2 { term "j " + targetName; };
+        term "jmp " + targetName;
+    };
+    when instruction.kind >= 13 && instruction.kind <= 22 {
+        let targetName: String = expandedLabelText(labels, instruction.symbol);
+        let opSpec: OpSpec = lookupByKind(instruction.kind, target);
+        when target == 1 {
+            let left: String = registerName(1, instruction.lhs);
+            let right: String = registerName(1, instruction.rhs);
+            term "cmp " + left + ", " + right + "\n" + opSpec.aarch64 + " " + targetName;
+        };
+        when target == 2 {
+            let left: String = registerName(2, instruction.lhs);
+            let right: String = registerName(2, instruction.rhs);
+            when instruction.kind == 20 || instruction.kind == 21 {
+                term opSpec.riscv64 + " " + right + ", " + left + ", " + targetName;
+            };
+            term opSpec.riscv64 + " " + left + ", " + right + ", " + targetName;
+        };
+        term opSpec.mnemonic + " " + registerName(0, instruction.lhs) + ", "
+            + registerName(0, instruction.rhs) + ", " + targetName;
+    };
+    term listingEncoded(encodeInstruction(instruction), target);
+};
+
+defn renderExpandedPreviewText(
+    operations: List<ExpandedOperation>,
+    labels: List<HygienicLabel>,
+    target: Int
+) -> String {
+    let text: String = "";
+    foreach operation in operations {
+        when !operation.isCallSite {
+            let part: String = expandedListingInstruction(
+                operation.instruction, target, labels
+            );
+            when part::Length > 0 {
+                when text::Length > 0 { text = text + "\n"; };
+                text = text + part;
+            };
+        };
+    };
+    term text;
 };
 
 defn maybeText(condition: Bool, value: String) -> String {
@@ -162,34 +354,30 @@ defn listingInstruction(document: Document, instruction: Instruction, target: In
 defn instructionLine(document: Document, instruction: Instruction) -> String {
     when instruction.kind >= 11 { term listingInstruction(document, instruction, 0); };
     when instruction.authored::Length > 0 { term instruction.authored; };
-    when instruction.kind == 10 { term callName(document, instruction.symbol); };
+    when instruction.kind == 10 { term callExpression(document, instruction); };
     term listingEncoded(encodeInstruction(instruction), 0);
 };
 
-defn previewText(document: Document, instruction: Instruction, target: Int, depth: Int) -> String {
+defn renderPreview(document: Document, instruction: Instruction, target: Int) -> String {
     when instruction.kind != 10 {
         when instruction.kind >= 11 {
             term listingInstruction(document, instruction, target);
         };
         term listingEncoded(encodeInstruction(instruction), target);
     };
-    when depth >= 8 { term ""; };
-    let definition: Definition = findDefinition(document.definitions, instruction.symbol);
-    when definition.id::Length == 0 { term ""; };
-    let inline: Body = findBody(document, definition.bodyId);
-    let text: String = "";
-    foreach inner in inline.instructions {
-        let part: String = previewText(document, inner, target, depth + 1);
-        when part::Length > 0 {
-            when text::Length > 0 { text = text + "\n"; };
-            text = text + part;
-        };
+    let path: String = match instruction.id::Length {
+        0 => "preview",
+        _ => instruction.id,
     };
-    term text;
-};
-
-defn renderPreview(document: Document, instruction: Instruction, target: Int) -> String {
-    term previewText(document, instruction, target, 0);
+    let expanded: Result<ExpansionResult, List<Diagnostic>> = expandDefinition(
+        document, instruction.symbol, callArgumentsOf(instruction), path
+    );
+    term match expanded {
+        Ok(value) => renderExpandedPreviewText(
+            value.operations, value.labels, target
+        ),
+        Err(_) => "",
+    };
 };
 
 defn unresolvedCallDiagnostics(document: Document) -> List<Diagnostic> {
@@ -221,6 +409,10 @@ defn unresolvedCallDiagnostics(document: Document) -> List<Diagnostic> {
             foreach flowError in flowErrors { errors <- flowError; };
         };
     };
+    let modelErrors: List<Diagnostic> = validateDefinitionModel(
+        document.bodies, document.definitions
+    );
+    foreach error in modelErrors { errors <- error; };
     term errors;
 };
 
@@ -258,7 +450,7 @@ defn portableFragment(document: Document, instruction: Instruction, callPath: St
         term EmitFragment { text: text, spans: spans };
     };
     when instruction.kind == 10 {
-        let text: String = "    " + callName(document, instruction.symbol) + "\n";
+        let text: String = "    " + callExpression(document, instruction) + "\n";
         spans <- SourceSpan {
             instructionId: instruction.id,
             callPath: callPath,
@@ -390,16 +582,162 @@ defn profileFragment(
     term EmitFragment { text: text, spans: spans };
 };
 
-defn buildProfileSource(document: Document, entry: Body, name: String, target: Int) -> ProfileSource {
+defn definitionHeader(definition: Definition) -> String {
+    when definition.parameters::Length == 0 {
+        term "\n\ndefn " + definition.name + "\n";
+    };
+    let text: String = "\n\ndefn " + definition.name + "(";
+    foreach i in 0..definition.parameters::Length {
+        when i > 0 { text = text + ", "; };
+        text = text + definition.parameters[i].name + ": " + definition.parameters[i].typeName;
+    };
+    term text + ")\n";
+};
+
+defn portableTemplateFragment(
+    document: Document,
+    owner: Definition,
+    body: Body,
+    instruction: Instruction,
+    offset: Int
+) -> EmitFragment {
+    let spans: List<SourceSpan> = [];
+    when instruction.kind == 11 {
+        let text: String = instruction.symbol + ":\n";
+        spans <- SourceSpan {
+            instructionId: instruction.id, callPath: owner.id,
+            start: offset, end: offset + text::Length,
+            target: "portable", kind: "label",
+        };
+        term EmitFragment { text: text, spans: spans };
+    };
+    let line: String = templateInstructionLine(document, owner, body, instruction);
+    let kind: String = match instruction.kind {
+        10 => "call",
+        12 => "branch",
+        _ => match instruction.kind >= 13 && instruction.kind <= 22 {
+            true => "branch",
+            false => "instruction",
+        },
+    };
+    let text: String = "    " + line + "\n";
+    spans <- SourceSpan {
+        instructionId: instruction.id, callPath: owner.id,
+        start: offset, end: offset + text::Length,
+        target: "portable", kind: kind,
+    };
+    term EmitFragment { text: text, spans: spans };
+};
+
+defn pathStartsWith(childPath: String, prefix: String) -> Bool {
+    when childPath == prefix { term true; };
+    when prefix::Length == 0 || childPath::Length <= prefix::Length { term false; };
+    when childPath[0:prefix::Length] != prefix { term false; };
+    term byte_at(childPath, prefix::Length) == 47;
+};
+
+defn closePendingCalls(
+    pending: List<PendingExpansion>,
+    currentPath: String,
+    offset: Int,
+    target: Int,
+    spans: List<SourceSpan>
+) -> (List<PendingExpansion>, List<SourceSpan>) {
+    when pending::Length == 0 { term (pending, spans); };
+    let last: PendingExpansion = pending[pending::Length - 1];
+    when pathStartsWith(currentPath, last.childPath) { term (pending, spans); };
+    let remaining: List<PendingExpansion> = [];
+    let keepCount: Int = pending::Length - 1;
+    foreach i in 0..keepCount { remaining <- pending[i]; };
+    let nextSpans: List<SourceSpan> = [];
+    foreach span in spans { nextSpans <- span; };
+    nextSpans <- SourceSpan {
+        instructionId: last.instructionId,
+        callPath: last.callPath,
+        start: last.start,
+        end: offset,
+        target: profileName(target),
+        kind: "call",
+    };
+    term closePendingCalls(remaining, currentPath, offset, target, nextSpans);
+};
+
+defn appendPending(
+    pending: List<PendingExpansion>,
+    value: PendingExpansion
+) -> List<PendingExpansion> {
+    let items: List<PendingExpansion> = [];
+    foreach item in pending { items <- item; };
+    items <- value;
+    term items;
+};
+
+defn buildProfileSource(
+    document: Document,
+    name: String,
+    target: Int,
+    expansion: ExpansionResult
+) -> ProfileSource {
     let source: String = "section .text\nglobal shipment\nshipment:\n";
     let offset: Int = source::Length;
     let spans: List<SourceSpan> = [];
-    foreach instruction in entry.instructions {
-        let fragment: EmitFragment = profileFragment(document, instruction, "", offset, target);
-        source = source + fragment.text;
-        foreach span in fragment.spans { spans <- span; };
-        offset += fragment.text::Length;
+    let pending: List<PendingExpansion> = [];
+    foreach operation in expansion.operations {
+        let currentPath: String = operation.callPath;
+        let closed: (List<PendingExpansion>, List<SourceSpan>) = closePendingCalls(
+            pending, currentPath, offset, target, spans
+        );
+        pending = closed.0;
+        spans = closed.1;
+        when operation.isCallSite {
+            let childPath: String = match operation.callPath::Length {
+                0 => operation.instructionId,
+                _ => operation.callPath + "/" + operation.instructionId,
+            };
+            pending <- PendingExpansion {
+                instructionId: operation.instructionId,
+                callPath: operation.callPath,
+                childPath: childPath,
+                start: offset,
+            };
+        };
+        when !operation.isCallSite {
+            let line: String = expandedListingInstruction(
+                operation.instruction, target, expansion.labels
+            );
+            let text: String = "";
+            let kind: String = "instruction";
+            when operation.instruction.kind == 11 {
+                text = line + "\n";
+                kind = "label";
+            };
+            when operation.instruction.kind == 12 {
+                text = indentBlock(line);
+                kind = "branch";
+            };
+            when operation.instruction.kind >= 13 && operation.instruction.kind <= 22 {
+                text = indentBlock(line);
+                kind = "branch";
+            };
+            when operation.instruction.kind < 11 {
+                text = indentBlock(line);
+            };
+            spans <- SourceSpan {
+                instructionId: operation.instructionId,
+                callPath: operation.callPath,
+                start: offset,
+                end: offset + text::Length,
+                target: profileName(target),
+                kind: kind,
+            };
+            source = source + text;
+            offset += text::Length;
+        };
     };
+    let finished: (List<PendingExpansion>, List<SourceSpan>) = closePendingCalls(
+        pending, "", offset, target, spans
+    );
+    spans = finished.1;
     let retText: String = "    ret";
     source = source + retText;
     term ProfileSource { profile: name, source: source, spans: spans };
@@ -415,6 +753,21 @@ defn emit(document: Document, profiles: List<String>) -> EmitResult {
     when !errorFlag && entryIndex < 0 {
         errors <- emitError("missing-entry-body", "The document entry body is missing.", document.entryBodyId);
         errorFlag = true;
+    };
+    let emptyExpansion: ExpansionResult = ExpansionResult { operations: [], labels: [] };
+    let expansion: ExpansionResult = emptyExpansion;
+    // Portable output keeps reusable definitions as templates and does not
+    // need expanded operations. Target profiles request the hygienic expansion;
+    // skipping it for portable-only editing keeps the 512-row browser budget low.
+    when !errorFlag && profiles::Length > 0 {
+        let expanded: Result<ExpansionResult, List<Diagnostic>> = expandDocument(document);
+        match expanded {
+            Ok(value) => { expansion = value; },
+            Err(items) => {
+                foreach item in items { errors <- item; };
+                errorFlag = true;
+            },
+        };
     };
     when errorFlag {
         term EmitResult {
@@ -441,12 +794,17 @@ defn emit(document: Document, profiles: List<String>) -> EmitResult {
         foreach definition in document.definitions {
             let bodyIndex: Int = findBodyIndex(document.bodies, definition.bodyId);
             when bodyIndex >= 0 {
-                let header: String = "\n\ndefn " + definition.name + "\n";
+                let header: String = definitionHeader(definition);
                 source = source + header;
                 offset += header::Length;
                 let inline: Body = document.bodies[bodyIndex];
                 foreach inner in inline.instructions {
-                    let fragment: EmitFragment = portableFragment(document, inner, definition.id, offset);
+                    let fragment: EmitFragment = match definition.parameters::Length {
+                        0 => portableFragment(document, inner, definition.id, offset),
+                        _ => portableTemplateFragment(
+                            document, definition, inline, inner, offset
+                        ),
+                    };
                     source = source + fragment.text;
                     foreach span in fragment.spans { spans <- span; };
                     offset += fragment.text::Length;
@@ -457,10 +815,10 @@ defn emit(document: Document, profiles: List<String>) -> EmitResult {
     let profileSources: List<ProfileSource> = [];
     foreach profile in profiles {
         when profile == "aarch64" {
-            profileSources <- buildProfileSource(document, entry, "aarch64", 1);
+            profileSources <- buildProfileSource(document, "aarch64", 1, expansion);
         };
         when profile == "riscv64" {
-            profileSources <- buildProfileSource(document, entry, "riscv64", 2);
+            profileSources <- buildProfileSource(document, "riscv64", 2, expansion);
         };
         when profile != "aarch64" && profile != "riscv64" {
             errors <- emitError("unsupported-profile", "The requested target profile is not supported.", profile);

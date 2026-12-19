@@ -29,7 +29,9 @@ These reviewed JSON files exercise the v1 project exchange contract in
   `sequence` and `effects` object (`flags:"none"`, `memory:"none"`). All other
   instructions use `{}`.
 - `definitions` (optional; omitted when empty): `{ "id", "name", "body" }`
-  mapping a callable definition ID to an inline body.
+  mapping a callable definition ID to an inline body, plus optional
+  `params` (`[{"name":"x","type":"reg"}]`) only when parameters exist. Omission
+  means zero parameters and keeps legacy bytes unchanged.
 - `profiles`: explicit target IDs from `aarch64` and `riscv64`. Empty means
   portable only; target tracks are never inferred from UI layout.
 - `fixtures`: optional typed input records

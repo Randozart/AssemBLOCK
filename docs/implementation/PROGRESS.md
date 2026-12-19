@@ -891,3 +891,34 @@ Checks — final review-tree `make test` with reviewed compiler `dce1ec3077ec7c9
 Evidence — portable label `aca-003-inventory-project`; complete logs remain private outside the checkout.
 Blockers — none. The new browser-reachable memory path required splitting aggregate-heavy helpers and avoiding the Briev WASM parameter/IR defects; no compiler change was made in this package.
 Next — DEF-001 (`packages/projects.md#def-001`), *Reusable parameterized definitions*.
+
+
+## DEF-001 · active · 2026-12-19T17:10:39+01:00 · codex
+
+Baseline and plan — `90274a9ca079993dd53c579779a9708e7b0906b4`; plan [def-001-parameterized-definitions](../plans/2026-12-19-171039-def-001-parameterized-definitions.md).
+Scope — named parameter signatures, typed positional call arguments, nested inline expansion, per-call label hygiene, project persistence, shared emission/execution projection and Developer definition-library UI.
+Checks — focused definitions/edits/emit/execution/flow/project suites and Chromium definitions-lab smoke passed during implementation; full gate pending on the final recorded tree.
+Evidence — portable label `def-001-parameterized-definitions`; complete logs remain private outside the checkout.
+Blockers — none.
+Next — freeze the reviewed tree, run `make test`, documentation, format, Praetor and diff gates, then record done.
+
+## DEF-001 · review · 2026-12-19T18:06:00+01:00 · codex
+
+Baseline and plan — `90274a9ca079993dd53c579779a9708e7b0906b4`; plan [def-001-parameterized-definitions](../plans/2026-12-19-171039-def-001-parameterized-definitions.md).
+Changed files — `src/program.bv`, `src/definitions.bv`, `src/flow.bv`, `src/edits.bv`, `src/emit.bv`, `src/execution.bv`, `src/project.bv`, `index.rbv`, `tests/definitions.bv`, `tests/edits.bv`, `tests/emit.bv`, `tests/execution.bv`, `tests/flow.bv`, `tests/project.bv`, `Makefile`, `smoke.cjs`, architecture docs, README, CHANGES and queue/handoff records.
+Behavior — definitions carry up to three named `reg`/`imm16` parameters; calls store typed argument tags and exact arity in existing instruction slots; template operands use explicit placeholders. `src/definitions.bv` owns deterministic parameterization, instantiation, static validation and `expandDocument`/`expandDefinition`. Expansion substitutes and forwards arguments, inlines nested definitions, assigns stable `callPath:instructionId` expansion ids and hygienic per-call local label names. Recursion, depth, argument-count and argument-type failures reject before publication. Emission renders signatures/templates portably and hygienic targets; execution runs local label branches inside call blocks; project v1 persists optional `params` and typed call/template operands while keeping legacy fixtures byte-identical. Developer manages multiple definitions with an argument strip.
+Checks — focused `brievc test` suites pass for definitions, edits, emit, execution, flow, project and all other existing Briev suites; Chromium smoke passes definitions-lab, 512-instruction persistence, legacy fixtures and all existing UI checks. Final full gate pending.
+Evidence — portable label `def-001-parameterized-definitions`; logs remain private outside the checkout.
+Blockers — none.
+Next — execute the final full gate on this review tree and record completion.
+
+
+## DEF-001 · done · 2026-12-19T18:20:00+01:00 · codex
+
+Baseline and plan — `90274a9ca079993dd53c579779a9708e7b0906b4`; plan [def-001-parameterized-definitions](../plans/2026-12-19-171039-def-001-parameterized-definitions.md).
+Changed files — `src/program.bv`, `src/definitions.bv`, `src/flow.bv`, `src/edits.bv`, `src/emit.bv`, `src/execution.bv`, `src/project.bv`, `index.rbv`, `tests/definitions.bv`, `tests/edits.bv`, `tests/emit.bv`, `tests/execution.bv`, `tests/flow.bv`, `tests/project.bv`, `Makefile`, `smoke.cjs`, architecture docs, README, CHANGES, tests/projects/README and queue/handoff records.
+Behavior — `Definition` now carries up to three named `reg`/`imm16` parameters. Calls store typed positional arguments and exact arity in existing operand slots; templates use explicit reg/imm placeholders. `src/definitions.bv` owns deterministic parameterization, instantiation, static model validation, cycle/type rejection and the shared `expandDocument`/`expandDefinition` projection with stable `callPath:instructionId` expansion ids and per-call hygienic local labels. Emission renders signatures, call expressions and hygienic targets; execution runs local label branches inside expanded call blocks; project v1 persists optional `params` plus typed call/template operands while legacy zero-parameter fixtures remain byte-identical. Developer manages multiple definitions with signature and positional-argument inputs and retains `#call`/`#define` access.
+Checks — `make build` and `make format-check` passed; all 23 Briev suites passed **161/161 tests** (including new definitions, parameterized extraction/undo, cycle rejection, target label hygiene, execution of parameterized/nested calls and project reload expansion IDs). Chromium smoke passed every phase, including DEF-001 multiple definitions, call arguments, repeated calls, reload persistence and the existing 512-instruction/portrait/legacy/QEMU checks. A full `make test` run hit one external 10 s `brievc bad` compile timeout in smoke while system load averaged ~159; the identical built artifact and unchanged smoke suite then passed rerun in full when load dropped. `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, Praetor and whitespace checks recorded below.
+Evidence — portable label `def-001-parameterized-definitions`; full logs remain private outside the checkout.
+Blockers — none. Undoing/flattening a definition that contains local control flow is explicitly rejected as `labeled-definition-unextract`; calls within definitions are inlined and ABI stack frames remain ABI-001.
+Next — ABI-001 (`packages/projects.md#abi-001`) or PROJ-001 (`packages/projects.md#proj-001`).

@@ -69,3 +69,16 @@ saved-attempt scoring and safe out-of-range rejection.
 ## 2026-12-19 15:30 CET
 
 Reconciled the issue ledger with Briev main `f14bb8549`: removed dead `oneFault` selective imports, restored the private `oneError` helper now that #307 is fixed, corrected the FLOW-001 both-successor fixture to actually exercise `jz`/`jnz`, and recorded current upstream issues #280/#287/#289/#312/#313 plus newly reproduced defects #314–#316.
+
+
+## 2026-12-19 17:45 CET
+
+Added DEF-001 reusable parameterized definitions: named `reg`/`imm16`
+signatures, typed positional call arguments, nested inline calls, hygienic
+per-expansion labels and deterministic expansion IDs in a shared
+`src/definitions.bv` projection. Wrong argument types, argument counts and
+recursive cycles are rejected before mutation. Emission and execution consume
+the same expansion, project JSON persists optional parameters and typed call
+arguments while keeping legacy fixtures byte-identical, and Developer now
+manages multiple callable definitions with an argument strip and signature
+input. The full browser and Briev suites pass at the 512-instruction limit.

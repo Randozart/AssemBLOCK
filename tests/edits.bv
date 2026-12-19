@@ -5,8 +5,10 @@ import { Ok, Err } from "std/result";
 import {
     Document,
     Instruction,
+    Parameter,
     LegacyDefinition,
     LegacySlot,
+    Parameter,
     decodeLegacy,
     emptyDocument
 } from "../src/program.bv";
@@ -40,6 +42,7 @@ import {
     historyUndo,
     validateDocument
 } from "../src/edits.bv";
+import { registerArgument } from "../src/definitions.bv";
 
 defn raw(encoded: Int) -> LegacySlot {
     term LegacySlot { encoded: encoded, authored: "" };
@@ -92,6 +95,21 @@ defn callIns(id: String, target: String) -> Instruction {
          id: id, kind: 10, dst: 0, lhs: 0, rhs: 0, literal: 0,
          overrideMask: 0, symbol: target, authored: "",
      };
+};
+
+defn noParameters() -> List<Parameter> {
+    let items: List<Parameter> = [];
+    term items;
+};
+
+defn noInstructions() -> List<Instruction> {
+    let items: List<Instruction> = [];
+    term items;
+};
+
+defn noInts() -> List<Int> {
+    let items: List<Int> = [];
+    term items;
 };
 
 defn applied(result: Result<EditResult, List<Diagnostic>>) -> EditResult {
@@ -277,6 +295,8 @@ test extract_unextract_and_dangling_references {
     let extract: EditCommand = Extract(ExtractCommand {
         bodyId: "1", startId: "2", endId: "3", definitionName: "Pair",
         definitionId: "", inlineBodyId: "", callId: "",
+        parameters: noParameters(), templateInstructions: noInstructions(),
+        callArguments: noInts(),
     });
     let extracted: EditResult = applied(apply(doc, 0, extract));
     expect extracted.changed;
@@ -324,6 +344,8 @@ test extract_unextract_and_dangling_references {
     let unrefExtract: EditResult = applied(apply(restored.document, 2, Extract(ExtractCommand {
         bodyId: "1", startId: "4", endId: "4", definitionName: "OnlyLast",
         definitionId: "", inlineBodyId: "", callId: "",
+        parameters: noParameters(), templateInstructions: noInstructions(),
+        callArguments: noInts(),
     })));
     let defId: String = unrefExtract.document.definitions[0].id;
     let callId: String = entry(unrefExtract.document)[2].id;
@@ -365,4 +387,72 @@ test history_undo_redo_discards_redo_branch {
     let branched: History = historyRecord(redone.history, replaced.inverse);
     expect historyCanRedo(branched) == false;
     expect historyCanUndo(branched);
+};
+
+test parameterized_extract_undo_redo_and_wrong_argument_rejection {
+    let doc: Document = document3(601, 2, 0);
+    let params: List<Parameter> = [];
+    params <- Parameter { name: "x", typeName: "reg" };
+    params <- Parameter { name: "n", typeName: "imm16" };
+    let extract: EditCommand = Extract(ExtractCommand {
+        bodyId: "1", startId: "2", endId: "3", definitionName: "SetDouble",
+        definitionId: "", inlineBodyId: "", callId: "",
+        parameters: params, templateInstructions: noInstructions(), callArguments: noInts(),
+    });
+    let extracted: EditResult = applied(apply(doc, 0, extract));
+    expect extracted.changed;
+    expect extracted.document.definitions::Length == 1;
+    expect extracted.document.definitions[0].parameters::Length == 2;
+    expect extracted.document.bodies[1].instructions[0].dst == 2;
+    expect extracted.document.bodies[1].instructions[0].literal == 65537;
+    let call: Instruction = entry(extracted.document)[0];
+    expect call.kind == 10;
+    expect call.literal == 2;
+    expect call.dst == registerArgument(0);
+    expect call.lhs == 6;
+    expect validateDocument(extracted.document)::Length == 0;
+
+    let restored: EditResult = applied(apply(extracted.document, 1, extracted.inverse));
+    expect restored.document.definitions::Length == 0;
+    expect entry(restored.document)[0].kind == 1;
+    expect entry(restored.document)[0].literal == 6;
+    expect entry(restored.document)[1].kind == 2;
+
+    let redone: EditResult = applied(apply(restored.document, 2, restored.inverse));
+    expect redone.document.definitions::Length == 1;
+    expect entry(redone.document)[0].literal == 2;
+    expect redone.document.bodies[1].instructions[1].rhs == 2;
+
+    let badCall: Instruction = Instruction {
+        id: entry(redone.document)[0].id, kind: 10, dst: 6, lhs: 6, rhs: 0,
+        literal: 2, overrideMask: 0, symbol: redone.document.definitions[0].id, authored: "",
+    };
+    let rejected = apply(redone.document, 3, Patch(PatchCommand {
+        bodyId: "1", instructionId: badCall.id, instruction: badCall,
+    }));
+    expect errorCode(rejected) == "argument-type";
+    expect redone.document.revision == 3;
+    expect redone.document.definitions[0].parameters::Length == 2;
+};
+
+test recursive_definition_insert_is_rejected_before_publication {
+    let entry: List<Instruction> = [];
+    entry <- callIns("2", "5");
+    let emptyInstructionsList: List<Instruction> = [];
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "1", kind: "entry", name: "shipment", instructions: entry };
+    bodies <- Body { id: "3", kind: "inline", name: "A", instructions: emptyInstructionsList };
+    let noParams: List<Parameter> = [];
+    let definitions: List<Definition> = [];
+    definitions <- Definition { id: "5", name: "A", bodyId: "3", parameters: noParams };
+    let doc: Document = Document {
+        revision: 0, nextId: 10, entryBodyId: "1", bodies: bodies, definitions: definitions,
+    };
+    expect validateDocument(doc)::Length == 0;
+    let insertion: EditCommand = Insert(InsertCommand {
+        bodyId: "3", beforeId: "", instruction: callIns("", "5"), preferredId: "",
+    });
+    expect errorCode(apply(doc, 0, insertion)) == "recursive-definition";
+    expect doc.revision == 0;
+    expect doc.bodies[1].instructions::Length == 0;
 };

@@ -8,7 +8,8 @@ import {
     Definition,
     Diagnostic,
     Document,
-    Instruction
+    Instruction,
+    Parameter
 } from "../src/program.bv";
 import {
     FieldSpec,
@@ -17,6 +18,12 @@ import {
     defaultLayoutTypes,
     defaultLayoutUses
 } from "../src/layout.bv";
+import {
+    ExpandedOperation,
+    ExpansionResult,
+    expandDocument,
+    registerArgument
+} from "../src/definitions.bv";
 import {
     Project,
     ProjectAsset,
@@ -212,7 +219,8 @@ test round_trips_rich_v1_extensions {
     let modules: List<ProjectModule> = [];
     modules <- ProjectModule { id: "1", name: "main", bodies: bodies };
     let definitions: List<Definition> = [];
-    definitions <- Definition { id: "6", name: "Double", bodyId: "10" };
+    let noParameters: List<Parameter> = [];
+    definitions <- Definition { id: "6", name: "Double", bodyId: "10", parameters: noParameters };
     let profiles: List<String> = [];
     profiles <- "aarch64";
     profiles <- "riscv64";
@@ -258,6 +266,121 @@ test round_trips_rich_v1_extensions {
     expect document.bodies::Length == 2;
     expect document.bodies[0].instructions[1].overrideMask == 3;
     expect document.definitions[0].id == "6";
+};
+
+defn parameterizedDocument() -> Document {
+    let entry: List<Instruction> = [];
+    let args0: List<Int> = [];
+    args0 <- registerArgument(0);
+    let args1: List<Int> = [];
+    args1 <- registerArgument(1);
+    let args06: List<Int> = [];
+    args06 <- registerArgument(0);
+    args06 <- 6;
+    let args19: List<Int> = [];
+    args19 <- registerArgument(1);
+    args19 <- 9;
+    entry <- Instruction {
+        id: "2", kind: 10, dst: args0[0], lhs: 0, rhs: 0, literal: 1,
+        overrideMask: 0, symbol: "6", authored: "",
+    };
+    entry <- Instruction {
+        id: "3", kind: 10, dst: args1[0], lhs: 0, rhs: 0, literal: 1,
+        overrideMask: 0, symbol: "6", authored: "",
+    };
+    entry <- Instruction {
+        id: "4", kind: 10, dst: args06[0], lhs: args06[1], rhs: 0, literal: 2,
+        overrideMask: 0, symbol: "9", authored: "",
+    };
+    entry <- Instruction {
+        id: "5", kind: 10, dst: args19[0], lhs: args19[1], rhs: 0, literal: 2,
+        overrideMask: 0, symbol: "9", authored: "",
+    };
+    let doubleBody: List<Instruction> = [];
+    doubleBody <- Instruction {
+        id: "8", kind: 2, dst: 2, lhs: 2, rhs: 2, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+    let setBody: List<Instruction> = [];
+    setBody <- Instruction {
+        id: "11", kind: 1, dst: 2, lhs: 0, rhs: 0, literal: 65537,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+    setBody <- Instruction {
+        id: "12", kind: 2, dst: 2, lhs: 2, rhs: 2, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "1", kind: "entry", name: "shipment", instructions: entry };
+    bodies <- Body { id: "7", kind: "inline", name: "Double", instructions: doubleBody };
+    bodies <- Body { id: "10", kind: "inline", name: "SetDouble", instructions: setBody };
+    let vParams: List<Parameter> = [];
+    vParams <- Parameter { name: "v", typeName: "reg" };
+    let setParams: List<Parameter> = [];
+    setParams <- Parameter { name: "x", typeName: "reg" };
+    setParams <- Parameter { name: "n", typeName: "imm16" };
+    let definitions: List<Definition> = [];
+    definitions <- Definition { id: "6", name: "Double", bodyId: "7", parameters: vParams };
+    definitions <- Definition { id: "9", name: "SetDouble", bodyId: "10", parameters: setParams };
+    term Document {
+        revision: 1, nextId: 20, entryBodyId: "1", bodies: bodies, definitions: definitions,
+    };
+};
+
+defn expansionFor(operations: List<ExpandedOperation>, expansionId: String) -> ExpandedOperation {
+    foreach operation in operations {
+        when operation.expansionId == expansionId { term operation; };
+    };
+    term ExpandedOperation {
+        instructionId: "", expansionId: "", blockId: "", callPath: "", depth: 0,
+        isCallSite: false, instruction: Instruction {
+            id: "", kind: 0, dst: 0, lhs: 0, rhs: 0, literal: 0,
+            overrideMask: 0, symbol: "", authored: "",
+        },
+    };
+};
+
+test parameterized_definitions_round_trip_and_expand_after_reload {
+    let document: Document = parameterizedDocument();
+    let projectResult: Result<Project, List<Diagnostic>> = documentToProject(
+        document, "19", "main", [], [], []
+    );
+    expect is_ok(projectResult);
+    let project: Project = unwrap(projectResult);
+    let encodedResult: Result<String, List<Diagnostic>> = encode(project);
+    expect is_ok(encodedResult);
+    let encoded: String = unwrap(encodedResult);
+    expect contains(encoded, "\"params\":[{\"name\":\"v\",\"type\":\"reg\"}]");
+    expect contains(encoded, "{\"def\":\"9\"},{\"reg\":\"r0\"},{\"imm\":\"6\"}");
+
+    let decoded: Result<Project, List<Diagnostic>> = decode(encoded, defaultProjectLimits());
+    expect is_ok(decoded);
+    let projectAgain: Project = unwrap(decoded);
+    expect unwrap(encode(projectAgain)) == encoded;
+    let documentAgain: Document = unwrap(projectToDocument(projectAgain));
+    let expanded: Result<ExpansionResult, List<Diagnostic>> = expandDocument(documentAgain);
+    expect is_ok(expanded);
+    let result: ExpansionResult = unwrap(expanded);
+    let doubleFirst: ExpandedOperation = expansionFor(result.operations, "2:8");
+    let doubleSecond: ExpandedOperation = expansionFor(result.operations, "3:8");
+    let setFirst: ExpandedOperation = expansionFor(result.operations, "4:12");
+    let setSecond: ExpandedOperation = expansionFor(result.operations, "5:12");
+    expect doubleFirst.expansionId != doubleSecond.expansionId;
+    expect setFirst.expansionId != setSecond.expansionId;
+    expect doubleFirst.instruction.dst == 0;
+    expect doubleSecond.instruction.dst == 1;
+    expect expansionFor(result.operations, "4:11").instruction.literal == 6;
+    expect expansionFor(result.operations, "5:11").instruction.literal == 9;
+    expect setSecond.instruction.lhs == 1;
+
+    let wrongType: String = replace(
+        encoded,
+        "{\"def\":\"6\"},{\"reg\":\"r0\"}",
+        "{\"def\":\"6\"},{\"imm\":\"6\"}"
+    );
+    let rejected: Result<Project, List<Diagnostic>> = decode(wrongType, defaultProjectLimits());
+    expect is_err(rejected);
+    expect errorCodeProject(rejected) == "argument-type";
 };
 
 test rejects_duplicate_keys_unknown_fields_and_future_versions {

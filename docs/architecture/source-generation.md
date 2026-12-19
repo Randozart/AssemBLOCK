@@ -70,9 +70,9 @@ AArch64 output renders the same branch as `cmp x0, x1` followed by `b.ge loop`;
 RV64 renders `bge a0, a1, loop`. `jmp` becomes portable `jmp`, AArch64 `b` and
 RV64 `j`; a label becomes `name:`. Every label and branch has a half-open
 `SourceSpan` (`kind` `label` or `branch`) in both the portable and requested
-profile span lists. A missing target, duplicate label, invalid control shape or
-inline-definition control flow rejects emission before source bytes are
-published. Existing straight-line bytes and spans remain unchanged.
+profile span lists. A missing target, duplicate label or invalid control shape rejects emission
+before source bytes are published. Inline definition control flow is accepted
+and expanded with DEF-001 hygiene for target profiles. Existing straight-line bytes and spans remain unchanged.
 
 
 ## Typed load/store emission (MEM-006, 2026-12-19)
@@ -88,3 +88,21 @@ use a multiply/add sequence, and the final access uses the narrowest profile
 instruction (`ldrb`/`strb`, `lbu`/`sb`, etc.). Typed field width mismatches are
 rejected before any source line is returned, so a store never widens beyond
 the requested field.
+
+
+## Parameterized definitions and hygienic expansion (DEF-001, 2026-12-19)
+
+Portable source keeps definitions as templates. A parameterized header reads
+`defn BlockSet(x: reg, n: imm16)` and its body renders placeholders by parameter
+name (`mov x, n`). Calls render `BlockSet(r0, 6)`; zero-parameter calls remain
+`BlockTwice` with no parentheses so previously reviewed portable bytes stay
+unchanged. `instructionLine` and `renderPreview` use the same call-expression
+rules.
+
+Target profiles consume `expandDocument`: nested calls are inlined with
+substituted arguments, every operation carries a distinct `expansionId`, and
+definition-local labels use their hygienic per-expansion names. Call spans
+cover each expansion while inner instruction spans carry the call path, so two
+calls of the same definition remain distinguishable. Portable-only emission
+does not build the full expansion, preserving the 512-instruction browser
+working set.

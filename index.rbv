@@ -14,12 +14,20 @@ import {
     Document,
     Instruction,
     LegacySlot,
+    Parameter,
     decodeSlot,
     emptyDocument,
     encodeInstruction,
     findBodyIndex,
     findInstructionIndex
 } from "./src/program.bv";
+import {
+    callInstructionFor,
+    definitionSignature,
+    findDefinitionById,
+    parseCallArgument,
+    parseDefinitionSignature
+} from "./src/definitions.bv";
 import {
     EditCommand,
     EditResult,
@@ -556,8 +564,17 @@ let inserting: Bool = false;
 // One nonrecursive inline definition, stored independently of the caller.
 // Encoded instruction 10 invokes it. Bodies contain portable operations.
 let customName: String = "";
+let customSignature: String = "";
 let draft: String = "Double";
+let draftSignature: String = "";
+let callArg0: String = "r0";
+let callArg1: String = "r0";
+let callArg2: String = "6";
 let bodySize: Int = 0;
+let definition_rows: List<DefinitionRow> = [];
+let extra_definition_rows: List<DefinitionRow> = [];
+let hasDefinitions: Bool = false;
+let hasExtraDefinitions: Bool = false;
 let fileUrl: String = "data:text/plain;charset=utf-8,section .text%0Aglobal shipment%0Ashipment:%0A    ret";
 let symbolic: Bool = false;
 
@@ -776,7 +793,71 @@ defn firstDefinitionId(document: Document) -> String {
     term document.definitions[0].id;
 };
 
+defn definitionSignatureLabel(definition: Definition) -> String {
+    let signature: String = definitionSignature(definition);
+    when signature::Length == 0 { term "no parameters"; };
+    term signature;
+};
+
+defn buildDefinitionRows(document: Document) -> List<DefinitionRow> {
+    let rows: List<DefinitionRow> = [];
+    foreach i in 0..document.definitions::Length {
+        let definition: Definition = document.definitions[i];
+        rows <- DefinitionRow {
+            id: definition.id,
+            ordinal: i,
+            name: definition.name,
+            signature: definitionSignatureLabel(definition),
+        };
+    };
+    term rows;
+};
+
+defn buildExtraDefinitionRows(document: Document) -> List<DefinitionRow> {
+    let rows: List<DefinitionRow> = [];
+    foreach i in 1..document.definitions::Length {
+        let definition: Definition = document.definitions[i];
+        rows <- DefinitionRow {
+            id: definition.id,
+            ordinal: i,
+            name: definition.name,
+            signature: definitionSignatureLabel(definition),
+        };
+    };
+    term rows;
+};
+
+defn callArgumentTextAt(slot: Int) -> String {
+    when slot == 0 { term callArg0; };
+    when slot == 1 { term callArg1; };
+    term callArg2;
+};
+
+defn callArgumentForSlot(slot: Int, typeName: String) -> Int {
+    term parseCallArgument(callArgumentTextAt(slot), typeName);
+};
+
+defn definitionCallArgsReady(definition: Definition) -> Bool {
+    foreach i in 0..definition.parameters::Length {
+        let parsed: Int = callArgumentForSlot(i, definition.parameters[i].typeName);
+        when parsed < 0 { term false; };
+    };
+    term true;
+};
+
+defn callInstructionForDefinition(document: Document, definitionId: String) -> Instruction {
+    let definition: Definition = findDefinitionById(document.definitions, definitionId);
+    let arguments: List<Int> = [];
+    foreach i in 0..definition.parameters::Length {
+        arguments <- callArgumentForSlot(i, definition.parameters[i].typeName);
+    };
+    term callInstructionFor("", definitionId, arguments);
+};
+
 defn instructionFromOp(op: Int, callTarget: String) -> Instruction {
+    when op == 10 {
+        term callInstructionForDefinition(documents[0], callTarget);
+    };
     term decodeSlot(LegacySlot { encoded: op, authored: "" }, "", callTarget);
 };
 
@@ -1099,11 +1180,19 @@ defn buildRegisterRows(v0: Int, v1: Int, lastWrite: Int, showArm: Bool, showRv: 
     term rows;
 };
 
+struct DefinitionRow {
+    id: String;
+    ordinal: Int;
+    name: String;
+    signature: String;
+};
+
 struct DerivedView {
     count: Int;
     source: String;
     bodySize: Int;
     customName: String;
+    customSignature: String;
     symbolic: Bool;
     revision: Int;
     modelError: String;
@@ -1115,9 +1204,11 @@ defn deriveView(document: Document) -> DerivedView {
     let instructionCount: Int = instructions::Length;
     let definitionBodySize: Int = 0;
     let definitionName: String = "";
+    let definitionSig: String = "";
     when document.definitions::Length > 0 {
         let definition: Definition = document.definitions[0];
         definitionName = definition.name;
+        definitionSig = definitionSignatureLabel(definition);
         definitionBodySize = bodyById(document, definition.bodyId).instructions::Length;
     };
     let hasAuthored: Bool = false;
@@ -1137,6 +1228,7 @@ defn deriveView(document: Document) -> DerivedView {
         source: emitted.source,
         bodySize: definitionBodySize,
         customName: definitionName,
+        customSignature: definitionSig,
         symbolic: hasAuthored,
         revision: document.revision,
         modelError: code,
@@ -1158,10 +1250,15 @@ txn sync_view(fullDocument: Int) [true][count >= 0] {
         source = derived.source;
         bodySize = derived.bodySize;
         customName = derived.customName;
+        customSignature = derived.customSignature;
         symbolic = derived.symbolic;
         revision = derived.revision;
         modelCount = derived.count;
         modelError = derived.modelError;
+        definition_rows = buildDefinitionRows(documents[0]);
+        extra_definition_rows = buildExtraDefinitionRows(documents[0]);
+        hasDefinitions = definition_rows::Length > 0;
+        hasExtraDefinitions = extra_definition_rows::Length > 0;
         when exportAllowed { fileUrl = download_url(source); };
         when !exportAllowed { fileUrl = "#"; };
         limitCount = maxInstructions();
@@ -2622,6 +2719,64 @@ txn attempt_export [true][width >= 0] {
 };
 
 txn name_block(text: String) [true][draft == text] { draft = text; term; }
+txn set_definition_signature(text: String) [true][draftSignature == text] {
+    draftSignature = text;
+    term;
+}
+txn set_call_argument_0(text: String) [true][callArg0 == text] { callArg0 = text; term; }
+txn set_call_argument_1(text: String) [true][callArg1 == text] { callArg1 = text; term; }
+txn set_call_argument_2(text: String) [true][callArg2 == text] { callArg2 = text; term; }
+
+txn call_definition_at(ordinal: Int) [true][slot >= 0] {
+    let definitions: List<Definition> = documents[0].definitions;
+    when ordinal >= 0 && ordinal < definitions::Length {
+        let definition: Definition = definitions[ordinal];
+        when !definitionCallArgsReady(definition) {
+            notice = "Call arguments need r0/r1 for reg and 0–65535 for imm16 · "
+                + definitionSignatureLabel(definition);
+        };
+        when definitionCallArgsReady(definition) {
+            let instruction: Instruction = callInstructionForDefinition(
+                documents[0], definition.id
+            );
+            let active: Int = 0;
+            when mode == 1 && slot > 0 && selectedId::Length > 0 { active = 1; };
+            let replacing: Int = 0;
+            when active == 1 && !inserting
+                && slotOfId(documents[0], selectedId) > 0 {
+                replacing = 1;
+            };
+            let beforeId: String = "";
+            when active == 1 && inserting { beforeId = selectedId; };
+            when {
+                replacing == 1 => {
+                    let command: EditCommand = dispatch(ReplaceAt(ReplaceGesture {
+                        bodyId: documents[0].entryBodyId,
+                        instructionId: selectedId,
+                        instruction: instruction,
+                    }));
+                    commit_change(command, "", 0);
+                },
+                _ => {
+                    when {
+                        withinInstructionLimit(count, 1) => {
+                            let command: EditCommand = dispatch(InsertAt(InsertGesture {
+                                bodyId: documents[0].entryBodyId,
+                                beforeId: beforeId,
+                                instruction: instruction,
+                            }));
+                            commit_change(command, "", 0);
+                        },
+                        _ => {
+                            notice = "Instruction limit reached · 512 maximum.";
+                        },
+                    };
+                },
+            };
+        };
+    };
+    term;
+}
 defn valid_name(text: String) -> Bool {
     when text::Length == 0 || text::Length > 20 { term false; };
     foreach i in 0..text::Length {
@@ -2710,11 +2865,12 @@ txn choose_position(n: Int, seam: Int) [true][slot >= 0] {
         slot = n;
         selectedId = instructionIdAt(documents[0], n);
         inserting = seam == 1;
-        editing = mode == 1 && seam != 1 && !symbolic;
+        let chosenKind: Int = instructionKindAt(documents[0], n);
+        editing = mode == 1 && seam != 1 && !symbolic && chosenKind != 10;
         editError = "";
         typed = false;
         when editing {
-            editKind = instructionKindAt(documents[0], n);
+            editKind = chosenKind;
             editLabel = mnemonic(editKind);
             editDst = instructionDstAt(documents[0], n);
             editA = instructionLhsAt(documents[0], n);
@@ -2845,7 +3001,12 @@ defn paletteOp(command: Int) -> Int {
         let errors: List<Diagnostic> = validate(opSpec, args);
         when errors::Length > 0 { op = 0; };
     };
-    when command == 45 && bodySize > 0 { op = 10; };
+    when command == 45 && bodySize > 0 {
+        let definition: Definition = findDefinitionById(
+            documents[0].definitions, firstDefinitionId(documents[0])
+        );
+        when definition.id::Length > 0 && definitionCallArgsReady(definition) { op = 10; };
+    };
     term op;
 };
 
@@ -4579,12 +4740,22 @@ txn edit(command: Int) [true][count >= 0] {
             };
         },
         // Make stack a definition: atomically replace the contiguous entry body
-        // with a call and append the extracted inline body + definition.
+        // with a typed call and append the parameterized inline body.
         cmd == 44 => {
+            let parsed: Result<List<Parameter>, List<Diagnostic>> =
+                parseDefinitionSignature(draftSignature);
+            let params: List<Parameter> = [];
+            let signatureOk: Bool = false;
+            match parsed {
+                Ok(value) => { params = value; signatureOk = true; },
+                Err(errors) => {
+                    when errors::Length > 0 { notice = errors[0].message; };
+                },
+            };
             let valid: Int = 0;
-            when stackIsPortable(documents[0]) && valid_name(draft) { valid = 1; };
-            when valid == 0 {
-                notice = "Use 1–20 letters or digits and a nonempty portable stack without overrides or calls.";
+            when stackIsPortable(documents[0]) && valid_name(draft) && signatureOk { valid = 1; };
+            when valid == 0 && notice::Length == 0 {
+                notice = "Use 1–20 letters or digits, a nonempty portable stack and a signature like x:reg, n:imm16.";
             };
             when valid == 1 {
                 let entry: Body = entryBodyOf(documents[0]);
@@ -4598,6 +4769,9 @@ txn edit(command: Int) [true][count >= 0] {
                     definitionId: "",
                     inlineBodyId: "",
                     callId: "",
+                    parameters: params,
+                    templateInstructions: [],
+                    callArguments: [],
                 });
                 commit_change(command, "Saved in the library. Clear keeps the definition.", 0);
             };
@@ -4710,7 +4884,17 @@ txn edit(command: Int) [true][count >= 0] {
                     when cmd == 11 {
                         notice = "MOV needs a whole number from 0 to 65535.";
                     };
-                    when cmd == 45 { notice = "Define a block first."; };
+                    when cmd == 45 {
+                        let definition: Definition = findDefinitionById(
+                            documents[0].definitions, firstDefinitionId(documents[0])
+                        );
+                        when definition.id::Length > 0 {
+                            notice = "Call arguments need r0/r1 for reg and 0–65535 for imm16.";
+                        };
+                        when definition.id::Length == 0 {
+                            notice = "Define a block first.";
+                        };
+                    };;
                     when cmd != 11 && cmd != 45 {
                         notice = "Check the operands before adding this instruction.";
                     };
@@ -4728,7 +4912,9 @@ txn edit(command: Int) [true][count >= 0] {
                     when active == 1 && inserting { beforeId = selectedId; };
                     when {
                         replacing == 1 => {
-                            let replacement: Instruction = instructionFromOp(op, "");
+                            let replacement: Instruction = instructionFromOp(
+                                op, callTargetForOp(documents[0], op)
+                            );
                             let command: EditCommand = dispatch(ReplaceAt(ReplaceGesture {
                                 bodyId: documents[0].entryBodyId,
                                 instructionId: targetId,
@@ -5320,11 +5506,26 @@ hold true { reside; };
 </div>
 <p b-show="noResults">No matching instructions</p>
 <div class="custom">
-<h2>My definition</h2>
-<div b-show="bodySize > 0"><button id="call" b-on:pointerdown="pick(45)" b-on:click="edit(45)" b-text="customName"></button></div>
-<label>Block<input aria-label="Definition suffix" id="name" value="Double" maxlength="20" b-bind:value="draft" /></label>
+<h2>Definitions</h2>
+<div b-show="bodySize > 0">
+<button id="call" b-on:pointerdown="pick(45)" b-on:click="edit(45)" b-text="customName"></button>
+<small class="definitionSig" b-text="customSignature"></small>
+</div>
+<div class="definitionList" b-show="hasExtraDefinitions">
+<div b-each:definitionrow="extra_definition_rows" b-key="definitionrow.id">
+<button type="button" class="definitionCall" b-on:click="call_definition_at(definitionrow.ordinal)"><b b-text="definitionrow.name"></b><small b-text="definitionrow.signature"></small></button>
+</div>
+</div>
+<small b-show="hasDefinitions == false">No saved definitions yet.</small>
+<div class="callInputs">
+<label>Arg 1<input id="arg0" type="text" value="r0" maxlength="20" spellcheck="false" b-bind:value="callArg0" /></label>
+<label>Arg 2<input id="arg1" type="text" value="r0" maxlength="20" spellcheck="false" b-bind:value="callArg1" /></label>
+<label>Arg 3<input id="arg2" type="text" value="6" maxlength="20" spellcheck="false" b-bind:value="callArg2" /></label>
+</div>
+<label>Name<input aria-label="Definition suffix" id="name" value="Double" maxlength="20" b-bind:value="draft" /></label>
+<label>Signature<input id="signature" type="text" placeholder="x:reg, n:imm16" maxlength="80" spellcheck="false" b-bind:value="draftSignature" /></label>
 <button id="define" b-on:click="edit(44)">Make stack a defn</button>
-<small>One reusable definition. Saving replaces the previous one.</small>
+<small>Blank signature creates a reusable block. Parameters bind distinct operand values in first-seen order; call inputs are positional (r0/r1 for reg, 0–65535 for imm16).</small>
 </div>
 </details>
 <details open class="flowLibrary">
@@ -5982,16 +6183,23 @@ summary{font-size:17px;font-weight:650;cursor:pointer}
 .operands{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-bottom:18px}
 .library label,.custom small{color:#b4bdcb;font-size:12px}
 .operands label>*{margin-top:4px}
-.palette button,#call{width:100%;justify-content:space-between;font:700 14px var(--mono);border:1px solid var(--edge,#385385);color:var(--ink,#a3caff);background:var(--fill,#233657);padding:11px 12px;cursor:grab;user-select:none;position:relative;margin:0 0 10px}
+.palette button,#call,.definitionCall{width:100%;justify-content:space-between;font:700 14px var(--mono);border:1px solid var(--edge,#385385);color:var(--ink,#a3caff);background:var(--fill,#233657);padding:11px 12px;cursor:grab;user-select:none;position:relative;margin:0 0 10px}
 .palette button:after,.entry:after,.piece:after{content:"";position:absolute;background:inherit;width:26px;height:7px;bottom:-6px;left:22px;border-radius:0 0 5px 5px;border-bottom:1px solid var(--edge,#385385);z-index:1}
 .palette span{font:13px system-ui;color:#e8eaf0}
 #op11,.moveBlock{--fill:#154037;--ink:#70efd0;--edge:#267862}
 #op12,#op13,.mathBlock{--fill:#3a295c;--ink:#dac1ff;--edge:#7957a8}
-#op18,#op28,#op19,#call,.userBlock{--fill:#523922;--ink:#ffc487;--edge:#a56932}
+#op18,#op28,#op19,#call,.definitionCall,.userBlock{--fill:#523922;--ink:#ffc487;--edge:#a56932}
 .custom{border-top:1px solid var(--line);margin-top:20px;padding-top:16px}
 .custom label{display:flex;align-items:center;gap:4px;font:14px var(--mono);margin:10px 0}
 .custom h2{font-size:14px;margin-bottom:10px}
-#call{justify-content:center;overflow-wrap:anywhere}
+#call,.definitionCall{justify-content:center;overflow-wrap:anywhere}
+.definitionCall{display:flex;flex-direction:column;align-items:center;gap:3px;cursor:pointer}
+.definitionCall small,.definitionSig{font:12px system-ui;color:#ffd6b0}
+.definitionSig{display:block;text-align:center;margin:-4px 0 8px}
+.definitionList{margin:4px 0}
+.callInputs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:8px 0}
+.custom .callInputs label{display:block;font:11px system-ui;margin:0}
+.callInputs input{margin-top:3px}
 #define{background:#333741;color:white;width:100%;margin-bottom:6px}
 .studio .editor{padding:0;position:relative;background:#14161b}
 .bar,.studio .editor>.label,.actions,.override,.studio .controls,.studio .tray{padding:0 20px}

@@ -437,6 +437,108 @@ async function canvas(page) {
     await click('clear');
 }
 
+async function definitionsLab(page) {
+    const click = id => page.click('#' + id);
+    const sourceHas = async text => page.waitForFunction(
+        value => (document.querySelector('#source')?.textContent || '').includes(value),
+        text,
+        { timeout: 15000 }
+    );
+    const sourceCount = async text => (await page.textContent('#source')).split(text).length - 1;
+
+    await freshPage(page);
+    await sourceHas('shipment:');
+    await click('dev');
+    await ensureLibraryOpen(page);
+
+    // Parameterize ADD r0,r0,r0 into Double(x: reg); the call gets x = r0.
+    await click('add');
+    await page.fill('#signature', 'x:reg');
+    await page.fill('#name', 'Double');
+    await click('define');
+    await sourceHas('defn BlockDouble(x: reg)');
+    await sourceHas('BlockDouble(r0)');
+    assert.equal(await page.textContent('#call'), 'BlockDouble');
+    assert.match(await page.textContent('.definitionSig'), /x: reg/);
+
+    // Clear keeps definitions. Call it twice after MOV 6 and run to 24.
+    await click('clear');
+    await click('mov');
+    await page.fill('#arg0', 'r0');
+    await click('call');
+    await click('call');
+    await page.waitForFunction(
+        () => (document.querySelector('#source')?.textContent.match(/BlockDouble\(r0\)/g) || []).length === 2,
+        undefined,
+        { timeout: 10000 }
+    );
+    await click('run');
+    await page.waitForFunction(
+        () => document.querySelector('#value')?.textContent === '24',
+        undefined,
+        { timeout: 10000 }
+    );
+
+    // Reload proves the signature, call arguments and repeated expansions persist.
+    await page.waitForFunction(
+        () => (document.querySelector('.saveStrip')?.textContent || '').includes('Saved'),
+        undefined,
+        { timeout: 15000 }
+    );
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await sourceHas('BlockDouble(r0)');
+    assert.equal(await sourceCount('BlockDouble(r0)'), 2);
+    assert.equal(await page.textContent('#call'), 'BlockDouble');
+
+    // Add a second, differently typed definition and call both from one program.
+    await click('dev');
+    await ensureLibraryOpen(page);
+    await click('clear');
+    await page.fill('#imm', '9');
+    await click('mov');
+    await click('add');
+    await page.fill('#signature', 'x:reg, n:imm16');
+    await page.fill('#name', 'Set');
+    await click('define');
+    await sourceHas('defn BlockSet(x: reg, n: imm16)');
+    await page.waitForFunction(
+        () => [...document.querySelectorAll('.definitionCall')].some(el => (el.textContent || '').includes('BlockSet')),
+        undefined,
+        { timeout: 10000 }
+    );
+    await click('clear');
+    await click('mov');
+    await page.fill('#arg0', 'r0');
+    await page.fill('#arg1', '6');
+    await click('call');
+    await click('call');
+    await page.fill('#arg1', '9');
+    await page.click('.definitionCall');
+    await page.click('.definitionCall');
+    await page.waitForFunction(
+        () => {
+            const text = document.querySelector('#source')?.textContent || '';
+            return (text.match(/BlockDouble\(r0\)/g) || []).length === 2
+                && (text.match(/BlockSet\(r0, 9\)/g) || []).length === 2;
+        },
+        undefined,
+        { timeout: 10000 }
+    );
+
+    await page.waitForFunction(
+        () => (document.querySelector('.saveStrip')?.textContent || '').includes('Saved'),
+        undefined,
+        { timeout: 15000 }
+    );
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await sourceHas('BlockDouble(r0)');
+    await sourceHas('BlockSet(r0, 9)');
+    assert.equal(await sourceCount('BlockDouble(r0)'), 2);
+    assert.equal(await sourceCount('BlockSet(r0, 9)'), 2);
+    assert.equal(await page.locator('.definitionCall').count(), 1);
+    console.log('Passed DEF-001 typed definitions: multiple definitions, call arguments, repeated calls and reload');
+}
+
 async function developer(page) {
     const click = id => page.click('#' + id);
     const select = (id, value) => page.selectOption('#' + id, String(value));
@@ -2787,6 +2889,7 @@ async function main() {
         await canvas(page);
         await developer(page);
         await registerBanks(page);
+        await definitionsLab(page);
         await editModel(page);
         await executionView(page);
         await uiWindow(page);

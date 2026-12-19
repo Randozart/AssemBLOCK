@@ -89,8 +89,9 @@ back edge returns `stop == "budget"` with an unhalted session whose exact block
 or micro cursor can be resumed by another `run`/`step`. `Session` tracks the
 committed unit count and last unit; `back` deterministically replays
 `unitSteps - 1` units and `reset` replays zero, preserving exact state across
-loop iterations and both stepping units. Inline definitions remain straight-line
-and control flow inside them is rejected before execution.
+loop iterations and both stepping units. DEF-001 expands inline definitions
+with substituted parameters and hygienic local labels; local branches target a
+step index inside the call block while entry branches target source blocks.
 
 ## Graph projection and replay (FLOW-002, 2026-12-18)
 
@@ -236,3 +237,17 @@ persists compact star results under the existing Academy attempt keys, and
 reports out-of-range selections before any store, leaving the previous saved
 best and attempts intact. The existing register `Session` and `Document`
 evaluator remain unchanged for stages 1–4.
+
+
+## Parameterized definition execution (DEF-001, 2026-12-19)
+
+`prepare` validates the document, obtains `expandDocument`, and groups expanded
+operations by top-level entry block. Each `ExecStep` records its original
+instruction id, call path, depth, call marker flag and, for a
+definition-local branch, a `localTarget` step index. Entry branches continue to
+target block boundaries; inline branches stay inside their call's expanded
+steps. Expanded stepping enters a local twice as one source block (bounded by
+the session budget, with `definition-step-budget` if it cannot finish) or as
+individual steps with unit 1. Replay and `back` retain exact loop positions.
+Call markers surface as non-writing steps and nested definitions keep their
+depth/path provenance.
