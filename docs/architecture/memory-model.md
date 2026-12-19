@@ -340,3 +340,25 @@ adapters live in `src/execution.bv`; `memorySnapshotForHistory` captures a
 memory session with caller-supplied PC/revision and `memorySessionFromHistory`
 restores exact space bytes, initialization, registers and preserves profile and
 layout metadata. No workbench UI is added by this package.
+
+## Inventory project and reversible sale (ACA-003, 2026-12-19)
+
+`inventoryLayout()` in `src/academy.bv` defines the teaching structure
+(`sku` u16 @0, `quantity` u8 @2, one padding byte, `price` u32 @4; stride 8,
+max alignment 4). `inventoryFixture(layout, index, operation)` validates the
+record range and operation, seeds a deterministic ten-record `AddressSpace` at
+base 4096, loads `record[index].quantity` through a typed MEM-006 indexed
+address, commits a watched store through MEM-009, records the event in
+MEM-010 history, rewinds to the base snapshot and compares every byte outside
+the target quantity field. The result carries the expected `MemoryDelta`,
+before/after/restored values and record hex snapshots, watch hit IDs, rewind
+and unrelated-record flags, a compared-byte count and a 0–3 score.
+
+For record 7 the field address is `4096 + 7*8 + 2 = 4154`; a Restock +2
+changes quantity 65 → 67 and the rewind restores 65 with all 79 unrelated
+bytes identical, including the previously initialized padding and other
+records. Invalid indices (`index-out-of-range`), operations, amounts, sale
+underflow and quantity overflow return zero-score explanations without a
+memory delta. Academy's Inventory lab exposes the same operation, watchpoint
+and rewind steps; out-of-range checks leave the saved best and attempt list
+unchanged.

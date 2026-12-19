@@ -6,6 +6,8 @@ import {
     AcademyFixture,
     AcademyResult,
     GuessTrace,
+    InventoryFixture,
+    InventoryOperation,
     assignmentAt,
     assignmentById,
     assignmentCount,
@@ -16,6 +18,8 @@ import {
     fixturesFor,
     guessFixture,
     guessSecret,
+    inventoryFixture,
+    inventoryLayout,
     unlockStars
 } from "../src/academy.bv";
 import {
@@ -127,18 +131,22 @@ defn endlessLoopProgram() -> Document {
     term program(instructions);
 };
 
-test catalog_has_four_versioned_assignments {
-    expect assignmentCount() == 4;
+test catalog_has_five_versioned_assignments {
+    expect assignmentCount() == 5;
     expect academyVersion() == 1;
     expect unlockStars() == 2;
     let first: String = assignmentAt(0).id;
     let second: String = assignmentAt(1).id;
     let third: String = assignmentAt(2).id;
     let fourth: String = assignmentAt(3).id;
+    let fifth: String = assignmentAt(4).id;
     expect first == "mov";
     expect second == "double";
     expect third == "calculator";
     expect fourth == "guess";
+    expect fifth == "inventory";
+    expect assignmentById("inventory").title == "Inventory project: record 7";
+    expect fixtureCountAt("inventory", 1) == 0;
     expect assignmentById("double").version == 1;
     expect fixtureCountAt("mov", 1) == 2;
     expect fixtureCountAt("double", 1) == 5;
@@ -343,4 +351,113 @@ test guess_assignment_scores_decision_program_and_times_out_safely {
     expect endless.criteria[1].earned == false;
     expect endless.criteria[2].earned == false;
     expect contains(endless.firstFailure, "timeout");
+};
+
+test inventory_layout_and_record_seven_update_rewind {
+    let layout: Layout = inventoryLayout();
+    expect layout.stride == 8;
+    expect layout.fields::Length == 3;
+    expect layout.fields[1].name == "quantity";
+    expect layout.fields[1].offset == 2;
+    expect layout.fields[2].offset == 4;
+
+    let restock: InventoryOperation = InventoryOperation { kind: "restock", amount: 2 };
+    let updated: InventoryFixture = inventoryFixture(layout, 7, restock);
+    expect updated.ok;
+    expect updated.fault == "";
+    expect updated.recordIndex == 7;
+    expect updated.recordAddress == 4152;
+    expect updated.fieldName == "quantity";
+    expect updated.fieldAddress == 4154;
+    expect updated.fieldWidth == 1;
+    expect updated.layoutStride == 8;
+    expect updated.layoutRecords == 10;
+    expect updated.beforeQuantity == 65;
+    expect updated.afterQuantity == 67;
+    expect updated.restoredQuantity == 65;
+    expect updated.delta.address == 4154;
+    expect updated.delta.width == 1;
+    expect updated.delta.beforeBytes[0] == 65;
+    expect updated.delta.afterBytes[0] == 67;
+    expect updated.delta.beforeInitialized[0];
+    expect updated.watchHitIds::Length == 1;
+    expect updated.watchHitIds[0] == "inventory-quantity-watch";
+    expect updated.watched;
+    expect updated.rewound;
+    expect updated.unrelatedIntact;
+    expect updated.comparedBytes == 79;
+    expect updated.score == 3;
+    expect updated.beforeRecordHex != updated.afterRecordHex;
+    expect updated.restoredRecordHex == updated.beforeRecordHex;
+    expect contains(updated.message, "65 → 67");
+    expect contains(updated.message, "79 unrelated bytes");
+
+    let sale: InventoryFixture = inventoryFixture(
+        layout, 7, InventoryOperation { kind: "sell", amount: 1 }
+    );
+    expect sale.ok;
+    expect sale.beforeQuantity == 65;
+    expect sale.afterQuantity == 64;
+    expect sale.restoredQuantity == 65;
+    expect sale.score == 3;
+
+    let setValue: InventoryFixture = inventoryFixture(
+        layout, 7, InventoryOperation { kind: "set", amount: 42 }
+    );
+    expect setValue.ok;
+    expect setValue.afterQuantity == 42;
+    expect setValue.restoredQuantity == 65;
+    expect setValue.unrelatedIntact;
+};
+
+test inventory_fixture_rejects_bad_selection_and_operations {
+    let layout: Layout = inventoryLayout();
+    let restock: InventoryOperation = InventoryOperation { kind: "restock", amount: 1 };
+    let high: InventoryFixture = inventoryFixture(layout, 10, restock);
+    expect high.ok == false;
+    expect high.fault == "index-out-of-range";
+    expect high.score == 0;
+    expect high.watchHitIds::Length == 0;
+    expect contains(high.message, "outside 0–9");
+    expect high.unrelatedIntact == false;
+
+    let negative: InventoryFixture = inventoryFixture(layout, 0 - 1, restock);
+    expect negative.ok == false;
+    expect negative.fault == "index-out-of-range";
+    expect contains(negative.message, "outside 0–9");
+
+    let badOp: InventoryFixture = inventoryFixture(
+        layout, 7, InventoryOperation { kind: "steal", amount: 2 }
+    );
+    expect badOp.ok == false;
+    expect badOp.fault == "invalid-operation";
+    expect badOp.score == 0;
+    expect contains(badOp.message, "restock, sell or set");
+
+    let zero: InventoryFixture = inventoryFixture(
+        layout, 7, InventoryOperation { kind: "sell", amount: 0 }
+    );
+    expect zero.ok == false;
+    expect zero.fault == "invalid-amount";
+
+    let underflow: InventoryFixture = inventoryFixture(
+        layout, 7, InventoryOperation { kind: "sell", amount: 70 }
+    );
+    expect underflow.ok == false;
+    expect underflow.fault == "inventory-underflow";
+    expect contains(underflow.message, "below zero");
+    expect underflow.score == 0;
+
+    let overflow: InventoryFixture = inventoryFixture(
+        layout, 7, InventoryOperation { kind: "restock", amount: 200 }
+    );
+    expect overflow.ok == false;
+    expect overflow.fault == "quantity-overflow";
+    expect contains(overflow.message, "1-byte quantity field");
+    expect overflow.score == 0;
+
+    let evaluated: AcademyResult = evaluateAttempt("inventory", 1, one(movIns("2", 0, 1)));
+    expect evaluated.valid == false;
+    expect evaluated.stars == 0;
+    expect contains(evaluated.firstFailure, "inventoryFixture");
 };

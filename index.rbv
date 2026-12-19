@@ -92,6 +92,8 @@ import {
     AcademyCriterion,
     AcademyFixture,
     AcademyResult,
+    InventoryFixture,
+    InventoryOperation,
     assignmentAt,
     assignmentCount,
     assignmentIndexById,
@@ -101,6 +103,8 @@ import {
     fixtureAt,
     fixtureCountAt,
     fixtureInputSummary,
+    inventoryFixture,
+    inventoryLayout,
     maxAttempts,
     unlockStars
 } from "./src/academy.bv";
@@ -693,13 +697,44 @@ let academyBest0: Int = 0;
 let academyBest1: Int = 0;
 let academyBest2: Int = 0;
 let academyBest3: Int = 0;
+let academyBest4: Int = 0;
 let academyUnlocked1: Bool = false;
 let academyUnlocked2: Bool = false;
 let academyUnlocked3: Bool = false;
+let academyUnlocked4: Bool = false;
 let academyStars0: String = "☆☆☆";
 let academyStars1: String = "☆☆☆";
 let academyStars2: String = "☆☆☆";
 let academyStars3: String = "☆☆☆";
+let academyStars4: String = "☆☆☆";
+
+// ACA-003: Inventory lab root state stays primitive for the reactive view.
+let inventoryRecordInput: String = "7";
+let inventoryAmountInput: String = "2";
+let inventoryOpIndex: Int = 0;
+let inventoryRecordIndex: Int = 7;
+let inventoryRecordAddress: Int = 4152;
+let inventoryFieldAddress: Int = 4154;
+let inventoryFieldWidth: Int = 1;
+let inventoryBeforeQuantity: Int = 0;
+let inventoryAfterQuantity: Int = 0;
+let inventoryRestoredQuantity: Int = 0;
+let inventoryBeforeHex: String = "";
+let inventoryAfterHex: String = "";
+let inventoryRestoredHex: String = "";
+let inventoryWatchText: String = "No watched store yet.";
+let inventoryRewindText: String = "Not rewound yet.";
+let inventoryCompareText: String = "";
+let inventoryMessage: String = "Choose record 7, inspect it, apply a watched update, then rewind.";
+let inventoryFault: String = "";
+let inventoryHasFault: Bool = false;
+let inventoryStep: Int = 0;
+let inventoryChecked: Bool = false;
+let inventoryScore: Int = 0;
+let inventoryWatchHit: Bool = false;
+let inventoryRewound: Bool = false;
+let inventoryUnrelatedIntact: Bool = false;
+let inventoryWatchCount: Int = 0;
 
 // Source comes from fixed templates, decimal operands and alphanumeric names.
 // Encode every line break and assembler # before binding the download URL.
@@ -3227,6 +3262,294 @@ defn academySelectedKey() -> String {
     term preferencesKey("academy-assignment");
 };
 
+// ACA-003: Inventory lab helpers and transaction bridge.
+defn inventoryOperationFromInputs() -> InventoryOperation {
+    let kind: String = match inventoryOpIndex {
+        1 => "sell",
+        2 => "set",
+        _ => "restock",
+    };
+    let amount: Int = parseInspectOffset(inventoryAmountInput);
+    term InventoryOperation { kind: kind, amount: amount };
+};
+
+defn inventoryFixtureFromInputs() -> InventoryFixture {
+    let index: Int = parseInspectOffset(inventoryRecordInput);
+    term inventoryFixture(inventoryLayout(), index, inventoryOperationFromInputs());
+};
+
+defn inventorySavedScore(text: String) -> Int {
+    when text::Length != 1 { term 0; };
+    let c: Int = byte_at(text, 0);
+    when c < 49 || c > 51 { term 0; };
+    term c - 48;
+};
+
+defn inventorySavedSlot(version: Int, score: Int) -> Int {
+    let wanted: String = to_string(score);
+    foreach candidate in 1..(maxAttempts() + 1) {
+        let saved: String = local_get(
+            academyAttemptKey("inventory", version, candidate), ""
+        );
+        when saved == wanted { term candidate; };
+    };
+    term 0;
+};
+
+txn inventory_set_record(text: String) [true][inventoryRecordInput == text] {
+    inventoryRecordInput = text;
+    term;
+};
+
+txn inventory_set_amount(text: String) [true][inventoryAmountInput == text] {
+    inventoryAmountInput = text;
+    term;
+};
+
+txn inventory_set_op(n: Int) [true][inventoryOpIndex >= 0] {
+    when n >= 0 && n <= 2 { inventoryOpIndex = n; };
+    term;
+};
+
+txn inventory_reset_lab [true][count >= 0] {
+    inventory_set_record("7");
+    inventory_set_amount("2");
+    inventoryOpIndex = 0;
+    inventoryRecordIndex = 7;
+    inventoryRecordAddress = 4152;
+    inventoryFieldAddress = 4154;
+    inventoryFieldWidth = 1;
+    inventoryBeforeQuantity = 0;
+    inventoryAfterQuantity = 0;
+    inventoryRestoredQuantity = 0;
+    inventoryBeforeHex = "";
+    inventoryAfterHex = "";
+    inventoryRestoredHex = "";
+    inventoryWatchText = "No watched store yet.";
+    inventoryRewindText = "Not rewound yet.";
+    inventoryCompareText = "";
+    inventoryMessage = "Choose record 7 or another index, inspect it, apply a watched update, then rewind.";
+    inventoryFault = "";
+    inventoryHasFault = false;
+    inventoryStep = 0;
+    inventoryChecked = false;
+    inventoryScore = 0;
+    inventoryWatchHit = false;
+    inventoryRewound = false;
+    inventoryUnrelatedIntact = false;
+    inventoryWatchCount = 0;
+    term;
+};
+
+txn inventory_store_fixture(fixture: InventoryFixture, step: Int) [true][inventoryStep >= 0] {
+    inventoryRecordIndex = fixture.recordIndex;
+    inventoryRecordAddress = fixture.recordAddress;
+    inventoryFieldAddress = fixture.fieldAddress;
+    inventoryFieldWidth = fixture.fieldWidth;
+    inventoryBeforeQuantity = fixture.beforeQuantity;
+    inventoryAfterQuantity = fixture.afterQuantity;
+    inventoryRestoredQuantity = fixture.restoredQuantity;
+    inventoryBeforeHex = fixture.beforeRecordHex;
+    inventoryAfterHex = fixture.afterRecordHex;
+    inventoryRestoredHex = fixture.restoredRecordHex;
+    inventoryWatchHit = fixture.watched;
+    inventoryRewound = fixture.rewound;
+    inventoryUnrelatedIntact = fixture.unrelatedIntact;
+    inventoryWatchCount = fixture.watchHitIds::Length;
+    inventoryScore = fixture.score;
+    inventoryFault = fixture.fault;
+    inventoryHasFault = fixture.fault::Length > 0;
+    inventoryStep = step;
+    inventoryWatchText = match fixture.watched {
+        true => "Watchpoint fired · " + to_string(inventoryWatchCount)
+            + " unique hit(s): inventory-quantity-watch",
+        false => "No watchpoint hit yet.",
+    };
+    inventoryRewindText = match fixture.rewound {
+        true => "History rewind restored record " + to_string(fixture.recordIndex)
+            + " · quantity " + to_string(fixture.beforeQuantity) + ".",
+        false => "Not rewound yet.",
+    };
+    inventoryCompareText = match fixture.unrelatedIntact {
+        true => to_string(fixture.comparedBytes)
+            + " unrelated bytes match across all 10 records.",
+        false => "Unrelated bytes differ; inspect the record comparison.",
+    };
+    when !fixture.ok {
+        inventoryMessage = fixture.message;
+        inventoryStep = 0;
+    };
+    when fixture.ok && step == 1 {
+        inventoryMessage = "Inspected record " + to_string(fixture.recordIndex)
+            + " · quantity " + to_string(fixture.beforeQuantity)
+            + " at address " + to_string(fixture.fieldAddress) + ".";
+    };
+    when fixture.ok && step == 2 {
+        inventoryMessage = "Watched store committed · quantity "
+            + to_string(fixture.beforeQuantity) + " → "
+            + to_string(fixture.afterQuantity) + " · " + inventoryWatchText;
+    };
+    when fixture.ok && step == 3 {
+        inventoryMessage = "Rewind complete · quantity restored to "
+            + to_string(fixture.restoredQuantity) + " · " + inventoryCompareText;
+    };
+    term;
+};
+
+txn inventory_refresh_result [true][count >= 0] {
+    let current: AcademyAssignment = assignmentAt(academyIndex);
+    academyCriterion0 = current.criterion0;
+    academyCriterion1 = current.criterion1;
+    academyCriterion2 = current.criterion2;
+    let updated: Bool = inventoryStep >= 2 && inventoryFault::Length == 0;
+    let watched: Bool = inventoryStep >= 2 && inventoryWatchHit;
+    let rewound: Bool = inventoryStep >= 3
+        && inventoryRewound && inventoryUnrelatedIntact;
+    academyCriterion0Met = updated;
+    academyCriterion1Met = watched;
+    academyCriterion2Met = rewound;
+    academyCurrentStars = match rewound && inventoryScore > 0 {
+        true => inventoryScore,
+        false => 0,
+    };
+    academyStarsText = starText(academyCurrentStars);
+    academyFailure = inventoryFault;
+    term;
+};
+
+txn inventory_inspect [true][count >= 0] {
+    let parsed: Int = parseInspectOffset(inventoryRecordInput);
+    let valid: Bool = parsed >= 0;
+    when !valid {
+        inventoryStep = 0;
+        inventoryChecked = false;
+        inventoryScore = 0;
+        inventoryWatchHit = false;
+        inventoryRewound = false;
+        inventoryUnrelatedIntact = false;
+        inventoryFault = "index-out-of-range";
+        inventoryHasFault = true;
+        inventoryMessage = "Record index must be a whole number from 0 to 9. The saved attempt is unchanged.";
+    };
+    when valid {
+        let fixture: InventoryFixture = inventoryFixture(
+            inventoryLayout(), parsed, inventoryOperationFromInputs()
+        );
+        inventory_store_fixture(fixture, 1);
+        inventoryChecked = false;
+    };
+    inventory_refresh_result();
+    term;
+};
+
+txn inventory_update [true][count >= 0] {
+    let parsed: Int = parseInspectOffset(inventoryRecordInput);
+    let ready: Bool = inventoryStep == 1
+        && parsed >= 0 && parsed == inventoryRecordIndex;
+    when !ready {
+        let wasInspected: Bool = inventoryStep == 1;
+        inventoryStep = 0;
+        inventoryChecked = false;
+        inventoryScore = 0;
+        inventoryWatchHit = false;
+        inventoryRewound = false;
+        inventoryUnrelatedIntact = false;
+        inventoryMessage = match wasInspected {
+            true => "The selected record changed. Inspect it again before updating.",
+            false => "Inspect the selected record before applying a watched update.",
+        };
+        inventoryFault = match wasInspected {
+            true => "inspect-required",
+            false => "",
+        };
+        inventoryHasFault = wasInspected;
+    };
+    when ready {
+        let fixture: InventoryFixture = inventoryFixture(
+            inventoryLayout(), parsed, inventoryOperationFromInputs()
+        );
+        inventory_store_fixture(fixture, 2);
+        inventoryChecked = false;
+    };
+    inventory_refresh_result();
+    term;
+};
+
+txn inventory_rewind_update [true][count >= 0] {
+    let ready: Bool = inventoryStep >= 2 && inventoryWatchHit;
+    when !ready {
+        inventoryFault = "";
+        inventoryHasFault = false;
+        inventoryMessage = "Apply a watched update before rewinding.";
+    };
+    when ready {
+        let fixture: InventoryFixture = inventoryFixtureFromInputs();
+        when fixture.ok { inventory_store_fixture(fixture, 3); };
+        when !fixture.ok { inventory_store_fixture(fixture, 0); };
+        inventoryChecked = false;
+    };
+    inventory_refresh_result();
+    term;
+};
+
+txn inventory_check_attempt [true][count >= 0] {
+    let parsed: Int = parseInspectOffset(inventoryRecordInput);
+    let fixture: InventoryFixture = inventoryFixture(
+        inventoryLayout(), parsed, inventoryOperationFromInputs()
+    );
+    let ready: Bool = fixture.ok
+        && inventoryStep == 3
+        && parsed == inventoryRecordIndex
+        && fixture.rewound
+        && fixture.unrelatedIntact
+        && fixture.score > 0;
+    when ready {
+        inventory_store_fixture(fixture, 3);
+        inventoryChecked = true;
+        inventoryScore = fixture.score;
+        let version: Int = academyVersion();
+        let scoreText: String = to_string(fixture.score);
+        let existing: Int = inventorySavedSlot(version, fixture.score);
+        let target: Int = existing;
+        when target == 0 { target = nextAttemptSlot("inventory", version); };
+        let saved: Int = 0;
+        when target > 0 {
+            when local_set(academyAttemptKey("inventory", version, target), scoreText) {
+                saved = target;
+            };
+        };
+        when saved > 0 {
+            when existing > 0 {
+                academyNotice = "Attempt #" + to_string(saved) + " already saved · "
+                    + academyStarsText + " · " + academyBestText + ".";
+            };
+            when existing == 0 {
+                academyNotice = "Saved attempt #" + to_string(saved) + " · "
+                    + academyStarsText + " · " + academyBestText + ".";
+            };
+        };
+        when saved == 0 {
+            academyNotice = "Check passed, but attempt history is full ("
+                + to_string(maxAttempts()) + "). Reopen an attempt to continue.";
+        };
+    };
+    when !ready {
+        inventoryChecked = false;
+        inventoryScore = 0;
+        when fixture.fault::Length > 0 {
+            inventory_store_fixture(fixture, 0);
+        };
+        let detail: String = match fixture.fault::Length {
+            0 => "inspect, update and rewind the record first.",
+            _ => fixture.message,
+        };
+        academyNotice = "Not saved · " + detail;
+    };
+    inventory_refresh_result();
+    sync_attempt_view();
+    term;
+};
+
 defn attemptDocument(text: String) -> Result<Document, List<Diagnostic>> {
     let decoded: Result<Project, List<Diagnostic>> = projectDecode(text, defaultProjectLimits());
     let project: Project = match decoded {
@@ -3237,6 +3560,23 @@ defn attemptDocument(text: String) -> Result<Document, List<Diagnostic>> {
 };
 
 defn attemptStats(assignmentId: String, version: Int) -> AttemptStats {
+    when assignmentId == "inventory" {
+        let best: Int = 0;
+        let bestSlot: Int = 0;
+        foreach candidate in 1..(maxAttempts() + 1) {
+            let text: String = local_get(
+                academyAttemptKey(assignmentId, version, candidate), ""
+            );
+            when text::Length > 0 {
+                let score: Int = inventorySavedScore(text);
+                when score > best {
+                    best = score;
+                    bestSlot = candidate;
+                };
+            };
+        };
+        term AttemptStats { bestStars: best, bestSlot: bestSlot };
+    };
     let bestStars: Int = 0;
     let bestSlot: Int = 0;
     foreach candidate in 1..(maxAttempts() + 1) {
@@ -3275,6 +3615,27 @@ defn buildAcademyFixtureRows(assignmentId: String, version: Int, selected: Int) 
 
 defn buildAcademyAttemptRows(assignmentId: String, version: Int, bestSlot: Int) -> List<AcademyAttemptRow> {
     let rows: List<AcademyAttemptRow> = [];
+    when assignmentId == "inventory" {
+        foreach candidate in 1..(maxAttempts() + 1) {
+            let text: String = local_get(
+                academyAttemptKey(assignmentId, version, candidate), ""
+            );
+            when text::Length > 0 {
+                let score: Int = inventorySavedScore(text);
+                let summary: String = to_string(score) + "/3";
+                when candidate == bestSlot { summary = "best · " + summary; };
+                rows <- AcademyAttemptRow {
+                    id: "attempt-" + to_string(candidate),
+                    slot: candidate,
+                    label: "Attempt " + to_string(candidate),
+                    stars: starText(score),
+                    summary: summary,
+                    best: candidate == bestSlot,
+                };
+            };
+        };
+        term rows;
+    };
     foreach candidate in 1..(maxAttempts() + 1) {
         let text: String = local_get(academyAttemptKey(assignmentId, version, candidate), "");
         when text::Length > 0 {
@@ -3333,27 +3694,34 @@ txn sync_stage_map [true][count >= 0] {
     academyStars1 = starText(academyBest1);
     academyStars2 = starText(academyBest2);
     academyStars3 = starText(academyBest3);
+    academyStars4 = starText(academyBest4);
     academyUnlocked1 = academyBest0 >= unlockStars();
     academyUnlocked2 = academyBest1 >= unlockStars();
     academyUnlocked3 = academyBest2 >= unlockStars();
+    academyUnlocked4 = academyBest3 >= unlockStars();
     term;
 };
 
 txn refresh_academy_result [true][count >= 0] {
     let current: AcademyAssignment = assignmentAt(academyIndex);
-    let result: AcademyResult = evaluateAttempt(current.id, current.version, documents[0]);
-    academyCurrentStars = result.stars;
-    academyStarsText = starText(result.stars);
-    let criteria: List<AcademyCriterion> = result.criteria;
-    when criteria::Length >= 3 {
-        academyCriterion0 = criteria[0].label;
-        academyCriterion0Met = criteria[0].earned;
-        academyCriterion1 = criteria[1].label;
-        academyCriterion1Met = criteria[1].earned;
-        academyCriterion2 = criteria[2].label;
-        academyCriterion2Met = criteria[2].earned;
+    when current.id == "inventory" {
+        inventory_refresh_result();
     };
-    academyFailure = result.firstFailure;
+    when current.id != "inventory" {
+        let result: AcademyResult = evaluateAttempt(current.id, current.version, documents[0]);
+        academyCurrentStars = result.stars;
+        academyStarsText = starText(result.stars);
+        let criteria: List<AcademyCriterion> = result.criteria;
+        when criteria::Length >= 3 {
+            academyCriterion0 = criteria[0].label;
+            academyCriterion0Met = criteria[0].earned;
+            academyCriterion1 = criteria[1].label;
+            academyCriterion1Met = criteria[1].earned;
+            academyCriterion2 = criteria[2].label;
+            academyCriterion2Met = criteria[2].earned;
+        };
+        academyFailure = result.firstFailure;
+    };
     term;
 };
 
@@ -3364,6 +3732,7 @@ txn sync_attempt_view [true][count >= 0] {
     when academyIndex == 1 { academyBest1 = stats.bestStars; };
     when academyIndex == 2 { academyBest2 = stats.bestStars; };
     when academyIndex == 3 { academyBest3 = stats.bestStars; };
+    when academyIndex == 4 { academyBest4 = stats.bestStars; };
     let rows: List<AcademyAttemptRow> = buildAcademyAttemptRows(
         current.id, current.version, stats.bestSlot
     );
@@ -3382,16 +3751,24 @@ txn sync_academy_stage [true][count >= 0] {
     academyTitle = current.title;
     academyPrompt = current.prompt;
     academyHint = current.hint;
-    academyFixtureCount = fixtureCountAt(current.id, current.version);
+    let fixtureTotal: Int = fixtureCountAt(current.id, current.version);
+    academyFixtureCount = fixtureTotal;
     when academyFixtureIndex >= academyFixtureCount { academyFixtureIndex = 0; };
     academyHasFixtures = academyFixtureCount > 0;
-    let fixtures: List<AcademyFixtureRow> = buildAcademyFixtureRows(
-        current.id, current.version, academyFixtureIndex
-    );
-    academy_fixture_rows = fixtures;
-    let active: AcademyFixture = fixtureAt(current.id, current.version, academyFixtureIndex);
-    academyFixtureInput = fixtureInputSummary(active);
-    academyFixtureExpected = "Expected: " + expectedEffectText(active);
+    when academyHasFixtures {
+        let fixtures: List<AcademyFixtureRow> = buildAcademyFixtureRows(
+            current.id, current.version, academyFixtureIndex
+        );
+        academy_fixture_rows = fixtures;
+        let active: AcademyFixture = fixtureAt(current.id, current.version, academyFixtureIndex);
+        academyFixtureInput = fixtureInputSummary(active);
+        academyFixtureExpected = "Expected: " + expectedEffectText(active);
+    };
+    when !academyHasFixtures {
+        academy_fixture_rows = [];
+        academyFixtureInput = "10 records · stride 8 B · base 4096";
+        academyFixtureExpected = "Expected: inspect record 7, watched update, rewind";
+    };
     sync_attempt_view();
     refresh_academy_result();
     term;
@@ -3403,10 +3780,12 @@ txn sync_academy_progress [true][count >= 0] {
     let doubleStats: AttemptStats = attemptStats("double", version);
     let calculatorStats: AttemptStats = attemptStats("calculator", version);
     let guessStats: AttemptStats = attemptStats("guess", version);
+    let inventoryStats: AttemptStats = attemptStats("inventory", version);
     academyBest0 = movStats.bestStars;
     academyBest1 = doubleStats.bestStars;
     academyBest2 = calculatorStats.bestStars;
     academyBest3 = guessStats.bestStars;
+    academyBest4 = inventoryStats.bestStars;
     sync_stage_map();
     let preferred: String = local_get(academySelectedKey(), "");
     let chosen: Int = assignmentIndexById(preferred);
@@ -3414,6 +3793,7 @@ txn sync_academy_progress [true][count >= 0] {
     when chosen == 1 && !academyUnlocked1 { chosen = 0; };
     when chosen == 2 && !academyUnlocked2 { chosen = 0; };
     when chosen == 3 && !academyUnlocked3 { chosen = 0; };
+    when chosen == 4 && !academyUnlocked4 { chosen = 0; };
     academyIndex = chosen;
     academyFixtureIndex = 0;
     sync_academy_stage();
@@ -3427,9 +3807,11 @@ txn choose_assignment(n: Int) [true][count >= 0] {
         when n == 1 { unlocked = academyUnlocked1; };
         when n == 2 { unlocked = academyUnlocked2; };
         when n == 3 { unlocked = academyUnlocked3; };
+        when n == 4 { unlocked = academyUnlocked4; };
         when unlocked {
             academyIndex = n;
             academyFixtureIndex = 0;
+            when n == 4 { inventory_reset_lab(); };
             let current: AcademyAssignment = assignmentAt(n);
             local_set(academySelectedKey(), current.id);
             sync_academy_stage();
@@ -3463,6 +3845,17 @@ txn select_academy_fixture(n: Int) [true][count >= 0] {
 
 txn check_academy [true][count >= 0] {
     refresh_academy_result();
+    let current: AcademyAssignment = assignmentAt(academyIndex);
+    when current.id == "inventory" {
+        inventory_check_attempt();
+    };
+    when current.id != "inventory" {
+        check_program_academy();
+    };
+    term;
+};
+
+txn check_program_academy [true][count >= 0] {
     let current: AcademyAssignment = assignmentAt(academyIndex);
     let projectText: String = currentProjectText();
     let savedSlot: Int = 0;
@@ -3503,6 +3896,27 @@ txn check_academy [true][count >= 0] {
 };
 
 txn load_attempt(seat: Int) [true][count >= 0] {
+    let current: AcademyAssignment = assignmentAt(academyIndex);
+    when current.id == "inventory" {
+        let savedText: String = local_get(
+            academyAttemptKey(current.id, current.version, seat), ""
+        );
+        when savedText::Length == 0 {
+            academyNotice = "That saved attempt is no longer available.";
+        };
+        when savedText::Length > 0 {
+            academyNotice = "Reopened attempt #" + to_string(seat) + " · "
+                + starText(inventorySavedScore(savedText))
+                + " · inventory attempt preserved.";
+        };
+    };
+    when current.id != "inventory" {
+        load_program_attempt(seat);
+    };
+    term;
+};
+
+txn load_program_attempt(seat: Int) [true][count >= 0] {
     let current: AcademyAssignment = assignmentAt(academyIndex);
     let text: String = local_get(academyAttemptKey(current.id, current.version, seat), "");
     when text::Length == 0 {
@@ -4788,6 +5202,7 @@ hold true { reside; };
 <button id="stage1" type="button" b-on:click="choose_assignment(1)" b-class="{ 'chosen': academyIndex == 1, 'locked': academyUnlocked1 == false }"><span class="stageNo">02</span><span class="stageCopy"><b>Double</b><small b-text="academyStars1"></small></span></button>
 <button id="stage2" type="button" b-on:click="choose_assignment(2)" b-class="{ 'chosen': academyIndex == 2, 'locked': academyUnlocked2 == false }"><span class="stageNo">03</span><span class="stageCopy"><b>Calculator</b><small b-text="academyStars2"></small></span></button>
 <button id="stage3" type="button" b-on:click="choose_assignment(3)" b-class="{ 'chosen': academyIndex == 3, 'locked': academyUnlocked3 == false }"><span class="stageNo">04</span><span class="stageCopy"><b>Guess</b><small b-text="academyStars3"></small></span></button>
+<button id="stage4" type="button" b-on:click="choose_assignment(4)" b-class="{ 'chosen': academyIndex == 4, 'locked': academyUnlocked4 == false }"><span class="stageNo">05</span><span class="stageCopy"><b>Inventory</b><small b-text="academyStars4"></small></span></button>
 </nav>
 <div class="academyJob">
 <div class="jobHead"><b>Criteria</b><small b-text="academyNextRequirement"></small></div>
@@ -4802,6 +5217,41 @@ hold true { reside; };
 <div b-each:fixture="academy_fixture_rows" b-key="fixture.id"><button type="button" class="fixtureBtn" b-class="{ 'chosen': fixture.chosen }" b-on:click="select_academy_fixture(fixture.ordinal)"><b b-text="fixture.label"></b></button></div>
 </div>
 <small id="academyFixtureExpected" b-text="academyFixtureExpected"></small>
+</div>
+<div class="inventoryLab" id="inventoryLab" b-show="academyIndex == 4">
+<div class="jobHead"><b>Inventory lab</b><small>10 records · stride 8 B · base 0x1000</small></div>
+<div class="inventoryLayout" aria-label="Inventory layout">
+<span><b>sku</b> u16 @0</span><span><b>quantity</b> u8 @2</span><span><b>padding</b> 1 B</span><span><b>price</b> u32 @4</span>
+</div>
+<div class="inventoryControls">
+<label>Record <input id="inventoryRecord" type="text" inputmode="numeric" maxlength="3" value="7" spellcheck="false" b-bind:value="inventoryRecordInput" /></label>
+<label>Amount <input id="inventoryAmount" type="text" inputmode="numeric" maxlength="4" value="2" spellcheck="false" b-bind:value="inventoryAmountInput" /></label>
+<button id="inventoryInspect" type="button" b-on:click="inventory_inspect">Inspect record</button>
+</div>
+<div class="inventoryOps" role="group" aria-label="Inventory operation">
+<button id="inventoryRestock" type="button" class="inventoryOpBtn" b-class="{ 'chosen': inventoryOpIndex == 0 }" b-on:click="inventory_set_op(0)">Restock</button>
+<button id="inventorySell" type="button" class="inventoryOpBtn" b-class="{ 'chosen': inventoryOpIndex == 1 }" b-on:click="inventory_set_op(1)">Sell</button>
+<button id="inventorySet" type="button" class="inventoryOpBtn" b-class="{ 'chosen': inventoryOpIndex == 2 }" b-on:click="inventory_set_op(2)">Set</button>
+</div>
+<div class="inventoryActions">
+<button id="inventoryUpdate" type="button" b-on:click="inventory_update">Watched update</button>
+<button id="inventoryRewind" type="button" b-on:click="inventory_rewind_update">Rewind update</button>
+</div>
+<div class="inventoryMessage" id="inventoryMessage" role="status" b-class="{ 'fault': inventoryHasFault }" b-show="inventoryMessage != ''" b-text="inventoryMessage"></div>
+<div class="inventoryReadout" id="inventoryReadout" b-show="inventoryStep >= 1">
+<div><small>Record</small><b b-text="inventoryRecordIndex"></b><em>@ <span b-text="inventoryRecordAddress"></span></em></div>
+<div><small>Quantity before</small><b id="inventoryBeforeQuantity" b-text="inventoryBeforeQuantity"></b></div>
+<div b-show="inventoryStep >= 2"><small>After update</small><b id="inventoryAfterQuantity" b-text="inventoryAfterQuantity"></b></div>
+<div b-show="inventoryStep >= 3"><small>Restored</small><b id="inventoryRestoredQuantity" b-text="inventoryRestoredQuantity"></b></div>
+</div>
+<div class="inventoryHex" id="inventoryHex" b-show="inventoryStep >= 1">
+<div><small>Before</small><code id="inventoryBeforeHex" b-text="inventoryBeforeHex"></code></div>
+<div b-show="inventoryStep >= 2"><small>After</small><code id="inventoryAfterHex" b-text="inventoryAfterHex"></code></div>
+<div b-show="inventoryStep >= 3"><small>Restored</small><code id="inventoryRestoredHex" b-text="inventoryRestoredHex"></code></div>
+</div>
+<div class="inventoryWatch" id="inventoryWatch" b-show="inventoryStep >= 2" b-text="inventoryWatchText"></div>
+<div class="inventoryRewindStatus" id="inventoryRewindStatus" b-show="inventoryStep >= 3" b-text="inventoryRewindText"></div>
+<div class="inventoryCompare" id="inventoryCompare" b-show="inventoryStep >= 3" b-text="inventoryCompareText"></div>
 </div>
 <div class="academyResult" role="status">
 <div class="resultHead"><strong id="academyStars" b-text="academyStarsText"></strong><small id="academyBest" b-text="academyBestText"></small></div>
@@ -5322,7 +5772,7 @@ i{display:inline-block;width:7px;height:7px;margin:0 8px 1px 0;background:var(--
 .scene{position:absolute;width:49%;right:0;bottom:0;mask-image:linear-gradient(90deg,transparent,#000 26%)}
 .academyContent{position:relative;z-index:2;max-width:50%;display:grid;gap:8px}
 .academyHint{font:11px/1.35 var(--mono);color:#b8bfca;margin-top:-2px}
-.academyStages{position:static;left:auto;transform:none;background:transparent;border:0;padding:0;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.academyStages{position:static;left:auto;transform:none;background:transparent;border:0;padding:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
 .academyContent{min-width:0}
 .academyStages button{justify-content:flex-start;text-align:left;min-height:44px;padding:6px 8px;background:#1a1d24;border:1px solid #3a414d;color:#e7ecf4;gap:6px}
 .academyStages button.chosen{background:#263b38;border-color:#4d9e88}
@@ -5355,6 +5805,36 @@ i{display:inline-block;width:7px;height:7px;margin:0 8px 1px 0;background:var(--
 #academyFailure{font:11px/1.4 var(--mono);color:#ffb089}
 #academyNotice{font:10px/1.4 var(--mono);color:var(--mint)}
 #academyNotice:empty{display:none}
+.inventoryLab{display:grid;gap:6px;padding:7px;background:#12171d;border:1px solid #2d3b46;border-radius:8px;min-width:0}
+.inventoryLab .jobHead{align-items:baseline}
+.inventoryLayout{display:flex;flex-wrap:wrap;gap:4px;font:10px/1.3 var(--mono);color:#b8c8d6}
+.inventoryLayout span{padding:3px 5px;background:#18212a;border:1px solid #2c3d4a;border-radius:5px;min-width:0;overflow-wrap:anywhere}
+.inventoryLayout b{color:#9ff3dc}
+.inventoryControls{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) auto;gap:5px;align-items:end;min-width:0}
+.inventoryControls label{display:grid;gap:3px;font:9px var(--mono);color:#aebdce;min-width:0}
+.inventoryControls input{width:100%;min-width:0;background:#0e141a;border:1px solid #3b4757;border-radius:5px;color:#f1f6fb;font:11px var(--mono);padding:5px 6px}
+.inventoryControls button,.inventoryOps button,.inventoryActions button{min-height:30px;padding:4px 7px;border:1px solid #3a4655;border-radius:6px;background:#242b35;color:#e8eef7;font:600 11px system-ui;white-space:normal}
+.inventoryControls button{border-color:#478d78;background:#163a31;color:#c2ffec}
+.inventoryOps{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+.inventoryOpBtn.chosen{border-color:#9ff3df;background:#1a4a40;color:#eafffb}
+.inventoryActions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px}
+#inventoryUpdate{border-color:#4d9e88;color:#a6f3df}
+#inventoryRewind{border-color:#8a6138;color:#ffd3a6}
+.inventoryMessage{font:10px/1.4 var(--mono);color:#bff7e9;background:#13251f;border:1px solid #2f5b4c;border-radius:6px;padding:5px 6px;overflow-wrap:anywhere}
+.inventoryMessage.fault{color:#ffc489;background:#2b1e17;border-color:#7d5636}
+.inventoryReadout{display:grid;grid-template-columns:repeat(auto-fit,minmax(72px,1fr));gap:4px}
+.inventoryReadout>div{display:grid;gap:1px;padding:5px 6px;background:#10171d;border:1px solid #2b3a46;border-radius:6px;min-width:0}
+.inventoryReadout small{font:9px var(--mono);color:#8fa0b0}
+.inventoryReadout b{font:700 15px var(--mono);color:#d5fff4}
+.inventoryReadout em{font:9px var(--mono);font-style:normal;color:#9fb4c5;overflow-wrap:anywhere}
+.inventoryHex{display:grid;gap:4px}
+.inventoryHex>div{display:grid;gap:2px;min-width:0}
+.inventoryHex small{font:9px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:#8fa0b0}
+.inventoryHex code{display:block;font:10px/1.45 var(--mono);color:#cce8f3;background:#0b1116;border:1px solid #263540;border-radius:5px;padding:4px 6px;overflow-wrap:anywhere}
+.inventoryWatch,.inventoryRewindStatus,.inventoryCompare{font:10px/1.4 var(--mono);padding:5px 6px;border-radius:6px;overflow-wrap:anywhere}
+.inventoryWatch{color:#a8f4e1;background:#143029;border:1px solid #346c60}
+.inventoryRewindStatus{color:#ffd0a1;background:#2b2118;border:1px solid #6d4c30}
+.inventoryCompare{color:#d8c2ff;background:#211b30;border:1px solid #55447e}
 .academyActions{display:flex;gap:7px;flex-wrap:wrap}
 .academyActions button{min-height:34px;padding:5px 10px;font-size:12px;background:#2b303a;border:1px solid #444d5b;color:#fff}
 #checkAcademy{background:var(--accent);border-color:#ffa471;color:#22150d}
@@ -5417,7 +5897,7 @@ h2 svg{width:20px;height:20px}
 .source{flex:1;display:flex;flex-direction:column}
 pre{margin:14px 0 0;padding:14px 18px;flex:1;background:#111318;font:14px/1.6 var(--mono);color:#b4d7ec;border-radius:8px;user-select:all;overflow:auto}
 @media(max-width:930px){
-.academyStages{grid-template-columns:repeat(2,minmax(0,1fr))}
+.academyStages{grid-template-columns:repeat(3,minmax(0,1fr))}
 .grid{grid-template-columns:1.2fr 1fr;gap:12px}
 article{padding:15px}
 .tray button{padding:10px}
@@ -5426,6 +5906,7 @@ article{padding:15px}
 }
 @media(max-width:760px){
 main{max-width:560px}
+.academyStages{grid-template-columns:repeat(2,minmax(0,1fr))}
 header{height:62px}
 .local{display:none}
 .brand{font-size:18px}

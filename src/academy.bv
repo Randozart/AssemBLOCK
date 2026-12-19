@@ -2,21 +2,61 @@
 // The evaluator is pure: a Document plus an assignment/version determines the
 // stars. Progress storage keeps only program snapshots; stars are always
 // recomputed from the program so imported or forged metadata cannot grant them.
+import { unwrap } from "std/result";
 import { to_string } from "std/string";
-import { Document } from "./program.bv";
-import { unsignedText } from "./instructions.bv";
+import { Diagnostic, Document } from "./program.bv";
+import {
+    AddressExpression,
+    MemoryInstruction,
+    Pointer,
+    hexString,
+    unsignedText
+} from "./instructions.bv";
 import {
     Fixture,
     Limits,
+    MemorySession,
+    MemoryStepResult,
     RunResult,
     Session,
+    executeMemory,
+    memorySnapshotForHistory,
     prepare,
     run,
     starterLimits
 } from "./execution.bv";
+import { FieldLayout, Layout, layoutFault: oneFault } from "./layout.bv";
+import {
+    AddressSpace,
+    LoadedValue,
+    MemoryDelta,
+    StoreResult,
+    WatchpointSubscription,
+    memoryFault: oneFault,
+    loadWithPolicy,
+    map,
+    newAddressSpace,
+    ramRegion,
+    storeWithPolicy,
+    storeValueWithPolicy
+} from "./memory.bv";
+import {
+    MemoryWatchResult,
+    executeMemoryWatched
+} from "./debug.bv";
+import {
+    HistoryRecord,
+    HistoryRewind,
+    HistorySnapshot,
+    memoryHistoryNew: historyNew,
+    memoryHistoryRecord: historyRecord,
+    rewind
+} from "./history.bv";
+import { StackMachine, newStackMachine } from "./stack.bv";
+import { AccessProfile, accessProfile } from "./profiles.bv";
 
 const ACADEMY_VERSION: Int = 1;
-const ACADEMY_ASSIGNMENT_COUNT: Int = 4;
+const ACADEMY_ASSIGNMENT_COUNT: Int = 5;
 const UNLOCK_STARS: Int = 2;
 const MAX_ATTEMPTS: Int = 8;
 
@@ -164,6 +204,20 @@ defn assignmentAt(index: Int) -> AcademyAssignment {
             compactSteps: 8,
         };
     };
+    when index == 4 {
+        term AcademyAssignment {
+            id: "inventory",
+            version: ACADEMY_VERSION,
+            title: "Inventory project: record 7",
+            category: "Memory project",
+            prompt: "Inspect record 7 in a ten-record inventory array. Update its quantity through the indexed structure layout, let the quantity watchpoint fire, then rewind the store and verify every unrelated record is unchanged.",
+            hint: "Choose record 7 and inspect its bytes. Run Restock +2 (or Sell 1), confirm the write watchpoint fired, then Rewind update. The layout is sku u16 @0 · quantity u8 @2 · price u32 @4, stride 8 B.",
+            criterion0: "Record 7 quantity updates through the indexed store",
+            criterion1: "A write watchpoint fires on the quantity field",
+            criterion2: "Rewind restores record 7 and all unrelated records",
+            compactSteps: 3,
+        };
+    };
     term emptyAssignment();
 };
 
@@ -173,6 +227,7 @@ defn assignmentById(id: String) -> AcademyAssignment {
         "double" => assignmentAt(1),
         "calculator" => assignmentAt(2),
         "guess" => assignmentAt(3),
+        "inventory" => assignmentAt(4),
         _ => emptyAssignment(),
     };
 };
@@ -183,6 +238,7 @@ defn assignmentIndexById(id: String) -> Int {
         "double" => 1,
         "calculator" => 2,
         "guess" => 3,
+        "inventory" => 4,
         _ => 0 - 1,
     };
 };
@@ -436,6 +492,16 @@ defn evaluateAttempt(
             challenge.criterion0, challenge.criterion1, challenge.criterion2
         );
     };
+    when assignmentId == "inventory" {
+        term failedResult(
+            assignmentId,
+            assignmentVersion,
+            "Inventory is scored through inventoryFixture with a selected record and operation.",
+            challenge.criterion0,
+            challenge.criterion1,
+            challenge.criterion2
+        );
+    };
     let fixtures: List<AcademyFixture> = fixturesFor(assignmentId, assignmentVersion);
     let total: Int = fixtures::Length;
     when total == 0 {
@@ -547,5 +613,516 @@ defn evaluateAttempt(
         fixturePassed: passed,
         fixtureTotal: total,
         longestSteps: longest,
+    };
+};
+
+// ── ACA-003: inventory structure, indexed array, watched store and rewind ──
+
+const INVENTORY_RECORDS: Int = 10;
+const INVENTORY_BASE: Int = 4096;
+
+struct InventoryOperation {
+    kind: String;
+    amount: Int;
+};
+
+struct InventoryFixture {
+    ok: Bool;
+    fault: String;
+    message: String;
+    recordIndex: Int;
+    recordAddress: Int;
+    fieldName: String;
+    fieldAddress: Int;
+    fieldWidth: Int;
+    layoutStride: Int;
+    layoutRecords: Int;
+    beforeQuantity: Int;
+    afterQuantity: Int;
+    restoredQuantity: Int;
+    delta: MemoryDelta;
+    watchHitIds: List<String>;
+    watched: Bool;
+    rewound: Bool;
+    unrelatedIntact: Bool;
+    comparedBytes: Int;
+    beforeRecordHex: String;
+    afterRecordHex: String;
+    restoredRecordHex: String;
+    score: Int;
+};
+
+// Fixed teaching layout: u16 sku @0, u8 quantity @2, u32 price @4, stride 8.
+defn inventoryLayout() -> Layout {
+    let fields: List<FieldLayout> = [];
+    fields <- FieldLayout {
+        name: "sku", width: 2, declaredAlignment: 2,
+        effectiveAlignment: 2, offset: 0, paddingBefore: 0,
+    };
+    fields <- FieldLayout {
+        name: "quantity", width: 1, declaredAlignment: 1,
+        effectiveAlignment: 1, offset: 2, paddingBefore: 0,
+    };
+    fields <- FieldLayout {
+        name: "price", width: 4, declaredAlignment: 4,
+        effectiveAlignment: 4, offset: 4, paddingBefore: 1,
+    };
+    term Layout {
+        fields: fields,
+        packing: "natural",
+        profileId: 0,
+        profileName: "Portable",
+        byteOrder: "little",
+        strictAlignment: false,
+        maxAlignment: 4,
+        stride: 8,
+        payloadBytes: 7,
+        paddingBytes: 1,
+    };
+};
+
+defn inventoryEmptyDelta() -> MemoryDelta {
+    let bytes: List<Int> = [];
+    let flags: List<Bool> = [];
+    term MemoryDelta {
+        regionId: "", address: 0, width: 0,
+        beforeBytes: bytes, beforeInitialized: flags, afterBytes: bytes,
+    };
+};
+
+defn inventoryFailure(
+    layout: Layout,
+    index: Int,
+    code: String,
+    message: String
+) -> InventoryFixture {
+    let noBytes: List<Int> = [];
+    let noFlags: List<Bool> = [];
+    let noHits: List<String> = [];
+    term InventoryFixture {
+        ok: false,
+        fault: code,
+        message: message,
+        recordIndex: index,
+        recordAddress: 0,
+        fieldName: "quantity",
+        fieldAddress: 0,
+        fieldWidth: 0,
+        layoutStride: layout.stride,
+        layoutRecords: INVENTORY_RECORDS,
+        beforeQuantity: 0,
+        afterQuantity: 0,
+        restoredQuantity: 0,
+        delta: inventoryEmptyDelta(),
+        watchHitIds: noHits,
+        watched: false,
+        rewound: false,
+        unrelatedIntact: false,
+        comparedBytes: 0,
+        beforeRecordHex: "",
+        afterRecordHex: "",
+        restoredRecordHex: "",
+        score: 0,
+    };
+};
+
+defn inventoryFindField(layout: Layout, name: String) -> FieldLayout {
+    foreach field in layout.fields {
+        when field.name == name { term field; };
+    };
+    term FieldLayout {
+        name: "", width: 0, declaredAlignment: 0,
+        effectiveAlignment: 0, offset: 0, paddingBefore: 0,
+    };
+};
+
+defn inventoryQuantityFits(value: Int, width: Int) -> Bool {
+    when value < 0 { term false; };
+    when width == 1 { term value <= 255; };
+    when width == 2 { term value <= 65535; };
+    when width == 4 { term value <= 2147483647; };
+    term false;
+};
+
+defn inventoryLoadOp(width: Int) -> String {
+    term match width {
+        1 => "load.u8",
+        2 => "load.u16",
+        _ => "load.u32",
+    };
+};
+
+defn inventoryStoreOp(width: Int) -> String {
+    term match width {
+        1 => "store.u8",
+        2 => "store.u16",
+        _ => "store.u32",
+    };
+};
+
+defn inventoryOneByte(value: Int) -> List<Int> {
+    let bytes: List<Int> = [];
+    bytes <- value;
+    term bytes;
+};
+
+defn inventoryEmptyPointer() -> Pointer {
+    term Pointer {
+        id: "", regionId: "", base: 0, regionStart: 0, regionLength: 0,
+        layoutTypeId: "", layoutGeneration: 0, stride: 0, count: 0,
+    };
+};
+
+defn inventoryExpression(index: Int) -> AddressExpression {
+    term AddressExpression {
+        blockId: "inventory-record-" + to_string(index),
+        form: 1,
+        baseReg: 1,
+        indexReg: 0 - 1,
+        indexImmediate: index,
+        scale: 0,
+        displacement: 0,
+        layoutTypeId: "inventory",
+        fieldName: "quantity",
+        count: INVENTORY_RECORDS,
+    };
+};
+
+defn inventoryReadValue(
+    space: AddressSpace,
+    address: Int,
+    width: Int,
+    profile: Int
+) -> Int {
+    let loaded: Result<LoadedValue, List<Diagnostic>> = loadWithPolicy(
+        space, address, width, 0, accessProfile(profile)
+    );
+    term match loaded {
+        Ok(value) => value.bits,
+        Err(_) => 0 - 1,
+    };
+};
+
+defn inventoryRecordsEqual(
+    first: AddressSpace,
+    second: AddressSpace,
+    layout: Layout
+) -> Bool {
+    let profile: Int = layout.profileId;
+    foreach record in 0..INVENTORY_RECORDS {
+        foreach byte in 0..layout.stride {
+            let address: Int = INVENTORY_BASE + record * layout.stride + byte;
+            let left: Int = inventoryReadValue(first, address, 1, profile);
+            let right: Int = inventoryReadValue(second, address, 1, profile);
+            when left != right { term false; };
+        };
+    };
+    term true;
+};
+
+// Compare every byte outside the target quantity field. The nine unrelated
+// records, target record's other fields, padding and tail all count.
+defn inventoryUnrelatedIntact(
+    before: AddressSpace,
+    after: AddressSpace,
+    layout: Layout,
+    index: Int,
+    field: FieldLayout
+) -> Bool {
+    let profile: Int = layout.profileId;
+    foreach record in 0..INVENTORY_RECORDS {
+        foreach byte in 0..layout.stride {
+            let insideTarget: Bool = record == index
+                && byte >= field.offset
+                && byte < field.offset + field.width;
+            when !insideTarget {
+                let address: Int = INVENTORY_BASE + record * layout.stride + byte;
+                let left: Int = inventoryReadValue(before, address, 1, profile);
+                let right: Int = inventoryReadValue(after, address, 1, profile);
+                when left != right { term false; };
+            };
+        };
+    };
+    term true;
+};
+
+defn inventoryRecordHex(
+    space: AddressSpace,
+    recordAddress: Int,
+    stride: Int,
+    profile: Int
+) -> String {
+    let text: String = "";
+    foreach byte in 0..stride {
+        let value: Int = inventoryReadValue(space, recordAddress + byte, 1, profile);
+        when text::Length > 0 { text = text + " "; };
+        text = text + hexString(value, 8);
+    };
+    term text;
+};
+
+defn inventorySeedSpace(
+    layout: Layout,
+    quantity: FieldLayout,
+    policy: AccessProfile
+) -> AddressSpace {
+    let regionLength: Int = layout.stride * INVENTORY_RECORDS + 16;
+    let seeded: AddressSpace = unwrap(map(
+        newAddressSpace("inventory-ram", 16),
+        ramRegion("inventory-ram", "Inventory RAM", INVENTORY_BASE, regionLength)
+    ));
+    foreach record in 0..INVENTORY_RECORDS {
+        foreach byte in 0..layout.stride {
+            let value: Int = (record * 17 + byte * 3 + 11) % 256;
+            let stored: StoreResult = unwrap(storeWithPolicy(
+                seeded,
+                INVENTORY_BASE + record * layout.stride + byte,
+                inventoryOneByte(value),
+                policy
+            ));
+            seeded = stored.space;
+        };
+    };
+    foreach record in 0..INVENTORY_RECORDS {
+        let seedQuantity: Int = 100 - record * 5;
+        let storedQuantity: StoreResult = unwrap(storeValueWithPolicy(
+            seeded,
+            INVENTORY_BASE + record * layout.stride + quantity.offset,
+            seedQuantity,
+            quantity.width,
+            policy
+        ));
+        seeded = storedQuantity.space;
+    };
+    term seeded;
+};
+
+defn inventoryFixture(
+    layout: Layout,
+    index: Int,
+    operation: InventoryOperation
+) -> InventoryFixture {
+    when index < 0 || index >= INVENTORY_RECORDS {
+        term inventoryFailure(
+            layout,
+            index,
+            "index-out-of-range",
+            "Record index " + to_string(index)
+                + " is outside 0–9. Choose a record from the inventory array before updating."
+        );
+    };
+    when layout.stride <= 0 || layout.stride > 512 {
+        term inventoryFailure(
+            layout, index, "invalid-layout",
+            "An inventory layout needs a positive stride no larger than 512 bytes."
+        );
+    };
+    when layout.profileId < 0 || layout.profileId > 2 {
+        term inventoryFailure(
+            layout, index, "unknown-profile",
+            "Choose Portable, AArch64 or RV64 for the inventory layout."
+        );
+    };
+    let quantity: FieldLayout = inventoryFindField(layout, "quantity");
+    when quantity.name::Length == 0 {
+        term inventoryFailure(
+            layout, index, "missing-quantity-field",
+            "The inventory layout needs a field named 'quantity'."
+        );
+    };
+    when quantity.width != 1 && quantity.width != 2 && quantity.width != 4 {
+        term inventoryFailure(
+            layout, index, "invalid-quantity-width",
+            "The quantity field must be one, two or four bytes wide."
+        );
+    };
+    when quantity.offset < 0 || quantity.offset + quantity.width > layout.stride {
+        term inventoryFailure(
+            layout, index, "invalid-layout",
+            "The quantity field does not fit inside the inventory record stride."
+        );
+    };
+    let kind: String = operation.kind;
+    let amount: Int = operation.amount;
+    when kind != "restock" && kind != "sell" && kind != "set" {
+        term inventoryFailure(
+            layout, index, "invalid-operation",
+            "Use restock, sell or set for an inventory update."
+        );
+    };
+    when amount <= 0 {
+        term inventoryFailure(
+            layout, index, "invalid-amount",
+            "The update amount must be a positive integer."
+        );
+    };
+
+    let profile: Int = layout.profileId;
+    let policy: AccessProfile = accessProfile(profile);
+    let recordAddress: Int = INVENTORY_BASE + index * layout.stride;
+    let quantityAddress: Int = recordAddress + quantity.offset;
+    // Deterministic initialized bytes for every record, including padding and
+    // unrelated fields, then a readable per-record quantity seed.
+    let seeded: AddressSpace = inventorySeedSpace(layout, quantity, policy);
+
+    let initialSession: MemorySession = MemorySession {
+        profile: profile,
+        space: seeded,
+        layout: layout,
+        layoutTypeId: "inventory",
+        layoutGeneration: 1,
+        r0: 0,
+        r1: INVENTORY_BASE,
+        halted: false,
+        error: "",
+    };
+    let expression: AddressExpression = inventoryExpression(index);
+    let loadInstruction: MemoryInstruction = MemoryInstruction {
+        id: "inventory-load",
+        blockId: "inventory-record-" + to_string(index),
+        op: inventoryLoadOp(quantity.width),
+        register: 0,
+        address: expression,
+    };
+    let loaded: MemoryStepResult = executeMemory(
+        initialSession, loadInstruction, inventoryEmptyPointer()
+    );
+    when !loaded.ok {
+        term inventoryFailure(
+            layout, index, "load-fault",
+            "The inventory quantity could not be loaded: " + loaded.message
+        );
+    };
+    let beforeQuantity: Int = loaded.session.r0;
+    let afterQuantity: Int = match kind {
+        "restock" => beforeQuantity + amount,
+        "sell" => beforeQuantity - amount,
+        _ => amount,
+    };
+    when afterQuantity < 0 {
+        term inventoryFailure(
+            layout, index, "inventory-underflow",
+            "Selling " + to_string(amount) + " would take quantity "
+                + to_string(beforeQuantity) + " below zero. Choose a smaller amount."
+        );
+    };
+    when !inventoryQuantityFits(afterQuantity, quantity.width) {
+        term inventoryFailure(
+            layout, index, "quantity-overflow",
+            "Quantity " + to_string(afterQuantity) + " does not fit the layout's "
+                + to_string(quantity.width) + "-byte quantity field."
+        );
+    };
+
+    let storeSession: MemorySession = MemorySession {
+        profile: profile,
+        space: loaded.session.space,
+        layout: layout,
+        layoutTypeId: "inventory",
+        layoutGeneration: 1,
+        r0: afterQuantity,
+        r1: INVENTORY_BASE,
+        halted: false,
+        error: "",
+    };
+    let storeInstruction: MemoryInstruction = MemoryInstruction {
+        id: "inventory-store",
+        blockId: "inventory-record-" + to_string(index),
+        op: inventoryStoreOp(quantity.width),
+        register: 0,
+        address: expression,
+    };
+    let subscriptions: List<WatchpointSubscription> = [];
+    subscriptions <- WatchpointSubscription {
+        id: "inventory-quantity-watch",
+        address: quantityAddress,
+        length: quantity.width,
+        kind: "write",
+        enabled: true,
+    };
+    let watched: MemoryWatchResult = executeMemoryWatched(
+        storeSession, storeInstruction, inventoryEmptyPointer(), subscriptions
+    );
+    when !watched.ok {
+        term inventoryFailure(
+            layout, index, "store-fault",
+            "The watched inventory store failed: " + watched.message
+        );
+    };
+    let watchedHit: Bool = watched.stop == "watchpoint" && watched.hitIds::Length > 0;
+    let stack: StackMachine = newStackMachine(profile);
+    let beforeSnapshot: HistorySnapshot = memorySnapshotForHistory(
+        initialSession, stack, 0, 1
+    );
+    let afterSnapshot: HistorySnapshot = memorySnapshotForHistory(
+        watched.session, stack, 4, 1
+    );
+    let memoryDeltas: List<MemoryDelta> = [];
+    memoryDeltas <- watched.access.delta;
+    let historyRecordValue: HistoryRecord = HistoryRecord {
+        snapshot: afterSnapshot,
+        memoryDeltas: memoryDeltas,
+        instructionId: "inventory-update",
+        blockId: "inventory-record-" + to_string(index),
+        kind: "inventory-" + kind,
+        external: false,
+    };
+    let trail = memoryHistoryRecord(memoryHistoryNew(beforeSnapshot, 4), historyRecordValue);
+    let rewound: HistoryRewind = rewind(trail, 0);
+    let restoredQuantity: Int = match rewound.ok {
+        true => inventoryReadValue(
+            rewound.state.space, quantityAddress, quantity.width, profile
+        ),
+        false => 0 - 1,
+    };
+    let exactRestore: Bool = rewound.ok
+        && inventoryRecordsEqual(initialSession.space, rewound.state.space, layout);
+    let unrelated: Bool = exactRestore
+        && inventoryUnrelatedIntact(
+            initialSession.space, watched.session.space, layout, index, quantity
+        )
+        && inventoryUnrelatedIntact(
+            initialSession.space, rewound.state.space, layout, index, quantity
+        );
+    let score: Int = 0;
+    when watched.ok { score += 1; };
+    when watchedHit { score += 1; };
+    when exactRestore && unrelated { score += 1; };
+    let comparedBytes: Int = INVENTORY_RECORDS * layout.stride - quantity.width;
+    let message: String = "Record " + to_string(index) + " quantity "
+        + to_string(beforeQuantity) + " → " + to_string(afterQuantity)
+        + " via a watched indexed store, then rewound to "
+        + to_string(restoredQuantity) + "; " + to_string(comparedBytes)
+        + " unrelated bytes match.";
+    term InventoryFixture {
+        ok: watched.ok && exactRestore && unrelated,
+        fault: "",
+        message: message,
+        recordIndex: index,
+        recordAddress: recordAddress,
+        fieldName: "quantity",
+        fieldAddress: quantityAddress,
+        fieldWidth: quantity.width,
+        layoutStride: layout.stride,
+        layoutRecords: INVENTORY_RECORDS,
+        beforeQuantity: beforeQuantity,
+        afterQuantity: afterQuantity,
+        restoredQuantity: restoredQuantity,
+        delta: watched.access.delta,
+        watchHitIds: watched.hitIds,
+        watched: watchedHit,
+        rewound: exactRestore,
+        unrelatedIntact: unrelated,
+        comparedBytes: comparedBytes,
+        beforeRecordHex: inventoryRecordHex(
+            initialSession.space, recordAddress, layout.stride, profile
+        ),
+        afterRecordHex: inventoryRecordHex(
+            watched.session.space, recordAddress, layout.stride, profile
+        ),
+        restoredRecordHex: inventoryRecordHex(
+            rewound.state.space, recordAddress, layout.stride, profile
+        ),
+        score: score,
     };
 };

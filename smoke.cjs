@@ -1789,6 +1789,7 @@ async function academyCampaign(page) {
     await page.waitForFunction(() => document.querySelector('#stage1')?.classList.contains('locked'), undefined, { timeout: 15000 });
     assert(await page.locator('#stage2').evaluate(el => el.classList.contains('locked')));
     assert(await page.locator('#stage3').evaluate(el => el.classList.contains('locked')));
+    assert(await page.locator('#stage4').evaluate(el => el.classList.contains('locked')));
 
     // The stage strip is normal flow, not the centered header nav: it must not
     // overlap the prompt/hint or the assignment card at any supported width.
@@ -2115,6 +2116,92 @@ async function academyCampaign(page) {
     await page.locator('.attemptBtn').first().click();
     await waitNotice('Reopened attempt #1');
     assert.equal(await text('#source'), guessSource);
+
+    // ACA-003 Inventory stage: inspect record 7, commit a watched typed store,
+    // rewind it, save the attempt, then reject an out-of-range selection without
+    // changing the saved best or attempt list.
+    await page.waitForFunction(
+        () => !document.querySelector('#stage4')?.classList.contains('locked'),
+        undefined,
+        { timeout: 15000 }
+    );
+    await click('stage4');
+    await waitTitle('Inventory project: record 7');
+    await page.waitForFunction(
+        () => {
+            const lab = document.querySelector('#inventoryLab');
+            return lab && lab.offsetParent !== null;
+        },
+        undefined,
+        { timeout: 15000 }
+    );
+    assert.equal(await page.inputValue('#inventoryRecord'), '7');
+    assert.equal(await page.inputValue('#inventoryAmount'), '2');
+    assert.equal(await text('#academyBest'), 'Best: not yet');
+    await click('inventoryInspect');
+    await page.waitForFunction(
+        () => (document.querySelector('#inventoryMessage')?.textContent || '')
+            .includes('Inspected record 7'),
+        undefined,
+        { timeout: 5000 }
+    );
+    const beforeHex = await text('#inventoryBeforeHex');
+    assert.match(beforeHex, /^[0-9A-F]{2}( [0-9A-F]{2}){7}$/);
+    assert.equal(await text('#inventoryBeforeQuantity'), '65');
+    assert.match(await text('#inventoryReadout'), /4152/);
+
+    await click('inventoryUpdate');
+    await page.waitForFunction(
+        () => (document.querySelector('#inventoryMessage')?.textContent || '')
+            .includes('Watched store committed')
+            && document.querySelector('#inventoryAfterQuantity')?.textContent === '67'
+            && (document.querySelector('#inventoryWatch')?.textContent || '')
+                .includes('inventory-quantity-watch'),
+        undefined,
+        { timeout: 5000 }
+    );
+    const afterHex = await text('#inventoryAfterHex');
+    assert.notEqual(afterHex, beforeHex);
+    assert.match(await text('#inventoryWatch'), /Watchpoint fired.*1 unique hit/);
+
+    await click('inventoryRewind');
+    await page.waitForFunction(
+        () => (document.querySelector('#inventoryMessage')?.textContent || '')
+            .includes('Rewind complete')
+            && document.querySelector('#inventoryRestoredQuantity')?.textContent === '65'
+            && (document.querySelector('#inventoryCompare')?.textContent || '')
+                .includes('79 unrelated bytes match'),
+        undefined,
+        { timeout: 5000 }
+    );
+    assert.equal(await text('#inventoryRestoredHex'), beforeHex);
+    assert.match(await text('#inventoryRewindStatus'), /History rewind restored record 7/);
+
+    await click('checkAcademy');
+    await waitStars('★★★');
+    await waitBest('Best: ★★★');
+    await waitNotice('Saved attempt #1');
+    assert.equal(await page.locator('.attemptBtn').count(), 1);
+    assert.equal(await text('#stage4 .stageCopy small'), '★★★');
+    assert.equal(await page.locator('.criteria li.met').count(), 3);
+
+    // Out-of-range selection is explained and never replaces the saved best.
+    const bestBeforeInvalid = await text('#academyBest');
+    const attemptsBeforeInvalid = await page.locator('.attemptBtn').count();
+    await page.fill('#inventoryRecord', '10');
+    await click('inventoryInspect');
+    await page.waitForFunction(
+        () => (document.querySelector('#inventoryMessage')?.textContent || '')
+            .includes('outside 0–9'),
+        undefined,
+        { timeout: 5000 }
+    );
+    assert(await page.locator('#inventoryMessage').evaluate(el => el.classList.contains('fault')));
+    await click('checkAcademy');
+    await waitNotice('Not saved');
+    assert.equal(await text('#academyBest'), bestBeforeInvalid);
+    assert.equal(await page.locator('.attemptBtn').count(), attemptsBeforeInvalid);
+    assert.equal(await text('#stage4 .stageCopy small'), '★★★');
 
     // A fresh browser import of a correct project shows the provisional result but
     // cannot award best stars or unlock a stage without an Academy check/attempt.

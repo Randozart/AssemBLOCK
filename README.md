@@ -10,12 +10,13 @@ Run `make build` with a current Briev checkout in `../briev-lang` and its releas
 2. Select **Double the shipment**. Its six fixture supplies the live inputs, so pressing **Step** with `ADD r0, r0, r0` shows r0 change from 6 to 12. A hard-coded 12 (`MOV r0, 6` then `ADD`) fails the input-9 fixture. Solve it in one block for three stars; a two-star solution still unlocks the calculator stage.
 3. Select **Word calculator · 255 + 1**. Use **Open in Developer** to add `ADD r0, r0, r1`, then **Return to Academy** to recheck it. Pick the 16-bit and signed fixtures to see the live result change from 256 to overflowed −128 with carry and overflow flags. A three-star result unlocks **Guess · Number guessing**.
 4. In **Guess**, build a comparison tree for a seeded secret in `r1`: return `0` for a low guess, `1` for exact and `2` for high. Replay the low, exact and high fixtures, then inspect the final branch through Graph or a breakpoint.
-5. Saved attempts are separate copies. Reopen one, improve it, and check again: the old copy remains while the best score updates. **Fork copy** creates an independent project namespace without awarding or changing stars.
-6. In **Developer**, use **＋ Architecture** to add AArch64, RV64 or both. Click an ADD block, then toggle its target cells (they are only shown while that architecture is enabled). The portable ADD remains visible while LSL or SLLI replaces the corresponding target instruction. Inspect the generated `site` in the source panel. Toggle again to restore automatic selection. Removing a track hides its preview and controls while preserving explicit overrides in the source.
+5. In **Inventory**, inspect record 7, apply a watched quantity update through the 8-byte indexed layout, rewind the store with memory history, and check the 79 unrelated bytes. Out-of-range attempts explain the error and leave the saved best untouched.
+6. Saved attempts are separate copies. Reopen one, improve it, and check again: the old copy remains while the best score updates. **Fork copy** creates an independent project namespace without awarding or changing stars.
+7. In **Developer**, use **＋ Architecture** to add AArch64, RV64 or both. Click an ADD block, then toggle its target cells (they are only shown while that architecture is enabled). The portable ADD remains visible while LSL or SLLI replaces the corresponding target instruction. Inspect the generated `site` in the source panel. Toggle again to restore automatic selection. Removing a track hides its preview and controls while preserving explicit overrides in the source.
 
 ## Academy campaign (ACA-001)
 
-Academy uses the same typed `Document`, editor commands, source emitter and execution module as Developer. Its campaign contains four versioned assignments in `src/academy.bv`:
+Academy uses the same typed `Document`, editor commands, source emitter and execution module as Developer for its first four jobs, plus a dedicated memory Inventory lab for the fifth. Its campaign contains five versioned assignments in `src/academy.bv`:
 
 | Stage | Job | Fixtures / goal | Extra stars |
 |---|---|---|---|
@@ -23,10 +24,11 @@ Academy uses the same typed `Document`, editor commands, source emitter and exec
 | 02 | Double the shipment | `r0 = 2 × input` for 6, 9, 0, 17 and 65535; hard-coded 12 fails 9 | preserve `r1`, at most one instruction |
 | 03 | Word calculator · 255 + 1 | 8-bit unsigned wrap (0, carry), 16-bit 256, signed 8-bit −128 (overflow) | preserve `r1`, at most one instruction |
 | 04 | Guess · Number guessing | seeded secret in `r1`; low → 0, exact → 1, high → 2 for seeds 7 and 23 | every guess exits and preserves `r1`, within 8 executed steps |
+| 05 | Inventory project: record 7 | 10 × 8 B indexed layout; inspect record 7, watched quantity store, rewind and compare 79 unrelated bytes | watched hit, exact rewind and unrelated-record preservation |
 
 Every check shows the current stars and best score. The first star requires every correctness fixture to pass; the second and third require correctness plus the job's remaining criteria. The first failing fixture shows its input, expected effect and actual effect. Two stars unlock the next stage, so a perfect score is not required to proceed and older jobs remain worth revisiting.
 
-The selected fixture drives Academy's live Step/Run inputs and flags. At most eight credited attempts per assignment/version are stored under separate `assemblock:v1:academy:<id>:v<version>:attempt:<slot>` keys as canonical project snapshots. No score is stored: listing or loading attempts re-evaluates the program. Imported projects and fake progress keys cannot award stars or unlock stages; only an Academy check/return records a credited attempt. Returning from Developer re-runs the evaluator on the shared program. Developer tools remain unrestricted and zero-initialised for its own word calculator.
+The selected fixture drives Academy's live Step/Run inputs and flags. At most eight credited attempts per assignment/version are stored under separate `assemblock:v1:academy:<id>:v<version>:attempt:<slot>` keys. Program assignments store canonical project snapshots and re-evaluate them on listing/load; Inventory stores its compact 1–3 star result because its artifact is a lab operation. Imported projects and fake progress keys cannot award stars or unlock stages; only an Academy check/return records a credited attempt. Returning from Developer re-runs the evaluator on the shared program. Developer tools remain unrestricted and zero-initialised for its own word calculator.
 
 ### Number guessing (ACA-002)
 
@@ -45,6 +47,22 @@ program in the editor so a timeout can be inspected and repaired. The three
 criteria are comparison correctness, exit plus `r1` preservation, and an
 eight-executed-step budget. Build forward-label trees bottom-up through
 the **+** seams, or create the labels first and insert branches before them.
+
+### Inventory project (ACA-003)
+
+The Inventory stage opens an interactive lab for a 10-record array at base
+`4096` with stride `8` (`sku` u16 @0, `quantity` u8 @2, one padding byte,
+`price` u32 @4). Record 7 starts at `4152`, and its quantity field is at
+`4154`. Choose **Restock**, **Sell** or **Set**, inspect the record, apply the
+watched update, rewind it with MEM-010 history, and check the attempt.
+
+The fixture uses MEM-006 typed indexed access, a MEM-009 write watchpoint
+(`inventory-quantity-watch`) and MEM-010 history to prove that record 7
+restores exactly while 79 unrelated bytes across the other records, fields and
+padding remain unchanged. An out-of-range index explains that the record must
+be `0–9` and never changes the saved best or attempt list. See
+[`lessons/inventory/`](lessons/inventory/README.md) for the contract and
+address math.
 
 ## Register lab
 

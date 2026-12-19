@@ -58,3 +58,10 @@ Added MEM-010 reversible memory history: bounded snapshots and deltas for
 memory bytes, initialization, registers, PC and stack; exact rewind with
 branch truncation and retained-history boundaries; non-destructive replay;
 monotonic external-effect tracking; and MEM-006 memory-session adapters.
+
+## 2026-12-19 13:53 CET
+
+Added ACA-003 Inventory project: an 8-byte structure layout with a ten-record
+indexed array, a watched quantity store, MEM-010 rewind and unrelated-byte
+comparison fixture, a fifth Academy stage and responsive Inventory lab with
+saved-attempt scoring and safe out-of-range rejection.

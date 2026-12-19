@@ -223,3 +223,16 @@ rewinding restores the wallet, restores ledger bytes to uninitialized, clears
 the pushed stack slot and restores the pointer/registers/PC exactly. Replay
 reproduces the post-sale state, bounded history rejects old prefixes, and a
 branch recorded after a rewind/edit replaces the discarded future.
+
+## Inventory evaluation and recovery (ACA-003, 2026-12-19)
+
+The fifth Academy assignment is evaluated by `inventoryFixture(layout, index,
+operation)` rather than the register-program evaluator. It composes the MEM-006
+typed indexed load/store, the MEM-009 watched-store pause and the MEM-010
+history rewind into one deterministic fixture: the update is committed, the
+watchpoint fires once, and the rewind restores the target quantity plus every
+unrelated byte. The browser Inventory lab issues the same pure bridge,
+persists compact star results under the existing Academy attempt keys, and
+reports out-of-range selections before any store, leaving the previous saved
+best and attempts intact. The existing register `Session` and `Document`
+evaluator remain unchanged for stages 1–4.

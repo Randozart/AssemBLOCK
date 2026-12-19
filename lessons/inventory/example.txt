@@ -1,0 +1,15 @@
+Inventory layout (Portable, little-endian, natural packing)
+base 4096, records 10, stride 8
+
+record[7]
+  address 4152
+  sku      @0  width 2
+  quantity @2  width 1   before = 65
+  padding  @3  width 1
+  price    @4  width 4
+
+operation: restock amount 2
+typed address: r1 + inventory[7].quantity  (4154)
+watched store: [4154, 4155)  write  ->  quantity 67
+history rewind -> quantity 65, record bytes restored
+unrelated bytes compared: 79

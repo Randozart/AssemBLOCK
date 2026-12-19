@@ -862,3 +862,32 @@ Checks — final review-tree `make test` with reviewed compiler `dce1ec3077ec7c9
 Evidence — portable label `mem-010-reversible-memory-history`; complete logs remain private outside the checkout.
 Blockers — none. This package adds the engine/history API only; no workbench UI was added.
 Next — ACA-003 (`packages/memory.md#aca-003`), *Inventory project*.
+
+## ACA-003 · active · 2026-12-19T13:24:40+01:00 · codex
+
+Baseline and plan — `c71c8e9` (MEM-010 complete); plan [aca-003-inventory-project](../plans/2026-12-19-132408-aca-003-inventory-project.md).
+Scope — inventory layout/fixture simulation in `src/academy.bv`, `lessons/inventory/`, fifth Academy stage and interactive Inventory lab in `index.rbv`, saved-attempt integration and smoke coverage.
+Checks — implementation and focused tests pending; full reviewed-compiler gates pending.
+Evidence — portable label `aca-003-inventory-project`; logs remain private outside the checkout.
+Blockers — none.
+Next — implement `inventoryFixture`, inventory lesson content, fifth stage UI and tests.
+
+## ACA-003 · review · 2026-12-19T13:53:15+01:00 · codex
+
+Baseline and plan — `c71c8e9` (MEM-010 complete); plan [aca-003-inventory-project](../plans/2026-12-19-132408-aca-003-inventory-project.md).
+Changed files — `src/academy.bv`, `index.rbv`, `lessons/inventory/`, `tests/academy.bv`, `smoke.cjs`, README, architecture docs, CHANGES and queue/handoff records.
+Behavior — added the fifth Academy assignment and `inventoryFixture(layout,index,operation)` using an 8-byte inventory structure, ten-record indexed array, MEM-006 typed load/store, MEM-009 quantity watchpoint and MEM-010 rewind. The Inventory lab supports inspect/restock/sell/set/watched-update/rewind, byte/value readouts, criteria, compact score attempts and useful out-of-range rejection. The fixture verifies 79 unrelated bytes and rejects invalid indices, operations, amounts, underflow and overflow. The compiler-safe split helpers avoid the aggregate-parameter WASM lowering defect and local `fieldAddress` shadowing.
+Checks — focused `brievc check src/academy.bv` and `index.rbv`; `tests/academy.bv` 9/9; focused Chromium Academy campaign including the new Inventory stage passed; full reviewed-compiler `make test`, docs check, syntax/format/diff checks and Praetor pending on this review tree.
+Evidence — portable label `aca-003-inventory-project`; logs remain private outside the checkout.
+Blockers — none.
+Next — run the full reviewed-compiler gates, record done, amend the plan and commit.
+
+## ACA-003 · done · 2026-12-19T13:57:28+01:00 · codex
+
+Baseline and plan — `c71c8e9` (MEM-010 complete); plan [aca-003-inventory-project](../plans/2026-12-19-132408-aca-003-inventory-project.md).
+Changed files — `src/academy.bv`, `index.rbv`, `lessons/inventory/`, `tests/academy.bv`, `smoke.cjs`, `README.md`, `CHANGES.md`, architecture docs, queue/handoff records and the ACA-003 plan.
+Behavior — added the fifth Academy assignment and `inventoryFixture(layout,index,operation)` over an 8-byte structure (`sku` u16 @0, `quantity` u8 @2, padding, `price` u32 @4), ten-record indexed array, MEM-006 typed store, MEM-009 quantity watchpoint and MEM-010 history rewind. The Inventory lab supports inspect, restock/sell/set, watched update, rewind, byte/value readouts, criteria, compact attempt scores and safe out-of-range rejection. Record 7 updates quantity 65 → 67 (example), the watchpoint fires once, rewind restores 65 and 79 unrelated bytes; invalid index/operation/amount, underflow and overflow leave score zero with explanations.
+Checks — final review-tree `make test` with reviewed compiler `dce1ec3077ec7c9122ac2afcdb07a54c600687ad6c05fb331ae62784cab6b23e` passed 6/6 format tests, **149/149 Briev tests across 22 suites**, 20 legacy fixtures with 38 QEMU AArch64/RV64 target runs, and all Chromium smoke checks including the Inventory stage. `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `node tools/check-format.cjs`, `git diff --check` and `praetor validate --warn` passed.
+Evidence — portable label `aca-003-inventory-project`; complete logs remain private outside the checkout.
+Blockers — none. The new browser-reachable memory path required splitting aggregate-heavy helpers and avoiding the Briev WASM parameter/IR defects; no compiler change was made in this package.
+Next — DEF-001 (`packages/projects.md#def-001`), *Reusable parameterized definitions*.
