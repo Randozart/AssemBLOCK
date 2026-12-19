@@ -151,6 +151,20 @@ import {
     inspectWorkspace
 } from "./src/inspect.bv";
 import {
+    StackEventResult,
+    StackFrame,
+    StackMachine,
+    StackOp,
+    StackProfile,
+    StackRow,
+    newStackMachine,
+    stackEvent,
+    stackFrames,
+    stackHex,
+    stackProfile,
+    stackRows
+} from "./src/stack.bv";
+import {
     EmitResult,
     emit,
     instructionLine,
@@ -336,6 +350,19 @@ obj InspectFieldRow {
     isUnknown: Bool;
     isUnmapped: Bool;
     changed: Bool;
+    title: String;
+};
+
+// MEM-008: local view objects keep imported StackRow structs out of b-each.
+obj StackViewRow {
+    id: String;
+    addressText: String;
+    valueText: String;
+    label: String;
+    kindText: String;
+    observed: Bool;
+    inferred: Bool;
+    current: Bool;
     title: String;
 };
 
@@ -597,6 +624,32 @@ let inspectWindowRangeText: String = "";
 let inspectLastValueText: String = "No committed access yet.";
 let inspectNotice: String = "";
 let inspectScrollLeft: Int = 0;
+// MEM-008: stack lab root state stays primitive. StackMachine values are
+// rebuilt at the pure stackEvent boundary, and rendered through local rows.
+let stackProfileIndex: Int = 0;
+let stack_pointer: Int = 32760;
+let stack_regionStart: Int = 32512;
+let stack_regionLength: Int = 256;
+let stack_direction: Int = -1;
+let stack_alignment: Int = 8;
+let stack_bytes: List<Int> = [];
+let stack_initialized: List<Bool> = [];
+let stack_observed: List<StackFrame> = [];
+let stack_view_rows: List<StackViewRow> = [];
+let stackValueInput: String = "42";
+let stackProfileName: String = "Portable";
+let stackPointerName: String = "sp";
+let stackFramePointerName: String = "fp";
+let stackPointerText: String = "";
+let stackRegionText: String = "";
+let stackMetaText: String = "";
+let stackFrameSummary: String = "";
+let stackNotice: String = "";
+let stackFault: String = "";
+let stackHasFault: Bool = false;
+let stackLastEventText: String = "No stack operation yet.";
+let stackObservedCount: Int = 0;
+let stackInferredCount: Int = 0;
 let projectGeneration: Int = 0;
 let projectFileUrl: String = "#";
 let importProjectText: String = "";
@@ -1712,6 +1765,260 @@ txn inspect_scroll(left: Int) [true][inspectScrollLeft >= 0] {
     term;
 };
 
+// ── MEM-008: stack visualizer workbench ──────────────────────────────────
+
+defn parseStackValue(text: String) -> Int {
+    when text::Length == 0 || text::Length > 10 { term 0 - 1; };
+    let value: Int = 0;
+    foreach i in 0..text::Length {
+        let c: Int = byte_at(text, i);
+        when c < 48 || c > 57 { term 0 - 1; };
+        let digit: Int = c - 48;
+        when value > 214748364 { term 0 - 1; };
+        when value == 214748364 && digit > 7 { term 0 - 1; };
+        value = value * 10 + digit;
+    };
+    term value;
+};
+
+defn stackDirectionLabel(direction: Int) -> String {
+    when direction < 0 { term "downward · SP decreases"; };
+    when direction > 0 { term "upward · SP increases"; };
+    term "fixed";
+};
+
+defn stackLabMachine() -> StackMachine {
+    term StackMachine {
+        pointer: stack_pointer,
+        regionStart: stack_regionStart,
+        regionLength: stack_regionLength,
+        direction: stack_direction,
+        alignment: stack_alignment,
+        bytes: stack_bytes,
+        initialized: stack_initialized,
+        observed: stack_observed,
+    };
+};
+
+defn stackLabMachineAt(pointer: Int) -> StackMachine {
+    term StackMachine {
+        pointer: pointer,
+        regionStart: stack_regionStart,
+        regionLength: stack_regionLength,
+        direction: stack_direction,
+        alignment: stack_alignment,
+        bytes: stack_bytes,
+        initialized: stack_initialized,
+        observed: stack_observed,
+    };
+};
+
+defn stackOpFor(kind: String) -> StackOp {
+    term StackOp {
+        kind: kind, value: 0, frameId: "", frameSize: 0, returnAddress: 0,
+    };
+};
+
+defn stackPushOp(word: Int) -> StackOp {
+    term StackOp {
+        kind: "push", value: word, frameId: "", frameSize: 0, returnAddress: 0,
+    };
+};
+
+defn buildStackViewRows(rows: List<StackRow>) -> List<StackViewRow> {
+    let result: List<StackViewRow> = [];
+    foreach row in rows {
+        result <- StackViewRow {
+            id: row.id,
+            addressText: row.addressText,
+            valueText: row.valueText,
+            label: row.label,
+            kindText: row.kindText,
+            observed: row.observed,
+            inferred: row.inferred,
+            current: row.current,
+            title: row.title,
+        };
+    };
+    term result;
+};
+
+txn stack_refresh_lab [true][stackProfileIndex >= 0] {
+    let info: StackProfile = stackProfile(stackProfileIndex);
+    let machine: StackMachine = stackLabMachine();
+    let frames: List<StackFrame> = stackFrames(stackProfileIndex, machine);
+    let rows: List<StackRow> = stackRows(stackProfileIndex, machine);
+    stack_view_rows = buildStackViewRows(rows);
+    stackProfileName = info.name;
+    stackPointerName = info.pointerName;
+    stackFramePointerName = info.framePointerName;
+    let observed: Int = 0;
+    let inferred: Int = 0;
+    foreach frame in frames {
+        when frame.observed { observed += 1; };
+        when !frame.observed { inferred += 1; };
+    };
+    stackObservedCount = observed;
+    stackInferredCount = inferred;
+    stackPointerText = info.pointerName + " 0x" + stackHex(stack_pointer)
+        + " · " + to_string(stack_pointer) + " · " + to_string(stack_regionLength) + " B region";
+    stackRegionText = "Region " + info.regionId + " · 0x" + stackHex(stack_regionStart)
+        + "–0x" + stackHex(stack_regionStart + stack_regionLength) + " · "
+        + stackDirectionLabel(stack_direction);
+    stackMetaText = info.name + " · " + info.pointerName + "/" + info.framePointerName
+        + " · " + to_string(stack_alignment) + " B alignment · "
+        + to_string(info.valueWidth) + " B words";
+    stackFrameSummary = to_string(observed) + " observed · " + to_string(inferred) + " inferred";
+    stackHasFault = stackFault::Length > 0;
+    term;
+};
+
+txn stack_install_profile(profile: Int) [true][stackProfileIndex >= 0] {
+    let info: StackProfile = stackProfile(profile);
+    when info.known {
+        let machine: StackMachine = newStackMachine(profile);
+        stackProfileIndex = profile;
+        stack_pointer = machine.pointer;
+        stack_regionStart = machine.regionStart;
+        stack_regionLength = machine.regionLength;
+        stack_direction = machine.direction;
+        stack_alignment = machine.alignment;
+        stack_bytes = machine.bytes;
+        stack_initialized = machine.initialized;
+        stack_observed = machine.observed;
+        stackFault = "";
+        stackNotice = "Loaded " + info.name + " stack · " + info.pointerName
+            + " starts at 0x" + stackHex(machine.pointer) + " · "
+            + info.framePointerName + " names frame anchors.";
+        stackLastEventText = "Initial caller return slot is inferred, not an observed frame.";
+        stack_refresh_lab();
+    };
+    term;
+};
+
+txn stack_sync_lab [true][stackProfileIndex >= 0] {
+    let installed: Bool = stack_bytes::Length > 0;
+    when !installed { stack_install_profile(stackProfileIndex); };
+    when installed { stack_refresh_lab(); };
+    term;
+};
+
+txn stack_select_profile(profile: Int) [true][stackProfileIndex >= 0] {
+    when profile == 0 || (profile == 1 && armVisible) || (profile == 2 && rvVisible) {
+        let info: StackProfile = stackProfile(profile);
+        when info.known { stack_install_profile(profile); };
+    };
+    term;
+};
+
+txn stack_set_value(text: String) [true][stackValueInput == text] {
+    stackValueInput = text;
+    term;
+};
+
+txn stack_apply_result(result: StackEventResult) [true][stackProfileIndex >= 0] {
+    when result.ok {
+        stack_pointer = result.pointerAfter;
+        stack_bytes = result.bytes;
+        stack_initialized = result.initialized;
+        stack_observed = result.observed;
+        stackFault = "";
+        stackNotice = result.message;
+        stackLastEventText = result.kind + " committed · pointer 0x"
+            + stackHex(result.pointerBefore) + " → 0x" + stackHex(result.pointerAfter);
+    };
+    when !result.ok {
+        stackFault = result.fault;
+        stackNotice = "Fault " + result.fault + " · " + result.message
+            + " · pointer, bytes and frames are unchanged.";
+        stackLastEventText = result.kind + " rejected · atomic fault, no state changed";
+    };
+    stack_refresh_lab();
+    term;
+};
+
+txn stack_push_value [true][stackProfileIndex >= 0] {
+    let parsed: Int = parseStackValue(stackValueInput);
+    when parsed >= 0 {
+        let machine: StackMachine = stackLabMachine();
+        let result: StackEventResult = stackEvent(
+            stackProfileIndex, stackPushOp(parsed), machine
+        );
+        stack_apply_result(result);
+    };
+    when parsed < 0 {
+        stackFault = "invalid-stack-value";
+        stackNotice = "Enter a decimal value from 0 to 2147483647 before pushing.";
+        stackLastEventText = "push rejected · value must fit 32 bits";
+        stack_refresh_lab();
+    };
+    term;
+};
+
+txn stack_pop_value [true][stackProfileIndex >= 0] {
+    let result: StackEventResult = stackEvent(
+        stackProfileIndex, stackOpFor("pop"), stackLabMachine()
+    );
+    stack_apply_result(result);
+    term;
+};
+
+txn stack_enter_frame [true][stackProfileIndex >= 0] {
+    let size: Int = stack_alignment * 2;
+    let op: StackOp = StackOp {
+        kind: "enter",
+        value: 0,
+        frameId: "callee-frame",
+        frameSize: size,
+        returnAddress: 4198400,
+    };
+    let result: StackEventResult = stackEvent(
+        stackProfileIndex, op, stackLabMachine()
+    );
+    stack_apply_result(result);
+    term;
+};
+
+txn stack_leave_frame [true][stackProfileIndex >= 0] {
+    let result: StackEventResult = stackEvent(
+        stackProfileIndex, stackOpFor("leave"), stackLabMachine()
+    );
+    stack_apply_result(result);
+    term;
+};
+
+txn stack_probe_alignment [true][stackProfileIndex >= 0] {
+    let pointer: Int = stack_pointer - 4;
+    let result: StackEventResult = stackEvent(
+        stackProfileIndex,
+        stackPushOp(7),
+        stackLabMachineAt(pointer)
+    );
+    when result.fault == "bad-alignment" {
+        stackFault = result.fault;
+        stackNotice = "Bad-alignment probe · 0x" + stackHex(pointer)
+            + " is not aligned for " + stackProfileName
+            + " · live stack untouched.";
+        stackLastEventText = "probe rejected · alignment is required before any write";
+    };
+    when result.fault != "bad-alignment" {
+        stackFault = result.fault;
+        stackNotice = "Probe result · " + result.message + " · live stack untouched.";
+        stackLastEventText = "probe completed without mutating the live stack";
+    };
+    stack_refresh_lab();
+    term;
+};
+
+txn stack_reset_lab [true][stackProfileIndex >= 0] {
+    stack_install_profile(stackProfileIndex);
+    stackNotice = "Stack reset · " + stackProfileName + " · pointer restored to 0x"
+        + stackHex(stack_pointer) + ".";
+    stackLastEventText = "No stack operation yet.";
+    stack_refresh_lab();
+    term;
+};
+
 txn layout_refresh_workspace [true][layoutSelectedId::Length >= 0] {
     layoutCanUndo = layoutUndoStack::Length > 0;
     layoutEmpty = layoutTypes::Length == 0;
@@ -2294,8 +2601,14 @@ txn menu(visible: Int) [true][targetMenu == (visible == 1)] {
     term;
 }
 txn track(n: Int) [true][targetMenu == false] {
-    when n == 1 { armVisible = !armVisible; };
-    when n == 2 { rvVisible = !rvVisible; };
+    when n == 1 {
+        armVisible = !armVisible;
+        when !armVisible && stackProfileIndex == 1 { stack_install_profile(0); };
+    };
+    when n == 2 {
+        rvVisible = !rvVisible;
+        when !rvVisible && stackProfileIndex == 2 { stack_install_profile(0); };
+    };
     targetMenu = false;
     noResults = !(showMove || showAdd || showSub || showAnd || showOr
         || showXor || showSign || (showArm && armVisible)
@@ -2452,7 +2765,7 @@ txn open_lab(n: Int) [true][mode == n] {
     dragId = "";
     dragRow = 0;
     sync_view(0);
-    when n == 1 { inspect_sync_workspace(); };
+    when n == 1 { inspect_sync_workspace(); stack_sync_lab(); };
     term;
 }
 // UI-001 command bridge. The legacy numeric entry points remain only for the
@@ -4925,6 +5238,61 @@ hold true { reside; };
 </div>
 <div class="inspectNotice" role="status" b-show="inspectNotice != ''" b-text="inspectNotice"></div>
 </article>
+<article class="stackLab" id="stackLab" b-show="mode == 1" b-attr="data-stack-profile: stackProfileName" aria-label="Stack visualizer">
+<div class="stackHead">
+<div><span class="eyebrow">Memory / MEM-008</span><h2>Stack visualizer</h2><small>Explore profile-defined stack regions, the live pointer, frame anchors and aligned slots. Observed markers are explicit; inferred slots come from initialized memory without a recorded frame. Faulted operations leave everything intact.</small></div>
+<div class="stackHeadTools">
+<button id="stackReset" type="button" b-on:click="stack_reset_lab">Reset stack</button>
+<button id="stackAlignProbe" type="button" b-on:click="stack_probe_alignment">Probe bad alignment</button>
+</div>
+</div>
+<div class="stackProfiles" aria-label="Stack profiles">
+<button id="stackProfilePortable" type="button" class="stackProfileBtn" b-class="{ 'chosen': stackProfileIndex == 0 }" b-on:click="stack_select_profile(0)"><b>Portable</b><small>sp / fp · 8 B alignment</small></button>
+<button id="stackProfileAArch64" type="button" class="stackProfileBtn" b-show="armVisible" b-class="{ 'chosen': stackProfileIndex == 1 }" b-on:click="stack_select_profile(1)"><b>AArch64</b><small>sp / x29 · 16 B alignment</small></button>
+<button id="stackProfileRv64" type="button" class="stackProfileBtn" b-show="rvVisible" b-class="{ 'chosen': stackProfileIndex == 2 }" b-on:click="stack_select_profile(2)"><b>RV64</b><small>sp / s0 · 16 B alignment</small></button>
+</div>
+<div class="stackPointerBox">
+<span class="stackPointerLabel"><i></i><span b-text="stackPointerName"></span> current pointer</span>
+<strong id="stackPointer" b-text="stackPointerText"></strong>
+<small id="stackRegion" b-text="stackRegionText"></small>
+<small id="stackMeta" b-text="stackMetaText"></small>
+</div>
+<div class="stackControlsPanel">
+<div class="jobHead"><b>Stack operations</b><small>Push/pop 4 B words · enter/leave an aligned frame</small></div>
+<div class="stackControls">
+<label>32-bit word (0–2147483647) <input id="stackValue" type="text" inputmode="numeric" maxlength="10" value="42" spellcheck="false" b-bind:value="stackValueInput" /></label>
+<button id="stackPush" type="button" b-on:click="stack_push_value">Push</button>
+<button id="stackPop" type="button" b-on:click="stack_pop_value">Pop</button>
+<button id="stackEnter" type="button" b-on:click="stack_enter_frame">Enter frame</button>
+<button id="stackLeave" type="button" b-on:click="stack_leave_frame">Leave frame</button>
+</div>
+<div class="stackEventText"><small>Last event</small><span id="stackLastEvent" b-text="stackLastEventText"></span></div>
+<div class="stackNotice" id="stackNotice" role="status" b-class="{ 'fault': stackHasFault }" b-show="stackNotice != ''" b-text="stackNotice"></div>
+</div>
+<div class="stackFramePanel" b-attr="data-stack-pointer: stack_pointer">
+<div class="jobHead"><b>Frames &amp; slots</b><small id="stackFrameSummary" b-text="stackFrameSummary"></small></div>
+<div class="stackLegend" aria-label="Stack frame states">
+<span><i class="stackDot observed"></i>observed</span>
+<span><i class="stackDot inferred"></i>inferred</span>
+<span><i class="stackDot current"></i>current SP</span>
+</div>
+<div class="stackList" id="stackList" aria-label="Stack frames">
+<div b-each:row="stack_view_rows" b-key="row.id">
+<div class="stackRow" b-class="{ 'observed': row.observed, 'inferred': row.inferred, 'current': row.current }" b-attr="title: row.title">
+<span class="stackAddress" b-text="row.addressText"></span>
+<span class="stackRowMain"><b b-text="row.label"></b><small b-text="row.valueText"></small></span>
+<span class="stackRowTags"><em class="stackKind" b-text="row.kindText"></em><em class="stackCurrentTag" b-show="row.current">SP</em></span>
+</div>
+</div>
+</div>
+<small class="stackHint">Rows run from higher to lower addresses. The live pointer gets the orange SP edge; inferred entries stay visually distinct from observed frames.</small>
+</div>
+<div class="stackFramePanel" aria-label="Stack event summary">
+<div class="jobHead"><b>Pointer state</b><small>Live summary</small></div>
+<div class="stackCounts"><span><b id="stackObservedCount" b-text="stackObservedCount"></b> observed</span><span><b id="stackInferredCount" b-text="stackInferredCount"></b> inferred</span><span><b id="stackByteCount" b-text="stack_regionLength"></b> mapped bytes</span></div>
+<small class="stackHint">Every successful operation returns a new immutable snapshot. Rejected operations return no delta, so the live pointer, bytes, initialization flags and observed frames stay exactly as they were.</small>
+</div>
+</article>
 </aside>
 </div>
 <button id="viewportResize" hidden b-window:resize="viewport_resize(document.getElementById('drop').clientHeight)"></button>
@@ -5631,5 +5999,66 @@ summary{font-size:17px;font-weight:650;cursor:pointer}
 .inspectFieldRow{grid-template-columns:14px minmax(0,1fr) auto}
 .inspectFieldValue{grid-column:2 / 4;justify-self:start;max-width:100%}
 .inspectFieldRow button{grid-column:auto;justify-self:end}
+}
+/* MEM-008: stack visualizer */
+.stackLab{display:grid;gap:10px;min-width:0;max-width:100%}
+.stackHead{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.stackHead h2{margin:2px 0;font-size:17px}
+.stackHead small{display:block;font:11px/1.4 var(--mono);color:#aebdce;overflow-wrap:anywhere}
+.stackHead .eyebrow{font:700 10px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--accent)}
+.stackHeadTools{display:flex;flex-wrap:wrap;gap:5px}
+.stackHeadTools button,.stackControls button{background:#252b34;border:1px solid #3a4452;color:#e8eef7;min-height:32px;padding:4px 8px;font-size:11px;border-radius:6px}
+.stackHeadTools button:hover,.stackControls button:hover{background:#303845}
+#stackPush{border-color:#478d78;background:#163a31;color:#c2ffec}
+#stackAlignProbe{border-color:#6a4c2e;background:#2a1e15;color:#ffc489}
+.stackProfiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:5px;min-width:0}
+.stackProfileBtn{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:2px;min-width:0;min-height:46px;padding:6px 7px;background:#1d222a;border:1px solid #37404d;color:#e6edf7;border-radius:7px}
+.stackProfileBtn b{font-size:12px;overflow-wrap:anywhere}
+.stackProfileBtn small{font-size:9px;line-height:1.25;color:#afbdd0;text-align:left}
+.stackProfileBtn.chosen{border-color:var(--mint);background:#15332d;color:#f4fffc}
+.stackPointerBox,.stackControlsPanel,.stackFramePanel{min-width:0;border:1px solid #303744;border-radius:10px;padding:10px;background:#12151a;display:grid;gap:8px;align-content:start}
+.stackPointerBox{gap:5px;background:#121c22;border-color:#304555}
+.stackPointerLabel{display:flex;align-items:center;gap:6px;font:10px var(--mono);text-transform:uppercase;letter-spacing:.08em;color:#8fa3b4}
+.stackPointerLabel i{margin:0;background:var(--accent);box-shadow:0 0 8px #ff8a4c77}
+.stackPointerBox strong{font:700 16px/1.35 var(--mono);color:#c5f7ea;overflow-wrap:anywhere}
+.stackPointerBox small{font:10px/1.45 var(--mono);color:#a9c6cf;overflow-wrap:anywhere}
+.stackControls{display:flex;flex-wrap:wrap;align-items:flex-end;gap:6px;min-width:0}
+.stackControls label{display:grid;gap:4px;font:10px var(--mono);color:#aebdce;min-width:96px;flex:1 1 96px}
+.stackControls input{width:100%;min-width:0;background:#0e141a;border:1px solid #3b4757;border-radius:6px;color:#f1f6fb;font:12px var(--mono);padding:6px 7px}
+.stackEventText{display:grid;gap:2px;padding:6px 7px;border:1px solid #293846;border-radius:7px;background:#0f151b}
+.stackEventText small{font:9px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:#8799aa}
+.stackEventText span{font:10px/1.45 var(--mono);color:#c4d9e6;overflow-wrap:anywhere}
+.stackNotice{font:11px/1.45 var(--mono);color:#bff7e9;background:#13251f;border:1px solid #2f5b4c;border-radius:8px;padding:7px 8px;overflow-wrap:anywhere}
+.stackNotice.fault{color:#ffc489;background:#2b1e17;border-color:#7d5636}
+.stackLegend{display:flex;flex-wrap:wrap;gap:8px;font:9px var(--mono);color:#aab9c9}
+.stackLegend span{display:flex;align-items:center;gap:4px}
+.stackDot{display:inline-block;width:9px;height:9px;border-radius:50%;border:1px solid #4b5c6c;background:#1a2630}
+.stackDot.observed{background:#1f8a72;border-color:#8ff5db}
+.stackDot.inferred{background:#5a4125;border-color:#ffc489;border-style:dashed}
+.stackDot.current{background:var(--accent);border-color:#ffd0ad}
+.stackList{display:grid;gap:5px;max-height:250px;overflow:auto;padding:2px;border:1px solid #293744;border-radius:8px;background:#0c1116;min-width:0;scrollbar-width:thin}
+.stackRow{display:grid;grid-template-columns:minmax(58px,auto) minmax(0,1fr) auto;gap:7px;align-items:center;padding:6px 7px;border:1px solid #2e3a46;border-radius:7px;background:#141b22;min-width:0}
+.stackRow.observed{border-color:#356e60;background:#132923}
+.stackRow.inferred{border-style:dashed;border-color:#7a5c37;background:#231c15}
+.stackRow.current{box-shadow:inset 3px 0 var(--accent);border-color:#cf7e4c}
+.stackAddress{font:700 10px var(--mono);color:#d5fff4;overflow-wrap:anywhere}
+.stackRowMain{min-width:0;display:grid;gap:1px}
+.stackRowMain b{font:700 11px/1.3 system-ui;color:#f2f8fc;overflow-wrap:anywhere}
+.stackRowMain small{font:10px/1.35 var(--mono);color:#aebfd0;overflow-wrap:anywhere}
+.stackRowTags{display:flex;align-items:center;gap:4px;flex-wrap:wrap;justify-content:flex-end}
+.stackKind{font:700 8px var(--mono);letter-spacing:.06em;text-transform:uppercase;color:#d4b58e;background:#2d2218;border:1px solid #604a33;border-radius:999px;padding:2px 5px}
+.stackRow.observed .stackKind{color:#a8f4e1;background:#15352e;border-color:#377366}
+.stackCurrentTag{font:700 8px var(--mono);color:#18120e;background:var(--accent);border-radius:999px;padding:2px 5px}
+.stackCounts{display:flex;flex-wrap:wrap;gap:6px;font:10px var(--mono);color:#aebdce}
+.stackCounts span{display:flex;align-items:baseline;gap:4px;padding:5px 7px;border:1px solid #2d3b48;border-radius:6px;background:#10171d}
+.stackCounts b{font:700 13px var(--mono);color:#9ff3dc}
+.stackHint{font:10px/1.4 var(--mono);color:#9fb1c4;overflow-wrap:anywhere}
+@media(max-width:740px){.stackHeadTools{width:100%}.stackHeadTools button{flex:1 1 auto}}
+@media(max-width:480px){
+.stackProfiles{grid-template-columns:1fr}
+.stackProfileBtn{min-height:40px}
+.stackRow{grid-template-columns:minmax(52px,auto) minmax(0,1fr)}
+.stackRowTags{grid-column:1 / -1;justify-content:flex-start}
+.stackList{max-height:220px}
 }
 </style>

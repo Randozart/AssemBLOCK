@@ -1,0 +1,676 @@
+// MEM-008: profile-defined stack regions, pointers, growth direction,
+// alignment and observed/inferred frame markers. Operations return a flat
+// immutable result (or fault) and never mutate the input machine; faulted
+// operations preserve pointer, bytes, initialization and observed frames.
+import { to_string } from "std/string";
+
+struct StackProfile {
+    id: Int;
+    name: String;
+    pointerName: String;
+    framePointerName: String;
+    regionId: String;
+    regionStart: Int;
+    regionLength: Int;
+    direction: Int;
+    alignment: Int;
+    valueWidth: Int;
+    initialPointer: Int;
+    initialReturnAddress: Int;
+    known: Bool;
+};
+
+struct StackFrame {
+    id: String;
+    label: String;
+    address: Int;
+    size: Int;
+    value: Int;
+    observed: Bool;
+    depth: Int;
+    kind: String;
+};
+
+struct StackMachine {
+    pointer: Int;
+    regionStart: Int;
+    regionLength: Int;
+    direction: Int;
+    alignment: Int;
+    bytes: List<Int>;
+    initialized: List<Bool>;
+    observed: List<StackFrame>;
+};
+
+struct StackOp {
+    kind: String;
+    value: Int;
+    frameId: String;
+    frameSize: Int;
+    returnAddress: Int;
+};
+
+struct StackEventResult {
+    pointerBefore: Int;
+    pointerAfter: Int;
+    bytes: List<Int>;
+    initialized: List<Bool>;
+    observed: List<StackFrame>;
+    frame: StackFrame;
+    value: Int;
+    deltaAddress: Int;
+    deltaWidth: Int;
+    deltaBefore: List<Int>;
+    deltaAfter: List<Int>;
+    ok: Bool;
+    fault: String;
+    message: String;
+    kind: String;
+};
+
+struct StackRow {
+    id: String;
+    address: Int;
+    addressText: String;
+    value: Int;
+    valueText: String;
+    label: String;
+    kindText: String;
+    observed: Bool;
+    inferred: Bool;
+    current: Bool;
+    title: String;
+};
+
+defn stackProfile(profile: Int) -> StackProfile {
+    when profile == 0 {
+        term StackProfile {
+            id: 0, name: "Portable", pointerName: "sp", framePointerName: "fp",
+            regionId: "portable-stack", regionStart: 32512, regionLength: 256,
+            direction: 0 - 1, alignment: 8, valueWidth: 4,
+            initialPointer: 32760, initialReturnAddress: 4198400, known: true,
+        };
+    };
+    when profile == 1 {
+        term StackProfile {
+            id: 1, name: "AArch64", pointerName: "sp", framePointerName: "x29",
+            regionId: "aarch64-stack", regionStart: 32512, regionLength: 256,
+            direction: 0 - 1, alignment: 16, valueWidth: 4,
+            initialPointer: 32752, initialReturnAddress: 4198400, known: true,
+        };
+    };
+    when profile == 2 {
+        term StackProfile {
+            id: 2, name: "RV64", pointerName: "sp", framePointerName: "s0",
+            regionId: "rv64-stack", regionStart: 32512, regionLength: 256,
+            direction: 0 - 1, alignment: 16, valueWidth: 4,
+            initialPointer: 32752, initialReturnAddress: 4198400, known: true,
+        };
+    };
+    term StackProfile {
+        id: profile, name: "Unknown", pointerName: "sp", framePointerName: "",
+        regionId: "", regionStart: 0, regionLength: 0, direction: 0,
+        alignment: 0, valueWidth: 0, initialPointer: 0,
+        initialReturnAddress: 0, known: false,
+    };
+};
+
+defn stackHexDigit(value: Int) -> String {
+    term match value {
+        0 => "0", 1 => "1", 2 => "2", 3 => "3",
+        4 => "4", 5 => "5", 6 => "6", 7 => "7",
+        8 => "8", 9 => "9", 10 => "A", 11 => "B",
+        12 => "C", 13 => "D", 14 => "E", _ => "F",
+    };
+};
+
+defn stackHex(value: Int) -> String {
+    when value == 0 { term "0"; };
+    let text: String = "";
+    let started: Bool = false;
+    let current: Int = value;
+    when current < 0 { current = 0; };
+    foreach i in 0..16 {
+        let shift: Int = (15 - i) * 4;
+        let nibble: Int = (current >> shift) & 15;
+        when nibble != 0 || started {
+            text = text + stackHexDigit(nibble);
+            started = true;
+        };
+    };
+    when !started { term "0"; };
+    term text;
+};
+
+defn stackEmptyFrame() -> StackFrame {
+    term StackFrame {
+        id: "", label: "", address: 0, size: 0, value: 0,
+        observed: false, depth: 0, kind: "",
+    };
+};
+
+defn stackEmptyMachine() -> StackMachine {
+    let bytes: List<Int> = [];
+    let initialized: List<Bool> = [];
+    let nextFrames: List<StackFrame> = [];
+    term StackMachine {
+        pointer: 0, regionStart: 0, regionLength: 0, direction: 0,
+        alignment: 0, bytes: bytes, initialized: initialized, observed: nextFrames,
+    };
+};
+
+defn stackEmptyResult(kind: String) -> StackEventResult {
+    let emptyBytes: List<Int> = [];
+    let emptyInit: List<Bool> = [];
+    let emptyFrames: List<StackFrame> = [];
+    term StackEventResult {
+        pointerBefore: 0, pointerAfter: 0,
+        bytes: emptyBytes, initialized: emptyInit, observed: emptyFrames,
+        frame: stackEmptyFrame(), value: 0,
+        deltaAddress: 0, deltaWidth: 0, deltaBefore: emptyBytes, deltaAfter: emptyBytes,
+        ok: false, fault: "", message: "", kind: kind,
+    };
+};
+
+// Stack words remain four bytes wide. The portable web target lowers Briev
+// Int to signed i32, so this lab accepts the non-negative range shared by
+// native tests and the browser rather than relying on an unsigned 32-bit
+// literal that would wrap to -1 in WASM.
+defn stackValueFits(value: Int) -> Bool {
+    term value >= 0 && value <= 2147483647;
+};
+
+defn stackWordBytes(value: Int) -> List<Int> {
+    let bytes: List<Int> = [];
+    foreach i in 0..4 {
+        bytes <- (value >> (i * 8)) & 255;
+    };
+    term bytes;
+};
+
+defn stackWriteWord(bytes: List<Int>, offset: Int, value: Int) -> List<Int> {
+    let result: List<Int> = [];
+    foreach i in 0..bytes::Length {
+        when i >= offset && i < offset + 4 {
+            result <- (value >> ((i - offset) * 8)) & 255;
+        };
+        when i < offset || i >= offset + 4 { result <- bytes[i]; };
+    };
+    term result;
+};
+
+defn stackMarkInitialized(items: List<Bool>, offset: Int, width: Int) -> List<Bool> {
+    let result: List<Bool> = [];
+    foreach i in 0..items::Length {
+        when i >= offset && i < offset + width { result <- true; };
+        when i < offset || i >= offset + width { result <- items[i]; };
+    };
+    term result;
+};
+
+defn stackDecodeWord(bytes: List<Int>, offset: Int) -> Int {
+    when offset < 0 || offset + 4 > bytes::Length { term 0; };
+    term bytes[offset]
+        + (bytes[offset + 1] << 8)
+        + (bytes[offset + 2] << 16)
+        + (bytes[offset + 3] << 24);
+};
+
+defn stackReadBytes(bytes: List<Int>, offset: Int, width: Int) -> List<Int> {
+    let result: List<Int> = [];
+    foreach i in 0..width {
+        let index: Int = offset + i;
+        when index >= 0 && index < bytes::Length { result <- bytes[index]; };
+        when index < 0 || index >= bytes::Length { result <- 0; };
+    };
+    term result;
+};
+
+defn stackIsInitialized(
+    initialized: List<Bool>,
+    offset: Int,
+    width: Int
+) -> Bool {
+    when offset < 0 || offset + width > initialized::Length { term false; };
+    foreach i in 0..width {
+        when !initialized[offset + i] { term false; };
+    };
+    term true;
+};
+
+defn stackRegionEnd(machine: StackMachine) -> Int {
+    term machine.regionStart + machine.regionLength;
+};
+
+defn stackContains(machine: StackMachine, address: Int, width: Int) -> Bool {
+    when width <= 0 || machine.regionLength <= 0 { term false; };
+    when address < machine.regionStart { term false; };
+    term address + width <= stackRegionEnd(machine);
+};
+
+// New machines include one pre-existing initialized caller return slot at the
+// initial stack pointer. It has no observed frame record, so it is rendered
+// as an inferred frame until an operation claims that slot.
+defn newStackMachine(profile: Int) -> StackMachine {
+    let info: StackProfile = stackProfile(profile);
+    when !info.known { term stackEmptyMachine(); };
+    let bytes: List<Int> = [];
+    let initialized: List<Bool> = [];
+    foreach i in 0..info.regionLength {
+        bytes <- 0;
+        initialized <- false;
+    };
+    let offset: Int = info.initialPointer - info.regionStart;
+    when offset >= 0 && offset + 4 <= bytes::Length {
+        bytes = stackWriteWord(bytes, offset, info.initialReturnAddress);
+        initialized = stackMarkInitialized(initialized, offset, 4);
+    };
+    let nextFrames: List<StackFrame> = [];
+    term StackMachine {
+        pointer: info.initialPointer,
+        regionStart: info.regionStart,
+        regionLength: info.regionLength,
+        direction: info.direction,
+        alignment: info.alignment,
+        bytes: bytes,
+        initialized: initialized,
+        observed: nextFrames,
+    };
+};
+
+defn stackFaultResult(
+    machine: StackMachine,
+    code: String,
+    message: String,
+    kind: String
+) -> StackEventResult {
+    let emptyBytes: List<Int> = [];
+    term StackEventResult {
+        pointerBefore: machine.pointer,
+        pointerAfter: machine.pointer,
+        bytes: machine.bytes,
+        initialized: machine.initialized,
+        observed: machine.observed,
+        frame: stackEmptyFrame(),
+        value: 0,
+        deltaAddress: 0,
+        deltaWidth: 0,
+        deltaBefore: emptyBytes,
+        deltaAfter: emptyBytes,
+        ok: false,
+        fault: code,
+        message: message,
+        kind: kind,
+    };
+};
+
+defn stackOkResult(
+    machine: StackMachine,
+    pointerAfter: Int,
+    bytes: List<Int>,
+    initialized: List<Bool>,
+    observed: List<StackFrame>,
+    frame: StackFrame,
+    value: Int,
+    deltaAddress: Int,
+    deltaBefore: List<Int>,
+    deltaAfter: List<Int>,
+    message: String,
+    kind: String
+) -> StackEventResult {
+    let deltaWidth: Int = match deltaAfter::Length {
+        0 => 0,
+        _ => deltaAfter::Length,
+    };
+    let deltaWidthActual: Int = match deltaBefore::Length {
+        4 => 4,
+        _ => deltaWidth,
+    };
+    term StackEventResult {
+        pointerBefore: machine.pointer,
+        pointerAfter: pointerAfter,
+        bytes: bytes,
+        initialized: initialized,
+        observed: observed,
+        frame: frame,
+        value: value,
+        deltaAddress: deltaAddress,
+        deltaWidth: deltaWidthActual,
+        deltaBefore: deltaBefore,
+        deltaAfter: deltaAfter,
+        ok: true,
+        fault: "",
+        message: message,
+        kind: kind,
+    };
+};
+
+defn stackPush(profile: Int, machine: StackMachine, value: Int) -> StackEventResult {
+    let info: StackProfile = stackProfile(profile);
+    when !info.known {
+        term stackFaultResult(machine, "unknown-profile", "Unknown stack profile.", "push");
+    };
+    when !stackValueFits(value) {
+        term stackFaultResult(machine, "invalid-stack-value", "A stack value must fit 32 bits.", "push");
+    };
+    when machine.alignment <= 0 || machine.pointer % machine.alignment != 0 {
+        term stackFaultResult(machine, "bad-alignment", "The stack pointer is not aligned for this profile.", "push");
+    };
+    let address: Int = machine.pointer + machine.direction * machine.alignment;
+    when !stackContains(machine, address, machine.alignment) {
+        term stackFaultResult(machine, "stack-overflow", "The next stack slot would leave the mapped stack region.", "push");
+    };
+    when !stackContains(machine, address, info.valueWidth) {
+        term stackFaultResult(machine, "stack-overflow", "The value would leave the mapped stack region.", "push");
+    };
+    let offset: Int = address - machine.regionStart;
+    let before: List<Int> = stackReadBytes(machine.bytes, offset, info.valueWidth);
+    let after: List<Int> = stackWordBytes(value);
+    let nextBytes: List<Int> = stackWriteWord(machine.bytes, offset, value);
+    let nextInitialized: List<Bool> = stackMarkInitialized(
+        machine.initialized, offset, info.valueWidth
+    );
+    let frame: StackFrame = StackFrame {
+        id: "push-" + to_string(machine.observed::Length + 1) + "-" + stackHex(address),
+        label: "push " + to_string(value),
+        address: address,
+        size: info.valueWidth,
+        value: value,
+        observed: true,
+        depth: machine.observed::Length + 1,
+        kind: "push",
+    };
+    let nextFrames: List<StackFrame> = [];
+    foreach existing in machine.observed { nextFrames <- existing; };
+    nextFrames <- frame;
+    let message: String = "Pushed " + to_string(value) + " at 0x" + stackHex(address)
+        + " · sp 0x" + stackHex(machine.pointer) + " → 0x" + stackHex(address);
+    term stackOkResult(
+        machine, address, nextBytes, nextInitialized, nextFrames,
+        frame, value, address, before, after, message, "push"
+    );
+};
+
+defn stackPop(profile: Int, machine: StackMachine) -> StackEventResult {
+    let info: StackProfile = stackProfile(profile);
+    when !info.known {
+        term stackFaultResult(machine, "unknown-profile", "Unknown stack profile.", "pop");
+    };
+    when machine.observed::Length == 0 {
+        term stackFaultResult(machine, "stack-underflow", "The observed stack is empty.", "pop");
+    };
+    let top: StackFrame = machine.observed[machine.observed::Length - 1];
+    when top.kind != "push" {
+        term stackFaultResult(machine, "frame-active", "Leave the top frame before popping values.", "pop");
+    };
+    when machine.alignment <= 0 || machine.pointer % machine.alignment != 0 {
+        term stackFaultResult(machine, "bad-alignment", "The stack pointer is not aligned for this profile.", "pop");
+    };
+    let offset: Int = machine.pointer - machine.regionStart;
+    when !stackContains(machine, machine.pointer, info.valueWidth)
+        || !stackIsInitialized(machine.initialized, offset, info.valueWidth) {
+        term stackFaultResult(machine, "uninitialized-stack", "The top stack slot is not initialized.", "pop");
+    };
+    let value: Int = stackDecodeWord(machine.bytes, offset);
+    let pointerAfter: Int = machine.pointer - machine.direction * machine.alignment;
+    when pointerAfter < machine.regionStart || pointerAfter > stackRegionEnd(machine) {
+        term stackFaultResult(machine, "stack-underflow", "The pop would leave the mapped stack region.", "pop");
+    };
+    let nextFrames: List<StackFrame> = [];
+    foreach i in 0..(machine.observed::Length - 1) { nextFrames <- machine.observed[i]; };
+    let empty: List<Int> = [];
+    let message: String = "Popped " + to_string(value) + " from 0x" + stackHex(machine.pointer)
+        + " · sp 0x" + stackHex(machine.pointer) + " → 0x" + stackHex(pointerAfter);
+    term stackOkResult(
+        machine, pointerAfter, machine.bytes, machine.initialized, nextFrames,
+        top, value, machine.pointer, empty, empty, message, "pop"
+    );
+};
+
+defn stackEnterFrame(
+    profile: Int,
+    machine: StackMachine,
+    operation: StackOp
+) -> StackEventResult {
+    let info: StackProfile = stackProfile(profile);
+    when !info.known {
+        term stackFaultResult(machine, "unknown-profile", "Unknown stack profile.", "enter");
+    };
+    when operation.frameSize <= 0 {
+        term stackFaultResult(machine, "invalid-frame-size", "A stack frame needs a positive byte size.", "enter");
+    };
+    when machine.alignment <= 0 || machine.pointer % machine.alignment != 0
+        || operation.frameSize % machine.alignment != 0 {
+        term stackFaultResult(machine, "bad-alignment", "The frame size and stack pointer must match profile alignment.", "enter");
+    };
+    let address: Int = machine.pointer + machine.direction * operation.frameSize;
+    when address < machine.regionStart || address > stackRegionEnd(machine)
+        || !stackContains(machine, address, info.valueWidth) {
+        term stackFaultResult(machine, "stack-overflow", "The frame would leave the mapped stack region.", "enter");
+    };
+    when !stackValueFits(operation.returnAddress) {
+        term stackFaultResult(machine, "invalid-return-address", "A frame return marker must fit 32 bits.", "enter");
+    };
+    let offset: Int = address - machine.regionStart;
+    let before: List<Int> = stackReadBytes(machine.bytes, offset, info.valueWidth);
+    let after: List<Int> = stackWordBytes(operation.returnAddress);
+    let nextBytes: List<Int> = stackWriteWord(machine.bytes, offset, operation.returnAddress);
+    let nextInitialized: List<Bool> = stackMarkInitialized(
+        machine.initialized, offset, info.valueWidth
+    );
+    let label: String = match operation.frameId::Length {
+        0 => "frame " + to_string(machine.observed::Length + 1),
+        _ => operation.frameId,
+    };
+    let frame: StackFrame = StackFrame {
+        id: "frame-" + to_string(machine.observed::Length + 1) + "-" + stackHex(address),
+        label: label + " · " + to_string(operation.frameSize) + " B",
+        address: address,
+        size: operation.frameSize,
+        value: operation.returnAddress,
+        observed: true,
+        depth: machine.observed::Length + 1,
+        kind: "frame",
+    };
+    let nextFrames: List<StackFrame> = [];
+    foreach existing in machine.observed { nextFrames <- existing; };
+    nextFrames <- frame;
+    let message: String = "Entered " + label + " · " + to_string(operation.frameSize)
+        + " B · sp 0x" + stackHex(machine.pointer) + " → 0x" + stackHex(address);
+    term stackOkResult(
+        machine, address, nextBytes, nextInitialized, nextFrames,
+        frame, operation.returnAddress, address, before, after, message, "enter"
+    );
+};
+
+defn stackLeaveFrame(profile: Int, machine: StackMachine) -> StackEventResult {
+    let info: StackProfile = stackProfile(profile);
+    when !info.known {
+        term stackFaultResult(machine, "unknown-profile", "Unknown stack profile.", "leave");
+    };
+    when machine.observed::Length == 0 {
+        term stackFaultResult(machine, "stack-underflow", "There is no observed frame to leave.", "leave");
+    };
+    let top: StackFrame = machine.observed[machine.observed::Length - 1];
+    when top.kind != "frame" {
+        term stackFaultResult(machine, "frame-not-active", "The top observed entry is a pushed value, not a frame.", "leave");
+    };
+    let pointerAfter: Int = machine.pointer - machine.direction * top.size;
+    when pointerAfter < machine.regionStart || pointerAfter > stackRegionEnd(machine) {
+        term stackFaultResult(machine, "stack-underflow", "Leaving the frame would leave the stack region.", "leave");
+    };
+    let nextFrames: List<StackFrame> = [];
+    foreach i in 0..(machine.observed::Length - 1) { nextFrames <- machine.observed[i]; };
+    let empty: List<Int> = [];
+    let message: String = "Left " + top.label + " · sp 0x" + stackHex(machine.pointer)
+        + " → 0x" + stackHex(pointerAfter);
+    term stackOkResult(
+        machine, pointerAfter, machine.bytes, machine.initialized, nextFrames,
+        top, top.value, machine.pointer, empty, empty, message, "leave"
+    );
+};
+
+defn stackCoveredByObserved(observed: List<StackFrame>, address: Int) -> Bool {
+    foreach frame in observed {
+        let size: Int = match frame.size {
+            0 => 4,
+            _ => frame.size,
+        };
+        when address >= frame.address && address < frame.address + size { term true; };
+    };
+    term false;
+};
+
+defn stackInferFrames(
+    profile: Int,
+    machine: StackMachine
+) -> List<StackFrame> {
+    let info: StackProfile = stackProfile(profile);
+    let frames: List<StackFrame> = [];
+    when !info.known || machine.alignment <= 0 || machine.regionLength < 4 { term frames; };
+    let regionEnd: Int = stackRegionEnd(machine);
+    let scanStart: Int = regionStartForScan(machine);
+    let scanEnd: Int = regionEndForScan(machine, regionEnd);
+    when scanEnd <= scanStart { term frames; };
+    let slotCount: Int = (scanEnd - scanStart) / machine.alignment;
+    foreach k in 0..slotCount {
+        let address: Int = scanStart + k * machine.alignment;
+        when address + 4 <= scanEnd && !stackCoveredByObserved(machine.observed, address) {
+            let offset: Int = address - machine.regionStart;
+            when stackIsInitialized(machine.initialized, offset, 4) {
+                let value: Int = stackDecodeWord(machine.bytes, offset);
+                frames <- StackFrame {
+                    id: "inferred-" + stackHex(address),
+                    label: "inferred saved slot",
+                    address: address,
+                    size: 4,
+                    value: value,
+                    observed: false,
+                    depth: 0,
+                    kind: "inferred",
+                };
+            };
+        };
+    };
+    term frames;
+};
+
+defn regionStartForScan(machine: StackMachine) -> Int {
+    when machine.direction < 0 { term machine.pointer; };
+    term machine.regionStart;
+};
+
+defn regionEndForScan(machine: StackMachine, regionEnd: Int) -> Int {
+    when machine.direction < 0 { term regionEnd; };
+    term machine.pointer + 4;
+};
+
+defn stackSortFrames(frames: List<StackFrame>) -> List<StackFrame> {
+    let result: List<StackFrame> = [];
+    foreach frame in frames {
+        let inserted: Bool = false;
+        let next: List<StackFrame> = [];
+        foreach existing in result {
+            when !inserted && frame.address < existing.address {
+                next <- frame;
+                inserted = true;
+            };
+            next <- existing;
+        };
+        when !inserted { next <- frame; };
+        result = next;
+    };
+    term result;
+};
+
+// Return the live observed markers plus inferred initialized slots not claimed
+// by an observed frame, sorted from the stack top toward higher addresses.
+defn stackFrames(profile: Int, machine: StackMachine) -> List<StackFrame> {
+    let combined: List<StackFrame> = [];
+    foreach frame in machine.observed { combined <- frame; };
+    let inferred: List<StackFrame> = stackInferFrames(profile, machine);
+    foreach frame in inferred { combined <- frame; };
+    term stackSortFrames(combined);
+};
+
+defn stackRows(profile: Int, machine: StackMachine) -> List<StackRow> {
+    let frames: List<StackFrame> = stackFrames(profile, machine);
+    let rows: List<StackRow> = [];
+    let hasCurrent: Bool = false;
+    foreach frame in frames {
+        let current: Bool = frame.address == machine.pointer;
+        when current { hasCurrent = true; };
+        let kindText: String = match frame.observed {
+            true => frame.kind,
+            false => "inferred",
+        };
+        let valueText: String = "0x" + stackHex(frame.value)
+            + " (" + to_string(frame.value) + ")";
+        let title: String = frame.label + " · 0x" + stackHex(frame.address)
+            + " · " + to_string(frame.size) + " B · " + kindText;
+        rows <- StackRow {
+            id: frame.id,
+            address: frame.address,
+            addressText: "0x" + stackHex(frame.address),
+            value: frame.value,
+            valueText: valueText,
+            label: frame.label,
+            kindText: kindText,
+            observed: frame.observed,
+            inferred: !frame.observed,
+            current: current,
+            title: title,
+        };
+    };
+    when !hasCurrent {
+        rows <- StackRow {
+            id: "sp-" + to_string(machine.pointer),
+            address: machine.pointer,
+            addressText: "0x" + stackHex(machine.pointer),
+            value: 0,
+            valueText: "—",
+            label: "empty stack pointer",
+            kindText: "pointer",
+            observed: false,
+            inferred: false,
+            current: true,
+            title: "current stack pointer",
+        };
+    };
+    let ordered: List<StackRow> = [];
+    when machine.direction < 0 {
+        foreach i in 0..rows::Length {
+            ordered <- rows[rows::Length - 1 - i];
+        };
+        term ordered;
+    };
+    term rows;
+};
+
+defn stackEvent(
+    profile: Int,
+    operation: StackOp,
+    machine: StackMachine
+) -> StackEventResult {
+    when !stackProfile(profile).known {
+        term stackFaultResult(machine, "unknown-profile", "Unknown stack profile.", operation.kind);
+    };
+    when operation.kind == "push" {
+        term stackPush(profile, machine, operation.value);
+    };
+    when operation.kind == "pop" {
+        term stackPop(profile, machine);
+    };
+    when operation.kind == "enter" {
+        term stackEnterFrame(profile, machine, operation);
+    };
+    when operation.kind == "leave" {
+        term stackLeaveFrame(profile, machine);
+    };
+    term stackFaultResult(
+        machine,
+        "unknown-stack-operation",
+        "Unknown stack operation '" + operation.kind + "'.",
+        operation.kind
+    );
+};

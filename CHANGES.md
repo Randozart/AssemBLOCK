@@ -36,3 +36,11 @@ bounded memory execution with exact record-preservation tests.
 ## 2026-12-19 10:40 CET
 
 Added MEM-007 memory inspector: pure windowed byte cells with zero/value/unknown/unmapped states, typed field offsets and pointer navigation, committed read/write event highlights, guest 7 hunger jump to byte 89 with one-byte saturating update, and scroll-safe responsive UI.
+
+## 2026-12-19 12:00 CET
+
+Added MEM-008 stack visualization: profile-defined stack regions and pointers
+for Portable, AArch64 and RV64; pure atomic push/pop/frame operations with
+aligned little-endian words; observed versus inferred frame markers; fault
+preservation; focused engine tests; and a responsive Developer Stack visualizer
+with profile selection, reset, bad-alignment probing and internal scrolling.

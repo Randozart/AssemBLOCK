@@ -1,0 +1,445 @@
+// MEM-008: profile-defined stack engine tests. They cover pointer/alignment
+// growth, observed versus inferred frames, push/pop/frame round trips and
+// fault preservation across every rejected operation path.
+import {
+    StackEventResult,
+    StackFrame,
+    StackMachine,
+    StackOp,
+    StackProfile,
+    StackRow,
+    newStackMachine,
+    stackEvent,
+    stackFrames,
+    stackProfile,
+    stackRows
+} from "../src/stack.bv";
+
+defn stackOp(kind: String) -> StackOp {
+    term StackOp {
+        kind: kind, value: 0, frameId: "", frameSize: 0, returnAddress: 0,
+    };
+};
+
+defn pushOp(value: Int) -> StackOp {
+    term StackOp {
+        kind: "push", value: value, frameId: "", frameSize: 0, returnAddress: 0,
+    };
+};
+
+defn enterOp(frameId: String, frameSize: Int) -> StackOp {
+    term StackOp {
+        kind: "enter", value: 0, frameId: frameId,
+        frameSize: frameSize, returnAddress: 4198400,
+    };
+};
+
+defn machineOf(result: StackEventResult) -> StackMachine {
+    term StackMachine {
+        pointer: result.pointerAfter,
+        regionStart: 0,
+        regionLength: 0,
+        direction: 0,
+        alignment: 0,
+        bytes: result.bytes,
+        initialized: result.initialized,
+        observed: result.observed,
+    };
+};
+
+defn machineMeta(result: StackEventResult, source: StackMachine) -> StackMachine {
+    term StackMachine {
+        pointer: result.pointerAfter,
+        regionStart: source.regionStart,
+        regionLength: source.regionLength,
+        direction: source.direction,
+        alignment: source.alignment,
+        bytes: result.bytes,
+        initialized: result.initialized,
+        observed: result.observed,
+    };
+};
+
+defn sameMachine(left: StackMachine, right: StackMachine) -> Bool {
+    when left.pointer != right.pointer { term false; };
+    when left.regionStart != right.regionStart { term false; };
+    when left.regionLength != right.regionLength { term false; };
+    when left.direction != right.direction { term false; };
+    when left.alignment != right.alignment { term false; };
+    when left.bytes::Length != right.bytes::Length { term false; };
+    foreach i in 0..left.bytes::Length {
+        when left.bytes[i] != right.bytes[i] { term false; };
+    };
+    when left.initialized::Length != right.initialized::Length { term false; };
+    foreach i in 0..left.initialized::Length {
+        when left.initialized[i] != right.initialized[i] { term false; };
+    };
+    when left.observed::Length != right.observed::Length { term false; };
+    term true;
+};
+
+defn withPointer(machine: StackMachine, pointer: Int) -> StackMachine {
+    term StackMachine {
+        pointer: pointer,
+        regionStart: machine.regionStart,
+        regionLength: machine.regionLength,
+        direction: machine.direction,
+        alignment: machine.alignment,
+        bytes: machine.bytes,
+        initialized: machine.initialized,
+        observed: machine.observed,
+    };
+};
+
+defn withoutInitialized(machine: StackMachine, address: Int, width: Int) -> StackMachine {
+    let flags: List<Bool> = [];
+    foreach i in 0..machine.initialized::Length {
+        let relative: Int = machine.regionStart + i;
+        let cleared: Bool = machine.initialized[i]
+            && !(relative >= address && relative < address + width);
+        flags <- cleared;
+    };
+    term StackMachine {
+        pointer: machine.pointer,
+        regionStart: machine.regionStart,
+        regionLength: machine.regionLength,
+        direction: machine.direction,
+        alignment: machine.alignment,
+        bytes: machine.bytes,
+        initialized: flags,
+        observed: machine.observed,
+    };
+};
+
+defn frameAt(frames: List<StackFrame>, address: Int) -> StackFrame {
+    foreach frame in frames {
+        when frame.address == address { term frame; };
+    };
+    term StackFrame {
+        id: "", label: "", address: 0, size: 0, value: 0,
+        observed: false, depth: 0, kind: "",
+    };
+};
+
+test stack_profiles_declare_pointers_regions_and_initial_inferred_caller {
+    let portable: StackProfile = stackProfile(0);
+    expect portable.known;
+    expect portable.name == "Portable";
+    expect portable.pointerName == "sp";
+    expect portable.framePointerName == "fp";
+    expect portable.regionId == "portable-stack";
+    expect portable.regionStart == 32512;
+    expect portable.regionLength == 256;
+    expect portable.direction == -1;
+    expect portable.alignment == 8;
+    expect portable.initialPointer == 32760;
+
+    let arm: StackProfile = stackProfile(1);
+    expect arm.known;
+    expect arm.name == "AArch64";
+    expect arm.framePointerName == "x29";
+    expect arm.alignment == 16;
+    expect arm.initialPointer == 32752;
+
+    let rv: StackProfile = stackProfile(2);
+    expect rv.known;
+    expect rv.framePointerName == "s0";
+    expect rv.regionId == "rv64-stack";
+    expect rv.alignment == 16;
+
+    let unknown: StackProfile = stackProfile(99);
+    expect unknown.known == false;
+    expect unknown.name == "Unknown";
+
+    let machine: StackMachine = newStackMachine(1);
+    expect machine.pointer == 32752;
+    expect machine.bytes::Length == 256;
+    expect machine.initialized::Length == 256;
+    let frames: List<StackFrame> = stackFrames(1, machine);
+    expect frames::Length == 1;
+    expect frames[0].address == 32752;
+    expect frames[0].observed == false;
+    expect frames[0].kind == "inferred";
+    expect frames[0].value == 4198400;
+    expect machine.initialized[32752 - 32512];
+};
+
+test stack_push_pop_round_trip_restores_pointer_and_preserves_memory {
+    let initial: StackMachine = newStackMachine(1);
+    let pushed42: StackEventResult = stackEvent(1, pushOp(42), initial);
+    expect pushed42.ok;
+    expect pushed42.kind == "push";
+    expect pushed42.pointerBefore == 32752;
+    expect pushed42.pointerAfter == 32736;
+    expect pushed42.value == 42;
+    expect pushed42.deltaAddress == 32736;
+    expect pushed42.deltaWidth == 4;
+    expect pushed42.deltaBefore::Length == 4;
+    expect pushed42.deltaAfter::Length == 4;
+    expect pushed42.bytes[224] == 42;
+    expect pushed42.bytes[225] == 0;
+    expect pushed42.initialized[224];
+    expect pushed42.initialized[227];
+
+    let second: StackMachine = machineMeta(pushed42, initial);
+    let pushed99: StackEventResult = stackEvent(1, pushOp(99), second);
+    expect pushed99.ok;
+    expect pushed99.pointerBefore == 32736;
+    expect pushed99.pointerAfter == 32720;
+    expect pushed99.bytes[208] == 99;
+    expect pushed99.bytes[224] == 42;
+    expect pushed99.observed::Length == 2;
+
+    let two: StackMachine = machineMeta(pushed99, initial);
+    let frames: List<StackFrame> = stackFrames(1, two);
+    expect frames::Length == 3;
+    let top: StackFrame = frameAt(frames, 32720);
+    let lower: StackFrame = frameAt(frames, 32736);
+    let caller: StackFrame = frameAt(frames, 32752);
+    expect top.observed;
+    expect top.kind == "push";
+    expect top.value == 99;
+    expect top.depth == 2;
+    expect lower.observed;
+    expect lower.value == 42;
+    expect lower.depth == 1;
+    expect caller.observed == false;
+    expect caller.kind == "inferred";
+    expect caller.value == 4198400;
+
+    let poppedFirst: StackEventResult = stackEvent(1, stackOp("pop"), two);
+    expect poppedFirst.ok;
+    expect poppedFirst.kind == "pop";
+    expect poppedFirst.value == 99;
+    expect poppedFirst.pointerBefore == 32720;
+    expect poppedFirst.pointerAfter == 32736;
+    expect poppedFirst.observed::Length == 1;
+    expect poppedFirst.bytes[208] == 99;
+
+    let poppedSecond: StackEventResult = stackEvent(
+        1, stackOp("pop"), machineMeta(poppedFirst, initial)
+    );
+    expect poppedSecond.ok;
+    expect poppedSecond.value == 42;
+    expect poppedSecond.pointerAfter == 32752;
+    expect poppedSecond.observed::Length == 0;
+    expect poppedSecond.bytes[224] == 42;
+    expect poppedSecond.bytes[208] == 99;
+
+    let restoredFrames: List<StackFrame> = stackFrames(
+        1, machineMeta(poppedSecond, initial)
+    );
+    expect restoredFrames::Length == 1;
+    expect restoredFrames[0].kind == "inferred";
+};
+
+test stack_rows_distinguish_inferred_observed_and_current_rows {
+    let initial: StackMachine = newStackMachine(1);
+    let beforeRows: List<StackRow> = stackRows(1, initial);
+    expect beforeRows::Length == 1;
+    expect beforeRows[0].address == 32752;
+    expect beforeRows[0].inferred;
+    expect beforeRows[0].observed == false;
+    expect beforeRows[0].current;
+    expect beforeRows[0].kindText == "inferred";
+
+    let pushed: StackEventResult = stackEvent(1, pushOp(7), initial);
+    let afterRows: List<StackRow> = stackRows(1, machineMeta(pushed, initial));
+    expect afterRows::Length == 2;
+    expect afterRows[0].address == 32752;
+    expect afterRows[0].inferred;
+    expect afterRows[0].current == false;
+    expect afterRows[1].address == 32736;
+    expect afterRows[1].observed;
+    expect afterRows[1].current;
+    expect afterRows[1].kindText == "push";
+    expect afterRows[1].value == 7;
+};
+
+test stack_enter_leave_frame_marks_observed_frame_and_restores_pointer {
+    let initial: StackMachine = newStackMachine(1);
+    let entered: StackEventResult = stackEvent(
+        1, enterOp("draw-ghost", 32), initial
+    );
+    expect entered.ok;
+    expect entered.kind == "enter";
+    expect entered.pointerBefore == 32752;
+    expect entered.pointerAfter == 32720;
+    expect entered.value == 4198400;
+    expect entered.frame.kind == "frame";
+    expect entered.frame.observed;
+    expect entered.frame.size == 32;
+    expect entered.frame.address == 32720;
+    expect entered.bytes[208] == 0;
+    expect entered.bytes[209] == 16;
+    expect entered.bytes[210] == 64;
+    expect entered.bytes[211] == 0;
+    expect entered.initialized[208];
+    expect entered.observed::Length == 1;
+
+    let active: StackMachine = machineMeta(entered, initial);
+    let frames: List<StackFrame> = stackFrames(1, active);
+    expect frames::Length == 2;
+    expect frameAt(frames, 32752).observed == false;
+
+    let left: StackEventResult = stackEvent(1, stackOp("leave"), active);
+    expect left.ok;
+    expect left.kind == "leave";
+    expect left.pointerAfter == 32752;
+    expect left.observed::Length == 0;
+    expect left.bytes[208] == 0;
+    expect left.bytes[211] == 0;
+    let after: List<StackFrame> = stackFrames(1, machineMeta(left, initial));
+    expect after::Length == 1;
+    expect after[0].kind == "inferred";
+};
+
+test stack_faults_preserve_state {
+    let initial: StackMachine = newStackMachine(1);
+
+    let underflow: StackEventResult = stackEvent(1, stackOp("pop"), initial);
+    expect underflow.ok == false;
+    expect underflow.fault == "stack-underflow";
+    expect underflow.pointerAfter == initial.pointer;
+    expect sameMachine(initial, machineMeta(underflow, initial));
+
+    let badValue: StackEventResult = stackEvent(
+        1, pushOp(2147483648), initial
+    );
+    expect badValue.ok == false;
+    expect badValue.fault == "invalid-stack-value";
+    expect sameMachine(initial, machineMeta(badValue, initial));
+
+    let maxValue: StackEventResult = stackEvent(
+        1, pushOp(2147483647), initial
+    );
+    expect maxValue.ok;
+    expect maxValue.value == 2147483647;
+    expect maxValue.bytes[224] == 255;
+    expect maxValue.bytes[227] == 127;
+
+    let negativeValue: StackEventResult = stackEvent(1, pushOp(-1), initial);
+    expect negativeValue.ok == false;
+    expect negativeValue.fault == "invalid-stack-value";
+    expect sameMachine(initial, machineMeta(negativeValue, initial));
+
+    let misaligned: StackMachine = withPointer(initial, 32748);
+    let alignmentFault: StackEventResult = stackEvent(
+        1, pushOp(1), misaligned
+    );
+    expect alignmentFault.ok == false;
+    expect alignmentFault.fault == "bad-alignment";
+    expect sameMachine(misaligned, machineMeta(alignmentFault, misaligned));
+
+    let untouched: StackEventResult = stackEvent(
+        1, stackOp("leave"), initial
+    );
+    expect untouched.ok == false;
+    expect untouched.fault == "stack-underflow";
+    expect sameMachine(initial, machineMeta(untouched, initial));
+
+    let pushed: StackEventResult = stackEvent(1, pushOp(5), initial);
+    let pushedMachine: StackMachine = machineMeta(pushed, initial);
+    let wrongLeave: StackEventResult = stackEvent(
+        1, stackOp("leave"), pushedMachine
+    );
+    expect wrongLeave.ok == false;
+    expect wrongLeave.fault == "frame-not-active";
+    expect sameMachine(pushedMachine, machineMeta(wrongLeave, pushedMachine));
+
+    let entered: StackEventResult = stackEvent(
+        1, enterOp("holder", 16), initial
+    );
+    let frameMachine: StackMachine = machineMeta(entered, initial);
+    let blockedPop: StackEventResult = stackEvent(
+        1, stackOp("pop"), frameMachine
+    );
+    expect blockedPop.ok == false;
+    expect blockedPop.fault == "frame-active";
+    expect sameMachine(frameMachine, machineMeta(blockedPop, frameMachine));
+
+    let uninitializedMachine: StackMachine = withoutInitialized(
+        pushedMachine, 32736, 4
+    );
+    let uninitialized: StackEventResult = stackEvent(
+        1, stackOp("pop"), uninitializedMachine
+    );
+    expect uninitialized.ok == false;
+    expect uninitialized.fault == "uninitialized-stack";
+    expect sameMachine(
+        uninitializedMachine,
+        machineMeta(uninitialized, uninitializedMachine)
+    );
+
+    let zeroFrame: StackEventResult = stackEvent(
+        1, enterOp("", 0), initial
+    );
+    expect zeroFrame.ok == false;
+    expect zeroFrame.fault == "invalid-frame-size";
+    expect sameMachine(initial, machineMeta(zeroFrame, initial));
+
+    let oddFrame: StackEventResult = stackEvent(
+        1, enterOp("", 7), initial
+    );
+    expect oddFrame.ok == false;
+    expect oddFrame.fault == "bad-alignment";
+    expect sameMachine(initial, machineMeta(oddFrame, initial));
+
+    let unknownOp: StackEventResult = stackEvent(
+        1, stackOp("teleport"), initial
+    );
+    expect unknownOp.ok == false;
+    expect unknownOp.fault == "unknown-stack-operation";
+    expect sameMachine(initial, machineMeta(unknownOp, initial));
+};
+
+test stack_overflow_fault_leaves_full_stack_intact {
+    let initial: StackMachine = newStackMachine(1);
+    let current: StackMachine = initial;
+    let okCount: Int = 0;
+    foreach i in 0..15 {
+        let pushed: StackEventResult = stackEvent(1, pushOp(i + 1), current);
+        expect pushed.ok;
+        okCount = okCount + 1;
+        let bytes: List<Int> = pushed.bytes;
+        let init: List<Bool> = pushed.initialized;
+        current = StackMachine {
+            pointer: pushed.pointerAfter,
+            regionStart: initial.regionStart,
+            regionLength: initial.regionLength,
+            direction: initial.direction,
+            alignment: initial.alignment,
+            bytes: bytes,
+            initialized: init,
+            observed: pushed.observed,
+        };
+    };
+    expect okCount == 15;
+    expect current.pointer == 32512;
+    expect current.observed::Length == 15;
+
+    let overflow: StackEventResult = stackEvent(1, pushOp(99), current);
+    expect overflow.ok == false;
+    expect overflow.fault == "stack-overflow";
+    expect overflow.pointerAfter == 32512;
+    expect overflow.observed::Length == 15;
+    expect sameMachine(current, machineMeta(overflow, current));
+
+    let overflowingFrame: StackEventResult = stackEvent(
+        1, enterOp("too-big", 16), current
+    );
+    expect overflowingFrame.ok == false;
+    expect overflowingFrame.fault == "stack-overflow";
+    expect sameMachine(current, machineMeta(overflowingFrame, current));
+};
+
+test stack_unknown_profile_rejects_without_mutation {
+    let empty: StackMachine = newStackMachine(99);
+    expect empty.regionLength == 0;
+    expect empty.bytes::Length == 0;
+    let rejected: StackEventResult = stackEvent(99, pushOp(1), empty);
+    expect rejected.ok == false;
+    expect rejected.fault == "unknown-profile";
+    expect sameMachine(empty, machineMeta(rejected, empty));
+    expect stackFrames(99, empty)::Length == 0;
+};

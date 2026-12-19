@@ -775,3 +775,32 @@ Checks — `tests/inspect.bv` 8/8; full `make test` with reviewed compiler `dce1
 Evidence — portable label `mem-007-memory-inspector`; complete logs remain private outside the checkout.
 Blockers — none for MEM-007; record the sibling compiler regression in the next Briev maintenance pass.
 Next — MEM-008 (`packages/memory.md#mem-008`), *Stack visualization*, or DEF-001 on the independent branch.
+
+## MEM-008 · active · 2026-12-19T11:43:59+01:00 · codex
+
+Baseline and plan — `e80beaa` (MEM-007 complete); clean tracked tree; plan [mem-008-stack-visualization](../plans/2026-12-19-114359-mem-008-stack-visualization.md).
+Scope — pure `src/stack.bv` profile stack metadata, push/pop/frame operations, observed/inferred frame scanning and fault preservation; Developer stack workbench in `index.rbv`; focused tests and docs.
+Checks — implementation and focused tests pending; full reviewed-compiler `make test`, docs check, syntax/diff checks and Praetor pending.
+Evidence — portable label `mem-008-stack-visualization`; logs remain private outside the checkout.
+Blockers — none.
+Next — implement `src/stack.bv`, `tests/stack.bv`, `index.rbv` stack lab and smoke coverage.
+
+## MEM-008 · review · 2026-12-19T12:07:28+01:00 · codex
+
+Baseline and plan — `e80beaa` (MEM-007 complete); plan [mem-008-stack-visualization](../plans/2026-12-19-114359-mem-008-stack-visualization.md).
+Changed files — `src/stack.bv`, `index.rbv`, `tests/stack.bv`, `Makefile`, `smoke.cjs`, `docs/architecture/memory-model.md`, `README.md`, `CHANGES.md` and queue/handoff records.
+Behavior — added profile stack metadata and pure atomic `stackEvent` operations for Portable, AArch64 and RV64; aligned 4-byte little-endian push/pop, frame enter/leave, observed/inferred frame scanning, current-pointer rows and fault preservation; Developer Stack visualizer with profile chips, pointer/region metadata, push/pop, frame controls, reset, non-mutating bad-alignment probe and internal scrolling. The browser's signed i32 `Int` is handled by documenting the 0–2147483647 decimal input domain while storage remains four bytes. Local `StackViewRow` objects keep imported structs out of `b-each`.
+Checks — focused `brievc check src/stack.bv` and `index.rbv`; `tests/stack.bv` 7/7; isolated MEM-008 Chromium smoke passed against reviewed compiler `dce1ec3077ec7c9122ac2afcdb07a54c600687ad6c05fb331ae62784cab6b23e`; full `make test`, docs check, syntax/diff checks and Praetor pending on this review tree.
+Evidence — portable label `mem-008-stack-visualization`; logs remain private outside the checkout.
+Blockers — none; full-gate results pending.
+Next — run full reviewed-compiler `make test`, documentation checks, syntax/diff checks and Praetor, then record done and commit.
+
+## MEM-008 · done · 2026-12-19T12:17:32+01:00 · codex
+
+Baseline and plan — `e80beaa` (MEM-007 complete); plan [mem-008-stack-visualization](../plans/2026-12-19-114359-mem-008-stack-visualization.md).
+Changed files — `src/stack.bv`, `index.rbv`, `tests/stack.bv`, `Makefile`, `smoke.cjs`, `docs/architecture/memory-model.md`, `README.md`, `CHANGES.md`, `docs/implementation/DEPENDENCIES.md`, `docs/implementation/PROGRESS.md` and the MEM-008 plan.
+Behavior — added profile stack metadata and pure atomic `stackEvent` operations for Portable, AArch64 and RV64; aligned 4-byte little-endian push/pop, frame enter/leave, observed/inferred frame scanning, ordered current-pointer rows and atomic fault preservation. Developer now includes a responsive Stack visualizer starting on Portable, with architecture profile chips following the existing hidden-until-added tracks, pointer/region/alignment metadata, push/pop/frame controls, reset, non-mutating bad-alignment probe and internal scrolling. A removed active architecture restores Portable. The browser's signed i32 `Int` constraint is documented as a 0–2147483647 decimal input domain while words remain four bytes wide.
+Checks — final review-tree `make test` with reviewed compiler `dce1ec3077ec7c9122ac2afcdb07a54c600687ad6c05fb331ae62784cab6b23e` passed 6/6 format tests, **139/139 Briev tests across 20 suites**, 20 legacy fixtures with 38 QEMU AArch64/RV64 target runs, and all Chromium smoke checks including MEM-008 profiles, aligned pushes, inferred/observed frames, pops, frame enter/leave, atomic bad-alignment fault, reset and portrait scrolling. `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `node tools/check-format.cjs`, `git diff --check` and `praetor validate --warn` passed.
+Evidence — portable label `mem-008-stack-visualization`; complete logs remain private outside the checkout.
+Blockers — none. The current web backend's signed i32 `Int` bounds the lab's decimal input range; the documented range is shared by native tests and browser, while stack words remain 4-byte little-endian.
+Next — MEM-009 (`packages/memory.md#mem-009`), *Memory watchpoints*.

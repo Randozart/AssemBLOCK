@@ -232,3 +232,46 @@ presentation state and never calls `inspect`, issues a read or mutates the
 event history or bytes. The workbench rebuilds its deterministic sample when
 the committed layout signature changes and stays inside portrait and desktop
 widths.
+
+## Stack visualization (MEM-008, 2026-12-19)
+
+`src/stack.bv` defines the profile stack model: `StackProfile`, `StackFrame`,
+`StackMachine`, `StackOp`, `StackEventResult` and `StackRow`, plus
+`stackProfile`, `newStackMachine`, `stackEvent`, `stackFrames` and
+`stackRows`. Portable (0) uses `sp`/`fp`, region `portable-stack`
+`0x7F00–0x8000`, 8-byte alignment and initial `sp = 0x7FF8`; AArch64 (1) uses
+`sp`/`x29`, region `aarch64-stack`, 16-byte alignment and initial
+`sp = 0x7FF0`; RV64 (2) uses `sp`/`s0`, region `rv64-stack`, 16-byte
+alignment and the same initial `sp`. All three grow downward and carry 4-byte
+little-endian words. Each new machine initializes the caller return word
+`0x401000` at its initial pointer without recording an observed frame, so the
+caller appears as an inferred slot.
+
+`stackEvent(profile, operation, machine) -> StackEventResult` is pure. Push
+allocates `pointer + direction * alignment`, checks the full region, alignment
+and 32-bit value, writes four little-endian bytes, marks exactly those bytes
+initialized and appends an observed `push` frame. Pop requires the observed top
+to be a push, reads the aligned initialized word, restores the pointer by one
+alignment step and leaves the bytes (lazy pop). Enter allocates an aligned
+frame marker with a return address and an observed `frame` record covering the
+whole frame size; leave restores the pointer and removes that observed marker.
+Underflow, overflow, bad alignment, invalid values or frame sizes,
+uninitialized slots and mismatched frame operations return `ok == false` with
+the original pointer, bytes, initialization flags and observed frames intact
+and an empty delta.
+
+`stackFrames` merges observed frames with inferred frames found by scanning
+aligned initialized 4-byte slots not covered by an observed record.
+`stackRows` orders rows from higher to lower addresses for downward stacks,
+marks `observed`, `inferred` and `current`, and adds a current-pointer row when
+no frame covers the pointer.
+
+The Developer **Stack visualizer** starts on Portable and shows profile chips,
+pointer and region metadata, push/pop, enter/leave frame, reset and a
+non-mutating bad-alignment probe. AArch64 and RV64 chips follow the existing
+hidden-until-added architecture tracks; removing the active architecture
+restores Portable. It renders observed and inferred frames distinctly with an orange SP
+edge and scrolls internally in portrait and desktop layouts. The current WASM
+backend lowers Briev `Int` to signed 32-bit; the lab therefore documents a
+decimal input domain of `0–2147483647` while continuing to store full 4-byte
+little-endian words, so native tests and the browser share identical semantics.

@@ -325,3 +325,32 @@ the highlight. Further updates at 255 record zero changed bytes. The byte strip
 scrolls internally; scrolling reveals already-rendered cells and never triggers
 a device or memory read. Use **Reset sample** to restore the deterministic
 memory fixture.
+
+## Stack visualizer (MEM-008)
+
+Developer now includes a **Stack visualizer** workbench beside the memory
+inspector. It starts with **Portable**, and exposes the **AArch64** and **RV64**
+profile chips after those architecture tracks are added from the Architecture
+menu. Choose a chip to compare the profile's stack pointer name, frame-anchor
+name, growth direction, region bounds and alignment: Portable uses `sp`/`fp`
+with 8-byte alignment, AArch64 uses `sp`/`x29` with 16-byte alignment, and RV64
+uses `sp`/`s0` with 16-byte alignment. The initial caller return slot at
+`0x401000` is shown as an **inferred** frame until an observed operation claims
+it.
+
+Enter a value and use **Push** or **Pop** to watch the pointer move by the
+profile's alignment while bytes are written little-endian into the fixed
+4-byte stack region. **Enter frame** allocates an observed frame marker and
+**Leave frame** restores the pointer; the frame size and return address remain
+visible in the row. The **Bad alignment probe** tries a misaligned pointer on a
+temporary snapshot and reports the fault without changing the live pointer,
+bytes or frames. **Reset stack** restores the selected profile's initial state.
+
+Frames are marked as **observed** (`push` or `frame`), **inferred** (initialized
+slots without an observed record), or **current** with the orange SP edge. The
+list scrolls internally and the workbench stays within portrait and desktop
+widths without widening the page. Faults are atomic: underflow, overflow,
+bad alignment, uninitialized slots, invalid values and frame mismatches leave
+the entire machine snapshot unchanged. The decimal input range is
+`0–2147483647` because the current browser backend represents Briev `Int` as a
+signed 32-bit value; the stored word is still four bytes wide.

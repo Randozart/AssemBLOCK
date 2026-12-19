@@ -2279,6 +2279,247 @@ async function memoryInspector(page) {
     console.log('Passed MEM-007 memory inspector: guest 7 pointer, byte 89 jump, one changed byte, events, unknown/zero/unmapped and scroll safety');
 }
 
+// MEM-008: stack visualizer. Profile pointers and alignments stay explicit,
+// pushes/pops restore the starting pointer, inferred caller slots remain
+// distinct from observed push/frame markers, a bad-alignment probe leaves
+// live state unchanged and the portrait frame list scrolls internally.
+async function stackLab(page) {
+    const click = id => page.click('#' + id);
+    const text = async sel => ((await page.textContent(sel)) || '').trim();
+    const waitFor = (fn, arg, timeout = 5000) => page.waitForFunction(fn, arg, {timeout});
+
+    await freshPage(page);
+    await waitFor(() => document.querySelector('#value')?.textContent === '0', undefined, 15000);
+    await click('dev');
+    await waitFor(
+        () => document.querySelectorAll('.stackRow').length === 1
+            && (document.querySelector('#stackFrameSummary')?.textContent || '').includes('0 observed'),
+        undefined,
+        15000
+    );
+
+    assert.equal(await page.getAttribute('#stackLab', 'data-stack-profile'), 'Portable');
+    assert.equal(await page.locator('#stackProfilePortable:visible').count(), 1);
+    assert.equal(await page.locator('#stackProfileAArch64:visible').count(), 0);
+    assert.equal(await page.locator('#stackProfileRv64:visible').count(), 0);
+    assert.doesNotMatch(await page.innerText('body'), /AArch64|RV64|SLLI/);
+    assert.match(await text('#stackPointer'), /sp 0x7FF8 · 32760 · 256 B region/);
+    assert.match(await text('#stackRegion'), /portable-stack.*0x7F00–0x8000.*downward/);
+    assert.match(await text('#stackMeta'), /Portable.*sp\/fp.*8 B alignment.*4 B words/);
+    assert.match(await text('#stackFrameSummary'), /0 observed · 1 inferred/);
+    assert.equal(await page.locator('.stackRow.inferred').count(), 1);
+    assert.equal(await page.locator('.stackRow.current').count(), 1);
+    assert.match(
+        await page.locator('.stackRow').innerText(),
+        /0x7FF8[\s\S]*inferred saved slot[\s\S]*0x401000 \(4198400\)[\s\S]*INFERRED[\s\S]*SP/
+    );
+
+    // Architecture stack chips follow the existing hidden-until-added tracks.
+    await click('targets');
+    await click('armToggle');
+    await click('targets');
+    await click('rvToggle');
+    await waitFor(
+        () => document.querySelectorAll('#stackProfileAArch64:not([style*="none"])').length === 1
+            && document.querySelectorAll('#stackProfileRv64:not([style*="none"])').length === 1,
+        undefined,
+        5000
+    );
+    await click('stackProfileAArch64');
+    await waitFor(
+        () => document.querySelector('#stackLab')?.getAttribute('data-stack-profile') === 'AArch64'
+            && (document.querySelector('#stackPointer')?.textContent || '').includes('0x7FF0'),
+        undefined,
+        5000
+    );
+
+    await click('stackPush');
+    await waitFor(
+        () => (document.querySelector('#stackPointer')?.textContent || '').includes('0x7FE0')
+            && (document.querySelector('#stackFrameSummary')?.textContent || '').includes('1 observed')
+            && document.querySelectorAll('.stackRow.observed').length === 1,
+        undefined,
+        5000
+    );
+    let rows = await page.locator('.stackRow').allInnerTexts();
+    assert.equal(rows.length, 2);
+    assert.match(rows[0], /0x7FF0[\s\S]*inferred saved slot[\s\S]*INFERRED/);
+    assert.match(rows[1], /0x7FE0[\s\S]*push 42[\s\S]*0x2A \(42\)[\s\S]*PUSH[\s\S]*SP/);
+    assert.equal(await page.locator('.stackRow.current').count(), 1);
+
+    await page.fill('#stackValue', '99');
+    await click('stackPush');
+    await waitFor(
+        () => (document.querySelector('#stackPointer')?.textContent || '').includes('0x7FD0')
+            && (document.querySelector('#stackFrameSummary')?.textContent || '').includes('2 observed')
+            && document.querySelectorAll('.stackRow.observed').length === 2,
+        undefined,
+        5000
+    );
+    assert.match(await text('#stackRegion'), /AArch64|aarch64-stack/);
+    rows = await page.locator('.stackRow').allInnerTexts();
+    assert.equal(rows.length, 3);
+    assert.match(rows[0], /0x7FF0[\s\S]*inferred saved slot/);
+    assert.match(rows[1], /0x7FE0[\s\S]*push 42[\s\S]*0x2A \(42\)/);
+    assert.match(rows[2], /0x7FD0[\s\S]*push 99[\s\S]*0x63 \(99\)[\s\S]*PUSH[\s\S]*SP/);
+    assert.equal(await page.locator('.stackRow.inferred').count(), 1);
+
+    await click('stackPop');
+    await waitFor(
+        () => (document.querySelector('#stackPointer')?.textContent || '').includes('0x7FE0')
+            && (document.querySelector('#stackNotice')?.textContent || '').includes('Popped 99'),
+        undefined,
+        5000
+    );
+    assert.equal(await page.locator('.stackRow.observed').count(), 1);
+    assert.equal(await page.locator('.stackRow.inferred').count(), 1);
+
+    await click('stackPop');
+    await waitFor(
+        () => (document.querySelector('#stackPointer')?.textContent || '').includes('0x7FF0')
+            && (document.querySelector('#stackNotice')?.textContent || '').includes('Popped 42'),
+        undefined,
+        5000
+    );
+    assert.match(await text('#stackFrameSummary'), /0 observed · 1 inferred/);
+    rows = await page.locator('.stackRow').allInnerTexts();
+    assert.equal(rows.length, 1);
+    assert.match(rows[0], /0x7FF0[\s\S]*inferred saved slot[\s\S]*SP/);
+
+    await click('stackEnter');
+    await waitFor(
+        () => (document.querySelector('#stackPointer')?.textContent || '').includes('0x7FD0')
+            && (document.querySelector('#stackNotice')?.textContent || '').includes('Entered callee-frame')
+            && document.querySelectorAll('.stackRow.observed').length === 1,
+        undefined,
+        5000
+    );
+    assert.match(await page.locator('.stackRow.observed').innerText(), /0x7FD0[\s\S]*callee-frame · 32 B[\s\S]*FRAME/);
+    await click('stackLeave');
+    await waitFor(
+        () => (document.querySelector('#stackPointer')?.textContent || '').includes('0x7FF0')
+            && (document.querySelector('#stackNotice')?.textContent || '').includes('Left callee-frame'),
+        undefined,
+        5000
+    );
+    assert.match(await text('#stackFrameSummary'), /0 observed · 1 inferred/);
+
+    await page.fill('#stackValue', '42');
+    await click('stackPush');
+    await waitFor(
+        () => (document.querySelector('#stackPointer')?.textContent || '').includes('0x7FE0')
+            && document.querySelectorAll('.stackRow.observed').length === 1,
+        undefined,
+        5000
+    );
+    const beforePointer = await text('#stackPointer');
+    const beforeRows = await page.locator('.stackRow').allInnerTexts();
+    await click('stackAlignProbe');
+    await waitFor(
+        () => (document.querySelector('#stackNotice')?.textContent || '').includes('Bad-alignment probe')
+            && document.querySelector('#stackNotice')?.classList.contains('fault'),
+        undefined,
+        5000
+    );
+    assert.match(await text('#stackNotice'), /live stack untouched/);
+    assert.equal(await text('#stackPointer'), beforePointer);
+    assert.deepEqual(await page.locator('.stackRow').allInnerTexts(), beforeRows);
+    assert.equal(await page.locator('.stackRow.observed').count(), 1);
+
+    await click('stackReset');
+    await waitFor(
+        () => (document.querySelector('#stackPointer')?.textContent || '').includes('0x7FF0')
+            && (document.querySelector('#stackNotice')?.textContent || '').includes('Stack reset')
+            && document.querySelectorAll('.stackRow.inferred').length === 1,
+        undefined,
+        5000
+    );
+    assert.match(await text('#stackFrameSummary'), /0 observed · 1 inferred/);
+    assert.equal(await page.locator('.stackRow.observed').count(), 0);
+
+    await click('stackProfilePortable');
+    await waitFor(
+        () => document.querySelector('#stackLab')?.getAttribute('data-stack-profile') === 'Portable'
+            && (document.querySelector('#stackPointer')?.textContent || '').includes('0x7FF8'),
+        undefined,
+        5000
+    );
+    assert.match(await text('#stackRegion'), /portable-stack.*0x7F00–0x8000.*downward/);
+    assert.match(await text('#stackMeta'), /Portable.*sp\/fp.*8 B alignment.*4 B words/);
+
+    await click('stackProfileRv64');
+    await waitFor(
+        () => document.querySelector('#stackLab')?.getAttribute('data-stack-profile') === 'RV64'
+            && (document.querySelector('#stackPointer')?.textContent || '').includes('0x7FF0')
+            && (document.querySelector('#stackMeta')?.textContent || '').includes('sp/s0'),
+        undefined,
+        5000
+    );
+    assert.match(await text('#stackRegion'), /rv64-stack.*0x7F00–0x8000.*downward/);
+    assert.match(await text('#stackMeta'), /16 B alignment/);
+    await page.fill('#stackValue', '7');
+    await click('stackPush');
+    await waitFor(
+        () => (document.querySelector('#stackPointer')?.textContent || '').includes('0x7FE0')
+            && document.querySelectorAll('.stackRow.observed').length === 1,
+        undefined,
+        5000
+    );
+    await click('stackPop');
+    await waitFor(
+        () => (document.querySelector('#stackPointer')?.textContent || '').includes('0x7FF0')
+            && (document.querySelector('#stackNotice')?.textContent || '').includes('Popped 7'),
+        undefined,
+        5000
+    );
+
+    await click('stackProfileAArch64');
+    await waitFor(
+        () => document.querySelector('#stackLab')?.getAttribute('data-stack-profile') === 'AArch64'
+            && (document.querySelector('#stackPointer')?.textContent || '').includes('0x7FF0'),
+        undefined,
+        5000
+    );
+    await page.fill('#stackValue', '1');
+    for (let pushed = 1; pushed <= 8; pushed += 1) {
+        await click('stackPush');
+        await waitFor(
+            expected => (document.querySelector('#stackFrameSummary')?.textContent || '')
+                .startsWith(expected + ' observed'),
+            pushed,
+            5000
+        );
+    }
+
+    for (const width of [320, 390, 768, 1280]) {
+        await page.setViewportSize({width, height: 844});
+        await page.waitForTimeout(140);
+        const geometry = await page.evaluate(() => {
+            const lab = document.querySelector('#stackLab').getBoundingClientRect();
+            const list = document.querySelector('#stackList');
+            const box = list.getBoundingClientRect();
+            return {
+                overflow: document.documentElement.scrollWidth > innerWidth,
+                inside: lab.left >= -1 && lab.right <= innerWidth + 1,
+                listInside: box.left >= lab.left - 1 && box.right <= innerWidth + 1,
+                scrollable: list.scrollHeight > list.clientHeight,
+            };
+        });
+        assert.equal(geometry.overflow, false, 'document overflow at ' + width);
+        assert.equal(geometry.inside, true, 'stack lab escapes viewport at ' + width);
+        assert.equal(geometry.listInside, true, 'stack list escapes lab at ' + width);
+        assert.equal(geometry.scrollable, true, 'stack list must scroll internally at ' + width);
+    }
+    const scrolled = await page.evaluate(() => {
+        const list = document.querySelector('#stackList');
+        list.scrollTop = 90;
+        return list.scrollTop;
+    });
+    assert(scrolled > 0, 'stack list must be independently scrollable');
+    await page.setViewportSize({width: 390, height: 844});
+    console.log('Passed MEM-008 stack visualizer: profiles, aligned pushes, inferred/observed frames, pops, frame enter/leave, atomic bad-alignment fault, reset and portrait scrolling');
+}
+
 // MEM-005: visual structure editor. Draft edits preview changed addresses
 // and affected uses, Apply/Undo persist through the project autosave path,
 // and deleting a referenced field leaves the committed layout intact.
@@ -2466,6 +2707,7 @@ async function main() {
         await autosaveAndProjectIO(page);
         await recoveryConflictAndLayout(page);
         await memoryInspector(page);
+        await stackLab(page);
         await layoutEditor(page);
         await legacyBoundary(page, source);
         await controlFlowGraph(page);
