@@ -61,6 +61,140 @@ ecall`;
     assert.equal(run.status, 0, String(run.error || run.stderr));
 }
 
+// ABI-001: compile the emitted portable source with real nested calls and
+// check result, restored stack pointer and callee-saved register survival.
+const ABI_NESTED_SOURCE = `section .text
+global shipment
+shipment:
+    sub sp, sp, 16
+    site
+    default => nop
+    aarch64 => str x30, [sp]
+    riscv64 => sd ra, 0(sp)
+    end site
+    mov r0, 2
+    mov r1, 3
+    call assemblock_abi_5
+    site
+    default => nop
+    aarch64 => ldr x30, [sp]
+    riscv64 => ld ra, 0(sp)
+    end site
+    add sp, sp, 16
+    ret
+
+assemblock_abi_5:
+    sub sp, sp, 16
+    site
+    default => nop
+    aarch64 => str x30, [sp]
+    riscv64 => sd ra, 0(sp)
+    end site
+    add r0, r0, r1
+    call assemblock_abi_7
+    add r0, r0, r1
+    site
+    default => nop
+    aarch64 => ldr x30, [sp]
+    riscv64 => ld ra, 0(sp)
+    end site
+    add sp, sp, 16
+    ret
+
+assemblock_abi_7:
+    sub sp, sp, 16
+    site
+    default => nop
+    aarch64 => str x30, [sp]
+    riscv64 => sd ra, 0(sp)
+    end site
+    add r0, r0, r0
+    site
+    default => nop
+    aarch64 => ldr x30, [sp]
+    riscv64 => ld ra, 0(sp)
+    end site
+    add sp, sp, 16
+    ret`;
+
+function checkAbiTarget(source, arch, expected) {
+    const harness = arch === 'aarch64'
+        ? `mov x19, #0x1234
+mov x20, #0x2345
+mov x21, sp
+mov x0, #2
+mov x1, #3
+bl shipment
+mov x2, #${expected}
+cmp x0, x2
+b.ne abi_fail
+cmp sp, x21
+b.ne abi_fail
+mov x2, #0x1234
+cmp x19, x2
+b.ne abi_fail
+mov x2, #0x2345
+cmp x20, x2
+b.ne abi_fail
+mov x0, #0
+b abi_exit
+abi_fail:
+mov x0, #1
+abi_exit:
+mov x8, #93
+svc #0`
+        : `li s1, 0x1234
+li s2, 0x2345
+mv s3, sp
+li a0, 2
+li a1, 3
+call shipment
+li t0, ${expected}
+bne a0, t0, abi_fail
+bne sp, s3, abi_fail
+li t0, 0x1234
+bne s1, t0, abi_fail
+li t0, 0x2345
+bne s2, t0, abi_fail
+li a0, 0
+j abi_exit
+abi_fail:
+li a0, 1
+abi_exit:
+li a7, 93
+ecall`;
+    const prefix = arch + '-linux-gnu-';
+    const options = { cwd: 'build', stdio: 'pipe', timeout: 10000 };
+    writeFileSync('build/' + arch + '.bad', source + '\n');
+    execFileSync(process.env.BRIEVC, ['bad', arch + '.bad', '--target', arch], options);
+    const generated = readFileSync('build/' + arch + '.s', 'utf8');
+    if (arch === 'aarch64') {
+        assert.match(generated, /bl assemblock_abi_5/);
+        assert.match(generated, /sub sp, sp, #16/);
+        assert.match(generated, /str x30, \[sp\]/);
+        assert.match(generated, /ldr x30, \[sp\]/);
+    } else {
+        assert.match(generated, /call assemblock_abi_5/);
+        assert.match(generated, /addi sp, sp, -16/);
+        assert.match(generated, /sd ra, 0\(sp\)/);
+        assert.match(generated, /ld ra, 0\(sp\)/);
+    }
+    const abi = arch === 'riscv64' ? ['-mabi=lp64'] : [];
+    execFileSync(prefix + 'as', [...abi, '-o', 'abi-entry.o'], {
+        ...options, input: '.global _start\n_start:\n' + harness + '\n'
+    });
+    execFileSync(prefix + 'ld', ['abi-entry.o', arch + '.o', '-o', arch + '-abi-test'], options);
+    const run = spawnSync('qemu-' + arch, ['./' + arch + '-abi-test'], options);
+    assert.equal(run.status, 0, String(run.error || run.stderr));
+}
+
+function verifyAbiTargets() {
+    for (const arch of ['aarch64', 'riscv64']) {
+        checkAbiTarget(ABI_NESTED_SOURCE, arch, 13);
+    }
+    console.log('Passed ABI-001 nested call, stack restoration and preserved-register checks on AArch64 and RV64');
+}
+
 // SRC-001: the five-instruction golden program must match the real AArch64
 // and RV64 compiler outputs, not only the preview catalogue.
 function verifyControlFlowTargets() {
@@ -537,6 +671,153 @@ async function definitionsLab(page) {
     assert.equal(await sourceCount('BlockSet(r0, 9)'), 2);
     assert.equal(await page.locator('.definitionCall').count(), 1);
     console.log('Passed DEF-001 typed definitions: multiple definitions, call arguments, repeated calls and reload');
+}
+
+const ABI_PROJECT_JSON = `{
+  "schema": 1,
+  "nextId": "20",
+  "entry": "1",
+  "modules": [
+    {
+      "id": "15",
+      "name": "main",
+      "bodies": [
+        {
+          "id": "1",
+          "kind": "entry",
+          "name": "shipment",
+          "exit": "ret",
+          "instructions": [
+            {"id":"2","op":"mov","args":[{"reg":"r0"},{"imm":"2"}],"overrides":{}},
+            {"id":"3","op":"mov","args":[{"reg":"r1"},{"imm":"3"}],"overrides":{}},
+            {"id":"4","op":"call","args":[{"def":"5"},{"reg":"r0"},{"reg":"r1"}],"overrides":{}}
+          ]
+        },
+        {
+          "id": "6",
+          "kind": "callable",
+          "name": "Outer",
+          "exit": "ret",
+          "instructions": [
+            {"id":"11","op":"add","args":[{"param":"0"},{"param":"0"},{"param":"1"}],"overrides":{}},
+            {"id":"12","op":"call","args":[{"def":"7"},{"param":"0"}],"overrides":{}},
+            {"id":"13","op":"add","args":[{"param":"0"},{"param":"0"},{"param":"1"}],"overrides":{}}
+          ]
+        },
+        {
+          "id": "8",
+          "kind": "callable",
+          "name": "Inner",
+          "exit": "ret",
+          "instructions": [
+            {"id":"14","op":"add","args":[{"param":"0"},{"param":"0"},{"param":"0"}],"overrides":{}}
+          ]
+        }
+      ]
+    }
+  ],
+  "definitions": [
+    {"id":"5","name":"Outer","body":"6","params":[{"name":"x","type":"reg"},{"name":"y","type":"reg"}]},
+    {"id":"7","name":"Inner","body":"8","params":[{"name":"z","type":"reg"}]}
+  ],
+  "profiles": [],
+  "fixtures": [],
+  "assets": []
+}`;
+
+async function abiLab(page) {
+    const click = id => page.click('#' + id);
+    const sourceHas = async text => page.waitForFunction(
+        value => (document.querySelector('#source')?.textContent || '').includes(value),
+        text,
+        { timeout: 15000 }
+    );
+
+    await freshPage(page);
+    await click('dev');
+    await ensureLibraryOpen(page);
+
+    // The editor extraction button creates a callable routine instead of an
+    // inline definition and emits a real call with the ABI frame prologue.
+    await click('clear');
+    await click('add');
+    await page.fill('#signature', 'x:reg');
+    await page.fill('#name', 'Inner');
+    await click('defineCallable');
+    await sourceHas('call assemblock_abi_');
+    await sourceHas('assemblock_abi_3:');
+    await sourceHas('sub sp, sp, 16');
+
+    // Call it from the entry body and run: doubling six yields twelve.
+    await click('clear');
+    await click('mov');
+    await page.fill('#arg0', 'r0');
+    await click('call');
+    await click('run');
+    await page.waitForFunction(
+        () => document.querySelector('#value')?.textContent === '12',
+        undefined,
+        { timeout: 15000 }
+    );
+
+    // Import a persisted nested-routine project and run it in the browser.
+    const io = page.locator('details.projectIO');
+    if (!(await io.evaluate(el => el.open))) {
+        await io.locator('summary').click();
+    }
+    await page.fill('#importProject', ABI_PROJECT_JSON);
+    await page.waitForTimeout(80);
+    await click('importProjectBtn');
+    await page.waitForFunction(
+        () => (document.querySelector('.ioNotice')?.textContent || '').includes('Project validated and imported'),
+        undefined,
+        { timeout: 15000 }
+    );
+    await sourceHas('call assemblock_abi_5');
+    await sourceHas('call assemblock_abi_7');
+    await click('step');
+    await page.waitForFunction(
+        () => document.querySelector('#value')?.textContent === '2'
+            && (document.querySelector('.status')?.textContent || '').includes('Executed 1 / 3'),
+        undefined,
+        { timeout: 15000 }
+    );
+    await click('step');
+    await page.waitForFunction(
+        () => (document.querySelector('.status')?.textContent || '').includes('Executed 2 / 3'),
+        undefined,
+        { timeout: 15000 }
+    );
+    await click('step');
+    await page.waitForFunction(
+        () => document.querySelector('#value')?.textContent === '13',
+        undefined,
+        { timeout: 15000 }
+    );
+    await click('back');
+    await page.waitForFunction(
+        () => document.querySelector('#value')?.textContent === '2'
+            && (document.querySelector('.status')?.textContent || '').includes('Executed 2 / 3'),
+        undefined,
+        { timeout: 15000 }
+    );
+    await click('step');
+    await page.waitForFunction(
+        () => document.querySelector('#value')?.textContent === '13',
+        undefined,
+        { timeout: 15000 }
+    );
+
+    await page.waitForFunction(
+        () => (document.querySelector('.saveStrip')?.textContent || '').includes('Saved'),
+        undefined,
+        { timeout: 15000 }
+    );
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await sourceHas('call assemblock_abi_5');
+    await sourceHas('call assemblock_abi_7');
+    assert.equal((await page.textContent('#source')).split('call assemblock_abi_').length - 1, 2);
+    console.log('Passed ABI-001 callable extraction, nested browser execution and reload');
 }
 
 async function developer(page) {
@@ -2890,6 +3171,7 @@ async function main() {
         await developer(page);
         await registerBanks(page);
         await definitionsLab(page);
+        await abiLab(page);
         await editModel(page);
         await executionView(page);
         await uiWindow(page);
@@ -2912,6 +3194,7 @@ async function main() {
         checkTarget(source, 'riscv64', 12);
         verifyFiveInstructionTargets();
         verifyControlFlowTargets();
+        verifyAbiTargets();
         console.log('Passed portrait editor and shipment.bad on AArch64 and RV64');
     } finally {
         await browser.close();

@@ -251,3 +251,25 @@ the session budget, with `definition-step-budget` if it cannot finish) or as
 individual steps with unit 1. Replay and `back` retain exact loop positions.
 Call markers surface as non-writing steps and nested definitions keep their
 depth/path provenance.
+
+
+## ABI callable execution and replay (ABI-001, 2026-12-19)
+
+`src/execution.bv` keeps a profile-specific `StackMachine` in each `Session`
+alongside the existing register state. `prepareWithProfile(document, fixture,
+limits, profile)` selects Portable, AArch64 or RV64; `prepare` remains the
+Portable wrapper. Call markers for callable routines enter a 16-byte frame
+through `stackEnterFrame`, stage scalar arguments from the caller's original
+lanes, and commit once; synthetic return markers leave the frame through
+`stackLeaveFrame`. Inline definition calls remain marker-only expansions with
+no frame. A stack fault rejects the call before changing registers or bytes.
+
+Argument staging captures both caller lanes before writing them, so swapped
+arguments and one-argument calls cannot destroy a live source value. The first
+live-through register overwritten by setup or declared effects is reported by
+`planCall`; native-preserved registers are listed as obligations and checked by
+the target harness. `ExecState` exposes `profile`, `stackPointer` and
+`callDepth`, while `step`, `run`, `back` and `reset` replay the exact
+call/return sequence deterministically. Browser smoke checks a nested call's
+result and stack restoration, and the AArch64/RV64 QEMU harness also validates
+stack pointer restoration and callee-saved register survival.

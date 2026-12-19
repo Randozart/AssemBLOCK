@@ -19,7 +19,8 @@ These reviewed JSON files exercise the v1 project exchange contract in
 - `modules`: ordered array of `{ "id", "name", "bodies" }`. Module, body,
   instruction, definition and fixture IDs are unique positive decimal strings.
 - `bodies`: ordered array of `{ "id", "kind", "name", "exit", "instructions" }`.
-  v1 accepts `kind` values `entry` and `inline`, and `exit` value `ret`.
+  v1 accepts `kind` values `entry`, `inline` and `callable`, and `exit` value
+  `ret`. A `callable` body is an ABI routine with real call/return semantics.
 - `instructions`: ordered array of `{ "id", "op", "args", "overrides" }` plus an
   optional `authored` string. v1 operations are `mov`, `add`, `sub`, `and`,
   `or`, `xor`, `sexth` and `call`. Each operand object has exactly one key:
@@ -29,9 +30,10 @@ These reviewed JSON files exercise the v1 project exchange contract in
   `sequence` and `effects` object (`flags:"none"`, `memory:"none"`). All other
   instructions use `{}`.
 - `definitions` (optional; omitted when empty): `{ "id", "name", "body" }`
-  mapping a callable definition ID to an inline body, plus optional
-  `params` (`[{"name":"x","type":"reg"}]`) only when parameters exist. Omission
-  means zero parameters and keeps legacy bytes unchanged.
+  mapping a definition ID to an inline or callable body, plus optional
+  `params` (`[{"name":"x","type":"reg"}]`) only when parameters exist. Callable
+  routines accept up to two `reg` parameters; omission means zero parameters
+  and keeps legacy bytes unchanged.
 - `profiles`: explicit target IDs from `aarch64` and `riscv64`. Empty means
   portable only; target tracks are never inferred from UI layout.
 - `fixtures`: optional typed input records

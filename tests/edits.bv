@@ -297,6 +297,7 @@ test extract_unextract_and_dangling_references {
         definitionId: "", inlineBodyId: "", callId: "",
         parameters: noParameters(), templateInstructions: noInstructions(),
         callArguments: noInts(),
+        callable: false,
     });
     let extracted: EditResult = applied(apply(doc, 0, extract));
     expect extracted.changed;
@@ -345,7 +346,7 @@ test extract_unextract_and_dangling_references {
         bodyId: "1", startId: "4", endId: "4", definitionName: "OnlyLast",
         definitionId: "", inlineBodyId: "", callId: "",
         parameters: noParameters(), templateInstructions: noInstructions(),
-        callArguments: noInts(),
+        callArguments: noInts(), callable: false,
     })));
     let defId: String = unrefExtract.document.definitions[0].id;
     let callId: String = entry(unrefExtract.document)[2].id;
@@ -398,6 +399,7 @@ test parameterized_extract_undo_redo_and_wrong_argument_rejection {
         bodyId: "1", startId: "2", endId: "3", definitionName: "SetDouble",
         definitionId: "", inlineBodyId: "", callId: "",
         parameters: params, templateInstructions: noInstructions(), callArguments: noInts(),
+        callable: false,
     });
     let extracted: EditResult = applied(apply(doc, 0, extract));
     expect extracted.changed;
@@ -455,4 +457,22 @@ test recursive_definition_insert_is_rejected_before_publication {
     expect errorCode(apply(doc, 0, insertion)) == "recursive-definition";
     expect doc.revision == 0;
     expect doc.bodies[1].instructions::Length == 0;
+};
+
+test callable_extraction_preserves_kind_and_blocks_flattening {
+    let doc: Document = document3(601, 30008, 901);
+    let extract: EditCommand = Extract(ExtractCommand {
+        bodyId: "1", startId: "2", endId: "3", definitionName: "AbiPair",
+        definitionId: "", inlineBodyId: "", callId: "",
+        parameters: noParameters(), templateInstructions: noInstructions(),
+        callArguments: noInts(), callable: true,
+    });
+    let extracted: EditResult = applied(apply(doc, 0, extract));
+    expect extracted.changed;
+    expect extracted.document.bodies[1].kind == "callable";
+    expect extracted.document.definitions::Length == 1;
+    expect validateDocument(extracted.document)::Length == 0;
+    let flattened = apply(extracted.document, 1, extracted.inverse);
+    expect errorCode(flattened) == "callable-definition-unextract";
+    expect extracted.document.bodies[1].kind == "callable";
 };

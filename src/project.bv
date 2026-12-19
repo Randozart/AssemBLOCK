@@ -21,6 +21,7 @@ import {
     makeDiagnostic
 } from "./program.bv";
 import { validateBodyFlow } from "./flow.bv";
+import { abiModelErrors } from "./abi.bv";
 import {
     argumentIsImmediate,
     argumentIsRegister,
@@ -1217,8 +1218,12 @@ defn decodeBody(value: JsonValue, path: String, limits: ProjectLimits)
         Ok(inner) => inner,
         Err(errors) => { term Err(errors); },
     };
-    when kind != "entry" && kind != "inline" {
-        term Err(oneError("unsupported-body-kind", "Body kind must be entry or inline.", path + ".kind"));
+    when kind != "entry" && kind != "callable" && kind != "inline" {
+        term Err(oneError(
+            "unsupported-body-kind",
+            "Body kind must be entry, inline or callable.",
+            path + ".kind"
+        ));
     };
     let name: String = match requiredString(fields, "name", path) {
         Ok(inner) => inner,
@@ -1890,8 +1895,13 @@ defn checkModules(project: Project, limits: ProjectLimits) -> Diagnostic {
             when problem.code::Length == 0 && !isPositiveDecimal(body.id, limits.maxIdDigits) {
                 problem = projectDiagnostic("invalid-id", "Body id must be a canonical positive decimal string.", bodyPath + ".id");
             };
-            when problem.code::Length == 0 && body.kind != "entry" && body.kind != "inline" {
-                problem = projectDiagnostic("unsupported-body-kind", "Body kind must be entry or inline.", bodyPath + ".kind");
+            when problem.code::Length == 0 && body.kind != "entry"
+                && body.kind != "callable" && body.kind != "inline" {
+                problem = projectDiagnostic(
+                    "unsupported-body-kind",
+                    "Body kind must be entry, inline or callable.",
+                    bodyPath + ".kind"
+                );
             };
             when problem.code::Length == 0 && (body.name::Length == 0 || body.name::Length > limits.maxStringLength) {
                 problem = projectDiagnostic("invalid-name", "Body name must be nonempty and within the string limit.", bodyPath + ".name");
@@ -1991,9 +2001,10 @@ defn projectPathForSubject(project: Project, subject: String) -> String {
 };
 
 defn checkDefinitionSemantics(project: Project) -> Diagnostic {
-    let errors: List<Diagnostic> = definitionModelErrors(
-        allProjectBodies(project), project.definitions
-    );
+    let bodies: List<Body> = allProjectBodies(project);
+    let errors: List<Diagnostic> = definitionModelErrors(bodies, project.definitions);
+    let abiErrors: List<Diagnostic> = abiModelErrors(bodies, project.definitions);
+    foreach error in abiErrors { errors <- error; };
     when errors::Length == 0 { term emptyProblem(); };
     let first: Diagnostic = errors[0];
     term projectDiagnostic(

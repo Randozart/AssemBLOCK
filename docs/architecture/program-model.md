@@ -176,3 +176,31 @@ If an edit or undo deletes the target, the ID remains visible as
 partial execution until the stale breakpoint is cleared. Moving or patching
 an instruction preserves its ID and therefore its breakpoint; this is distinct
 from execution state, which is reset on a semantic edit.
+
+## Callable routines and ABI contracts (ABI-001, 2026-12-19)
+
+`src/abi.bv` distinguishes an ABI callable routine from an inline definition
+through the owned body's `kind`: `callable` bodies are actual functions;
+`inline` bodies keep DEF-001 expansion semantics. A callable routine accepts
+up to two `reg` parameters in the profile's ABI lanes (`x0`/`x1` on AArch64,
+`a0`/`a1` on RV64, `r0`/`r1` on Portable) and returns its scalar result in
+lane 0. Its frame is 16 bytes and uses the selected profile's stack direction
+and alignment.
+
+`planCall(signature, site) -> Result<AbiCallPlan, AbiFault>` checks the profile,
+arity, frame and stack alignment, storage-identity aliases, reserved and
+callee-saved clobber rules, and the first live-through value overwritten by
+argument setup, a result write or declared effects. Accepted plans expose the
+argument and result location strings, `stackDelta`, `alignment` and callee-saved
+`preserved` obligations. `abiSignatureForDefinition` derives the signature and
+clobbers from the routine body and nested callable calls;
+`planDefinitionCall` supplies a document-level entry point. Callable parameters
+and inline/callable cross-calls are validated before edits or projects publish.
+Flattening a callable definition is rejected as
+`callable-definition-unextract`.
+
+`expandDocument` keeps callable boundaries visible: each call emits a call
+marker, the callee body with parameter placeholders mapped to ABI lanes, and a
+synthetic return marker (internal kind 23) after the body. Nested callable
+calls preserve their own boundary and provenance. Inline definitions continue
+to expand without call/return markers.

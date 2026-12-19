@@ -45,6 +45,13 @@ import {
     hygienicLabelName,
     validateDefinitionModel
 } from "./definitions.bv";
+import {
+    abiModelErrors,
+    abiRemapTemplateCall,
+    abiRemapTemplateInstruction,
+    abiRoutineLabel,
+    abiSourceLane
+} from "./abi.bv";
 
 struct SourceSpan {
     instructionId: String;
@@ -233,6 +240,7 @@ defn expandedListingInstruction(
     target: Int,
     labels: List<HygienicLabel>
 ) -> String {
+    when instruction.kind == 23 { term "ret"; };
     when instruction.kind == 11 { term expandedLabelText(labels, instruction.symbol) + ":"; };
     when instruction.kind == 12 {
         let targetName: String = expandedLabelText(labels, instruction.symbol);
@@ -365,6 +373,11 @@ defn renderPreview(document: Document, instruction: Instruction, target: Int) ->
         };
         term listingEncoded(encodeInstruction(instruction), target);
     };
+    when abiInstructionTargetsCallable(document, instruction) {
+        let definition: Definition = findDefinition(document.definitions, instruction.symbol);
+        term abiStageLines(instruction, target)
+            + abiCallLine(target, abiRoutineLabel(definition));
+    };
     let path: String = match instruction.id::Length {
         0 => "preview",
         _ => instruction.id,
@@ -413,7 +426,195 @@ defn unresolvedCallDiagnostics(document: Document) -> List<Diagnostic> {
         document.bodies, document.definitions
     );
     foreach error in modelErrors { errors <- error; };
+    let abiErrors: List<Diagnostic> = abiModelErrors(
+        document.bodies, document.definitions
+    );
+    foreach error in abiErrors { errors <- error; };
     term errors;
+};
+
+defn abiDefinitionIsCallable(document: Document, definitionId: String) -> Bool {
+    let definition: Definition = findDefinition(document.definitions, definitionId);
+    when definition.id::Length == 0 { term false; };
+    let body: Body = findBody(document, definition.bodyId);
+    term body.id::Length > 0 && body.kind == "callable";
+};
+
+defn abiInstructionTargetsCallable(document: Document, instruction: Instruction) -> Bool {
+    when instruction.kind != 10 { term false; };
+    term abiDefinitionIsCallable(document, instruction.symbol);
+};
+
+defn abiBodyCallsCallable(document: Document, body: Body) -> Bool {
+    foreach instruction in body.instructions {
+        when abiInstructionTargetsCallable(document, instruction) { term true; };
+    };
+    term false;
+};
+
+defn abiHasCallableDefinitions(document: Document) -> Bool {
+    foreach definition in document.definitions {
+        let body: Body = findBody(document, definition.bodyId);
+        when body.id::Length > 0 && body.kind == "callable" { term true; };
+    };
+    term false;
+};
+
+defn abiLocalLabelName(labelId: String) -> String {
+    term "assemblock_local_" + labelId;
+};
+
+defn abiBodyLabels(body: Body) -> List<HygienicLabel> {
+    let labels: List<HygienicLabel> = [];
+    let scan: LabelScan = scanLabels(body);
+    foreach label in scan.labels {
+        let localName: String = abiLocalLabelName(label.labelId);
+        labels <- HygienicLabel { labelId: label.labelId, name: localName };
+        labels <- HygienicLabel { labelId: label.name, name: localName };
+    };
+    term labels;
+};
+
+defn abiRemappedInstruction(instruction: Instruction) -> Instruction {
+    when instruction.kind == 10 { term abiRemapTemplateCall(instruction); };
+    term abiRemapTemplateInstruction(instruction);
+};
+
+defn abiMoveLine(profile: Int, destination: Int, source: Int) -> String {
+    when profile == 2 {
+        term "    mv " + registerName(2, destination) + ", "
+            + registerName(2, source) + "\n";
+    };
+    term "    mov " + registerName(profile, destination) + ", "
+        + registerName(profile, source) + "\n";
+};
+
+defn abiStageLines(instruction: Instruction, profile: Int) -> String {
+    let args: List<Int> = callArgumentsOf(abiRemapTemplateCall(instruction));
+    when args::Length == 0 { term ""; };
+    when args::Length == 1 {
+        let lane: Int = abiSourceLane(args[0]);
+        when lane == 1 { term abiMoveLine(profile, 0, 1); };
+        term "";
+    };
+    let first: Int = abiSourceLane(args[0]);
+    let second: Int = abiSourceLane(args[1]);
+    when first == 0 && second == 1 { term ""; };
+    when first == 1 && second == 0 {
+        term abiMoveLine(profile, 2, 0) + abiMoveLine(profile, 0, 1)
+            + abiMoveLine(profile, 1, 2);
+    };
+    when first == 1 && second == 1 { term abiMoveLine(profile, 0, 1); };
+    when first == 0 && second == 0 { term abiMoveLine(profile, 1, 0); };
+    term "";
+};
+
+defn abiPrologue(profile: Int) -> String {
+    when profile == 1 {
+        term "    sub sp, sp, #16\n    str x30, [sp]\n";
+    };
+    when profile == 2 {
+        term "    addi sp, sp, -16\n    sd ra, 0(sp)\n";
+    };
+    term "    sub sp, sp, 16\n    site\n    default => nop\n"
+        + "    aarch64 => str x30, [sp]\n"
+        + "    riscv64 => sd ra, 0(sp)\n"
+        + "    end site\n";
+};
+
+defn abiEpilogue(profile: Int) -> String {
+    when profile == 1 {
+        term "    ldr x30, [sp]\n    add sp, sp, #16\n";
+    };
+    when profile == 2 {
+        term "    ld ra, 0(sp)\n    addi sp, sp, 16\n";
+    };
+    term "    site\n    default => nop\n"
+        + "    aarch64 => ldr x30, [sp]\n"
+        + "    riscv64 => ld ra, 0(sp)\n"
+        + "    end site\n"
+        + "    add sp, sp, 16\n";
+};
+
+defn abiCallLine(profile: Int, label: String) -> String {
+    when profile == 1 { term "    bl " + label + "\n"; };
+    term "    call " + label + "\n";
+};
+
+defn abiCallFragment(
+    document: Document,
+    instruction: Instruction,
+    callPath: String,
+    offset: Int,
+    profile: Int
+) -> EmitFragment {
+    let definition: Definition = findDefinition(document.definitions, instruction.symbol);
+    let text: String = abiStageLines(instruction, profile)
+        + abiCallLine(profile, abiRoutineLabel(definition));
+    let spans: List<SourceSpan> = [];
+    spans <- SourceSpan {
+        instructionId: instruction.id,
+        callPath: callPath,
+        start: offset,
+        end: offset + text::Length,
+        target: profileName(profile),
+        kind: "call",
+    };
+    term EmitFragment { text: text, spans: spans };
+};
+
+defn abiRoutineFragment(
+    document: Document,
+    definition: Definition,
+    target: Int,
+    offset: Int
+) -> EmitFragment {
+    let body: Body = findBody(document, definition.bodyId);
+    let header: String = abiRoutineLabel(definition) + ":\n" + abiPrologue(target);
+    let text: String = header;
+    let cursor: Int = offset + header::Length;
+    let spans: List<SourceSpan> = [];
+    let labels: List<HygienicLabel> = abiBodyLabels(body);
+    foreach instruction in body.instructions {
+        when instruction.kind == 10 {
+            let fragment: EmitFragment = abiCallFragment(
+                document, instruction, definition.id, cursor, target
+            );
+            text = text + fragment.text;
+            foreach span in fragment.spans { spans <- span; };
+            cursor += fragment.text::Length;
+        };
+        when instruction.kind != 10 {
+            let remapped: Instruction = abiRemappedInstruction(instruction);
+            let line: String = expandedListingInstruction(remapped, target, labels);
+            let piece: String = "";
+            let kind: String = "instruction";
+            when instruction.kind == 11 {
+                piece = line + "\n";
+                kind = "label";
+            };
+            when instruction.kind >= 12 && instruction.kind <= 22 {
+                piece = indentBlock(line);
+                kind = "branch";
+            };
+            when instruction.kind < 11 {
+                piece = indentBlock(line);
+            };
+            spans <- SourceSpan {
+                instructionId: instruction.id,
+                callPath: definition.id,
+                start: cursor,
+                end: cursor + piece::Length,
+                target: profileName(target),
+                kind: kind,
+            };
+            text = text + piece;
+            cursor += piece::Length;
+        };
+    };
+    let tail: String = abiEpilogue(target) + "    ret";
+    text = text + tail;
+    term EmitFragment { text: text, spans: spans };
 };
 
 defn portableFragment(document: Document, instruction: Instruction, callPath: String, offset: Int) -> EmitFragment {
@@ -516,9 +717,54 @@ defn portableFragment(document: Document, instruction: Instruction, callPath: St
     term EmitFragment { text: text, spans: spans };
 };
 
-// Target-profile fragment. Calls expand their inline body instead of emitting
-// a call name; each expanded inner instruction carries the call path as its
-// provenance, and the call itself maps to the whole expansion range.
+// Target-profile fragment for one expanded inline operation. Call-site markers
+// are omitted; the caller owns the enclosing call span.
+defn expandedOperationsFragment(
+    operations: List<ExpandedOperation>,
+    labels: List<HygienicLabel>,
+    offset: Int,
+    target: Int
+) -> EmitFragment {
+    let text: String = "";
+    let cursor: Int = offset;
+    let spans: List<SourceSpan> = [];
+    foreach operation in operations {
+        when !operation.isCallSite {
+            let instruction: Instruction = operation.instruction;
+            let line: String = expandedListingInstruction(instruction, target, labels);
+            let piece: String = "";
+            let kind: String = "instruction";
+            when instruction.kind == 11 {
+                piece = line + "\n";
+                kind = "label";
+            };
+            when instruction.kind >= 12 && instruction.kind <= 22 {
+                piece = indentBlock(line);
+                kind = "branch";
+            };
+            when instruction.kind < 11 {
+                piece = indentBlock(line);
+            };
+            when piece::Length > 0 {
+                spans <- SourceSpan {
+                    instructionId: operation.instructionId,
+                    callPath: operation.callPath,
+                    start: cursor,
+                    end: cursor + piece::Length,
+                    target: profileName(target),
+                    kind: kind,
+                };
+                text = text + piece;
+                cursor += piece::Length;
+            };
+        };
+    };
+    term EmitFragment { text: text, spans: spans };
+};
+
+// Target-profile fragment. Inline calls expand through DEF-001 so parameters,
+// forwarded arguments and hygienic labels are identical to normal target
+// emission even when the document also contains callable ABI routines.
 defn profileFragment(
     document: Document,
     instruction: Instruction,
@@ -528,30 +774,35 @@ defn profileFragment(
 ) -> EmitFragment {
     let spans: List<SourceSpan> = [];
     when instruction.kind == 10 {
-        let definition: Definition = findDefinition(document.definitions, instruction.symbol);
-        when definition.id::Length == 0 { term EmitFragment { text: "", spans: spans }; };
-        let inline: Body = findBody(document, definition.bodyId);
-        when inline.id::Length == 0 { term EmitFragment { text: "", spans: spans }; };
         let childPath: String = match callPath::Length {
             0 => instruction.id,
             _ => callPath + "/" + instruction.id,
         };
-        let text: String = "";
-        let cursor: Int = offset;
-        foreach inner in inline.instructions {
-            let fragment: EmitFragment = profileFragment(document, inner, childPath, cursor, target);
-            text = text + fragment.text;
-            foreach span in fragment.spans { spans <- span; };
-            cursor += fragment.text::Length;
+        let arguments: List<Int> = callArgumentsOf(instruction);
+        let expanded: Result<ExpansionResult, List<Diagnostic>> = expandDefinition(
+            document, instruction.symbol, arguments, childPath
+        );
+        match expanded {
+            Ok(value) => {
+                let fragment: EmitFragment = expandedOperationsFragment(
+                    value.operations, value.labels, offset, target
+                );
+                let finishedSpans: List<SourceSpan> = [];
+                foreach span in fragment.spans { finishedSpans <- span; };
+                when fragment.text::Length > 0 {
+                    finishedSpans <- SourceSpan {
+                        instructionId: instruction.id,
+                        callPath: callPath,
+                        start: offset,
+                        end: offset + fragment.text::Length,
+                        target: profileName(target),
+                        kind: "call",
+                    };
+                };
+                term EmitFragment { text: fragment.text, spans: finishedSpans };
+            },
+            Err(_) => { term EmitFragment { text: "", spans: spans }; },
         };
-        when text::Length > 0 {
-            spans <- SourceSpan {
-                instructionId: instruction.id, callPath: callPath,
-                start: offset, end: cursor,
-                target: profileName(target), kind: "call",
-            };
-        };
-        term EmitFragment { text: text, spans: spans };
     };
     when instruction.kind == 11 {
         let text: String = instruction.symbol + ":\n";
@@ -743,6 +994,55 @@ defn buildProfileSource(
     term ProfileSource { profile: name, source: source, spans: spans };
 };
 
+defn buildAbiProfileSource(
+    document: Document,
+    name: String,
+    target: Int
+) -> ProfileSource {
+    let source: String = "section .text\nglobal shipment\nshipment:\n";
+    let offset: Int = source::Length;
+    let spans: List<SourceSpan> = [];
+    let entry: Body = findBody(document, document.entryBodyId);
+    let entryAbi: Bool = abiBodyCallsCallable(document, entry);
+    when entryAbi {
+        let prologue: String = abiPrologue(target);
+        source = source + prologue;
+        offset += prologue::Length;
+    };
+    foreach instruction in entry.instructions {
+        let fragment: EmitFragment = match abiInstructionTargetsCallable(document, instruction) {
+            true => abiCallFragment(document, instruction, "", offset, target),
+            false => profileFragment(document, instruction, "", offset, target),
+        };
+        source = source + fragment.text;
+        foreach span in fragment.spans { spans <- span; };
+        offset += fragment.text::Length;
+    };
+    when entryAbi {
+        let epilogue: String = abiEpilogue(target);
+        source = source + epilogue;
+        offset += epilogue::Length;
+    };
+    let retText: String = "    ret";
+    source = source + retText;
+    offset += retText::Length;
+    foreach definition in document.definitions {
+        let body: Body = findBody(document, definition.bodyId);
+        when body.id::Length > 0 && body.kind == "callable" {
+            let gap: String = "\n\n";
+            source = source + gap;
+            offset += gap::Length;
+            let fragment: EmitFragment = abiRoutineFragment(
+                document, definition, target, offset
+            );
+            source = source + fragment.text;
+            foreach span in fragment.spans { spans <- span; };
+            offset += fragment.text::Length;
+        };
+    };
+    term ProfileSource { profile: name, source: source, spans: spans };
+};
+
 defn emit(document: Document, profiles: List<String>) -> EmitResult {
     let errors: List<Diagnostic> = unresolvedCallDiagnostics(document);
     let noSource: String = "";
@@ -759,7 +1059,7 @@ defn emit(document: Document, profiles: List<String>) -> EmitResult {
     // Portable output keeps reusable definitions as templates and does not
     // need expanded operations. Target profiles request the hygienic expansion;
     // skipping it for portable-only editing keeps the 512-row browser budget low.
-    when !errorFlag && profiles::Length > 0 {
+    when !errorFlag && profiles::Length > 0 && !abiHasCallableDefinitions(document) {
         let expanded: Result<ExpansionResult, List<Diagnostic>> = expandDocument(document);
         match expanded {
             Ok(value) => { expansion = value; },
@@ -780,12 +1080,26 @@ defn emit(document: Document, profiles: List<String>) -> EmitResult {
     let offset: Int = source::Length;
     let spans: List<SourceSpan> = [];
     let hasCall: Bool = false;
+    let entryAbi: Bool = abiBodyCallsCallable(document, entry);
+    when entryAbi {
+        let prologue: String = abiPrologue(0);
+        source = source + prologue;
+        offset += prologue::Length;
+    };
     foreach instruction in entry.instructions {
-        let fragment: EmitFragment = portableFragment(document, instruction, "", offset);
+        let fragment: EmitFragment = match abiInstructionTargetsCallable(document, instruction) {
+            true => abiCallFragment(document, instruction, "", offset, 0),
+            false => portableFragment(document, instruction, "", offset),
+        };
         source = source + fragment.text;
         foreach span in fragment.spans { spans <- span; };
         offset += fragment.text::Length;
         when instruction.kind == 10 { hasCall = true; };
+    };
+    when entryAbi {
+        let epilogue: String = abiEpilogue(0);
+        source = source + epilogue;
+        offset += epilogue::Length;
     };
     let retText: String = "    ret";
     source = source + retText;
@@ -794,31 +1108,53 @@ defn emit(document: Document, profiles: List<String>) -> EmitResult {
         foreach definition in document.definitions {
             let bodyIndex: Int = findBodyIndex(document.bodies, definition.bodyId);
             when bodyIndex >= 0 {
-                let header: String = definitionHeader(definition);
-                source = source + header;
-                offset += header::Length;
                 let inline: Body = document.bodies[bodyIndex];
-                foreach inner in inline.instructions {
-                    let fragment: EmitFragment = match definition.parameters::Length {
-                        0 => portableFragment(document, inner, definition.id, offset),
-                        _ => portableTemplateFragment(
-                            document, definition, inline, inner, offset
-                        ),
-                    };
+                when inline.kind == "callable" {
+                    let gap: String = "\n\n";
+                    source = source + gap;
+                    offset += gap::Length;
+                    let fragment: EmitFragment = abiRoutineFragment(
+                        document, definition, 0, offset
+                    );
                     source = source + fragment.text;
                     foreach span in fragment.spans { spans <- span; };
                     offset += fragment.text::Length;
+                };
+                when inline.kind != "callable" {
+                    let header: String = definitionHeader(definition);
+                    source = source + header;
+                    offset += header::Length;
+                    foreach inner in inline.instructions {
+                        let fragment: EmitFragment = match definition.parameters::Length {
+                            0 => portableFragment(document, inner, definition.id, offset),
+                            _ => portableTemplateFragment(
+                                document, definition, inline, inner, offset
+                            ),
+                        };
+                        source = source + fragment.text;
+                        foreach span in fragment.spans { spans <- span; };
+                        offset += fragment.text::Length;
+                    };
                 };
             };
         };
     };
     let profileSources: List<ProfileSource> = [];
+    let abiDocument: Bool = abiHasCallableDefinitions(document);
     foreach profile in profiles {
         when profile == "aarch64" {
-            profileSources <- buildProfileSource(document, "aarch64", 1, expansion);
+            let result: ProfileSource = match abiDocument {
+                true => buildAbiProfileSource(document, "aarch64", 1),
+                false => buildProfileSource(document, "aarch64", 1, expansion),
+            };
+            profileSources <- result;
         };
         when profile == "riscv64" {
-            profileSources <- buildProfileSource(document, "riscv64", 2, expansion);
+            let result: ProfileSource = match abiDocument {
+                true => buildAbiProfileSource(document, "riscv64", 2),
+                false => buildProfileSource(document, "riscv64", 2, expansion),
+            };
+            profileSources <- result;
         };
         when profile != "aarch64" && profile != "riscv64" {
             errors <- emitError("unsupported-profile", "The requested target profile is not supported.", profile);

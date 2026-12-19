@@ -648,3 +648,43 @@ test layout_extension_rejects_bad_references_duplicates_and_limits {
     let valid: Project = projectWithLayouts(base, layouts, uses);
     expect is_ok(encode(valid));
 };
+
+test callable_definition_kind_round_trips_through_v1_project {
+    let callBody: List<Instruction> = [];
+    callBody <- Instruction {
+        id: "3", kind: 2, dst: 0, lhs: 0, rhs: 0, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+    let entryBody: List<Instruction> = [];
+    entryBody <- Instruction {
+        id: "4", kind: 10, dst: 0, lhs: 0, rhs: 0, literal: 0,
+        overrideMask: 0, symbol: "6", authored: "",
+    };
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "2", kind: "entry", name: "shipment", instructions: entryBody };
+    bodies <- Body { id: "5", kind: "callable", name: "Double", instructions: callBody };
+    let parameters: List<Parameter> = [];
+    let definitions: List<Definition> = [];
+    definitions <- Definition { id: "6", name: "Double", bodyId: "5", parameters: parameters };
+    let document: Document = Document {
+        revision: 0, nextId: 7, entryBodyId: "2",
+        bodies: bodies, definitions: definitions,
+    };
+    let noProfiles: List<String> = [];
+    let noFixtures: List<ProjectFixture> = [];
+    let noAssets: List<ProjectAsset> = [];
+    let projectResult: Result<Project, List<Diagnostic>> = documentToProject(
+        document, "1", "main", noProfiles, noFixtures, noAssets
+    );
+    expect is_ok(projectResult);
+    let encoded: Result<String, List<Diagnostic>> = encode(unwrap(projectResult));
+    expect is_ok(encoded);
+    expect contains(unwrap(encoded), "\"kind\": \"callable\"");
+    let decoded: Result<Project, List<Diagnostic>> = decode(
+        unwrap(encoded), defaultProjectLimits()
+    );
+    expect is_ok(decoded);
+    let restored: Result<Document, List<Diagnostic>> = projectToDocument(unwrap(decoded));
+    expect is_ok(restored);
+    expect unwrap(restored).bodies[1].kind == "callable";
+};

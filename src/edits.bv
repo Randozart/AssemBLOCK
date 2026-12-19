@@ -17,6 +17,7 @@ import {
     makeDiagnostic
 } from "./program.bv";
 import { validateBodyFlow } from "./flow.bv";
+import { abiModelErrors } from "./abi.bv";
 import {
     ParameterizedBody,
     callArgumentAt,
@@ -67,6 +68,7 @@ struct ExtractCommand {
     parameters: List<Parameter>;
     templateInstructions: List<Instruction>;
     callArguments: List<Int>;
+    callable: Bool;
 };
 
 struct UnextractCommand {
@@ -289,6 +291,10 @@ defn validateDocument(document: Document) -> List<Diagnostic> {
         document.bodies, document.definitions
     );
     foreach modelError in modelErrors { errors <- modelError; };
+    let abiErrors: List<Diagnostic> = abiModelErrors(
+        document.bodies, document.definitions
+    );
+    foreach abiError in abiErrors { errors <- abiError; };
     term errors;
 };
 
@@ -733,8 +739,12 @@ defn finishExtract(
         when i < startIndex || i > endIndex { nextInstructions <- body.instructions[i]; };
     };
     let nextBodies: List<Body> = replaceBodyInstructions(document.bodies, payload.bodyId, nextInstructions);
+    let definitionKind: String = match payload.callable {
+        true => "callable",
+        false => "inline",
+    };
     nextBodies <- Body {
-        id: ids.inlineBodyId, kind: "inline", name: payload.definitionName,
+        id: ids.inlineBodyId, kind: definitionKind, name: payload.definitionName,
         instructions: templateInstructions,
     };
     let nextDefinitions: List<Definition> = [];
@@ -798,7 +808,14 @@ defn applyUnextract(document: Document, payload: UnextractCommand) -> Result<Edi
     let definition: Definition = document.definitions[definitionIndex];
     let inlineBody: Body = findBody(document, definition.bodyId);
     when inlineBody.id::Length == 0 {
-        term Err(oneError("missing-body", "The inline definition body is missing.", definition.bodyId));
+        term Err(oneError("missing-body", "The definition body is missing.", definition.bodyId));
+    };
+    when inlineBody.kind == "callable" {
+        term Err(oneError(
+            "callable-definition-unextract",
+            "A callable routine cannot be flattened into its caller.",
+            definition.id
+        ));
     };
     foreach instruction in inlineBody.instructions {
         when instruction.kind >= 11 {
@@ -874,6 +891,7 @@ defn applyUnextract(document: Document, payload: UnextractCommand) -> Result<Edi
         parameters: definition.parameters,
         templateInstructions: inlineBody.instructions,
         callArguments: callArguments,
+        callable: false,
     });
     let invalidated: List<String> = [];
     foreach instruction in concrete { invalidated <- instruction.id; };

@@ -172,6 +172,24 @@ defn stackEmptyResult(kind: String) -> StackEventResult {
     };
 };
 
+// Rebuild the immutable machine after a stack operation without copying an
+// unrelated result field into the next operation.
+defn stackMachineAfter(
+    previous: StackMachine,
+    result: StackEventResult
+) -> StackMachine {
+    term StackMachine {
+        pointer: result.pointerAfter,
+        regionStart: previous.regionStart,
+        regionLength: previous.regionLength,
+        direction: previous.direction,
+        alignment: previous.alignment,
+        bytes: result.bytes,
+        initialized: result.initialized,
+        observed: result.observed,
+    };
+};
+
 // Stack words remain four bytes wide. The portable web target lowers Briev
 // Int to signed i32, so this lab accepts the non-negative range shared by
 // native tests and the browser rather than relying on an unsigned 32-bit

@@ -4740,8 +4740,8 @@ txn edit(command: Int) [true][count >= 0] {
             };
         },
         // Make stack a definition: atomically replace the contiguous entry body
-        // with a typed call and append the parameterized inline body.
-        cmd == 44 => {
+        // with a typed call and append the parameterized inline or ABI body.
+        cmd == 44 || cmd == 47 => {
             let parsed: Result<List<Parameter>, List<Diagnostic>> =
                 parseDefinitionSignature(draftSignature);
             let params: List<Parameter> = [];
@@ -4752,10 +4752,17 @@ txn edit(command: Int) [true][count >= 0] {
                     when errors::Length > 0 { notice = errors[0].message; };
                 },
             };
+            let callableRoutine: Bool = cmd == 47;
+            let callableOk: Bool = true;
+            when callableRoutine && params::Length > 2 { callableOk = false; };
+            foreach parameter in params {
+                when callableRoutine && parameter.typeName != "reg" { callableOk = false; };
+            };
             let valid: Int = 0;
-            when stackIsPortable(documents[0]) && valid_name(draft) && signatureOk { valid = 1; };
+            when stackIsPortable(documents[0]) && valid_name(draft)
+                && signatureOk && callableOk { valid = 1; };
             when valid == 0 && notice::Length == 0 {
-                notice = "Use 1–20 letters or digits, a nonempty portable stack and a signature like x:reg, n:imm16.";
+                notice = "Use 1–20 letters or digits, a nonempty portable stack and a signature like x:reg, n:imm16. Callable routines take up to two reg parameters.";
             };
             when valid == 1 {
                 let entry: Body = entryBodyOf(documents[0]);
@@ -4772,8 +4779,13 @@ txn edit(command: Int) [true][count >= 0] {
                     parameters: params,
                     templateInstructions: [],
                     callArguments: [],
+                    callable: callableRoutine,
                 });
-                commit_change(command, "Saved in the library. Clear keeps the definition.", 0);
+                let savedNotice: String = match callableRoutine {
+                    true => "Saved an ABI callable routine in the library. Clear keeps the definition.",
+                    false => "Saved in the library. Clear keeps the definition.",
+                };
+                commit_change(command, savedNotice, 0);
             };
         },
         // Clear replaces the entry body with an empty list, keeping definitions.
@@ -5525,7 +5537,8 @@ hold true { reside; };
 <label>Name<input aria-label="Definition suffix" id="name" value="Double" maxlength="20" b-bind:value="draft" /></label>
 <label>Signature<input id="signature" type="text" placeholder="x:reg, n:imm16" maxlength="80" spellcheck="false" b-bind:value="draftSignature" /></label>
 <button id="define" b-on:click="edit(44)">Make stack a defn</button>
-<small>Blank signature creates a reusable block. Parameters bind distinct operand values in first-seen order; call inputs are positional (r0/r1 for reg, 0–65535 for imm16).</small>
+<button id="defineCallable" b-on:click="edit(47)">Make callable routine</button>
+<small>Blank signature creates a reusable block. Parameters bind distinct operand values in first-seen order; call inputs are positional (r0/r1 for reg, 0–65535 for imm16). Callable routines take up to two reg parameters and run with a 16-byte ABI frame.</small>
 </div>
 </details>
 <details open class="flowLibrary">

@@ -113,6 +113,22 @@ A signature gives named parameters with types `reg` or `imm16`. Extraction binds
 
 Definitions can call other definitions. Every call site gets a distinct stable expansion id (`callPath:instructionId`) and definition-local labels are renamed hygienically per expansion. Wrong argument types, argument-count mismatches and recursive definition cycles are rejected before the document, source or execution state changes. Overrides, symbolic samples and arbitrary extraction of calls are not supported inside a definition yet; undoing a definition with local control flow also requires keeping it callable.
 
+
+### Callable routines and ABI contracts (ABI-001)
+
+The Definitions panel also has **Make callable routine**. A callable routine is
+distinct from an inline `defn`: it takes up to two `reg` parameters in the
+profile's ABI argument lanes and returns a scalar in lane 0. On Portable,
+AArch64 and RV64 it enters a 16-byte aligned stack frame, saves the profile
+link register when needed, and emits a real `call`/`bl` and `ret` pair. Calls
+stage their arguments from the caller's original lanes, so swapped arguments
+do not clobber each other. `planCall` reports the argument and result
+locations, stack delta, declared clobbers, preserved-register obligations and
+the first live-through register that would be overwritten; misaligned stack
+pointers and frames are rejected. Callable routines stay callable rather than
+being flattened by undo, and `.assemblock` projects persist them through the
+`callable` body kind.
+
 ## Portable project exchange (SAVE-001)
 
 `src/project.bv` implements the v1 JSON project contract without tying it to

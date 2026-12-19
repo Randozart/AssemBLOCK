@@ -1,5 +1,34 @@
 import { Ok, Err } from "std/result";
-import { AbiCallSite, AbiSignature, planCall } from "../src/abi.bv";
+import { contains } from "std/string";
+import {
+    AbiCallSite,
+    AbiSignature,
+    abiModelErrors,
+    abiSignatureForDefinition,
+    planCall,
+    planDefinitionCall
+} from "../src/abi.bv";
+import {
+    Body,
+    Definition,
+    Diagnostic,
+    Document,
+    Instruction,
+    Parameter
+} from "../src/program.bv";
+import {
+    ExpandedOperation,
+    ExpansionResult,
+    expandDocument
+} from "../src/definitions.bv";
+import { emit } from "../src/emit.bv";
+import {
+    Fixture,
+    back,
+    prepareWithProfile,
+    run,
+    starterLimits
+} from "../src/execution.bv";
 
 test scalar_calls_use_profile_lanes_and_stack_alignment {
     let names: List<String> = [];
@@ -86,4 +115,334 @@ test declared_clobbers_cannot_waive_callee_preservation {
         },
         Ok(_) => { expect false; },
     };
+};
+
+defn abiIns(
+    id: String,
+    kind: Int,
+    dst: Int,
+    lhs: Int,
+    rhs: Int,
+    literal: Int,
+    symbol: String
+) -> Instruction {
+    term Instruction {
+        id: id, kind: kind, dst: dst, lhs: lhs, rhs: rhs, literal: literal,
+        overrideMask: 0, symbol: symbol, authored: "",
+    };
+};
+
+defn abiParameter(name: String, typeName: String) -> Parameter {
+    term Parameter { name: name, typeName: typeName };
+};
+
+defn callableDocument() -> Document {
+    let params: List<Parameter> = [];
+    params <- abiParameter("x", "reg");
+    params <- abiParameter("y", "reg");
+    let innerParams: List<Parameter> = [];
+    innerParams <- abiParameter("z", "reg");
+    let entry: List<Instruction> = [];
+    entry <- abiIns("2", 1, 0, 0, 0, 2, "");
+    entry <- abiIns("3", 1, 1, 0, 0, 3, "");
+    entry <- abiIns("4", 10, 65536, 65537, 0, 2, "5");
+    let outer: List<Instruction> = [];
+    outer <- abiIns("11", 2, 2, 2, 3, 0, "");
+    outer <- abiIns("12", 10, 0 - 1, 0, 0, 1, "7");
+    outer <- abiIns("13", 2, 2, 2, 3, 0, "");
+    let inner: List<Instruction> = [];
+    inner <- abiIns("14", 2, 2, 2, 2, 0, "");
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "1", kind: "entry", name: "shipment", instructions: entry };
+    bodies <- Body { id: "6", kind: "callable", name: "Outer", instructions: outer };
+    bodies <- Body { id: "8", kind: "callable", name: "Inner", instructions: inner };
+    let definitions: List<Definition> = [];
+    definitions <- Definition { id: "5", name: "Outer", bodyId: "6", parameters: params };
+    definitions <- Definition { id: "7", name: "Inner", bodyId: "8", parameters: innerParams };
+    term Document {
+        revision: 1, nextId: 20, entryBodyId: "1",
+        bodies: bodies, definitions: definitions,
+    };
+};
+
+defn operationByExpansion(
+    result: ExpansionResult,
+    expansionId: String
+) -> ExpandedOperation {
+    foreach operation in result.operations {
+        when operation.expansionId == expansionId { term operation; };
+    };
+    term ExpandedOperation {
+        instructionId: "", expansionId: "", blockId: "", callPath: "", depth: 0,
+        isCallSite: false,
+        instruction: abiIns("", 0, 0, 0, 0, 0, ""),
+    };
+};
+
+defn hasAbiCode(errors: List<Diagnostic>, code: String) -> Bool {
+    foreach error in errors {
+        when error.code == code { term true; };
+    };
+    term false;
+};
+
+defn callableFixture() -> Fixture {
+    term Fixture { r0: 0, r1: 0, width: 32, signedness: 1 };
+};
+
+defn callablePortableSource() -> String {
+    term "section .text\nglobal shipment\nshipment:\n"
+        + "    sub sp, sp, 16\n    site\n    default => nop\n"
+        + "    aarch64 => str x30, [sp]\n"
+        + "    riscv64 => sd ra, 0(sp)\n    end site\n"
+        + "    mov r0, 2\n    mov r1, 3\n    call assemblock_abi_5\n"
+        + "    site\n    default => nop\n"
+        + "    aarch64 => ldr x30, [sp]\n"
+        + "    riscv64 => ld ra, 0(sp)\n    end site\n"
+        + "    add sp, sp, 16\n    ret\n\n"
+        + "assemblock_abi_5:\n    sub sp, sp, 16\n    site\n"
+        + "    default => nop\n    aarch64 => str x30, [sp]\n"
+        + "    riscv64 => sd ra, 0(sp)\n    end site\n"
+        + "    add r0, r0, r1\n    call assemblock_abi_7\n"
+        + "    add r0, r0, r1\n    site\n    default => nop\n"
+        + "    aarch64 => ldr x30, [sp]\n"
+        + "    riscv64 => ld ra, 0(sp)\n    end site\n"
+        + "    add sp, sp, 16\n    ret\n\n"
+        + "assemblock_abi_7:\n    sub sp, sp, 16\n    site\n"
+        + "    default => nop\n    aarch64 => str x30, [sp]\n"
+        + "    riscv64 => sd ra, 0(sp)\n    end site\n"
+        + "    add r0, r0, r0\n    site\n    default => nop\n"
+        + "    aarch64 => ldr x30, [sp]\n"
+        + "    riscv64 => ld ra, 0(sp)\n    end site\n"
+        + "    add sp, sp, 16\n    ret";
+};
+
+test callable_contracts_derive_locations_effects_and_preservation {
+    let document: Document = callableDocument();
+    let entryCall: Instruction = document.bodies[0].instructions[2];
+    let live: List<String> = [];
+    live <- "x19";
+    match planDefinitionCall(document, entryCall, 1, 32752, live) {
+        Ok(plan) => {
+            expect plan.arguments[0] == "x0";
+            expect plan.arguments[1] == "x1";
+            expect plan.result == "x0";
+            expect plan.stackDelta == -16;
+            expect plan.preserved::Length == 1;
+            expect plan.preserved[0] == "x19";
+        },
+        Err(_) => { expect false; },
+    };
+    let badLive: List<String> = [];
+    badLive <- "x0";
+    badLive <- "x19";
+    match planDefinitionCall(document, entryCall, 1, 32752, badLive) {
+        Err(fault) => {
+            expect fault.code == "clobbered-live-register";
+            expect fault.register == "x0";
+        },
+        Ok(_) => { expect false; },
+    };
+    let emptyLive: List<String> = [];
+    match planDefinitionCall(document, entryCall, 1, 32744, emptyLive) {
+        Err(fault) => { expect fault.code == "misaligned-call"; },
+        Ok(_) => { expect false; },
+    };
+    let rvLive: List<String> = [];
+    rvLive <- "s1";
+    match planDefinitionCall(document, entryCall, 2, 32752, rvLive) {
+        Ok(plan) => {
+            expect plan.arguments[0] == "a0";
+            expect plan.arguments[1] == "a1";
+            expect plan.result == "a0";
+            expect plan.preserved::Length == 1;
+            expect plan.preserved[0] == "s1";
+        },
+        Err(_) => { expect false; },
+    };
+    let innerCall: Instruction = document.bodies[1].instructions[1];
+    let innerLive: List<String> = [];
+    innerLive <- "r1";
+    innerLive <- "x19";
+    match planDefinitionCall(document, innerCall, 1, 32736, innerLive) {
+        Ok(plan) => {
+            expect plan.arguments[0] == "x0";
+            expect plan.result == "x0";
+            expect plan.preserved[0] == "x19";
+        },
+        Err(_) => { expect false; },
+    };
+    let outer: AbiSignature = abiSignatureForDefinition(document, "5", 1);
+    expect outer.argumentCount == 2;
+    expect outer.frameBytes == 16;
+    expect outer.clobbers::Length == 2;
+    expect outer.clobbers[0] == "x0";
+    expect outer.clobbers[1] == "x1";
+};
+
+test callable_model_rejects_bad_parameters_and_cross_kind_calls {
+    let invalidParams: List<Parameter> = [];
+    invalidParams <- abiParameter("n", "imm16");
+    let inner: List<Instruction> = [];
+    inner <- abiIns("14", 2, 2, 2, 2, 0, "");
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "1", kind: "entry", name: "shipment", instructions: [] };
+    bodies <- Body { id: "6", kind: "callable", name: "Bad", instructions: inner };
+    bodies <- Body { id: "8", kind: "inline", name: "Inline", instructions: inner };
+    let definitions: List<Definition> = [];
+    definitions <- Definition { id: "5", name: "Bad", bodyId: "6", parameters: invalidParams };
+    definitions <- Definition { id: "7", name: "Inline", bodyId: "8", parameters: invalidParams };
+    let errors: List<Diagnostic> = abiModelErrors(bodies, definitions);
+    expect hasAbiCode(errors, "abi-parameter-type");
+};
+
+test callable_expansion_inserts_actual_call_and_return_boundaries {
+    let expanded: Result<ExpansionResult, List<Diagnostic>> = expandDocument(callableDocument());
+    let result: ExpansionResult = match expanded {
+        Ok(value) => value,
+        Err(_) => { expect false; ExpansionResult { operations: [], labels: [] } },
+    };
+    expect result.operations::Length == 9;
+    let entryCall: ExpandedOperation = operationByExpansion(result, "4");
+    expect entryCall.isCallSite;
+    expect entryCall.instruction.symbol == "5";
+    let nestedCall: ExpandedOperation = operationByExpansion(result, "4:12");
+    expect nestedCall.isCallSite;
+    expect nestedCall.instruction.symbol == "7";
+    expect nestedCall.depth == 1;
+    let innerReturn: ExpandedOperation = operationByExpansion(result, "4/12:return");
+    expect innerReturn.instruction.kind == 23;
+    expect innerReturn.depth == 2;
+    let outerReturn: ExpandedOperation = operationByExpansion(result, "4:return");
+    expect outerReturn.instruction.kind == 23;
+    expect outerReturn.depth == 1;
+};
+
+test callable_execution_preserves_result_stack_and_replay {
+    let fixture: Fixture = callableFixture();
+    let arm: Result<ExpansionResult, List<Diagnostic>> = expandDocument(callableDocument());
+    let armDocument: Document = callableDocument();
+    let partial = run(prepareWithProfile(armDocument, fixture, starterLimits(), 1), 1, 3);
+    expect partial.stop == "budget";
+    expect partial.session.r0 == 2;
+    expect partial.session.r1 == 3;
+    expect partial.session.abiStack.observed::Length == 1;
+    expect partial.session.abiStack.pointer == 32736;
+    let full = run(prepareWithProfile(armDocument, fixture, starterLimits(), 1), 1, 100);
+    expect full.stop == "halted";
+    expect full.session.r0 == 13;
+    expect full.session.r1 == 3;
+    expect full.session.abiStack.pointer == 32752;
+    expect full.session.abiStack.observed::Length == 0;
+    expect full.events == 9;
+    let earlier = back(full.session);
+    let resumed = run(earlier, 1, 100);
+    expect resumed.stop == "halted";
+    expect resumed.session.r0 == 13;
+    expect resumed.session.abiStack.pointer == 32752;
+    let rv = run(prepareWithProfile(armDocument, fixture, starterLimits(), 2), 1, 100);
+    expect rv.stop == "halted";
+    expect rv.session.r0 == 13;
+    expect rv.session.abiStack.pointer == 32752;
+    expect rv.session.abiStack.observed::Length == 0;
+};
+
+test callable_emission_uses_real_calls_and_profile_frames {
+    let profiles: List<String> = [];
+    profiles <- "aarch64";
+    profiles <- "riscv64";
+    let result = emit(callableDocument(), profiles);
+    expect result.diagnostics::Length == 0;
+    expect result.source == callablePortableSource();
+    expect contains(result.source, "call assemblock_abi_5");
+    expect contains(result.source, "call assemblock_abi_7");
+    expect contains(result.source, "site\n    default => nop\n    aarch64 => str x30, [sp]");
+    expect contains(result.source, "assemblock_abi_7:\n    sub sp, sp, 16");
+    let arm: String = result.profiles[0].source;
+    let rv: String = result.profiles[1].source;
+    expect contains(arm, "bl assemblock_abi_5");
+    expect contains(arm, "bl assemblock_abi_7");
+    expect contains(arm, "sub sp, sp, #16");
+    expect contains(arm, "str x30, [sp]");
+    expect contains(arm, "ldr x30, [sp]");
+    expect contains(rv, "call assemblock_abi_5");
+    expect contains(rv, "addi sp, sp, -16");
+    expect contains(rv, "sd ra, 0(sp)");
+    expect contains(rv, "ld ra, 0(sp)");
+};
+defn mixedInlineCallableDocument() -> Document {
+    let base: Document = callableDocument();
+    let entry: List<Instruction> = [];
+    foreach instruction in base.bodies[0].instructions { entry <- instruction; };
+    entry <- abiIns("23", 10, 65537, 0, 0, 1, "21");
+    let bodies: List<Body> = [];
+    foreach body in base.bodies {
+        when body.id == "1" {
+            bodies <- Body {
+                id: body.id, kind: body.kind, name: body.name, instructions: entry,
+            };
+        };
+        when body.id != "1" { bodies <- body; };
+    };
+    let inlineInstructions: List<Instruction> = [];
+    inlineInstructions <- abiIns("20", 2, 2, 2, 2, 0, "");
+    bodies <- Body {
+        id: "22", kind: "inline", name: "DoubleInline", instructions: inlineInstructions,
+    };
+    let inlineParams: List<Parameter> = [];
+    inlineParams <- abiParameter("x", "reg");
+    let definitions: List<Definition> = [];
+    foreach definition in base.definitions { definitions <- definition; };
+    definitions <- Definition {
+        id: "21", name: "DoubleInline", bodyId: "22", parameters: inlineParams,
+    };
+    term Document {
+        revision: 1, nextId: 30, entryBodyId: "1",
+        bodies: bodies, definitions: definitions,
+    };
+};
+
+defn crossKindDocument() -> Document {
+    let noParams: List<Parameter> = [];
+    let callableInstructions: List<Instruction> = [];
+    callableInstructions <- abiIns("20", 10, 0, 0, 0, 0, "9");
+    let inlineInstructions: List<Instruction> = [];
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "1", kind: "entry", name: "shipment", instructions: [] };
+    bodies <- Body {
+        id: "6", kind: "callable", name: "Outer", instructions: callableInstructions,
+    };
+    bodies <- Body {
+        id: "8", kind: "inline", name: "Inline", instructions: inlineInstructions,
+    };
+    let definitions: List<Definition> = [];
+    definitions <- Definition { id: "5", name: "Outer", bodyId: "6", parameters: noParams };
+    definitions <- Definition { id: "9", name: "Inline", bodyId: "8", parameters: noParams };
+    term Document {
+        revision: 1, nextId: 30, entryBodyId: "1",
+        bodies: bodies, definitions: definitions,
+    };
+};
+
+test callable_emission_expands_mixed_inline_parameters {
+    let profiles: List<String> = [];
+    profiles <- "aarch64";
+    profiles <- "riscv64";
+    let result = emit(mixedInlineCallableDocument(), profiles);
+    expect result.diagnostics::Length == 0;
+    let arm: String = result.profiles[0].source;
+    let rv: String = result.profiles[1].source;
+    expect contains(arm, "add x1, x1, x1");
+    expect !contains(arm, "add x2, x2, x2");
+    expect contains(rv, "add a1, a1, a1");
+    expect !contains(rv, "add a2, a2, a2");
+    expect contains(arm, "assemblock_abi_5:");
+};
+
+test emit_rejects_inline_callable_cross_kind_calls {
+    let profiles: List<String> = [];
+    profiles <- "aarch64";
+    let result = emit(crossKindDocument(), profiles);
+    expect result.profiles::Length == 0;
+    expect hasAbiCode(result.diagnostics, "callable-inline-call");
 };

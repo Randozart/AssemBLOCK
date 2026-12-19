@@ -106,3 +106,20 @@ cover each expansion while inner instruction spans carry the call path, so two
 calls of the same definition remain distinguishable. Portable-only emission
 does not build the full expansion, preserving the 512-instruction browser
 working set.
+
+
+## Callable ABI emission (ABI-001, 2026-12-19)
+
+Portable output keeps callable routines as real labels named
+`assemblock_abi_<definition-id>` rather than inline `defn` macros. A call
+renders argument staging plus `call assemblock_abi_<id>`; the entry body gets a
+frame prologue/epilogue when it calls a callable routine. Because the released
+compiler has no portable link-register name, the portable source uses typed
+`site` rows to save and restore AArch64 `x30` and RV64 `ra`; frame arithmetic
+uses `sub`/`add` and is lowered per target. Target profile sources render the
+same structure as direct `bl`/`call`, `sub`/`addi` stack adjustments and link
+save/restore instructions. Nested routines preserve their caller's link
+register, so a leaf call inside a caller returns to the right instruction.
+The portable source is byte-pinned by `tests/abi.bv`, and `smoke.cjs` compiles
+it through `brievc bad` for both targets before checking the result, stack
+pointer and callee-saved registers under QEMU.

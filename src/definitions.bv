@@ -401,6 +401,23 @@ defn collectInstructionOperands(
         let two: (List<String>, List<Int>) = pushOperand(currentTypes, currentValues, "reg", instruction.lhs);
         currentTypes = two.0; currentValues = two.1;
     };
+    when instruction.kind == 10 {
+        foreach i in 0..instruction.literal {
+            let actual: Int = callArgumentAt(instruction, i);
+            when argumentIsRegister(actual) {
+                let pair: (List<String>, List<Int>) = pushOperand(
+                    currentTypes, currentValues, "reg", actual - 65536
+                );
+                currentTypes = pair.0; currentValues = pair.1;
+            };
+            when argumentIsImmediate(actual) {
+                let pair: (List<String>, List<Int>) = pushOperand(
+                    currentTypes, currentValues, "imm16", actual
+                );
+                currentTypes = pair.0; currentValues = pair.1;
+            };
+        };
+    };
     term (currentTypes, currentValues);
 };
 
@@ -426,6 +443,29 @@ defn parameterPlaceholderForValue(
     term value;
 };
 
+defn callParameterPlaceholder(
+    parameters: List<Parameter>,
+    arguments: List<Int>,
+    actual: Int
+) -> Int {
+    when actual < 0 { term actual; };
+    let typeName: String = match argumentIsRegister(actual) {
+        true => "reg",
+        false => "imm16",
+    };
+    let value: Int = match typeName {
+        "reg" => actual - 65536,
+        _ => actual,
+    };
+    foreach i in 0..parameters::Length {
+        when i < arguments::Length && parameters[i].typeName == typeName
+            && parameterActualMatches(typeName, actual, value) {
+            term 0 - 1 - i;
+        };
+    };
+    term actual;
+};
+
 defn parameterizeInstruction(
     instruction: Instruction,
     parameters: List<Parameter>,
@@ -438,6 +478,11 @@ defn parameterizeInstruction(
     when instruction.kind == 1 {
         dst = parameterPlaceholderForValue(parameters, arguments, "reg", instruction.dst);
         literal = parameterPlaceholderForValue(parameters, arguments, "imm16", instruction.literal);
+    };
+    when instruction.kind == 10 {
+        dst = callParameterPlaceholder(parameters, arguments, instruction.dst);
+        lhs = callParameterPlaceholder(parameters, arguments, instruction.lhs);
+        rhs = callParameterPlaceholder(parameters, arguments, instruction.rhs);
     };
     when (instruction.kind >= 2 && instruction.kind <= 6) || instruction.kind == 8 {
         dst = parameterPlaceholderForValue(parameters, arguments, "reg", instruction.dst);
@@ -486,11 +531,11 @@ defn parameterizeInstructions(
     let types: List<String> = [];
     let values: List<Int> = [];
     foreach instruction in instructions {
-        when instruction.kind < 1 || instruction.kind > 9 || instruction.kind == 10 {
+        when instruction.kind < 1 || instruction.kind > 10 {
             let errors: List<Diagnostic> = [];
             errors <- definitionError(
                 "parameterize-unsupported",
-                "Only straight-line instructions can be parameterized into a definition.",
+                "Only straight-line instructions and calls can be parameterized into a definition.",
                 instruction.id
             );
             term Err(errors);
@@ -978,6 +1023,32 @@ defn lookupHygienicLabelId(originals: List<String>, hygienic: List<String>, valu
     term value;
 };
 
+// A callable body uses template register placeholders 2..4 as ABI argument
+// lanes; an inline body substitutes concrete arguments. Forwarded calls keep
+// the same lane selector so runtime argument staging sees the source lane.
+defn callableTemplateRegister(value: Int) -> Int {
+    when value >= 2 && value <= 4 { term value - 2; };
+    term value;
+};
+
+defn callableCallArgument(value: Int) -> Int {
+    when value < 0 { term registerArgument(0 - value - 1); };
+    term value;
+};
+
+defn remapCallableInstruction(instruction: Instruction) -> Instruction {
+    term Instruction {
+        id: instruction.id, kind: instruction.kind,
+        dst: callableTemplateRegister(instruction.dst),
+        lhs: callableTemplateRegister(instruction.lhs),
+        rhs: callableTemplateRegister(instruction.rhs),
+        literal: instruction.literal,
+        overrideMask: instruction.overrideMask,
+        symbol: instruction.symbol,
+        authored: instruction.authored,
+    };
+};
+
 defn appendExpansionWork(
     target: ExpansionWork,
     source: ExpansionWork
@@ -1035,6 +1106,7 @@ defn expandCallBody(
         errors <- definitionError("unresolved-call", "A call definition references a missing body.", definition.id);
         term Err(errors);
     };
+    let isCallable: Bool = body.kind == "callable";
     let scan: LabelScan = scanLabels(body);
     let originalLabelIds: List<String> = [];
     let hygienicLabelIds: List<String> = [];
@@ -1055,7 +1127,11 @@ defn expandCallBody(
             let resolvedArgs: List<Int> = [];
             foreach i in 0..instruction.literal {
                 let raw: Int = callArgumentAt(instruction, i);
-                resolvedArgs <- resolveCallArgument(raw, arguments);
+                let resolved: Int = match isCallable {
+                    true => callableCallArgument(raw),
+                    false => resolveCallArgument(raw, arguments),
+                };
+                resolvedArgs <- resolved;
             };
             let resolvedCall: Instruction = callInstructionFor(
                 instruction.id, instruction.symbol, resolvedArgs
@@ -1085,12 +1161,10 @@ defn expandCallBody(
             };
         };
         when instruction.kind != 10 {
-            let substituted: Instruction = substituteInstructionValues(
-                instruction, definition.parameters, arguments
-            );
-            let rewritten: Instruction = substituteInstructionValues(
-                instruction, definition.parameters, arguments
-            );
+            let substituted: Instruction = match isCallable {
+                true => remapCallableInstruction(instruction),
+                false => substituteInstructionValues(instruction, definition.parameters, arguments),
+            };
             let rewrittenSymbol: String = substituted.symbol;
             when instruction.kind == 11 {
                 rewrittenSymbol = lookupHygienicLabelId(
@@ -1112,6 +1186,22 @@ defn expandCallBody(
                 isCallSite: false,
                 instruction: finalInstruction,
             };
+        };
+    };
+    when isCallable {
+        let returnId: String = callPath + ":return";
+        let returnInstruction: Instruction = Instruction {
+            id: returnId, kind: 23, dst: 0, lhs: 0, rhs: 0, literal: 0,
+            overrideMask: 0, symbol: "", authored: "",
+        };
+        operations <- ExpandedOperation {
+            instructionId: returnId,
+            expansionId: returnId,
+            blockId: blockId,
+            callPath: callPath,
+            depth: depth,
+            isCallSite: false,
+            instruction: returnInstruction,
         };
     };
     term Ok(ExpansionWork {

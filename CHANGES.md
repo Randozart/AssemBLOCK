@@ -82,3 +82,12 @@ the same expansion, project JSON persists optional parameters and typed call
 arguments while keeping legacy fixtures byte-identical, and Developer now
 manages multiple callable definitions with an argument strip and signature
 input. The full browser and Briev suites pass at the 512-instruction limit.
+
+## 2026-12-19 19:05 CET
+
+Added ABI-001 callable routines distinct from inline definitions: profile
+argument/result lanes, 16-byte aligned stack frames, link-register preservation
+for nested calls, argument staging, declared clobbers and first clobbered-live
+faults, callable-body project persistence, real `call`/`bl` target emission,
+browser call/return replay, the callable extraction control and AArch64/RV64
+QEMU stack/preserved-register checks.

@@ -41,7 +41,11 @@ Current v1 exchange and local-persistence contract (SAVE-001/SAVE-002, 2026-12-1
 
 ### Identities, modules and instructions
 
-IDs are unique, positive, canonical decimal strings across modules, bodies, instructions, definitions and fixtures. References use those IDs. `nextId` is a canonical positive decimal string strictly greater than every numeric ID; the default ID digit limit is 18. `modules` must be nonempty. A body has `kind` (`entry` or `inline`), a nonempty `name` and fixed `exit: "ret"`; the fixed entry exit is emitted exactly once by the source emitter.
+IDs are unique, positive, canonical decimal strings across modules, bodies, instructions, definitions and fixtures. References use those IDs. `nextId` is a canonical positive decimal string strictly greater than every numeric ID; the default ID digit limit is 18. `modules` must be nonempty. A body has `kind` (`entry`, `inline` or
+`callable`), a nonempty `name` and fixed `exit: "ret"`; the fixed entry exit is
+emitted exactly once by the source emitter. A `callable` body belongs to an ABI
+routine whose calls and returns are emitted as real control transfer rather than
+inline expansion.
 
 `instructions[].op` uses the reviewed portable operation names and typed operand payloads:
 
@@ -83,8 +87,9 @@ The sequence operands must match the instruction's destination and source A, the
   `{ "id", "name", "body" }` plus optional `params` when the definition takes
   arguments. `body` resolves to a body ID in a module; `params` is a closed
   ordered array of `{ "name", "type" }` entries (`reg` or `imm16`, at most
-  three, unique names). Because a missing `params` means zero parameters,
-  zero-parameter definitions keep their previous bytes exactly.
+  three, unique names). A callable body takes at most two `reg` parameters and
+  returns its scalar result in lane 0. Because a missing `params` means zero
+  parameters, zero-parameter definitions keep their previous bytes exactly.
 - `profiles` is an explicit array of reviewed target IDs (`aarch64`, `riscv64`); duplicates are rejected. An empty array means portable only. UI track visibility never infers a hidden architecture.
 - `fixtures` entries have `{ "id", "name", "width", "signedness", "r0", "r1", "expected" }`. IDs are globally unique; `width` is a canonical positive decimal string, `signedness` is `"0"` or `"1"`, and register/expected values are canonical signed decimal strings.
 - `assets` entries have `{ "path", "sha256", "size" }`. `path` must be a clean relative path: no leading `/` or `\`, no empty, `.` or `..` segments, no control bytes or `:`, and therefore no absolute paths, parent traversal or external fetch URLs. `sha256` is 64 lowercase hex characters; `size` is a canonical non-negative decimal string. Duplicate asset paths are rejected.

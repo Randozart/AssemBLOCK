@@ -931,3 +931,22 @@ Behavior — `src/abi.bv` plans scalar arguments and an optional result for the 
 Checks — the focused planner suite covers both native profiles, stack alignment, aliasing and callee preservation. The package remains active until model, editor, persistence, execution and native harness gates are complete.
 Blockers — the released Briev compiler rejects link-register operands in checked portable stack operations. The isolated upstream change adds a portable name for the AArch64 and RV64 link registers.
 Next — integrate the planner into a persisted callable-routine model and the debugger, then verify AssemBLOCK's emitted nested call against the emulator and the browser.
+
+## ABI-001 · review · 2026-12-19T19:52:00+01:00 · codex
+
+Baseline and plan — `f604ac79c365c88fe809c6910d2bee8a7d720640`; [callable functions plan](../plans/2026-12-19-182940-abi-001-callable-functions.md).
+Changed files — `src/abi.bv`, `src/definitions.bv`, `src/edits.bv`, `src/emit.bv`, `src/execution.bv`, `src/project.bv`, `src/stack.bv`, `index.rbv`, `smoke.cjs`, `tests/abi.bv`, `tests/edits.bv`, `tests/project.bv`, `tests/projects/README.md`, architecture docs, README, CHANGES and queue/handoff records.
+Behavior — callable bodies are distinct from DEF-001 inline definitions. Signatures derive scalar argument/result lanes and clobbers; call planning validates frame/stack alignment, first live clobber and callee preservation; execution enters/leaves 16-byte frames, stages arguments from original lanes and replays deterministically. Portable/target emission uses real `call`/`bl`/`ret`, saves the profile link register and preserves DEF-001 parameterized inline expansion in mixed documents. Project v1 persists callable bodies. Developer exposes callable extraction and the smoke harness exercises nested browser stepping/replay plus native AArch64/RV64 preservation.
+Checks — focused ABI, edits, project, execution and emit suites passed; `make build`, format, 24 Briev suites (174/174 tests), Chromium smoke, both QEMU targets, queue self-tests, Praetor and whitespace checks passed on the review tree. Final source-bound evidence pending.
+Blockers — none.
+Next — run the final verification gate on the frozen commit and record completion.
+
+## ABI-001 · done · 2026-12-19T20:04:40+01:00 · codex
+
+Baseline and plan — `f604ac79c365c88fe809c6910d2bee8a7d720640`; [callable functions plan](../plans/2026-12-19-182940-abi-001-callable-functions.md).
+Changed files — `src/abi.bv`, `src/definitions.bv`, `src/edits.bv`, `src/emit.bv`, `src/execution.bv`, `src/project.bv`, `src/stack.bv`, `index.rbv`, `smoke.cjs`, `tests/abi.bv`, `tests/edits.bv`, `tests/project.bv`, `tests/projects/README.md`, architecture docs, README, CHANGES and queue/handoff records.
+Behavior — callable routines now have profile argument/result lanes, clobber and callee-preservation planning, 16-byte frames, AArch64 `x30` / RV64 `ra` link preservation, argument staging, browser nested call stepping/replay, v1 project persistence, portable/target real-call emission and mixed inline/callable target expansion. Emission rejects inline/callable cross-kind calls, and the planner reports misaligned frames/calls and the first live clobbered value.
+Checks — `make build` and `make format-check` passed; all 24 Briev suites passed **174/174 tests**; Chromium smoke passed ABI-001 extraction, imported nested execution, step/back/reload and all existing portrait/legacy phases; AArch64/RV64 QEMU nested calls returned 13 with restored SP and preserved callee-saved registers. The first full run hit an unchanged legacy 10 s compiler timeout under host load ~172; the identical suite passed in full when load dropped. `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `praetor validate --warn`, compiler freshness (`70130f0b...`) and `git diff --check` passed.
+Evidence — portable label `abi-001-callable-functions`; final logs remain private outside the checkout.
+Blockers — none.
+Next — PROJ-001 (`packages/projects.md#proj-001`), *Multi-file projects*.

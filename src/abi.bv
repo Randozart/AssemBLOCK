@@ -1,6 +1,25 @@
-// ABI-001: plan scalar call boundaries against the existing register and stack profiles.
+// ABI-001: callable routine contracts and scalar ABI call planning.
 import { Ok, Err } from "std/result";
-import { RegisterSpec, ResolvedRegister, logicalRegisterSpec, resolveRegister } from "./profiles.bv";
+import {
+    Body,
+    Definition,
+    Diagnostic,
+    Document,
+    Instruction,
+    findBodyIndex
+} from "./program.bv";
+import {
+    callArgumentAt,
+    findBodyById,
+    findDefinitionById,
+    registerArgument
+} from "./definitions.bv";
+import {
+    RegisterSpec,
+    ResolvedRegister,
+    logicalRegisterSpec,
+    resolveRegister
+} from "./profiles.bv";
 import { StackProfile, stackProfile } from "./stack.bv";
 
 struct AbiSignature {
@@ -21,11 +40,203 @@ struct AbiCallPlan {
     result: String;
     alignment: Int;
     stackDelta: Int;
+    preserved: List<String>;
 };
 
 struct AbiFault {
     code: String;
     register: String;
+};
+
+defn abiRoutineFrameBytes() -> Int {
+    term 16;
+};
+
+defn abiRoutineLabel(definition: Definition) -> String {
+    term "assemblock_abi_" + definition.id;
+};
+
+defn abiListContains(items: List<String>, value: String) -> Bool {
+    foreach item in items {
+        when item == value { term true; };
+    };
+    term false;
+};
+
+defn abiIntListContains(items: List<Int>, value: Int) -> Bool {
+    foreach item in items {
+        when item == value { term true; };
+    };
+    term false;
+};
+
+defn abiAddUnique(items: List<String>, value: String) -> List<String> {
+    when value::Length == 0 || abiListContains(items, value) { term items; };
+    let result: List<String> = [];
+    foreach item in items { result <- item; };
+    result <- value;
+    term result;
+};
+
+defn abiAddLaneUnique(items: List<Int>, lane: Int) -> List<Int> {
+    when lane < 0 || lane > 1 || abiIntListContains(items, lane) { term items; };
+    let result: List<Int> = [];
+    foreach item in items { result <- item; };
+    result <- lane;
+    term result;
+};
+
+// The template stores parameter references in register slots 2..4. A callable
+// routine maps them to the profile's ABI argument lanes rather than copying
+// the caller's concrete register alias into the body.
+defn abiTemplateRegister(value: Int) -> Int {
+    when value >= 2 && value <= 4 { term value - 2; };
+    term value;
+};
+
+defn abiRemapTemplateInstruction(instruction: Instruction) -> Instruction {
+    term Instruction {
+        id: instruction.id,
+        kind: instruction.kind,
+        dst: abiTemplateRegister(instruction.dst),
+        lhs: abiTemplateRegister(instruction.lhs),
+        rhs: abiTemplateRegister(instruction.rhs),
+        literal: instruction.literal,
+        overrideMask: instruction.overrideMask,
+        symbol: instruction.symbol,
+        authored: instruction.authored,
+    };
+};
+
+// Forwarded parameter references in a callable body select the caller's ABI
+// argument lane. Concrete register arguments already use 65536 + lane.
+defn abiResolveCallSource(value: Int) -> Int {
+    when value < 0 { term registerArgument(0 - value - 1); };
+    term value;
+};
+
+defn abiRemapTemplateCall(instruction: Instruction) -> Instruction {
+    term Instruction {
+        id: instruction.id,
+        kind: instruction.kind,
+        dst: abiResolveCallSource(instruction.dst),
+        lhs: abiResolveCallSource(instruction.lhs),
+        rhs: abiResolveCallSource(instruction.rhs),
+        literal: instruction.literal,
+        overrideMask: instruction.overrideMask,
+        symbol: instruction.symbol,
+        authored: instruction.authored,
+    };
+};
+
+defn abiSourceLane(value: Int) -> Int {
+    when value >= 65536 && value <= 65537 { term value - 65536; };
+    when value < 0 { term 0 - value - 1; };
+    term 0 - 1;
+};
+
+// Return the caller's next scalar lane values without letting the first lane
+// assignment destroy a value still needed by the second assignment.
+defn abiStageArguments(r0: Int, r1: Int, args: List<Int>) -> (Int, Int) {
+    let nextR0: Int = r0;
+    let nextR1: Int = r1;
+    let originalR0: Int = r0;
+    let originalR1: Int = r1;
+    when args::Length > 0 {
+        let raw: Int = args[0];
+        let lane: Int = abiSourceLane(raw);
+        when lane == 0 { nextR0 = originalR0; };
+        when lane == 1 { nextR0 = originalR1; };
+        when lane < 0 && raw >= 0 && raw <= 65535 { nextR0 = raw; };
+    };
+    when args::Length > 1 {
+        let raw: Int = args[1];
+        let lane: Int = abiSourceLane(raw);
+        when lane == 0 { nextR1 = originalR0; };
+        when lane == 1 { nextR1 = originalR1; };
+        when lane < 0 && raw >= 0 && raw <= 65535 { nextR1 = raw; };
+    };
+    term (nextR0, nextR1);
+};
+
+defn abiDestinationLane(instruction: Instruction) -> Int {
+    when instruction.kind == 1 || instruction.kind == 7 || instruction.kind == 9 {
+        term abiTemplateRegister(instruction.dst);
+    };
+    when instruction.kind >= 2 && instruction.kind <= 6 || instruction.kind == 8 {
+        term abiTemplateRegister(instruction.dst);
+    };
+    term 0 - 1;
+};
+
+defn abiSignatureWork(
+    document: Document,
+    definitionId: String,
+    profile: Int,
+    stack: List<String>
+) -> AbiSignature {
+    when abiListContains(stack, definitionId) {
+        let none: List<String> = [];
+        term AbiSignature {
+            argumentCount: 0, returnsValue: false,
+            frameBytes: abiRoutineFrameBytes(), clobbers: none,
+        };
+    };
+    let definition: Definition = findDefinitionById(document.definitions, definitionId);
+    when definition.id::Length == 0 {
+        let none: List<String> = [];
+        term AbiSignature {
+            argumentCount: 0, returnsValue: false,
+            frameBytes: abiRoutineFrameBytes(), clobbers: none,
+        };
+    };
+    let body: Body = findBodyById(document.bodies, definition.bodyId);
+    let nextStack: List<String> = [];
+    foreach item in stack { nextStack <- item; };
+    nextStack <- definition.id;
+    let lanes: List<Int> = [];
+    foreach lane in 0..definition.parameters::Length {
+        lanes = abiAddLaneUnique(lanes, lane);
+    };
+    lanes = abiAddLaneUnique(lanes, 0);
+    foreach instruction in body.instructions {
+        lanes = abiAddLaneUnique(lanes, abiDestinationLane(instruction));
+        when instruction.kind == 10 {
+            let nested: AbiSignature = abiSignatureWork(
+                document, instruction.symbol, profile, nextStack
+            );
+            foreach name in nested.clobbers {
+                lanes = abiAddLaneUnique(lanes, abiSourceLaneInName(name, profile));
+            };
+        };
+    };
+    let clobbers: List<String> = [];
+    foreach lane in lanes {
+        let spec: RegisterSpec = logicalRegisterSpec(profile, lane);
+        clobbers = abiAddUnique(clobbers, spec.canonical);
+    };
+    term AbiSignature {
+        argumentCount: definition.parameters::Length,
+        returnsValue: true,
+        frameBytes: abiRoutineFrameBytes(),
+        clobbers: clobbers,
+    };
+};
+
+defn abiSourceLaneInName(name: String, profile: Int) -> Int {
+    foreach lane in 0..2 {
+        let spec: RegisterSpec = logicalRegisterSpec(profile, lane);
+        when spec.canonical == name { term lane; };
+    };
+    term 0 - 1;
+};
+
+defn abiSignatureForDefinition(
+    document: Document,
+    definitionId: String,
+    profile: Int
+) -> AbiSignature {
+    term abiSignatureWork(document, definitionId, profile, []);
 };
 
 // Match register storage so an alias cannot conceal a clobber.
@@ -50,6 +261,17 @@ defn abiLiveFault(site: AbiCallSite, signature: AbiSignature) -> AbiFault {
         };
     };
     term AbiFault { code: "", register: "" };
+};
+
+defn abiPreservedLive(site: AbiCallSite) -> List<String> {
+    let preserved: List<String> = [];
+    foreach name in site.live {
+        let liveRegister: ResolvedRegister = resolveRegister(site.profile, name);
+        when liveRegister.ok && liveRegister.preserved == "callee" {
+            preserved = abiAddUnique(preserved, liveRegister.canonical);
+        };
+    };
+    term preserved;
 };
 
 // Plan integer arguments in AssemBLOCK's two tracked lanes and validate effects
@@ -86,7 +308,103 @@ defn planCall(signature: AbiSignature, site: AbiCallSite) -> Result<AbiCallPlan,
     let result: String = "";
     when signature.returnsValue { result = logicalRegisterSpec(site.profile, 0).canonical; };
     term Ok(AbiCallPlan {
-        arguments: locations, result: result, alignment: stack.alignment,
+        arguments: locations,
+        result: result,
+        alignment: stack.alignment,
         stackDelta: stack.direction * signature.frameBytes,
+        preserved: abiPreservedLive(site),
     });
+};
+
+defn planDefinitionCall(
+    document: Document,
+    instruction: Instruction,
+    profile: Int,
+    stackPointer: Int,
+    live: List<String>
+) -> Result<AbiCallPlan, AbiFault> {
+    when instruction.kind != 10 {
+        term Err(AbiFault { code: "not-a-call", register: "" });
+    };
+    let definition: Definition = findDefinitionById(document.definitions, instruction.symbol);
+    when definition.id::Length == 0 {
+        term Err(AbiFault { code: "unknown-definition", register: "" });
+    };
+    let body: Body = findBodyById(document.bodies, definition.bodyId);
+    when body.id::Length == 0 || body.kind != "callable" {
+        term Err(AbiFault { code: "not-callable", register: "" });
+    };
+    let signature: AbiSignature = abiSignatureForDefinition(document, definition.id, profile);
+    let site: AbiCallSite = AbiCallSite {
+        profile: profile, stackPointer: stackPointer, live: live,
+    };
+    term planCall(signature, site);
+};
+
+defn abiDefinitionError(code: String, message: String, subject: String) -> Diagnostic {
+    term Diagnostic { code: code, message: message, subject: subject };
+};
+
+defn abiModelErrors(
+    bodies: List<Body>,
+    definitions: List<Definition>
+) -> List<Diagnostic> {
+    let errors: List<Diagnostic> = [];
+    foreach definition in definitions {
+        let bodyIndex: Int = findBodyIndex(bodies, definition.bodyId);
+        when bodyIndex >= 0 {
+            let body: Body = bodies[bodyIndex];
+            when body.kind == "callable" {
+                when definition.parameters::Length > 2 {
+                    errors <- abiDefinitionError(
+                        "abi-arity",
+                        "A callable routine supports at most two scalar ABI arguments.",
+                        definition.id
+                    );
+                };
+                foreach parameter in definition.parameters {
+                    when parameter.typeName != "reg" {
+                        errors <- abiDefinitionError(
+                            "abi-parameter-type",
+                            "Callable routine parameters must use reg locations.",
+                            definition.id
+                        );
+                    };
+                };
+                foreach instruction in body.instructions {
+                    when instruction.kind == 10 {
+                        let target: Definition = findDefinitionById(
+                            definitions, instruction.symbol
+                        );
+                        let targetBody: Body = findBodyById(bodies, target.bodyId);
+                        when target.id::Length > 0 && targetBody.kind != "callable" {
+                            errors <- abiDefinitionError(
+                                "callable-inline-call",
+                                "A callable routine may call only another callable routine.",
+                                instruction.id
+                            );
+                        };
+                    };
+                };
+            };
+            when body.kind == "inline" {
+                foreach instruction in body.instructions {
+                    when instruction.kind == 10 {
+                        let target: Definition = findDefinitionById(
+                            definitions, instruction.symbol
+                        );
+                        let targetBody: Body = findBodyById(bodies, target.bodyId);
+                        when target.id::Length > 0 && targetBody.kind == "callable" {
+                            errors <- abiDefinitionError(
+                                "inline-callable-call",
+                                "An inline definition cannot call an ABI routine; call it from an entry body.",
+                                instruction.id
+                            );
+                        };
+                    };
+                };
+            };
+        };
+    };
+    term errors;
 };
