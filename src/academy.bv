@@ -25,14 +25,13 @@ import {
     run,
     starterLimits
 } from "./execution.bv";
-import { FieldLayout, Layout, layoutFault: oneFault } from "./layout.bv";
+import { FieldLayout, Layout } from "./layout.bv";
 import {
     AddressSpace,
     LoadedValue,
     MemoryDelta,
     StoreResult,
     WatchpointSubscription,
-    memoryFault: oneFault,
     loadWithPolicy,
     map,
     newAddressSpace,

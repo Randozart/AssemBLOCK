@@ -65,3 +65,7 @@ Added ACA-003 Inventory project: an 8-byte structure layout with a ten-record
 indexed array, a watched quantity store, MEM-010 rewind and unrelated-byte
 comparison fixture, a fifth Academy stage and responsive Inventory lab with
 saved-attempt scoring and safe out-of-range rejection.
+
+## 2026-12-19 15:30 CET
+
+Reconciled the issue ledger with Briev main `f14bb8549`: removed dead `oneFault` selective imports, restored the private `oneError` helper now that #307 is fixed, corrected the FLOW-001 both-successor fixture to actually exercise `jz`/`jnz`, and recorded current upstream issues #280/#287/#289/#312/#313 plus newly reproduced defects #314–#316.

@@ -140,11 +140,11 @@ defn countdownDocument() -> Document {
     term documentWith(instructions);
 };
 
-defn branchDocument() -> Document {
+defn branchDocument(branchKind: Int) -> Document {
     let instructions: List<Instruction> = [];
     instructions <- movIns("2", 0, 0);
     instructions <- movIns("3", 1, 0);
-    instructions <- branchIns("4", 13, 0, 1, "6");
+    instructions <- branchIns("4", branchKind, 0, 1, "6");
     instructions <- movIns("5", 0, 99);
     instructions <- labelIns("6", "done");
     instructions <- movIns("7", 1, 7);
@@ -322,7 +322,7 @@ test countdown_loop_reaches_zero_and_replays_exact_state {
 };
 
 test next_pc_reports_explicit_successors_halt_and_missing_target {
-    let doc: Document = branchDocument();
+    let doc: Document = branchDocument(13);
     let body: Body = doc.bodies[0];
     let labelMap: LabelMap = match resolveLabels(body) {
         Ok(value) => value,
@@ -365,7 +365,7 @@ test next_pc_reports_explicit_successors_halt_and_missing_target {
 };
 
 test conditional_branch_exercises_both_successors {
-    let doc: Document = branchDocument();
+    let doc: Document = branchDocument(13);
     let taken: Session = prepare(doc, runtimeFixture(32, 1), starterLimits());
     let afterMov0: StepResult = step(taken, 1);
     let afterMov1: StepResult = step(afterMov0.session, 1);
@@ -377,7 +377,8 @@ test conditional_branch_exercises_both_successors {
     expect takenEnd.session.r0 == 0;
     expect takenEnd.session.r1 == 7;
 
-    let notTaken: Session = prepare(doc, runtimeFixture(32, 1), starterLimits());
+    let fallDoc: Document = branchDocument(14);
+    let notTaken: Session = prepare(fallDoc, runtimeFixture(32, 1), starterLimits());
     let fallA: StepResult = step(notTaken, 1);
     let fallB: StepResult = step(fallA.session, 1);
     let branchFall: StepResult = step(fallB.session, 1);

@@ -32,14 +32,13 @@ import {
 } from "./instructions.bv";
 import { validateDocument } from "./edits.bv";
 import { AccessProfile, accessProfile } from "./profiles.bv";
-import { Layout, maxLayoutBytes, layoutOneFault: oneFault } from "./layout.bv";
+import { Layout, maxLayoutBytes } from "./layout.bv";
 import {
     AddressSpace,
     LoadedValue,
     MemoryDelta,
     StoreResult,
     loadWithPolicy,
-    memoryOneFault: oneFault,
     storeValueWithPolicy
 } from "./memory.bv";
 import {

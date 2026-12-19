@@ -118,7 +118,7 @@ defn emptyProblem() -> Diagnostic {
     term projectDiagnostic("", "", "");
 };
 
-defn projectError(code: String, message: String, path: String) -> List<Diagnostic> {
+defn oneError(code: String, message: String, path: String) -> List<Diagnostic> {
     let errors: List<Diagnostic> = [];
     errors <- projectDiagnostic(code, message, path);
     term errors;
@@ -175,11 +175,11 @@ defn validatePairs(pairs: List<(String, JsonValue)>, allowed: List<String>, path
     foreach i in 0..pairs::Length {
         let key: String = pairs[i].0;
         when !hasString(allowed, key) {
-            term Err(projectError("unknown-field", "Unrecognised field '" + key + "'.", path + "." + key));
+            term Err(oneError("unknown-field", "Unrecognised field '" + key + "'.", path + "." + key));
         };
         foreach j in 0..i {
             when pairs[j].0 == key {
-                term Err(projectError("duplicate-key", "Duplicate object key '" + key + "'.", path + "." + key));
+                term Err(oneError("duplicate-key", "Duplicate object key '" + key + "'.", path + "." + key));
             };
         };
     };
@@ -191,7 +191,7 @@ defn validateObject(value: JsonValue, allowed: List<String>, path: String)
 {
     term match value {
         Object(pairs) => validatePairs(pairs, allowed, path),
-        _ => Err(projectError("expected-object", "Expected a JSON object.", path)),
+        _ => Err(oneError("expected-object", "Expected a JSON object.", path)),
     };
 };
 
@@ -200,7 +200,7 @@ defn requiredValue(pairs: List<(String, JsonValue)>, key: String, path: String)
 {
     let index: Int = fieldIndex(pairs, key);
     when index < 0 {
-        term Err(projectError("missing-field", "Missing required field '" + key + "'.", path + "." + key));
+        term Err(oneError("missing-field", "Missing required field '" + key + "'.", path + "." + key));
     };
     term Ok(pairs[index].1);
 };
@@ -208,21 +208,21 @@ defn requiredValue(pairs: List<(String, JsonValue)>, key: String, path: String)
 defn expectString(value: JsonValue, path: String) -> Result<String, List<Diagnostic>> {
     term match value {
         StrVal(text) => Ok(text),
-        _ => Err(projectError("expected-string", "Expected a JSON string.", path)),
+        _ => Err(oneError("expected-string", "Expected a JSON string.", path)),
     };
 };
 
 defn expectInt(value: JsonValue, path: String) -> Result<Int, List<Diagnostic>> {
     term match value {
         IntVal(number) => Ok(number),
-        _ => Err(projectError("expected-integer", "Expected a JSON integer.", path)),
+        _ => Err(oneError("expected-integer", "Expected a JSON integer.", path)),
     };
 };
 
 defn expectArray(value: JsonValue, path: String) -> Result<List<JsonValue>, List<Diagnostic>> {
     term match value {
         Array(items) => Ok(items),
-        _ => Err(projectError("expected-array", "Expected a JSON array.", path)),
+        _ => Err(oneError("expected-array", "Expected a JSON array.", path)),
     };
 };
 
@@ -302,7 +302,7 @@ defn decodeLayoutField(
         Err(errors) => { term Err(errors); },
     };
     when name::Length == 0 || name::Length > limits.maxStringLength {
-        term Err(projectError(
+        term Err(oneError(
             "invalid-field-name",
             "Layout field names must be nonempty and within the string limit.",
             path + ".name"
@@ -344,7 +344,7 @@ defn decodeLayoutType(
         Err(errors) => { term Err(errors); },
     };
     when !validLayoutSlug(id, 64) {
-        term Err(projectError(
+        term Err(oneError(
             "invalid-layout-id",
             "Layout type ids use 1-64 lowercase letters, digits, hyphens or underscores.",
             path + ".id"
@@ -355,7 +355,7 @@ defn decodeLayoutType(
         Err(errors) => { term Err(errors); },
     };
     when name::Length == 0 || name::Length > limits.maxStringLength {
-        term Err(projectError(
+        term Err(oneError(
             "invalid-name",
             "Layout type names must be nonempty and within the string limit.",
             path + ".name"
@@ -396,7 +396,7 @@ defn decodeLayoutType(
                 0 => projectDiagnostic("invalid-layout", "The layout definition is invalid.", path),
                 _ => errors[0],
             };
-            term Err(projectError(error.code, error.message, path));
+            term Err(oneError(error.code, error.message, path));
         },
     };
     term Ok(LayoutType {
@@ -425,7 +425,7 @@ defn decodeLayoutUse(
         Err(errors) => { term Err(errors); },
     };
     when !validLayoutSlug(id, 64) {
-        term Err(projectError(
+        term Err(oneError(
             "invalid-layout-use-id",
             "Layout use ids use 1-64 lowercase letters, digits, hyphens or underscores.",
             path + ".id"
@@ -436,7 +436,7 @@ defn decodeLayoutUse(
         Err(errors) => { term Err(errors); },
     };
     when !validLayoutSlug(typeId, 64) {
-        term Err(projectError(
+        term Err(oneError(
             "invalid-layout-reference",
             "Layout use typeId must be a layout slug.",
             path + ".typeId"
@@ -447,7 +447,7 @@ defn decodeLayoutUse(
         Err(errors) => { term Err(errors); },
     };
     when field::Length == 0 || field::Length > limits.maxStringLength {
-        term Err(projectError(
+        term Err(oneError(
             "invalid-field-name",
             "A layout use needs a nonempty field name within the string limit.",
             path + ".field"
@@ -458,7 +458,7 @@ defn decodeLayoutUse(
         Err(errors) => { term Err(errors); },
     };
     when expression::Length == 0 || expression::Length > limits.maxStringLength {
-        term Err(projectError(
+        term Err(oneError(
             "invalid-expression",
             "A layout use needs a nonempty expression within the string limit.",
             path + ".expression"
@@ -493,7 +493,7 @@ defn decodeLayoutExtension(
         Err(errors) => { term Err(errors); },
     };
     when typeValues::Length == 0 {
-        term Err(projectError(
+        term Err(oneError(
             "empty-layout-extension",
             "A layout extension needs at least one type.",
             "$.layout.types"
@@ -542,7 +542,7 @@ defn decodeArgFields(fields: List<(String, JsonValue)>, path: String, limits: Pr
     -> Result<DecodedArg, List<Diagnostic>>
 {
     when fields::Length != 1 {
-        term Err(projectError("invalid-operand-tag", "An operand object must contain exactly one tagged payload.", path));
+        term Err(oneError("invalid-operand-tag", "An operand object must contain exactly one tagged payload.", path));
     };
     let key: String = fields[0].0;
     let value: JsonValue = fields[0].1;
@@ -553,7 +553,7 @@ defn decodeArgFields(fields: List<(String, JsonValue)>, path: String, limits: Pr
         };
         when text == "r0" { term Ok(DecodedArg { tag: "reg", regIndex: 0, text: "" }); };
         when text == "r1" { term Ok(DecodedArg { tag: "reg", regIndex: 1, text: "" }); };
-        term Err(projectError("invalid-register", "Register operand must be r0 or r1.", path + ".reg"));
+        term Err(oneError("invalid-register", "Register operand must be r0 or r1.", path + ".reg"));
     };
     when key == "imm" {
         let text: String = match expectString(value, path + ".imm") {
@@ -561,7 +561,7 @@ defn decodeArgFields(fields: List<(String, JsonValue)>, path: String, limits: Pr
             Err(errors) => { term Err(errors); },
         };
         when !isNonNegativeDecimal(text, limits.maxIdDigits) {
-            term Err(projectError("invalid-literal", "Immediate must be a canonical non-negative decimal string.", path + ".imm"));
+            term Err(oneError("invalid-literal", "Immediate must be a canonical non-negative decimal string.", path + ".imm"));
         };
         term Ok(DecodedArg { tag: "imm", regIndex: 0 - 1, text: text });
     };
@@ -571,7 +571,7 @@ defn decodeArgFields(fields: List<(String, JsonValue)>, path: String, limits: Pr
             Err(errors) => { term Err(errors); },
         };
         when !isPositiveDecimal(text, limits.maxIdDigits) {
-            term Err(projectError("invalid-id", "Definition reference must be a canonical positive decimal id.", path + ".def"));
+            term Err(oneError("invalid-id", "Definition reference must be a canonical positive decimal id.", path + ".def"));
         };
         term Ok(DecodedArg { tag: "def", regIndex: 0 - 1, text: text });
     };
@@ -581,7 +581,7 @@ defn decodeArgFields(fields: List<(String, JsonValue)>, path: String, limits: Pr
             Err(errors) => { term Err(errors); },
         };
         when text::Length == 0 || text::Length > limits.maxStringLength {
-            term Err(projectError("invalid-label-name", "Label names must be nonempty and within the string limit.", path + ".name"));
+            term Err(oneError("invalid-label-name", "Label names must be nonempty and within the string limit.", path + ".name"));
         };
         term Ok(DecodedArg { tag: "name", regIndex: 0 - 1, text: text });
     };
@@ -591,11 +591,11 @@ defn decodeArgFields(fields: List<(String, JsonValue)>, path: String, limits: Pr
             Err(errors) => { term Err(errors); },
         };
         when !isPositiveDecimal(text, limits.maxIdDigits) {
-            term Err(projectError("invalid-label-reference", "Label target must be a canonical positive decimal label id.", path + ".label"));
+            term Err(oneError("invalid-label-reference", "Label target must be a canonical positive decimal label id.", path + ".label"));
         };
         term Ok(DecodedArg { tag: "label", regIndex: 0 - 1, text: text });
     };
-    term Err(projectError("invalid-operand-tag", "Unsupported operand payload.", path));
+    term Err(oneError("invalid-operand-tag", "Unsupported operand payload.", path));
 };
 
 defn decodeArg(value: JsonValue, path: String, limits: ProjectLimits)
@@ -628,46 +628,46 @@ defn decodeArgs(values: List<JsonValue>, path: String, limits: ProjectLimits)
 
 defn argAsReg(arg: DecodedArg, path: String) -> Result<Int, List<Diagnostic>> {
     when arg.tag != "reg" {
-        term Err(projectError("expected-register", "Expected a register operand.", path));
+        term Err(oneError("expected-register", "Expected a register operand.", path));
     };
     term Ok(arg.regIndex);
 };
 
 defn argAsImm(arg: DecodedArg, path: String) -> Result<String, List<Diagnostic>> {
     when arg.tag != "imm" {
-        term Err(projectError("expected-immediate", "Expected an immediate operand.", path));
+        term Err(oneError("expected-immediate", "Expected an immediate operand.", path));
     };
     term Ok(arg.text);
 };
 
 defn argAsDef(arg: DecodedArg, path: String) -> Result<String, List<Diagnostic>> {
     when arg.tag != "def" {
-        term Err(projectError("expected-definition", "Expected a definition reference.", path));
+        term Err(oneError("expected-definition", "Expected a definition reference.", path));
     };
     term Ok(arg.text);
 };
 
 defn argAsName(arg: DecodedArg, path: String) -> Result<String, List<Diagnostic>> {
     when arg.tag != "name" {
-        term Err(projectError("expected-label-name", "Expected a label name operand.", path));
+        term Err(oneError("expected-label-name", "Expected a label name operand.", path));
     };
     term Ok(arg.text);
 };
 
 defn argAsLabel(arg: DecodedArg, path: String) -> Result<String, List<Diagnostic>> {
     when arg.tag != "label" {
-        term Err(projectError("expected-label-reference", "Expected a stable label reference.", path));
+        term Err(oneError("expected-label-reference", "Expected a stable label reference.", path));
     };
     term Ok(arg.text);
 };
 
 defn parseSmallNonNegative(text: String, maximum: Int, path: String) -> Result<Int, List<Diagnostic>> {
     when !isNonNegativeDecimal(text, 18) {
-        term Err(projectError("invalid-number", "Expected a canonical non-negative decimal string.", path));
+        term Err(oneError("invalid-number", "Expected a canonical non-negative decimal string.", path));
     };
     let value: Int = to_int(text);
     when value < 0 || value > maximum {
-        term Err(projectError("number-range", "Number is outside the supported range.", path));
+        term Err(oneError("number-range", "Number is outside the supported range.", path));
     };
     term Ok(value);
 };
@@ -676,7 +676,7 @@ defn requireArity(args: List<DecodedArg>, expected: Int, op: String, path: Strin
     -> Result<Bool, List<Diagnostic>>
 {
     when args::Length != expected {
-        term Err(projectError(
+        term Err(oneError(
             "wrong-arity",
             "Operation '" + op + "' expects " + to_string(expected) + " operands.",
             path + ".args"
@@ -702,7 +702,7 @@ defn decodeOverrideEffects(value: JsonValue, path: String) -> Result<Bool, List<
         Err(errors) => { term Err(errors); },
     };
     when flags != "none" || memory != "none" {
-        term Err(projectError(
+        term Err(oneError(
             "unsupported-override-effect",
             "Only declared none/none effects are supported for v1 target overrides.",
             path
@@ -729,14 +729,14 @@ defn decodeOverrideSequence(
         Err(errors) => { term Err(errors); },
     };
     when op != expectedOp {
-        term Err(projectError("invalid-override-sequence", "Override sequence uses the wrong operation.", path + ".op"));
+        term Err(oneError("invalid-override-sequence", "Override sequence uses the wrong operation.", path + ".op"));
     };
     let argValues: List<JsonValue> = match requiredArray(fields, "args", path) {
         Ok(inner) => inner,
         Err(errors) => { term Err(errors); },
     };
     when argValues::Length != 3 {
-        term Err(projectError("invalid-override-sequence", "Override sequence must carry three operands.", path + ".args"));
+        term Err(oneError("invalid-override-sequence", "Override sequence must carry three operands.", path + ".args"));
     };
     let args: List<DecodedArg> = match decodeArgs(argValues, path + ".args", limits) {
         Ok(inner) => inner,
@@ -755,7 +755,7 @@ defn decodeOverrideSequence(
         Err(errors) => { term Err(errors); },
     };
     when first != dst || second != lhs || immediate != "1" {
-        term Err(projectError(
+        term Err(oneError(
             "invalid-override-sequence",
             "Override sequence must double the instruction's source into its destination.",
             path + ".args"
@@ -777,7 +777,7 @@ defn decodeOverrideEntry(value: JsonValue, path: String, targetKey: String, dst:
         Err(errors) => { term Err(errors); },
     };
     when sequenceValues::Length != 1 {
-        term Err(projectError(
+        term Err(oneError(
             "unsupported-override-sequence",
             "v1 target overrides contain exactly one typed instruction sequence.",
             path + ".sequence"
@@ -819,7 +819,7 @@ defn decodeOverrides(
         Err(errors) => { term Err(errors); },
     };
     when fields::Length > 0 && !allowShift {
-        term Err(projectError(
+        term Err(oneError(
             "unexpected-override",
             "Only the ADD operation can carry v1 target overrides.",
             path
@@ -837,7 +837,7 @@ defn decodeOverrides(
         when targetKey == "riscv64" { mask += 1; };
     };
     when mask > 0 && lhs != rhs {
-        term Err(projectError(
+        term Err(oneError(
             "invalid-override-inputs",
             "Target shift overrides require matching ADD inputs.",
             path
@@ -854,7 +854,7 @@ defn decodeInstructionFields(fields: List<(String, JsonValue)>, path: String, li
         Err(errors) => { term Err(errors); },
     };
     when !isPositiveDecimal(id, limits.maxIdDigits) {
-        term Err(projectError("invalid-id", "Instruction id must be a canonical positive decimal string.", path + ".id"));
+        term Err(oneError("invalid-id", "Instruction id must be a canonical positive decimal string.", path + ".id"));
     };
     let op: String = match requiredString(fields, "op", path) {
         Ok(inner) => inner,
@@ -910,7 +910,7 @@ defn decodeInstructionFields(fields: List<(String, JsonValue)>, path: String, li
                  overrideMask: 0, symbol: "", authored: authored,
              });
         };
-        term Err(projectError("invalid-mov-operand", "MOV expects an immediate or register source.", path + ".args[1]"));
+        term Err(oneError("invalid-mov-operand", "MOV expects an immediate or register source.", path + ".args[1]"));
     };
 
     when op == "add" {
@@ -1083,7 +1083,7 @@ defn decodeInstructionFields(fields: List<(String, JsonValue)>, path: String, li
          });
     };
 
-    term Err(projectError("unknown-operation", "Unknown project operation '" + op + "'.", path + ".op"));
+    term Err(oneError("unknown-operation", "Unknown project operation '" + op + "'.", path + ".op"));
 };
 
 defn decodeInstruction(value: JsonValue, path: String, limits: ProjectLimits)
@@ -1114,14 +1114,14 @@ defn decodeBody(value: JsonValue, path: String, limits: ProjectLimits)
         Err(errors) => { term Err(errors); },
     };
     when !isPositiveDecimal(id, limits.maxIdDigits) {
-        term Err(projectError("invalid-id", "Body id must be a canonical positive decimal string.", path + ".id"));
+        term Err(oneError("invalid-id", "Body id must be a canonical positive decimal string.", path + ".id"));
     };
     let kind: String = match requiredString(fields, "kind", path) {
         Ok(inner) => inner,
         Err(errors) => { term Err(errors); },
     };
     when kind != "entry" && kind != "inline" {
-        term Err(projectError("unsupported-body-kind", "Body kind must be entry or inline.", path + ".kind"));
+        term Err(oneError("unsupported-body-kind", "Body kind must be entry or inline.", path + ".kind"));
     };
     let name: String = match requiredString(fields, "name", path) {
         Ok(inner) => inner,
@@ -1132,7 +1132,7 @@ defn decodeBody(value: JsonValue, path: String, limits: ProjectLimits)
         Err(errors) => { term Err(errors); },
     };
     when exitName != "ret" {
-        term Err(projectError("unsupported-exit", "v1 bodies support only the fixed ret exit.", path + ".exit"));
+        term Err(oneError("unsupported-exit", "v1 bodies support only the fixed ret exit.", path + ".exit"));
     };
     let instructionValues: List<JsonValue> = match requiredArray(fields, "instructions", path) {
         Ok(inner) => inner,
@@ -1167,7 +1167,7 @@ defn decodeModule(value: JsonValue, path: String, limits: ProjectLimits)
         Err(errors) => { term Err(errors); },
     };
     when !isPositiveDecimal(id, limits.maxIdDigits) {
-        term Err(projectError("invalid-id", "Module id must be a canonical positive decimal string.", path + ".id"));
+        term Err(oneError("invalid-id", "Module id must be a canonical positive decimal string.", path + ".id"));
     };
     let name: String = match requiredString(fields, "name", path) {
         Ok(inner) => inner,
@@ -1204,7 +1204,7 @@ defn decodeDefinition(value: JsonValue, path: String, limits: ProjectLimits)
         Err(errors) => { term Err(errors); },
     };
     when !isPositiveDecimal(id, limits.maxIdDigits) {
-        term Err(projectError("invalid-id", "Definition id must be a canonical positive decimal string.", path + ".id"));
+        term Err(oneError("invalid-id", "Definition id must be a canonical positive decimal string.", path + ".id"));
     };
     let name: String = match requiredString(fields, "name", path) {
         Ok(inner) => inner,
@@ -1215,7 +1215,7 @@ defn decodeDefinition(value: JsonValue, path: String, limits: ProjectLimits)
         Err(errors) => { term Err(errors); },
     };
     when !isPositiveDecimal(bodyId, limits.maxIdDigits) {
-        term Err(projectError("invalid-id", "Definition body reference must be a canonical positive decimal id.", path + ".body"));
+        term Err(oneError("invalid-id", "Definition body reference must be a canonical positive decimal id.", path + ".body"));
     };
     term Ok(Definition { id: id, name: name, bodyId: bodyId });
 };
@@ -1239,7 +1239,7 @@ defn decodeFixture(value: JsonValue, path: String, limits: ProjectLimits)
         Err(errors) => { term Err(errors); },
     };
     when !isPositiveDecimal(id, limits.maxIdDigits) {
-        term Err(projectError("invalid-id", "Fixture id must be a canonical positive decimal string.", path + ".id"));
+        term Err(oneError("invalid-id", "Fixture id must be a canonical positive decimal string.", path + ".id"));
     };
     let name: String = match requiredString(fields, "name", path) {
         Ok(inner) => inner,
@@ -1250,14 +1250,14 @@ defn decodeFixture(value: JsonValue, path: String, limits: ProjectLimits)
         Err(errors) => { term Err(errors); },
     };
     when !isPositiveDecimal(width, limits.maxIdDigits) {
-        term Err(projectError("invalid-fixture-width", "Fixture width must be a canonical positive decimal string.", path + ".width"));
+        term Err(oneError("invalid-fixture-width", "Fixture width must be a canonical positive decimal string.", path + ".width"));
     };
     let signedness: String = match requiredString(fields, "signedness", path) {
         Ok(inner) => inner,
         Err(errors) => { term Err(errors); },
     };
     when signedness != "0" && signedness != "1" {
-        term Err(projectError("invalid-fixture-signedness", "Fixture signedness must be 0 (unsigned) or 1 (signed).", path + ".signedness"));
+        term Err(oneError("invalid-fixture-signedness", "Fixture signedness must be 0 (unsigned) or 1 (signed).", path + ".signedness"));
     };
     let r0: String = match requiredString(fields, "r0", path) {
         Ok(inner) => inner,
@@ -1274,7 +1274,7 @@ defn decodeFixture(value: JsonValue, path: String, limits: ProjectLimits)
     when !isSignedDecimal(r0, limits.maxIdDigits)
         || !isSignedDecimal(r1, limits.maxIdDigits)
         || !isSignedDecimal(expected, limits.maxIdDigits) {
-        term Err(projectError("invalid-fixture-value", "Fixture register/expected values must be canonical signed decimal strings.", path));
+        term Err(oneError("invalid-fixture-value", "Fixture register/expected values must be canonical signed decimal strings.", path));
     };
     term Ok(ProjectFixture {
         id: id, name: name, width: width, signedness: signedness,
@@ -1331,21 +1331,21 @@ defn decodeAsset(value: JsonValue, path: String, limits: ProjectLimits)
         Err(errors) => { term Err(errors); },
     };
     when !safeAssetPath(assetPath, limits.maxStringLength) {
-        term Err(projectError("unsafe-path", "Asset paths must be relative, clean and fetch-free.", path + ".path"));
+        term Err(oneError("unsafe-path", "Asset paths must be relative, clean and fetch-free.", path + ".path"));
     };
     let digest: String = match requiredString(fields, "sha256", path) {
         Ok(inner) => inner,
         Err(errors) => { term Err(errors); },
     };
     when !isLowerHex64(digest) {
-        term Err(projectError("invalid-digest", "Asset sha256 must be 64 lowercase hexadecimal characters.", path + ".sha256"));
+        term Err(oneError("invalid-digest", "Asset sha256 must be 64 lowercase hexadecimal characters.", path + ".sha256"));
     };
     let size: String = match requiredString(fields, "size", path) {
         Ok(inner) => inner,
         Err(errors) => { term Err(errors); },
     };
     when !isNonNegativeDecimal(size, limits.maxIdDigits) {
-        term Err(projectError("invalid-size", "Asset size must be a canonical non-negative decimal string.", path + ".size"));
+        term Err(oneError("invalid-size", "Asset size must be a canonical non-negative decimal string.", path + ".size"));
     };
     term Ok(ProjectAsset { path: assetPath, sha256: digest, size: size });
 };
@@ -1367,21 +1367,21 @@ defn decodeProjectValue(value: JsonValue, limits: ProjectLimits) -> Result<Proje
         Err(errors) => { term Err(errors); },
     };
     when schema != 1 {
-        term Err(projectError("unsupported-schema", "Project schema version is not supported by this reader.", "$.schema"));
+        term Err(oneError("unsupported-schema", "Project schema version is not supported by this reader.", "$.schema"));
     };
     let nextId: String = match requiredString(fields, "nextId", "$") {
         Ok(inner) => inner,
         Err(errors) => { term Err(errors); },
     };
     when !isPositiveDecimal(nextId, limits.maxIdDigits) {
-        term Err(projectError("invalid-next-id", "nextId must be a canonical positive decimal string.", "$.nextId"));
+        term Err(oneError("invalid-next-id", "nextId must be a canonical positive decimal string.", "$.nextId"));
     };
     let entry: String = match requiredString(fields, "entry", "$") {
         Ok(inner) => inner,
         Err(errors) => { term Err(errors); },
     };
     when !isPositiveDecimal(entry, limits.maxIdDigits) {
-        term Err(projectError("invalid-id", "entry must be a canonical positive decimal body id.", "$.entry"));
+        term Err(oneError("invalid-id", "entry must be a canonical positive decimal body id.", "$.entry"));
     };
     let moduleValues: List<JsonValue> = match requiredArray(fields, "modules", "$") {
         Ok(inner) => inner,
@@ -1491,16 +1491,16 @@ defn jsonDepth(value: JsonValue, depth: Int) -> Int {
 
 defn decode(bytes: String, limits: ProjectLimits) -> Result<Project, List<Diagnostic>> {
     when bytes::Length > limits.maxBytes {
-        term Err(projectError("project-too-large", "Project JSON exceeds the configured byte limit.", "$"));
+        term Err(oneError("project-too-large", "Project JSON exceeds the configured byte limit.", "$"));
     };
     let parsed: Result<JsonValue, String> = json_parse(bytes);
     let value: JsonValue = match parsed {
         Ok(inner) => inner,
-        Err(message) => { term Err(projectError("invalid-json", "Project JSON is malformed: " + message, "$")); },
+        Err(message) => { term Err(oneError("invalid-json", "Project JSON is malformed: " + message, "$")); },
     };
     let depth: Int = jsonDepth(value, 0);
     when depth > limits.maxDepth {
-        term Err(projectError("nesting-limit", "Project JSON exceeds the configured nesting depth.", "$"));
+        term Err(oneError("nesting-limit", "Project JSON exceeds the configured nesting depth.", "$"));
     };
     let decoded: Result<Project, List<Diagnostic>> = decodeProjectValue(value, limits);
     let project: Project = match decoded {
@@ -1986,23 +1986,23 @@ defn checkIdentitySet(project: Project, limits: ProjectLimits) -> Diagnostic {
 defn validateProject(project: Project, limits: ProjectLimits) -> List<Diagnostic> {
     let problem: Diagnostic = emptyProblem();
     problem = firstProblem(problem, checkHeader(project, limits));
-    when problem.code::Length > 0 { term projectError(problem.code, problem.message, problem.subject); };
+    when problem.code::Length > 0 { term oneError(problem.code, problem.message, problem.subject); };
     problem = firstProblem(problem, checkModules(project, limits));
-    when problem.code::Length > 0 { term projectError(problem.code, problem.message, problem.subject); };
+    when problem.code::Length > 0 { term oneError(problem.code, problem.message, problem.subject); };
     problem = firstProblem(problem, checkDefinitions(project, limits));
-    when problem.code::Length > 0 { term projectError(problem.code, problem.message, problem.subject); };
+    when problem.code::Length > 0 { term oneError(problem.code, problem.message, problem.subject); };
     problem = firstProblem(problem, checkReferences(project));
-    when problem.code::Length > 0 { term projectError(problem.code, problem.message, problem.subject); };
+    when problem.code::Length > 0 { term oneError(problem.code, problem.message, problem.subject); };
     problem = firstProblem(problem, checkProfiles(project, limits));
-    when problem.code::Length > 0 { term projectError(problem.code, problem.message, problem.subject); };
+    when problem.code::Length > 0 { term oneError(problem.code, problem.message, problem.subject); };
     problem = firstProblem(problem, checkFixtures(project, limits));
-    when problem.code::Length > 0 { term projectError(problem.code, problem.message, problem.subject); };
+    when problem.code::Length > 0 { term oneError(problem.code, problem.message, problem.subject); };
     problem = firstProblem(problem, checkAssets(project, limits));
-    when problem.code::Length > 0 { term projectError(problem.code, problem.message, problem.subject); };
+    when problem.code::Length > 0 { term oneError(problem.code, problem.message, problem.subject); };
     problem = firstProblem(problem, checkLayouts(project, limits));
-    when problem.code::Length > 0 { term projectError(problem.code, problem.message, problem.subject); };
+    when problem.code::Length > 0 { term oneError(problem.code, problem.message, problem.subject); };
     problem = firstProblem(problem, checkIdentitySet(project, limits));
-    when problem.code::Length > 0 { term projectError(problem.code, problem.message, problem.subject); };
+    when problem.code::Length > 0 { term oneError(problem.code, problem.message, problem.subject); };
     let errors: List<Diagnostic> = [];
     term errors;
 };
@@ -2279,7 +2279,7 @@ defn encode(project: Project) -> Result<String, List<Diagnostic>> {
     when errors::Length > 0 { term Err(errors); };
     let text: String = encodeProjectText(project);
     when text::Length > limits.maxBytes {
-        term Err(projectError("project-too-large", "Encoded project exceeds the configured byte limit.", "$"));
+        term Err(oneError("project-too-large", "Encoded project exceeds the configured byte limit.", "$"));
     };
     term Ok(text);
 };

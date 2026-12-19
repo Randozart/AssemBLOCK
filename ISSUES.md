@@ -58,6 +58,7 @@ A single string replacement encoded only the first newline. The RBV download bui
 - **Closing regression:** once Briev fixes these shapes, add compiler tests for function-return struct/String field access inside txns, string item-trigger marshalling, and `List<struct>` b-each projection, then simplify the scalar snapshots and ordinal triggers.
 - **Recheck 2026-12-18 (Briev main `a7ef77c8a`):** plain `struct` b-each rows still render every `b-text` as `true`, and a String item trigger (`pickText(row.id)`) still does not update state while the Int-ordinal form does. Struct-return field access inside a txn now passes. Heap pressure was not re-probed.
 - **GitHub:** https://github.com/Randozart/briev-lang/issues/303
+- **Recheck 2026-12-19 (Briev main `f14bb8549`):** the imported `Row { id, observed, inferred, current }` `b-each` Chromium probe now renders `one|true|false|true` / `two|false|true|false` with matching classes and no page error. The compiler+WASM #303–#305 regression suite passed (`cargo test --offline --test rbv_issue_303_305`); its bundled Chromium phase skipped in cargo because `PLAYWRIGHT_EXECUTABLE` was unset. GitHub shows #303, #304 and #305 closed completed.
 
 
 ## 2026-12-17 22:00 CET · GAP-2026-12-17-04 · RBV `b-show` rejects boolean negation
@@ -94,6 +95,7 @@ A single string replacement encoded only the first newline. The RBV download bui
 - **Closing regression:** publish the reserved-word list or permit `reg` as a field/local name where unambiguous; add a parser test once changed.
 - **Recheck 2026-12-18 (Briev main `a7ef77c8a`):** `struct DecodedArg { reg: Int; }` still fails with `invalid statement: 'reg' is reserved and cannot be used as a name`.
 - **GitHub:** https://github.com/Randozart/briev-lang/issues/306 (combined with the reserved `spec` finding).
+- **Recheck 2026-12-19 (Briev main `f14bb8549`):** `spec` is accepted as a local, field and struct-literal field. `reg` is accepted as a declaration/local and as a non-first struct-literal field, but the exact #306 reproduction `defn one() -> DecodedArg { term DecodedArg { reg: 1 }; };` still fails with `expected Semicolon, found '{'`. #306 is closed in GitHub; this remaining shape is tracked as [#316](https://github.com/Randozart/briev-lang/issues/316).
 
 ## 2026-12-18 00:00 CET · GAP-2026-12-17-07 · Webstack String → Int cast corrupts decimal values
 
@@ -134,3 +136,53 @@ A single string replacement encoded only the first newline. The RBV download bui
 - **Remaining separate limitation:** the shared-root namespace collision between two modules defining the same non-exported helper (`oneError` vs `projectError`) is not fixed by GAP-09; AssemBLOCK keeps the `projectError` rename and the compiler issue remains open as a module-qualified internal-symbol change.
 - **Recheck 2026-12-18 (Briev main `a7ef77c8a`):** two imported modules each defining `oneError` still fail with `import name 'oneError' conflicts ... one shared root namespace`.
 - **GitHub:** https://github.com/Randozart/briev-lang/issues/307
+- **Recheck 2026-12-19 (Briev main `f14bb8549`):** #307 was fixed in `b2d4a65d2` and closed completed 2026-12-19. Direct two-private-helper and transitive `oneError` reproductions now pass. AssemBLOCK restored `project.bv`'s private helper name to `oneError` and removed the dead `oneFault` selective aliases from `src/academy.bv` and `src/execution.bv`; `tests/project.bv`, `tests/edits.bv` and `tests/academy.bv` pass on current main. The explicit `memoryFault: oneFault` alias shape still exposes a separate current-main defect tracked as [#315](https://github.com/Randozart/briev-lang/issues/315).
+
+
+## 2026-12-19 15:30 CET · Issue-ledger reconciliation with Briev main
+
+- **Scope:** Rechecked the findings left unrecorded after MEM-007 through ACA-003 against Briev main `f14bb8549` (release `brievc` SHA-256 `dda2a5c89add1e7141ba96f3501c435209767a7ed265736308f324bc07939552`) and reconciled `ISSUES.md` with the upstream tracker.
+- **Upstream open issues in `Randozart/briev-lang` on 2026-12-19:** [#280](https://github.com/Randozart/briev-lang/issues/280) GPU resident arrays/re-armable work, [#287](https://github.com/Randozart/briev-lang/issues/287) `briev-infer` roadmap, [#289](https://github.com/Randozart/briev-lang/issues/289) Learn Briev sandboxed playground, [#312](https://github.com/Randozart/briev-lang/issues/312) `--no-std` unresolved CLI helper dependencies, [#313](https://github.com/Randozart/briev-lang/issues/313) `--verify-bodies` constant-shift bounds, plus this pass's [#314](https://github.com/Randozart/briev-lang/issues/314), [#315](https://github.com/Randozart/briev-lang/issues/315) and [#316](https://github.com/Randozart/briev-lang/issues/316). The repository mirrors the complete open tracker; #280, #287, #289, #312 and #313 are outside AssemBLOCK's current blockers.
+- **Upstream closed linked issues:** [#300](https://github.com/Randozart/briev-lang/issues/300), [#303](https://github.com/Randozart/briev-lang/issues/303), [#304](https://github.com/Randozart/briev-lang/issues/304), [#305](https://github.com/Randozart/briev-lang/issues/305), [#306](https://github.com/Randozart/briev-lang/issues/306) and [#307](https://github.com/Randozart/briev-lang/issues/307).
+- **New upstream issues filed by this pass:** [#314](https://github.com/Randozart/briev-lang/issues/314) aggregate-struct parameter invalid wasm32 IR; [#315](https://github.com/Randozart/briev-lang/issues/315) selective `oneFault` alias type corruption/stack overflow; [#316](https://github.com/Randozart/briev-lang/issues/316) `reg` first struct-literal field parse failure.
+
+### 2026-12-19 15:20 CET · GAP-2026-12-19-01 · Aggregate struct parameter copied into a returned struct field emits invalid wasm32 IR
+
+- **Classification:** Briev wasm32 codegen defect; AssemBLOCK ACA-003 already avoids the shape with split helpers.
+- **Affected:** `src/execution.bv` `makeMemorySession` and the original ACA-003 `inventoryLoadQuantity` helper; any wasm32 code copying a by-value struct parameter into a returned struct field.
+- **Versions:** Briev main `f14bb8549`; release `brievc` SHA-256 `dda2a5c89add1e7141ba96f3501c435209767a7ed265736308f324bc07939552`; Linux x86-64 wasm32/webstack.
+- **Minimal shape:** `struct Inner { x: Int; }`, `struct Outer { inner: Inner; value: Int; }`, `defn build(inner: Inner, value: Int) -> Outer { term Outer { inner: inner, value: value }; };`, called from an RBV `txn`; `brievc build repro.rbv --out out` emits `%ac0 = ptrtoint ptr %arg0 to i64`, then `%t4 = inttoptr i32 %ac0 to ptr` and rejects the module with `%ac0 is defined as i64 but this instruction uses it as i32`.
+- **Expected / observed:** native x86-64 build succeeds and prints `16`; wasm32 build rejects the emitted module. The full reproduction and emitted function are in [#314](https://github.com/Randozart/briev-lang/issues/314).
+- **Workaround and risk:** keep aggregate-heavy helpers folded/inlined and construct returned structs directly, as ACA-003 does. This is verbose and can regress when helper extraction reappears.
+- **Closing regression:** a wasm32 fixture must compile and return the expected `Outer.inner.x` when a by-value struct parameter is copied into a returned struct field.
+- **GitHub:** https://github.com/Randozart/briev-lang/issues/314
+
+### 2026-12-19 15:20 CET · GAP-2026-12-19-02 · Selective `memoryFault: oneFault` alias corrupts shared module types
+
+- **Classification:** Briev import/type-identity defect; AssemBLOCK removed the dead aliases, but the compiler shape remains broken.
+- **Affected:** current-main `brievc check` on a downstream importer of `src/academy.bv`; the original `src/academy.bv` imported exported `oneFault` as local `memoryFault` and `layoutFault`.
+- **Versions:** Briev main `f14bb8549`; release `brievc` SHA-256 `dda2a5c89add1e7141ba96f3501c435209767a7ed265736308f324bc07939552`; Linux x86-64.
+- **Minimal shape:** in AssemBLOCK at `cc7ec0f`, `brievc test tests/academy.bv` reports four type mismatches in `memory.bv` (`Result<AddressSpace, List<Diagnostic>>` found vs `Result<AddressSpace, Diagnostic>`, and the corresponding `LoadedValue`/`StoreResult` errors). A smaller extraction using the actual `memory.bv` and the same alias makes `brievc test` overflow its stack. Removing `memoryFault: oneFault,` or changing the local alias to a non-colliding name makes both pass.
+- **Expected / observed:** an unused selective import must not change the types or crash the compiler; the current compiler silently corrupts `List<Diagnostic>` to `Diagnostic` in the source module's return signatures, or stack-overflows in the smaller case. Full evidence is in [#315](https://github.com/Randozart/briev-lang/issues/315).
+- **Workaround and risk:** remove the dead `oneFault` selective aliases from `src/academy.bv` and `src/execution.bv`; do not reintroduce them until the compiler is fixed.
+- **Closing regression:** a compiler test must import an internal helper under a local alias that matches a public export and verify both the alias target and unrelated `Result<_, List<Diagnostic>>` signatures type-check without stack overflow.
+- **GitHub:** https://github.com/Randozart/briev-lang/issues/315
+
+### 2026-12-19 15:20 CET · GAP-2026-12-19-03 · `reg` as the first struct-literal field still fails to parse
+
+- **Classification:** Briev parser incompleteness in the #306 contextual-identifier fix.
+- **Affected:** `reg` field in a struct literal when it is the first field token; declaration/local use is now accepted.
+- **Versions:** Briev main `f14bb8549`; release `brievc` SHA-256 `dda2a5c89add1e7141ba96f3501c435209767a7ed265736308f324bc07939552`.
+- **Minimal shape:** `struct DecodedArg { reg: Int; }; defn one() -> DecodedArg { term DecodedArg { reg: 1 }; };` fails with `parse error: expected Semicolon, found '{'`. `DecodedArg { spec: 1 }` passes, and `Buf { spec: 1, reg: 2 }` passes, so the failure is specific to `reg` appearing first inside the literal.
+- **Expected / observed:** the exact original #306 reproduction still fails even though #306 is closed; the fix's parser test only covers `Buf { spec: 1, reg: 2 }`. Full reproduction and controls are in [#316](https://github.com/Randozart/briev-lang/issues/316).
+- **Workaround and risk:** keep `reg` out of the first struct-literal field position, or use a non-reserved name such as `regIndex` in AssemBLOCK data.
+- **Closing regression:** add a parser/runtime test with `term DecodedArg { reg: 1 };` and `Buf { reg: 2, spec: 1 }`.
+- **GitHub:** https://github.com/Randozart/briev-lang/issues/316
+
+### Rechecked findings that are not open defects
+
+- **Imported/plain-struct Bool rows in `b-each`:** fixed by #303/#305 (see GAP-2026-12-17-03 recheck). No new issue.
+- **Browser `Int` signed 32-bit range:** expected target behavior, not a compiler defect. A browser probe on main `f14bb8549` rendered `2147483647`, `4294967295` → `-1`, and `4294967296` → `0`; AssemBLOCK documents `0–2147483647` input domains and stores explicit byte words. No upstream issue filed.
+- **Local `fieldAddress` shadowing runtime failure:** not reproduced on main `f14bb8549`. Reconstructed `inventoryFixture` and txn probes with `let fieldAddress: Int = ...` returned correct addresses (`4154`) and quantities without runtime errors. Keep the clearer `quantityAddress` name, but do not file a speculative issue.
+- **Two private `oneError`/`oneFault` helpers:** fixed by #307; see GAP-2026-12-17-09 recheck. The remaining explicit alias shape is GAP-2026-12-19-02.
+- **FLOW-001 both-successor test fixture:** `tests/flow.bv` reused one `jz` document after moves set both registers to zero, so both sessions had to take the same successor. The fixture now parameterizes `branchDocument(branchKind)` and uses `jnz` for the fallthrough case; `tests/flow.bv` passes 11/11 on current main. This was a local test defect, not an upstream issue.
