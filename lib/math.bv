@@ -1,0 +1,276 @@
+// LIB-001 arithmetic packages: saturating add/sub on unsigned byte values.
+// The reference routines iterate one step at a time; optimized routines use
+// direct arithmetic with explicit clamps. Both share the same fixture oracle.
+import { is_ok } from "std/result";
+import {
+    LibraryDependency,
+    LibraryEffects,
+    LibraryFixture,
+    LibraryPackage,
+    LibrarySignature,
+    LibraryTarget,
+    Parameter,
+    libraryEffects,
+    libraryFixture,
+    libraryPackage,
+    libraryParameter,
+    librarySource,
+    librarySignature,
+    libraryTarget
+} from "./library_model.bv";
+
+defn mathArgs2(a: Int, b: Int) -> List<Int> {
+    let args: List<Int> = [];
+    args <- a;
+    args <- b;
+    term args;
+};
+
+defn mathReadLanes() -> List<Int> {
+    let lanes: List<Int> = [];
+    lanes <- 0;
+    lanes <- 1;
+    term lanes;
+};
+
+defn mathWriteLanes() -> List<Int> {
+    let lanes: List<Int> = [];
+    lanes <- 0;
+    term lanes;
+};
+
+defn mathByteValid(value: Int) -> Bool {
+    term value >= 0 && value <= 255;
+};
+
+// Reference count-up loop: each step clamps instead of wrapping.
+defn saturatingAdd8Reference(left: Int, right: Int) -> Result<Int, String> {
+    when !mathByteValid(left) || !mathByteValid(right) { term Err("range"); };
+    let result: Int = left;
+    foreach step in 0..right {
+        when result < 255 { result += 1; };
+    };
+    term Ok(result);
+};
+
+// Optimized direct sum with a single clamp.
+defn saturatingAdd8Optimized(left: Int, right: Int) -> Result<Int, String> {
+    when !mathByteValid(left) || !mathByteValid(right) { term Err("range"); };
+    let sum: Int = left + right;
+    when sum > 255 { term Ok(255); };
+    term Ok(sum);
+};
+
+// Reference count-down loop: each step clamps at zero.
+defn saturatingSub8Reference(left: Int, right: Int) -> Result<Int, String> {
+    when !mathByteValid(left) || !mathByteValid(right) { term Err("range"); };
+    let result: Int = left;
+    foreach step in 0..right {
+        when result > 0 { result -= 1; };
+    };
+    term Ok(result);
+};
+
+// Optimized direct difference with one clamp.
+defn saturatingSub8Optimized(left: Int, right: Int) -> Result<Int, String> {
+    when !mathByteValid(left) || !mathByteValid(right) { term Err("range"); };
+    when left <= right { term Ok(0); };
+    term Ok(left - right);
+};
+
+defn mathAddReferenceSource() -> String {
+    term "defn saturating_add8_reference(a: Int, b: Int) -> Result<Int, String> {\n"
+        + "    // reject values outside 0..255\n"
+        + "    let result: Int = a;\n"
+        + "    foreach step in 0..b { when result < 255 { result += 1; }; };\n"
+        + "    term Ok(result);\n"
+        + "};\n";
+};
+
+defn mathAddOptimizedSource() -> String {
+    term "defn saturating_add8_optimized(a: Int, b: Int) -> Result<Int, String> {\n"
+        + "    let sum: Int = a + b;\n"
+        + "    when sum > 255 { term Ok(255); };\n"
+        + "    term Ok(sum);\n"
+        + "};\n";
+};
+
+defn mathSubReferenceSource() -> String {
+    term "defn saturating_sub8_reference(a: Int, b: Int) -> Result<Int, String> {\n"
+        + "    let result: Int = a;\n"
+        + "    foreach step in 0..b { when result > 0 { result -= 1; }; };\n"
+        + "    term Ok(result);\n"
+        + "};\n";
+};
+
+defn mathSubOptimizedSource() -> String {
+    term "defn saturating_sub8_optimized(a: Int, b: Int) -> Result<Int, String> {\n"
+        + "    when a <= b { term Ok(0); };\n"
+        + "    term Ok(a - b);\n"
+        + "};\n";
+};
+
+defn mathAddFixtures() -> List<LibraryFixture> {
+    let fixtures: List<LibraryFixture> = [];
+    let noState: List<Int> = [];
+    fixtures <- libraryFixture(
+        "add-zero-zero", "zero plus zero", mathArgs2(0, 0),
+        noState, noState, 0, ""
+    );
+    fixtures <- libraryFixture(
+        "add-127-1", "cross the signed midpoint without clamping", mathArgs2(127, 1),
+        noState, noState, 128, ""
+    );
+    fixtures <- libraryFixture(
+        "add-128-127", "exact byte maximum", mathArgs2(128, 127),
+        noState, noState, 255, ""
+    );
+    fixtures <- libraryFixture(
+        "add-254-1", "clamp at 255 instead of wrapping", mathArgs2(254, 1),
+        noState, noState, 255, ""
+    );
+    fixtures <- libraryFixture(
+        "add-255-1", "saturate above maximum", mathArgs2(255, 1),
+        noState, noState, 255, ""
+    );
+    fixtures <- libraryFixture(
+        "add-255-255", "both saturated inputs stay 255", mathArgs2(255, 255),
+        noState, noState, 255, ""
+    );
+    fixtures <- libraryFixture(
+        "add-zero-255", "zero plus maximum", mathArgs2(0, 255),
+        noState, noState, 255, ""
+    );
+    fixtures <- libraryFixture(
+        "add-left-range", "left input above a byte rejects", mathArgs2(256, 0),
+        noState, noState, 0, "range"
+    );
+    fixtures <- libraryFixture(
+        "add-negative-right", "negative right input rejects", mathArgs2(0, 0 - 1),
+        noState, noState, 0, "range"
+    );
+    term fixtures;
+};
+
+defn mathSubFixtures() -> List<LibraryFixture> {
+    let fixtures: List<LibraryFixture> = [];
+    let noState: List<Int> = [];
+    fixtures <- libraryFixture(
+        "sub-zero-zero", "zero minus zero", mathArgs2(0, 0),
+        noState, noState, 0, ""
+    );
+    fixtures <- libraryFixture(
+        "sub-5-3", "ordinary difference", mathArgs2(5, 3),
+        noState, noState, 2, ""
+    );
+    fixtures <- libraryFixture(
+        "sub-3-5", "underflow clamps at zero", mathArgs2(3, 5),
+        noState, noState, 0, ""
+    );
+    fixtures <- libraryFixture(
+        "sub-0-1", "zero minus one clamps", mathArgs2(0, 1),
+        noState, noState, 0, ""
+    );
+    fixtures <- libraryFixture(
+        "sub-255-255", "equal maximum values yield zero", mathArgs2(255, 255),
+        noState, noState, 0, ""
+    );
+    fixtures <- libraryFixture(
+        "sub-255-0", "subtracting zero preserves 255", mathArgs2(255, 0),
+        noState, noState, 255, ""
+    );
+    fixtures <- libraryFixture(
+        "sub-128-127", "adjacent midpoint values", mathArgs2(128, 127),
+        noState, noState, 1, ""
+    );
+    fixtures <- libraryFixture(
+        "sub-127-128", "one below zero clamps at zero", mathArgs2(127, 128),
+        noState, noState, 0, ""
+    );
+    fixtures <- libraryFixture(
+        "sub-left-range", "left input above a byte rejects", mathArgs2(256, 0),
+        noState, noState, 0, "range"
+    );
+    fixtures <- libraryFixture(
+        "sub-right-range", "right input above a byte rejects", mathArgs2(0, 300),
+        noState, noState, 0, "range"
+    );
+    term fixtures;
+};
+
+defn mathTargets(
+    packageId: String,
+    referenceCode: String,
+    optimizedCode: String
+) -> List<LibraryTarget> {
+    let targets: List<LibraryTarget> = [];
+    targets <- libraryTarget(
+        0, "reference",
+        librarySource(packageId, "1.0.0", "portable", "reference", referenceCode),
+        true
+    );
+    targets <- libraryTarget(
+        1, "optimized",
+        librarySource(packageId, "1.0.0", "aarch64", "optimized", optimizedCode),
+        true
+    );
+    targets <- libraryTarget(
+        2, "optimized",
+        librarySource(packageId, "1.0.0", "riscv64", "optimized", optimizedCode),
+        true
+    );
+    term targets;
+};
+
+defn mathSaturatingAddPackage() -> LibraryPackage {
+    let params: List<Parameter> = [];
+    params <- libraryParameter("a", "reg");
+    params <- libraryParameter("b", "reg");
+    let signature: LibrarySignature = librarySignature(
+        "SaturatingAdd8", "callable", "reg", params
+    );
+    let effects: LibraryEffects = libraryEffects(
+        false, false, mathReadLanes(), mathWriteLanes(),
+        [], "arithmetic", 16, true
+    );
+    let dependencies: List<LibraryDependency> = [];
+    let fixtures: List<LibraryFixture> = mathAddFixtures();
+    let targets: List<LibraryTarget> = mathTargets(
+        "math.saturating-add8", mathAddReferenceSource(), mathAddOptimizedSource()
+    );
+    term libraryPackage(
+        "math.saturating-add8", "saturating-add8", "1.0.0", "Saturating add8",
+        "Add two unsigned bytes and clamp to 0..255 without wrapping.",
+        signature, effects, dependencies, fixtures, targets
+    );
+};
+
+defn mathSaturatingSubPackage() -> LibraryPackage {
+    let params: List<Parameter> = [];
+    params <- libraryParameter("a", "reg");
+    params <- libraryParameter("b", "reg");
+    let signature: LibrarySignature = librarySignature(
+        "SaturatingSub8", "callable", "reg", params
+    );
+    let effects: LibraryEffects = libraryEffects(
+        false, false, mathReadLanes(), mathWriteLanes(),
+        [], "arithmetic", 16, true
+    );
+    let dependencies: List<LibraryDependency> = [];
+    let fixtures: List<LibraryFixture> = mathSubFixtures();
+    let targets: List<LibraryTarget> = mathTargets(
+        "math.saturating-sub8", mathSubReferenceSource(), mathSubOptimizedSource()
+    );
+    term libraryPackage(
+        "math.saturating-sub8", "saturating-sub8", "1.0.0", "Saturating sub8",
+        "Subtract two unsigned bytes and clamp underflow at zero.",
+        signature, effects, dependencies, fixtures, targets
+    );
+};
+
+defn mathPackages() -> List<LibraryPackage> {
+    let packages: List<LibraryPackage> = [];
+    packages <- mathSaturatingAddPackage();
+    packages <- mathSaturatingSubPackage();
+    term packages;
+};

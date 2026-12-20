@@ -1,0 +1,257 @@
+// LIB-001 pixel blend package. The semantic blend is:
+//   scale(c, w) = (c * w + 127) / 255
+//   outC = saturating_add8(scale(dstC, 255 - alpha), scale(srcC, alpha))
+// RGB is packed as r * 65536 + g * 256 + b. The reference and optimized paths
+// call the matching saturating-add8 implementations and share the fixtures.
+import { is_ok } from "std/result";
+import {
+    LibraryDependency,
+    LibraryEffects,
+    LibraryFixture,
+    LibraryPackage,
+    LibrarySignature,
+    LibraryTarget,
+    Parameter,
+    libraryDependency,
+    libraryEffects,
+    libraryFixture,
+    libraryPackage,
+    libraryParameter,
+    librarySignature,
+    librarySource,
+    libraryTarget
+} from "./library_model.bv";
+import {
+    saturatingAdd8Optimized,
+    saturatingAdd8Reference
+} from "./math.bv";
+
+defn pixArgs3(a: Int, b: Int, c: Int) -> List<Int> {
+    let args: List<Int> = [];
+    args <- a;
+    args <- b;
+    args <- c;
+    term args;
+};
+
+defn pixReadLanes() -> List<Int> {
+    let lanes: List<Int> = [];
+    lanes <- 0;
+    lanes <- 1;
+    term lanes;
+};
+
+defn pixWriteLanes() -> List<Int> {
+    let lanes: List<Int> = [];
+    lanes <- 0;
+    term lanes;
+};
+
+defn pixPixelMax() -> Int {
+    term 16777215;
+};
+
+defn pixValidAlpha(alpha: Int) -> Bool {
+    term alpha >= 0 && alpha <= 255;
+};
+
+defn pixValidPixel(value: Int) -> Bool {
+    term value >= 0 && value <= pixPixelMax();
+};
+
+defn pixChannel(pixel: Int, shift: Int) -> Int {
+    term (pixel / shift) % 256;
+};
+
+defn pixScale(channel: Int, weight: Int) -> Int {
+    term (channel * weight + 127) / 255;
+};
+
+defn pixPack(red: Int, green: Int, blue: Int) -> Int {
+    term red * 65536 + green * 256 + blue;
+};
+
+defn pixChannelReference(dst: Int, src: Int, alpha: Int) -> Result<Int, String> {
+    let dstPart: Int = pixScale(dst, 255 - alpha);
+    let srcPart: Int = pixScale(src, alpha);
+    term saturatingAdd8Reference(dstPart, srcPart);
+};
+
+defn pixChannelOptimized(dst: Int, src: Int, alpha: Int) -> Result<Int, String> {
+    let dstPart: Int = pixScale(dst, 255 - alpha);
+    let srcPart: Int = pixScale(src, alpha);
+    term saturatingAdd8Optimized(dstPart, srcPart);
+};
+
+defn blendReference(dst: Int, src: Int, alpha: Int) -> Result<Int, String> {
+    when !pixValidPixel(dst) || !pixValidPixel(src) || !pixValidAlpha(alpha) {
+        term Err("range");
+    };
+    let redResult: Result<Int, String> = pixChannelReference(
+        pixChannel(dst, 65536), pixChannel(src, 65536), alpha
+    );
+    let red: Int = match redResult {
+        Ok(value) => value,
+        Err(error) => { term Err(error); },
+    };
+    let greenResult: Result<Int, String> = pixChannelReference(
+        pixChannel(dst, 256), pixChannel(src, 256), alpha
+    );
+    let green: Int = match greenResult {
+        Ok(value) => value,
+        Err(error) => { term Err(error); },
+    };
+    let blueResult: Result<Int, String> = pixChannelReference(
+        pixChannel(dst, 1), pixChannel(src, 1), alpha
+    );
+    let blue: Int = match blueResult {
+        Ok(value) => value,
+        Err(error) => { term Err(error); },
+    };
+    term Ok(pixPack(red, green, blue));
+};
+
+defn blendOptimized(dst: Int, src: Int, alpha: Int) -> Result<Int, String> {
+    when !pixValidPixel(dst) || !pixValidPixel(src) || !pixValidAlpha(alpha) {
+        term Err("range");
+    };
+    let redResult: Result<Int, String> = pixChannelOptimized(
+        pixChannel(dst, 65536), pixChannel(src, 65536), alpha
+    );
+    let red: Int = match redResult {
+        Ok(value) => value,
+        Err(error) => { term Err(error); },
+    };
+    let greenResult: Result<Int, String> = pixChannelOptimized(
+        pixChannel(dst, 256), pixChannel(src, 256), alpha
+    );
+    let green: Int = match greenResult {
+        Ok(value) => value,
+        Err(error) => { term Err(error); },
+    };
+    let blueResult: Result<Int, String> = pixChannelOptimized(
+        pixChannel(dst, 1), pixChannel(src, 1), alpha
+    );
+    let blue: Int = match blueResult {
+        Ok(value) => value,
+        Err(error) => { term Err(error); },
+    };
+    term Ok(pixPack(red, green, blue));
+};
+
+defn pixReferenceSource() -> String {
+    term "defn blend_reference(dst: Int, src: Int, alpha: Int) -> Result<Int, String> {\n"
+        + "    // validate packed RGB and alpha\n"
+        + "    let red = pixChannelReference(channel(dst, 16), channel(src, 16), alpha);\n"
+        + "    let green = pixChannelReference(channel(dst, 8), channel(src, 8), alpha);\n"
+        + "    let blue = pixChannelReference(channel(dst, 0), channel(src, 0), alpha);\n"
+        + "    term Ok(pack(red, green, blue));\n"
+        + "};\n";
+};
+
+defn pixOptimizedSource() -> String {
+    term "defn blend_optimized(dst: Int, src: Int, alpha: Int) -> Result<Int, String> {\n"
+        + "    // validate inputs; unroll red, green and blue channels\n"
+        + "    let red = pixChannelOptimized(channel(dst, 16), channel(src, 16), alpha);\n"
+        + "    let green = pixChannelOptimized(channel(dst, 8), channel(src, 8), alpha);\n"
+        + "    let blue = pixChannelOptimized(channel(dst, 0), channel(src, 0), alpha);\n"
+        + "    term Ok(pack(red, green, blue));\n"
+        + "};\n";
+};
+
+defn pixFixtures() -> List<LibraryFixture> {
+    let fixtures: List<LibraryFixture> = [];
+    let noState: List<Int> = [];
+    fixtures <- libraryFixture(
+        "blend-alpha-zero", "alpha zero leaves destination unchanged",
+        pixArgs3(3368601, 13382502, 0), noState, noState, 3368601, ""
+    );
+    fixtures <- libraryFixture(
+        "blend-alpha-full", "alpha 255 yields source when destination is unseen",
+        pixArgs3(3368601, 13382502, 255), noState, noState, 13382502, ""
+    );
+    fixtures <- libraryFixture(
+        "blend-black-white-128", "half alpha black to white rounds up",
+        pixArgs3(0, 16777215, 128), noState, noState, 8421504, ""
+    );
+    fixtures <- libraryFixture(
+        "blend-white-white-128", "both channels sum past 255 and saturate",
+        pixArgs3(16777215, 16777215, 128), noState, noState, 16777215, ""
+    );
+    fixtures <- libraryFixture(
+        "blend-colors-64", "tailored RGB blend at alpha 64",
+        pixArgs3(3368601, 13382502, 64), noState, noState, 5855629, ""
+    );
+    fixtures <- libraryFixture(
+        "blend-colors-200", "tailored RGB blend at alpha 200",
+        pixArgs3(660510, 15786192, 200), noState, noState, 12498089, ""
+    );
+    fixtures <- libraryFixture(
+        "blend-near-white-saturates", "rounding saturation clamps near white",
+        pixArgs3(16711422, 16777215, 128), noState, noState, 16777215, ""
+    );
+    fixtures <- libraryFixture(
+        "blend-one-alpha", "alpha one changes one channel by a rounding step",
+        pixArgs3(1193046, 11259375, 1), noState, noState, 1258839, ""
+    );
+    fixtures <- libraryFixture(
+        "blend-alpha-range", "alpha above 255 rejects",
+        pixArgs3(0, 0, 256), noState, noState, 0, "range"
+    );
+    fixtures <- libraryFixture(
+        "blend-pixel-range", "packed RGB above 24 bits rejects",
+        pixArgs3(16777216, 0, 128), noState, noState, 0, "range"
+    );
+    fixtures <- libraryFixture(
+        "blend-negative-alpha", "negative alpha rejects",
+        pixArgs3(0, 0, 0 - 1), noState, noState, 0, "range"
+    );
+    term fixtures;
+};
+
+defn pixTargets() -> List<LibraryTarget> {
+    let targets: List<LibraryTarget> = [];
+    targets <- libraryTarget(
+        0, "reference",
+        librarySource("pixel.blend", "1.0.0", "portable", "reference", pixReferenceSource()),
+        true
+    );
+    targets <- libraryTarget(
+        1, "optimized",
+        librarySource("pixel.blend", "1.0.0", "aarch64", "optimized", pixOptimizedSource()),
+        true
+    );
+    targets <- libraryTarget(
+        2, "optimized",
+        librarySource("pixel.blend", "1.0.0", "riscv64", "optimized", pixOptimizedSource()),
+        true
+    );
+    term targets;
+};
+
+defn pixelBlendPackage() -> LibraryPackage {
+    let params: List<Parameter> = [];
+    params <- libraryParameter("dst", "reg");
+    params <- libraryParameter("src", "reg");
+    params <- libraryParameter("alpha", "imm16");
+    let signature: LibrarySignature = librarySignature("Blend", "inline", "r0", params);
+    let effects: LibraryEffects = libraryEffects(
+        false, false, pixReadLanes(), pixWriteLanes(),
+        [], "arithmetic", 0, true
+    );
+    let dependencies: List<LibraryDependency> = [];
+    dependencies <- libraryDependency("math.saturating-add8", "1.0.0");
+    let fixtures: List<LibraryFixture> = pixFixtures();
+    let targets: List<LibraryTarget> = pixTargets();
+    term libraryPackage(
+        "pixel.blend", "blend", "1.0.0", "Pixel blend",
+        "Blend packed RGB channels with rounding and saturating byte addition.",
+        signature, effects, dependencies, fixtures, targets
+    );
+};
+
+defn pixelPackages() -> List<LibraryPackage> {
+    let packages: List<LibraryPackage> = [];
+    packages <- pixelBlendPackage();
+    term packages;
+};

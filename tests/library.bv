@@ -1,0 +1,614 @@
+// LIB-001: library catalog/resolution, reference-vs-optimized routine
+// fixtures, dependency rejection, call tracing, local replacement isolation and
+// project-local binding storage.
+import { contains, to_string } from "std/string";
+import {
+    Body,
+    Definition,
+    Diagnostic,
+    Document,
+    Instruction,
+    Parameter
+} from "../src/program.bv";
+import {
+    LibraryBinding,
+    LibraryCallTrace,
+    LibraryDependency,
+    LibraryEffects,
+    LibraryFixtureReport,
+    LibraryPackage,
+    LibraryProject,
+    LibrarySignature,
+    LibraryTarget,
+    ResolvedBlock,
+    libraryDependency,
+    libraryEffects,
+    libraryFixture,
+    libraryPackage,
+    libraryParameter,
+    libraryProfileName,
+    librarySignature,
+    librarySource,
+    libraryTarget
+} from "../lib/library_model.bv";
+import {
+    blendOptimized,
+    blendReference
+} from "../lib/pixel.bv";
+import {
+    memoryFillOptimized,
+    memoryFillReference,
+    memoryMoveOptimized,
+    memoryMoveReference,
+    memorySearchOptimized,
+    memorySearchReference
+} from "../lib/memory.bv";
+import {
+    saturatingAdd8Optimized,
+    saturatingAdd8Reference,
+    saturatingSub8Optimized,
+    saturatingSub8Reference
+} from "../lib/math.bv";
+import {
+    bindDefinition,
+    decodeLibraryBindings,
+    encodeLibraryBindings,
+    libraryActionError,
+    libraryActionMessage,
+    libraryCatalog,
+    libraryPackageIndex,
+    libraryProjectFromBindings,
+    libraryProjectSummary,
+    libraryStorageKey,
+    replaceDefinition,
+    rerunDefinitionFixtures,
+    resolveBlock,
+    resolveBlockIn,
+    runLibraryFixtures,
+    traceCall
+} from "../src/library.bv";
+
+// ── helpers ───────────────────────────────────────────────────────────────
+
+defn emptyProject() -> LibraryProject {
+    let bindings: List<LibraryBinding> = [];
+    term LibraryProject { id: "empty", bindings: bindings };
+};
+
+defn projectOrEmpty(result: Result<LibraryProject, List<Diagnostic>>) -> LibraryProject {
+    term match result {
+        Ok(value) => value,
+        Err(_) => emptyProject(),
+    };
+};
+
+defn projectErrorCode(result: Result<LibraryProject, List<Diagnostic>>) -> String {
+    term match result {
+        Ok(_) => "",
+        Err(errors) => match errors::Length { 0 => "missing-error", _ => errors[0].code },
+    };
+};
+
+defn resolvedSource(result: Result<ResolvedBlock, List<Diagnostic>>) -> String {
+    term match result {
+        Ok(value) => value.source,
+        Err(_) => "",
+    };
+};
+
+defn resolvedImplementation(result: Result<ResolvedBlock, List<Diagnostic>>) -> String {
+    term match result {
+        Ok(value) => value.implementation,
+        Err(_) => "",
+    };
+};
+
+defn resolvedErrorCode(result: Result<ResolvedBlock, List<Diagnostic>>) -> String {
+    term match result {
+        Ok(_) => "",
+        Err(errors) => match errors::Length {
+            0 => "missing-error",
+            _ => errors[0].code,
+        },
+    };
+};
+
+defn reportPassed(result: Result<LibraryFixtureReport, List<Diagnostic>>) -> Bool {
+    term match result {
+        Ok(report) => report.total > 0 && report.failed == 0
+            && report.passed == report.total,
+        Err(_) => false,
+    };
+};
+
+defn fixtureCountFor(result: Result<ResolvedBlock, List<Diagnostic>>) -> Int {
+    term match result {
+        Ok(value) => value.fixtures::Length,
+        Err(_) => 0 - 1,
+    };
+};
+
+defn traceSource(result: Result<LibraryCallTrace, List<Diagnostic>>) -> String {
+    term match result {
+        Ok(value) => value.source,
+        Err(_) => "",
+    };
+};
+
+defn traceErrorCode(result: Result<LibraryCallTrace, List<Diagnostic>>) -> String {
+    term match result {
+        Ok(_) => "",
+        Err(errors) => match errors::Length { 0 => "missing-error", _ => errors[0].code },
+    };
+};
+
+defn intListValue(result: Result<List<Int>, String>) -> List<Int> {
+    term match result {
+        Ok(value) => value,
+        Err(_) => [],
+    };
+};
+
+defn intListError(result: Result<List<Int>, String>) -> String {
+    term match result {
+        Ok(_) => "",
+        Err(error) => error,
+    };
+};
+
+defn intValue(result: Result<Int, String>) -> Int {
+    term match result {
+        Ok(value) => value,
+        Err(_) => 0 - 999,
+    };
+};
+
+defn intError(result: Result<Int, String>) -> String {
+    term match result {
+        Ok(_) => "",
+        Err(error) => error,
+    };
+};
+
+defn intsEqual(left: List<Int>, right: List<Int>) -> Bool {
+    when left::Length != right::Length { term false; };
+    foreach i in 0..left::Length {
+        when left[i] != right[i] { term false; };
+    };
+    term true;
+};
+
+defn inlineDocument(kind: String, types: List<String>) -> Document {
+    let parameters: List<Parameter> = [];
+    foreach i in 0..types::Length {
+        parameters <- libraryParameter("p" + to_string(i), types[i]);
+    };
+    let entryInstructions: List<Instruction> = [];
+    entryInstructions <- Instruction {
+        id: "3", kind: 10, dst: 2, lhs: 4, rhs: 7, literal: 3,
+        overrideMask: 0, symbol: "5", authored: "",
+    };
+    let definitionInstructions: List<Instruction> = [];
+    definitionInstructions <- Instruction {
+        id: "7", kind: 1, dst: 0, lhs: 0, rhs: 0, literal: 6,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+    let bodies: List<Body> = [];
+    bodies <- Body {
+        id: "1", kind: "entry", name: "shipment",
+        instructions: entryInstructions,
+    };
+    bodies <- Body {
+        id: "6", kind: kind, name: "FillBlock",
+        instructions: definitionInstructions,
+    };
+    let definitions: List<Definition> = [];
+    definitions <- Definition {
+        id: "5", name: "FillBlock", bodyId: "6", parameters: parameters,
+    };
+    term Document {
+        revision: 0,
+        nextId: 8,
+        entryBodyId: "1",
+        bodies: bodies,
+        definitions: definitions,
+    };
+};
+
+defn inlineImm16Document() -> Document {
+    let types: List<String> = [];
+    types <- "imm16";
+    types <- "imm16";
+    types <- "imm16";
+    term inlineDocument("inline", types);
+};
+
+defn testEffects() -> LibraryEffects {
+    term libraryEffects(false, false, [], [], [], "none", 0, false);
+};
+
+defn testPackage(
+    id: String,
+    version: String,
+    profiles: List<Int>,
+    dependencies: List<LibraryDependency>,
+    verified: Bool
+) -> LibraryPackage {
+    let targets: List<LibraryTarget> = [];
+    foreach i in 0..profiles::Length {
+        let profile: Int = profiles[i];
+        let source: String = librarySource(
+            id, version, libraryProfileName(profile), "reference",
+            "defn " + id + "() -> Int { term 0; };"
+        );
+        targets <- libraryTarget(profile, "reference", source, verified);
+    };
+    let fixtures: List<LibraryFixture> = [];
+    let signature: LibrarySignature = librarySignature(id, "inline", "none", []);
+    term libraryPackage(
+        id, id, version, id, "synthetic test package",
+        signature, testEffects(), dependencies, fixtures, targets
+    );
+};
+
+defn catalogWith(items: List<LibraryPackage>) -> List<LibraryPackage> {
+    term items;
+};
+
+defn profilesOne(values: List<Int>) -> List<Int> {
+    let result: List<Int> = [];
+    foreach i in 0..values::Length { result <- values[i]; };
+    term result;
+};
+
+// ── catalog and resolution ────────────────────────────────────────────────
+
+test catalog_publishes_six_versioned_packages_and_targets {
+    let catalog: List<LibraryPackage> = libraryCatalog();
+    expect catalog::Length == 6;
+    expect libraryPackageIndex(catalog, "memory.fill", "1.0.0") >= 0;
+    expect libraryPackageIndex(catalog, "memory.move", "1.0.0") >= 0;
+    expect libraryPackageIndex(catalog, "memory.search", "1.0.0") >= 0;
+    expect libraryPackageIndex(catalog, "math.saturating-add8", "1.0.0") >= 0;
+    expect libraryPackageIndex(catalog, "math.saturating-sub8", "1.0.0") >= 0;
+    expect libraryPackageIndex(catalog, "pixel.blend", "1.0.0") >= 0;
+
+    let resolvedPortable: Result<ResolvedBlock, List<Diagnostic>> = resolveBlock(
+        "memory.fill", "1.0.0", 0
+    );
+    expect contains(resolvedSource(resolvedPortable), "target=portable");
+    expect contains(resolvedSource(resolvedPortable), "implementation=reference");
+    expect resolvedImplementation(resolvedPortable) == "reference";
+    expect fixtureCountFor(resolvedPortable) > 0;
+
+    let resolvedArm: Result<ResolvedBlock, List<Diagnostic>> = resolveBlock(
+        "memory.fill", "1.0.0", 1
+    );
+    expect contains(resolvedSource(resolvedArm), "target=aarch64");
+    expect contains(resolvedSource(resolvedArm), "implementation=optimized");
+    expect resolvedImplementation(resolvedArm) == "optimized";
+
+    let resolvedRv: Result<ResolvedBlock, List<Diagnostic>> = resolveBlock(
+        "memory.fill", "1.0.0", 2
+    );
+    expect contains(resolvedSource(resolvedRv), "target=riscv64");
+    expect contains(resolvedSource(resolvedRv), "implementation=optimized");
+
+    let blend: Result<ResolvedBlock, List<Diagnostic>> = resolveBlock(
+        "pixel.blend", "1.0.0", 1
+    );
+    expect match blend {
+        Ok(block) => block.dependencies::Length == 1
+            && block.dependencies[0].packageId == "math.saturating-add8"
+            && block.dependencies[0].version == "1.0.0",
+        Err(_) => false,
+    };
+};
+
+test resolution_fixture_runs_cover_every_package_and_profile {
+    let ids: List<String> = [];
+    ids <- "memory.fill";
+    ids <- "memory.move";
+    ids <- "memory.search";
+    ids <- "math.saturating-add8";
+    ids <- "math.saturating-sub8";
+    ids <- "pixel.blend";
+    foreach i in 0..ids::Length {
+        let packageId: String = ids[i];
+        foreach profile in 0..3 {
+            let report: Result<LibraryFixtureReport, List<Diagnostic>> = runLibraryFixtures(
+                packageId, "1.0.0", profile
+            );
+            expect reportPassed(report);
+            let resolved: Result<ResolvedBlock, List<Diagnostic>> = resolveBlock(
+                packageId, "1.0.0", profile
+            );
+            expect resolvedErrorCode(resolved) == "";
+            when profile == 0 {
+                expect resolvedImplementation(resolved) == "reference";
+            };
+            when profile > 0 {
+                expect resolvedImplementation(resolved) == "optimized";
+            };
+        };
+    };
+};
+
+test resolution_rejects_unknown_version_profile_and_dependencies {
+    expect resolvedErrorCode(resolveBlock("missing.pkg", "1.0.0", 0)) == "unknown-package";
+    expect resolvedErrorCode(resolveBlock("memory.fill", "9.9.9", 0)) == "unknown-version";
+    expect resolvedErrorCode(resolveBlock("memory.fill", "1.0.0", 9)) == "unsupported-profile";
+
+    let portableOnly: List<Int> = [];
+    portableOnly <- 0;
+    let p: LibraryPackage = testPackage("solo", "1.0.0", portableOnly, [], true);
+    let one: List<LibraryPackage> = [];
+    one <- p;
+    expect resolvedErrorCode(resolveBlockIn(one, "solo", "1.0.0", 1)) == "";
+    expect match resolveBlockIn(one, "solo", "1.0.0", 1) {
+        Ok(block) => block.usedFallback,
+        Err(_) => false,
+    };
+
+    let noTargets: LibraryPackage = testPackage("empty-targets", "1.0.0", [], [], true);
+    let missingCatalog: List<LibraryPackage> = [];
+    missingCatalog <- noTargets;
+    expect resolvedErrorCode(resolveBlockIn(missingCatalog, "empty-targets", "1.0.0", 0)) == "missing-target";
+
+    let deps: List<LibraryDependency> = [];
+    deps <- libraryDependency("missing.dep", "1.0.0");
+    let missingDep: LibraryPackage = testPackage("needs", "1.0.0", portableOnly, deps, true);
+    let depCatalog: List<LibraryPackage> = [];
+    depCatalog <- missingDep;
+    expect resolvedErrorCode(resolveBlockIn(depCatalog, "needs", "1.0.0", 0)) == "dependency-missing";
+
+    let versionDeps: List<LibraryDependency> = [];
+    versionDeps <- libraryDependency("base", "2.0.0");
+    let versionNeeds: LibraryPackage = testPackage("needs-version", "1.0.0", portableOnly, versionDeps, true);
+    let basePackage: LibraryPackage = testPackage("base", "1.0.0", portableOnly, [], true);
+    let versionCatalog: List<LibraryPackage> = [];
+    versionCatalog <- versionNeeds;
+    versionCatalog <- basePackage;
+    expect resolvedErrorCode(resolveBlockIn(versionCatalog, "needs-version", "1.0.0", 0)) == "dependency-version";
+
+    let cycleDepsA: List<LibraryDependency> = [];
+    cycleDepsA <- libraryDependency("cycle-b", "1.0.0");
+    let cycleDepsB: List<LibraryDependency> = [];
+    cycleDepsB <- libraryDependency("cycle-a", "1.0.0");
+    let cycleA: LibraryPackage = testPackage("cycle-a", "1.0.0", portableOnly, cycleDepsA, true);
+    let cycleB: LibraryPackage = testPackage("cycle-b", "1.0.0", portableOnly, cycleDepsB, true);
+    let cycleCatalog: List<LibraryPackage> = [];
+    cycleCatalog <- cycleA;
+    cycleCatalog <- cycleB;
+    expect resolvedErrorCode(resolveBlockIn(cycleCatalog, "cycle-a", "1.0.0", 0)) == "dependency-cycle";
+
+    let duplicateCatalog: List<LibraryPackage> = [];
+    duplicateCatalog <- testPackage("dup", "1.0.0", portableOnly, [], true);
+    duplicateCatalog <- testPackage("dup", "1.0.0", portableOnly, [], true);
+    expect resolvedErrorCode(resolveBlockIn(duplicateCatalog, "dup", "1.0.0", 0)) == "duplicate-package";
+
+    let unverifiedCatalog: List<LibraryPackage> = [];
+    unverifiedCatalog <- testPackage("unverified", "1.0.0", portableOnly, [], false);
+    expect resolvedErrorCode(resolveBlockIn(unverifiedCatalog, "unverified", "1.0.0", 0)) == "target-unverified";
+};
+
+// ── reference versus optimized implementations ─────────────────────────────
+
+test fill_reference_and_optimized_preserve_sentinels_and_bounds {
+    let initial: List<Int> = [];
+    initial <- 9; initial <- 9; initial <- 9; initial <- 9; initial <- 9;
+    let reference: List<Int> = intListValue(memoryFillReference(initial, 1, 3, 7));
+    let optimized: List<Int> = intListValue(memoryFillOptimized(initial, 1, 3, 7));
+    let expected: List<Int> = [];
+    expected <- 9; expected <- 7; expected <- 7; expected <- 7; expected <- 9;
+    expect intsEqual(reference, expected);
+    expect intsEqual(optimized, expected);
+    expect intsEqual(reference, optimized);
+    expect intsEqual(intListValue(memoryFillReference(initial, 2, 0, 255)), initial);
+    expect intListError(memoryFillReference(initial, 4, 2, 1)) == "bounds";
+    expect intListError(memoryFillOptimized(initial, 4, 2, 1)) == "bounds";
+    expect intListError(memoryFillOptimized(initial, 0, 1, 256)) == "range";
+};
+
+test move_reference_and_optimized_match_overlapping_directions {
+    let initial: List<Int> = [];
+    initial <- 1; initial <- 2; initial <- 3; initial <- 4; initial <- 5; initial <- 6;
+
+    let forwardExpected: List<Int> = [];
+    forwardExpected <- 3; forwardExpected <- 4; forwardExpected <- 5;
+    forwardExpected <- 6; forwardExpected <- 5; forwardExpected <- 6;
+    expect intsEqual(intListValue(memoryMoveReference(initial, 0, 2, 4)), forwardExpected);
+    expect intsEqual(intListValue(memoryMoveOptimized(initial, 0, 2, 4)), forwardExpected);
+
+    let backwardExpected: List<Int> = [];
+    backwardExpected <- 1; backwardExpected <- 2; backwardExpected <- 1;
+    backwardExpected <- 2; backwardExpected <- 3; backwardExpected <- 4;
+    expect intsEqual(intListValue(memoryMoveReference(initial, 2, 0, 4)), backwardExpected);
+    expect intsEqual(intListValue(memoryMoveOptimized(initial, 2, 0, 4)), backwardExpected);
+
+    expect intsEqual(intListValue(memoryMoveOptimized(initial, 2, 2, 4)), initial);
+    expect intListError(memoryMoveOptimized(initial, 4, 0, 3)) == "bounds";
+    expect intListError(memoryMoveReference(initial, 0, 4, 3)) == "bounds";
+};
+
+test search_reference_and_optimized_match_bytes_without_writes {
+    let state: List<Int> = [];
+    state <- 7; state <- 8; state <- 7; state <- 8; state <- 9;
+    expect intValue(memorySearchReference(state, 0, 5, 8)) == 1;
+    expect intValue(memorySearchOptimized(state, 0, 5, 8)) == 1;
+    expect intValue(memorySearchReference(state, 0, 5, 7)) == 0;
+    expect intValue(memorySearchOptimized(state, 0, 5, 7)) == 0;
+    expect intValue(memorySearchReference(state, 1, 4, 9)) == 4;
+    expect intValue(memorySearchOptimized(state, 1, 4, 9)) == 4;
+    expect intValue(memorySearchOptimized(state, 0, 5, 99)) == 0 - 1;
+    expect intValue(memorySearchOptimized(state, 2, 0, 7)) == 0 - 1;
+    expect intError(memorySearchOptimized(state, 4, 2, 7)) == "bounds";
+    expect intsEqual(state, state);
+};
+
+test saturating_byte_arithmetic_matches_reference_and_bounds {
+    expect intValue(saturatingAdd8Reference(200, 100)) == 255;
+    expect intValue(saturatingAdd8Optimized(200, 100)) == 255;
+    expect intValue(saturatingAdd8Optimized(254, 1)) == 255;
+    expect intValue(saturatingAdd8Optimized(0, 0)) == 0;
+    expect intValue(saturatingAdd8Optimized(127, 128)) == 255;
+    expect intValue(saturatingAdd8Reference(255, 1)) == 255;
+    expect intError(saturatingAdd8Optimized(256, 0)) == "range";
+
+    expect intValue(saturatingSub8Reference(5, 9)) == 0;
+    expect intValue(saturatingSub8Optimized(5, 9)) == 0;
+    expect intValue(saturatingSub8Optimized(255, 255)) == 0;
+    expect intValue(saturatingSub8Optimized(255, 10)) == 245;
+    expect intError(saturatingSub8Reference(0, 256)) == "range";
+};
+
+test pixel_blend_matches_reference_formula_and_bounds {
+    expect intValue(blendReference(0, 16777215, 0)) == 0;
+    expect intValue(blendOptimized(0, 16777215, 0)) == 0;
+    expect intValue(blendReference(0, 16777215, 255)) == 16777215;
+    expect intValue(blendOptimized(0, 16777215, 255)) == 16777215;
+    expect intValue(blendReference(0, 16777215, 128)) == 8421504;
+    expect intValue(blendOptimized(0, 16777215, 128)) == 8421504;
+    expect intValue(blendReference(3368601, 13382502, 64)) == 5855629;
+    expect intValue(blendOptimized(3368601, 13382502, 64)) == 5855629;
+    expect intValue(blendOptimized(16777215, 16777215, 128)) == 16777215;
+    expect intError(blendOptimized(0, 0, 256)) == "range";
+    expect intError(blendReference(-1, 0, 128)) == "range";
+};
+
+// ── binding, call tracing, replacement and project isolation ──────────────
+
+test bind_and_trace_a_call_to_library_source {
+    let document: Document = inlineImm16Document();
+    let empty: LibraryProject = libraryProjectFromBindings("A", []);
+    let bound: LibraryProject = projectOrEmpty(bindDefinition(
+        document, empty, "5", "memory.fill", "1.0.0", 0
+    ));
+    expect bound.bindings::Length == 1;
+    expect bound.bindings[0].definitionId == "5";
+    let trace: Result<LibraryCallTrace, List<Diagnostic>> = traceCall(document, bound, "3");
+    expect traceErrorCode(trace) == "";
+    expect contains(traceSource(trace), "target=portable");
+    expect contains(traceSource(trace), "implementation=reference");
+
+    let unbound: Result<LibraryCallTrace, List<Diagnostic>> = traceCall(document, empty, "3");
+    expect traceErrorCode(unbound) == "unbound-call";
+    expect traceErrorCode(traceCall(document, bound, "99")) == "unknown-instruction";
+    expect traceErrorCode(traceCall(document, bound, "7")) == "not-a-call";
+};
+
+test replace_definition_is_compatible_and_isolates_second_project {
+    let document: Document = inlineImm16Document();
+    let emptyA: LibraryProject = libraryProjectFromBindings("A", []);
+    let emptyB: LibraryProject = libraryProjectFromBindings("B", []);
+    let projectA: LibraryProject = projectOrEmpty(bindDefinition(
+        document, emptyA, "5", "memory.fill", "1.0.0", 0
+    ));
+    let projectB: LibraryProject = projectOrEmpty(bindDefinition(
+        document, emptyB, "5", "memory.fill", "1.0.0", 0
+    ));
+
+    let replacement: Result<LibraryProject, List<Diagnostic>> = replaceDefinition(
+        document, projectA, "5", "memory.fill", "1.0.0", 1
+    );
+    expect projectErrorCode(replacement) == "";
+    let updatedA: LibraryProject = projectOrEmpty(replacement);
+    expect updatedA.bindings[0].profile == 1;
+    expect projectA.bindings[0].profile == 0;
+    expect projectB.bindings[0].profile == 0;
+
+    let traceA: Result<LibraryCallTrace, List<Diagnostic>> = traceCall(document, updatedA, "3");
+    let traceB: Result<LibraryCallTrace, List<Diagnostic>> = traceCall(document, projectB, "3");
+    expect contains(traceSource(traceA), "target=aarch64");
+    expect contains(traceSource(traceA), "implementation=optimized");
+    expect contains(traceSource(traceB), "target=portable");
+    expect traceSource(traceA) != traceSource(traceB);
+    expect reportPassed(rerunDefinitionFixtures(document, updatedA, "5"));
+    expect reportPassed(rerunDefinitionFixtures(document, projectB, "5"));
+};
+
+test replacement_rejects_signature_return_and_missing_effects {
+    let document: Document = inlineImm16Document();
+    let empty: LibraryProject = libraryProjectFromBindings("A", []);
+
+    let wrongArityDocument: Document = inlineDocument(
+        "inline",
+        ["imm16", "imm16"]
+    );
+    expect projectErrorCode(bindDefinition(
+        wrongArityDocument, empty, "5", "memory.fill", "1.0.0", 0
+    )) == "signature-arity-mismatch";
+
+    let wrongTypesDocument: Document = inlineDocument(
+        "inline", ["reg", "imm16", "imm16"]
+    );
+    expect projectErrorCode(bindDefinition(
+        wrongTypesDocument, empty, "5", "memory.fill", "1.0.0", 0
+    )) == "signature-type-mismatch";
+
+    let callableDocument: Document = inlineDocument(
+        "callable", ["imm16", "imm16", "imm16"]
+    );
+    expect projectErrorCode(bindDefinition(
+        callableDocument, empty, "5", "memory.fill", "1.0.0", 0
+    )) == "signature-kind-mismatch";
+
+    let moveProject: LibraryProject = projectOrEmpty(bindDefinition(
+        document, empty, "5", "memory.move", "1.0.0", 0
+    ));
+    expect projectErrorCode(replaceDefinition(
+        document, moveProject, "5", "memory.fill", "1.0.0", 1
+    )) == "missing-required-effect";
+    expect libraryActionError(
+        document, moveProject, "5", "memory.fill", "1.0.0", 1, true
+    ) == "missing-required-effect";
+    expect contains(libraryActionMessage("missing-required-effect"), "missing");
+
+    let searchProject: LibraryProject = projectOrEmpty(bindDefinition(
+        document, empty, "5", "memory.search", "1.0.0", 0
+    ));
+    expect projectErrorCode(replaceDefinition(
+        document, searchProject, "5", "memory.fill", "1.0.0", 1
+    )) == "return-shape-mismatch";
+
+    expect projectErrorCode(replaceDefinition(
+        document, empty, "5", "memory.fill", "1.0.0", 1
+    )) == "unbound-definition";
+    expect projectErrorCode(bindDefinition(
+        document, moveProject, "5", "memory.fill", "1.0.0", 0
+    )) == "definition-already-bound";
+    expect projectErrorCode(bindDefinition(
+        document, empty, "5", "missing.package", "1.0.0", 0
+    )) == "unknown-package";
+};
+
+test binding_storage_encoding_round_trips_and_ignores_malformed_entries {
+    let bindings: List<LibraryBinding> = [];
+    bindings <- LibraryBinding {
+        definitionId: "5", packageId: "memory.fill", version: "1.0.0", profile: 1,
+    };
+    bindings <- LibraryBinding {
+        definitionId: "6", packageId: "pixel.blend", version: "1.0.0", profile: 0,
+    };
+    let encoded: String = encodeLibraryBindings(bindings);
+    expect contains(encoded, "5|memory.fill|1.0.0|1");
+    let decoded: List<LibraryBinding> = decodeLibraryBindings(encoded);
+    expect decoded::Length == 2;
+    expect decoded[0].definitionId == "5";
+    expect decoded[0].packageId == "memory.fill";
+    expect decoded[0].version == "1.0.0";
+    expect decoded[0].profile == 1;
+    expect decoded[1].definitionId == "6";
+
+    let malformed: String = "bad\n5|memory.fill|1.0.0|9\n|pkg|1.0.0|0\n7|memory.move|1.0.0|0\n8|short";
+    let recovered: List<LibraryBinding> = decodeLibraryBindings(malformed);
+    expect recovered::Length == 1;
+    expect recovered[0].definitionId == "7";
+    expect recovered[0].packageId == "memory.move";
+    expect libraryStorageKey("main") == "assemblock:v1:library:main";
+    expect contains(libraryProjectSummary(projectOrEmpty(bindDefinition(
+        inlineImm16Document(),
+        libraryProjectFromBindings("A", []),
+        "5", "memory.fill", "1.0.0", 0
+    ))), "memory.fill@1.0.0");
+};

@@ -1,0 +1,563 @@
+// LIB-001 memory packages: fill, overlap-safe move and first-byte search.
+// Every routine has a scalar reference implementation and a distinct
+// optimized strategy verified against the same independently written fixtures.
+import { is_ok } from "std/result";
+import {
+    LibraryDependency,
+    LibraryEffects,
+    LibraryFixture,
+    LibraryPackage,
+    LibrarySignature,
+    LibraryTarget,
+    Parameter,
+    libraryDependency,
+    libraryEffects,
+    libraryFixture,
+    libraryPackage,
+    libraryParameter,
+    libraryProfileName,
+    librarySignature,
+    librarySource,
+    libraryTarget
+} from "./library_model.bv";
+
+defn memCopyInts(items: List<Int>) -> List<Int> {
+    let copied: List<Int> = [];
+    foreach i in 0..items::Length { copied <- items[i]; };
+    term copied;
+};
+
+defn memArgs3(a: Int, b: Int, c: Int) -> List<Int> {
+    let args: List<Int> = [];
+    args <- a;
+    args <- b;
+    args <- c;
+    term args;
+};
+
+defn memBytes8(
+    a: Int, b: Int, c: Int, d: Int,
+    e: Int, f: Int, g: Int, h: Int
+) -> List<Int> {
+    let state: List<Int> = [];
+    state <- a;
+    state <- b;
+    state <- c;
+    state <- d;
+    state <- e;
+    state <- f;
+    state <- g;
+    state <- h;
+    term state;
+};
+
+defn memRangeValid(state: List<Int>, start: Int, length: Int) -> Bool {
+    when start < 0 || length < 0 { term false; };
+    term start <= state::Length - length;
+};
+
+defn memByteValid(value: Int) -> Bool {
+    term value >= 0 && value <= 255;
+};
+
+// Scalar reference: rebuild the whole buffer from immutable input slices.
+defn memoryFillReference(
+    state: List<Int>,
+    start: Int,
+    length: Int,
+    value: Int
+) -> Result<List<Int>, String> {
+    when !memRangeValid(state, start, length) { term Err("bounds"); };
+    when !memByteValid(value) { term Err("range"); };
+    let result: List<Int> = [];
+    foreach i in 0..state::Length {
+        when i >= start && i < start + length { result <- value; };
+        when i < start || i >= start + length { result <- state[i]; };
+    };
+    term Ok(result);
+};
+
+// Optimized: copy once, then write four-byte blocks with an unrolled tail.
+defn memoryFillOptimized(
+    state: List<Int>,
+    start: Int,
+    length: Int,
+    value: Int
+) -> Result<List<Int>, String> {
+    when !memRangeValid(state, start, length) { term Err("bounds"); };
+    when !memByteValid(value) { term Err("range"); };
+    let result: List<Int> = memCopyInts(state);
+    let blocks: Int = length / 4;
+    foreach block in 0..blocks {
+        let base: Int = start + block * 4;
+        result[base] = value;
+        result[base + 1] = value;
+        result[base + 2] = value;
+        result[base + 3] = value;
+    };
+    let tailStart: Int = start + blocks * 4;
+    foreach offset in 0..(length % 4) {
+        result[tailStart + offset] = value;
+    };
+    term Ok(result);
+};
+
+// Overlap-safe reference: reads only the immutable original state.
+defn memoryMoveReference(
+    state: List<Int>,
+    destination: Int,
+    source: Int,
+    length: Int
+) -> Result<List<Int>, String> {
+    when !memRangeValid(state, destination, length)
+        || !memRangeValid(state, source, length) {
+        term Err("bounds");
+    };
+    let result: List<Int> = [];
+    foreach i in 0..state::Length {
+        when i >= destination && i < destination + length {
+            result <- state[source + i - destination];
+        };
+        when i < destination || i >= destination + length {
+            result <- state[i];
+        };
+    };
+    term Ok(result);
+};
+
+// Optimized: in-place forward or backward pass depending on overlap direction.
+defn memoryMoveOptimized(
+    state: List<Int>,
+    destination: Int,
+    source: Int,
+    length: Int
+) -> Result<List<Int>, String> {
+    when !memRangeValid(state, destination, length)
+        || !memRangeValid(state, source, length) {
+        term Err("bounds");
+    };
+    let result: List<Int> = memCopyInts(state);
+    when length == 0 || destination == source { term Ok(result); };
+    when destination > source && destination < source + length {
+        foreach step in 0..length {
+            let offset: Int = length - 1 - step;
+            result[destination + offset] = result[source + offset];
+        };
+    };
+    when !(destination > source && destination < source + length) {
+        foreach offset in 0..length {
+            result[destination + offset] = result[source + offset];
+        };
+    };
+    term Ok(result);
+};
+
+// Scalar reference: first matching absolute index or -1.
+defn memorySearchReference(
+    state: List<Int>,
+    start: Int,
+    length: Int,
+    value: Int
+) -> Result<Int, String> {
+    when !memRangeValid(state, start, length) { term Err("bounds"); };
+    when !memByteValid(value) { term Err("range"); };
+    let found: Int = 0 - 1;
+    foreach offset in 0..length {
+        when found < 0 && state[start + offset] == value {
+            found = start + offset;
+        };
+    };
+    term Ok(found);
+};
+
+// Optimized: four-byte unrolled scan with an exact scalar tail.
+defn memorySearchOptimized(
+    state: List<Int>,
+    start: Int,
+    length: Int,
+    value: Int
+) -> Result<Int, String> {
+    when !memRangeValid(state, start, length) { term Err("bounds"); };
+    when !memByteValid(value) { term Err("range"); };
+    let found: Int = 0 - 1;
+    let blocks: Int = length / 4;
+    foreach block in 0..blocks {
+        when found < 0 {
+            let base: Int = start + block * 4;
+            when state[base] == value { found = base; };
+            when found < 0 && state[base + 1] == value { found = base + 1; };
+            when found < 0 && state[base + 2] == value { found = base + 2; };
+            when found < 0 && state[base + 3] == value { found = base + 3; };
+        };
+    };
+    when found < 0 {
+        let tailStart: Int = start + blocks * 4;
+        foreach offset in 0..(length % 4) {
+            when found < 0 && state[tailStart + offset] == value {
+                found = tailStart + offset;
+            };
+        };
+    };
+    term Ok(found);
+};
+
+defn memFillReferenceSource() -> String {
+    term "defn fill_reference(state: List<Int>, start: Int, length: Int, value: Int)\n"
+        + "    -> Result<List<Int>, String> {\n"
+        + "    // reject invalid range/value; build a fresh list from immutable slices\n"
+        + "    let result: List<Int> = [];\n"
+        + "    foreach i in 0..state::Length {\n"
+        + "        when i >= start && i < start + length { result <- value; };\n"
+        + "        when i < start || i >= start + length { result <- state[i]; };\n"
+        + "    };\n"
+        + "    term Ok(result);\n"
+        + "};\n";
+};
+
+defn memFillOptimizedSource() -> String {
+    term "defn fill_optimized(state: List<Int>, start: Int, length: Int, value: Int)\n"
+        + "    -> Result<List<Int>, String> {\n"
+        + "    let result: List<Int> = copy(state);\n"
+        + "    foreach block in 0..(length / 4) {\n"
+        + "        // unrolled four-byte stride\n"
+        + "    };\n"
+        + "    foreach offset in 0..(length % 4) { result[tail + offset] = value; };\n"
+        + "    term Ok(result);\n"
+        + "};\n";
+};
+
+defn memMoveReferenceSource() -> String {
+    term "defn move_reference(state: List<Int>, dst: Int, src: Int, length: Int)\n"
+        + "    -> Result<List<Int>, String> {\n"
+        + "    // read from the original snapshot so overlap never clobbers input\n"
+        + "    let result: List<Int> = [];\n"
+        + "    foreach i in 0..state::Length {\n"
+        + "        when in_range(i) { result <- state[src + i - dst]; };\n"
+        + "        when out_of_range(i) { result <- state[i]; };\n"
+        + "    };\n"
+        + "    term Ok(result);\n"
+        + "};\n";
+};
+
+defn memMoveOptimizedSource() -> String {
+    term "defn move_optimized(state: List<Int>, dst: Int, src: Int, length: Int)\n"
+        + "    -> Result<List<Int>, String> {\n"
+        + "    let result: List<Int> = copy(state);\n"
+        + "    when dst > src && dst < src + length {\n"
+        + "        // copy backwards for upward overlap\n"
+        + "        foreach step in 0..length {\n"
+        + "            let offset = length - 1 - step;\n"
+        + "            result[dst + offset] = result[src + offset];\n"
+        + "        };\n"
+        + "    };\n"
+        + "    // otherwise copy forwards\n"
+        + "    term Ok(result);\n"
+        + "};\n";
+};
+
+defn memSearchReferenceSource() -> String {
+    term "defn search_reference(state: List<Int>, start: Int, length: Int, value: Int)\n"
+        + "    -> Result<Int, String> {\n"
+        + "    foreach offset in 0..length {\n"
+        + "        // return the first absolute index whose byte equals value\n"
+        + "    };\n"
+        + "    term Ok(-1);\n"
+        + "};\n";
+};
+
+defn memSearchOptimizedSource() -> String {
+    term "defn search_optimized(state: List<Int>, start: Int, length: Int, value: Int)\n"
+        + "    -> Result<Int, String> {\n"
+        + "    // scan four bytes per block, preserving first-match order, then tail\n"
+        + "    foreach block in 0..(length / 4) {\n"
+        + "        // unrolled comparisons at base, base+1, base+2, base+3\n"
+        + "    };\n"
+        + "    foreach offset in 0..(length % 4) { /* tail */ };\n"
+        + "    term Ok(first_index);\n"
+        + "};\n";
+};
+
+defn memFillFixtures() -> List<LibraryFixture> {
+    let fixtures: List<LibraryFixture> = [];
+    fixtures <- libraryFixture(
+        "fill-zero-length", "zero length leaves every sentinel unchanged",
+        memArgs3(2, 0, 99),
+        memBytes8(1, 2, 3, 4, 5, 6, 7, 8),
+        memBytes8(1, 2, 3, 4, 5, 6, 7, 8), 0, ""
+    );
+    fixtures <- libraryFixture(
+        "fill-start-zero", "write zero at the first byte only",
+        memArgs3(0, 1, 0),
+        memBytes8(9, 9, 9, 9, 9, 9, 9, 9),
+        memBytes8(0, 9, 9, 9, 9, 9, 9, 9), 0, ""
+    );
+    fixtures <- libraryFixture(
+        "fill-middle-one", "write one through the middle range",
+        memArgs3(2, 3, 1),
+        memBytes8(10, 11, 12, 13, 14, 15, 16, 17),
+        memBytes8(10, 11, 1, 1, 1, 15, 16, 17), 0, ""
+    );
+    fixtures <- libraryFixture(
+        "fill-end-seven", "write 127 from offset one through the end",
+        memArgs3(1, 7, 127),
+        memBytes8(1, 2, 3, 4, 5, 6, 7, 8),
+        memBytes8(1, 127, 127, 127, 127, 127, 127, 127), 0, ""
+    );
+    fixtures <- libraryFixture(
+        "fill-all-128", "fill the whole buffer with 128",
+        memArgs3(0, 8, 128),
+        memBytes8(1, 2, 3, 4, 5, 6, 7, 8),
+        memBytes8(128, 128, 128, 128, 128, 128, 128, 128), 0, ""
+    );
+    fixtures <- libraryFixture(
+        "fill-all-255", "fill the whole buffer with 255",
+        memArgs3(0, 8, 255),
+        memBytes8(0, 0, 0, 0, 0, 0, 0, 0),
+        memBytes8(255, 255, 255, 255, 255, 255, 255, 255), 0, ""
+    );
+    fixtures <- libraryFixture(
+        "fill-empty-end", "empty range at the buffer boundary succeeds",
+        memArgs3(8, 0, 7),
+        memBytes8(1, 2, 3, 4, 5, 6, 7, 8),
+        memBytes8(1, 2, 3, 4, 5, 6, 7, 8), 0, ""
+    );
+    fixtures <- libraryFixture(
+        "fill-range-fault", "value above 255 rejects without output",
+        memArgs3(2, 2, 256),
+        memBytes8(1, 2, 3, 4, 5, 6, 7, 8),
+        memBytes8(1, 2, 3, 4, 5, 6, 7, 8), 0, "range"
+    );
+    fixtures <- libraryFixture(
+        "fill-bounds-fault", "range past buffer end rejects",
+        memArgs3(6, 3, 7),
+        memBytes8(1, 2, 3, 4, 5, 6, 7, 8),
+        memBytes8(1, 2, 3, 4, 5, 6, 7, 8), 0, "bounds"
+    );
+    fixtures <- libraryFixture(
+        "fill-negative-offset", "negative offset rejects",
+        memArgs3(0 - 1, 2, 7),
+        memBytes8(1, 2, 3, 4, 5, 6, 7, 8),
+        memBytes8(1, 2, 3, 4, 5, 6, 7, 8), 0, "bounds"
+    );
+    term fixtures;
+};
+
+defn memMoveFixtures() -> List<LibraryFixture> {
+    let fixtures: List<LibraryFixture> = [];
+    fixtures <- libraryFixture(
+        "move-nonoverlap", "copy a right-hand block onto the left",
+        memArgs3(0, 4, 4),
+        memBytes8(1, 2, 3, 4, 5, 6, 7, 8),
+        memBytes8(5, 6, 7, 8, 5, 6, 7, 8), 0, ""
+    );
+    fixtures <- libraryFixture(
+        "move-overlap-up", "copy upward while destination overlaps source",
+        memArgs3(2, 0, 5),
+        memBytes8(1, 2, 3, 4, 5, 6, 7, 8),
+        memBytes8(1, 2, 1, 2, 3, 4, 5, 8), 0, ""
+    );
+    fixtures <- libraryFixture(
+        "move-overlap-down", "copy downward while destination overlaps source",
+        memArgs3(0, 2, 5),
+        memBytes8(1, 2, 3, 4, 5, 6, 7, 8),
+        memBytes8(3, 4, 5, 6, 7, 6, 7, 8), 0, ""
+    );
+    fixtures <- libraryFixture(
+        "move-equal", "equal source and destination leaves bytes unchanged",
+        memArgs3(2, 2, 4),
+        memBytes8(1, 2, 3, 4, 5, 6, 7, 8),
+        memBytes8(1, 2, 3, 4, 5, 6, 7, 8), 0, ""
+    );
+    fixtures <- libraryFixture(
+        "move-zero-length", "zero length leaves bytes unchanged",
+        memArgs3(0, 7, 0),
+        memBytes8(1, 2, 3, 4, 5, 6, 7, 8),
+        memBytes8(1, 2, 3, 4, 5, 6, 7, 8), 0, ""
+    );
+    fixtures <- libraryFixture(
+        "move-one-byte", "copy one byte to the last position",
+        memArgs3(7, 0, 1),
+        memBytes8(1, 2, 3, 4, 5, 6, 7, 8),
+        memBytes8(1, 2, 3, 4, 5, 6, 7, 1), 0, ""
+    );
+    fixtures <- libraryFixture(
+        "move-detailed-overlap",
+        "copy six overlapping bytes in reverse direction",
+        memArgs3(1, 2, 6),
+        memBytes8(1, 2, 3, 4, 5, 6, 7, 8),
+        memBytes8(1, 3, 4, 5, 6, 7, 8, 8), 0, ""
+    );
+    fixtures <- libraryFixture(
+        "move-bounds-dst", "destination past buffer end rejects",
+        memArgs3(5, 0, 4),
+        memBytes8(1, 2, 3, 4, 5, 6, 7, 8),
+        memBytes8(1, 2, 3, 4, 5, 6, 7, 8), 0, "bounds"
+    );
+    fixtures <- libraryFixture(
+        "move-bounds-src", "source past buffer end rejects",
+        memArgs3(0, 7, 2),
+        memBytes8(1, 2, 3, 4, 5, 6, 7, 8),
+        memBytes8(1, 2, 3, 4, 5, 6, 7, 8), 0, "bounds"
+    );
+    term fixtures;
+};
+
+defn memSearchFixtures() -> List<LibraryFixture> {
+    let fixtures: List<LibraryFixture> = [];
+    fixtures <- libraryFixture(
+        "search-first", "first match at buffer start",
+        memArgs3(0, 8, 4),
+        memBytes8(4, 7, 9, 7, 7, 1, 2, 3),
+        memBytes8(4, 7, 9, 7, 7, 1, 2, 3), 0, ""
+    );
+    fixtures <- libraryFixture(
+        "search-repeated", "repeated byte returns its first index",
+        memArgs3(1, 7, 7),
+        memBytes8(4, 7, 9, 7, 7, 1, 2, 3),
+        memBytes8(4, 7, 9, 7, 7, 1, 2, 3), 1, ""
+    );
+    fixtures <- libraryFixture(
+        "search-middle", "match inside a later scrutinee",
+        memArgs3(3, 5, 1),
+        memBytes8(4, 7, 9, 7, 7, 1, 2, 3),
+        memBytes8(4, 7, 9, 7, 7, 1, 2, 3), 5, ""
+    );
+    fixtures <- libraryFixture(
+        "search-last", "match at the final byte",
+        memArgs3(0, 8, 3),
+        memBytes8(4, 7, 9, 7, 7, 1, 2, 3),
+        memBytes8(4, 7, 9, 7, 7, 1, 2, 3), 7, ""
+    );
+    fixtures <- libraryFixture(
+        "search-boundary", "match at the end of a bounded range",
+        memArgs3(4, 4, 2),
+        memBytes8(4, 7, 9, 7, 7, 1, 2, 3),
+        memBytes8(4, 7, 9, 7, 7, 1, 2, 3), 6, ""
+    );
+    fixtures <- libraryFixture(
+        "search-missing", "absent byte returns -1",
+        memArgs3(0, 8, 255),
+        memBytes8(4, 7, 9, 7, 7, 1, 2, 3),
+        memBytes8(4, 7, 9, 7, 7, 1, 2, 3), 0 - 1, ""
+    );
+    fixtures <- libraryFixture(
+        "search-empty-range", "empty range returns -1",
+        memArgs3(3, 0, 9),
+        memBytes8(4, 7, 9, 7, 7, 1, 2, 3),
+        memBytes8(4, 7, 9, 7, 7, 1, 2, 3), 0 - 1, ""
+    );
+    fixtures <- libraryFixture(
+        "search-subrange-repeated", "subrange starts before a repeated byte",
+        memArgs3(3, 3, 7),
+        memBytes8(4, 7, 9, 7, 7, 1, 2, 3),
+        memBytes8(4, 7, 9, 7, 7, 1, 2, 3), 3, ""
+    );
+    fixtures <- libraryFixture(
+        "search-bounds-fault", "range past buffer end rejects",
+        memArgs3(6, 3, 7),
+        memBytes8(4, 7, 9, 7, 7, 1, 2, 3),
+        memBytes8(4, 7, 9, 7, 7, 1, 2, 3), 0, "bounds"
+    );
+    fixtures <- libraryFixture(
+        "search-range-fault", "value outside a byte rejects",
+        memArgs3(0, 8, 300),
+        memBytes8(4, 7, 9, 7, 7, 1, 2, 3),
+        memBytes8(4, 7, 9, 7, 7, 1, 2, 3), 0, "range"
+    );
+    term fixtures;
+};
+
+defn memoryTargetList(
+    packageId: String,
+    referenceCode: String,
+    optimizedCode: String
+) -> List<LibraryTarget> {
+    let targets: List<LibraryTarget> = [];
+    targets <- libraryTarget(
+        0, "reference",
+        librarySource(packageId, "1.0.0", "portable", "reference", referenceCode),
+        true
+    );
+    targets <- libraryTarget(
+        1, "optimized",
+        librarySource(packageId, "1.0.0", "aarch64", "optimized", optimizedCode),
+        true
+    );
+    targets <- libraryTarget(
+        2, "optimized",
+        librarySource(packageId, "1.0.0", "riscv64", "optimized", optimizedCode),
+        true
+    );
+    term targets;
+};
+
+defn memoryFillPackage() -> LibraryPackage {
+    let params: List<Parameter> = [];
+    params <- libraryParameter("dst", "imm16");
+    params <- libraryParameter("length", "imm16");
+    params <- libraryParameter("value", "imm16");
+    let signature: LibrarySignature = librarySignature("Fill", "inline", "none", params);
+    let effects: LibraryEffects = libraryEffects(
+        false, true, [], [], [], "none", 0, true
+    );
+    let dependencies: List<LibraryDependency> = [];
+    let fixtures: List<LibraryFixture> = memFillFixtures();
+    let targets: List<LibraryTarget> = memoryTargetList(
+        "memory.fill", memFillReferenceSource(), memFillOptimizedSource()
+    );
+    term libraryPackage(
+        "memory.fill", "fill", "1.0.0", "Memory fill",
+        "Fill a byte range while preserving every sentinel outside it.",
+        signature, effects, dependencies, fixtures, targets
+    );
+};
+
+defn memoryMovePackage() -> LibraryPackage {
+    let params: List<Parameter> = [];
+    params <- libraryParameter("dst", "imm16");
+    params <- libraryParameter("src", "imm16");
+    params <- libraryParameter("length", "imm16");
+    let signature: LibrarySignature = librarySignature("Move", "inline", "none", params);
+    let effects: LibraryEffects = libraryEffects(
+        true, true, [], [], [], "none", 0, true
+    );
+    let dependencies: List<LibraryDependency> = [];
+    let fixtures: List<LibraryFixture> = memMoveFixtures();
+    let targets: List<LibraryTarget> = memoryTargetList(
+        "memory.move", memMoveReferenceSource(), memMoveOptimizedSource()
+    );
+    term libraryPackage(
+        "memory.move", "move", "1.0.0", "Overlap-safe move",
+        "Copy a byte range with direction-aware overlap handling.",
+        signature, effects, dependencies, fixtures, targets
+    );
+};
+
+defn memorySearchPackage() -> LibraryPackage {
+    let params: List<Parameter> = [];
+    params <- libraryParameter("offset", "imm16");
+    params <- libraryParameter("length", "imm16");
+    params <- libraryParameter("value", "imm16");
+    let signature: LibrarySignature = librarySignature("Search", "inline", "r0", params);
+    let effects: LibraryEffects = libraryEffects(
+        true, false, [], [], [], "none", 0, true
+    );
+    let dependencies: List<LibraryDependency> = [];
+    let fixtures: List<LibraryFixture> = memSearchFixtures();
+    let targets: List<LibraryTarget> = memoryTargetList(
+        "memory.search", memSearchReferenceSource(), memSearchOptimizedSource()
+    );
+    term libraryPackage(
+        "memory.search", "search", "1.0.0", "Byte search",
+        "Find the first matching byte index in a bounded range or return -1.",
+        signature, effects, dependencies, fixtures, targets
+    );
+};
+
+defn memoryPackages() -> List<LibraryPackage> {
+    let packages: List<LibraryPackage> = [];
+    packages <- memoryFillPackage();
+    packages <- memoryMovePackage();
+    packages <- memorySearchPackage();
+    term packages;
+};

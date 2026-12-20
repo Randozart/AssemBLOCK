@@ -1,0 +1,309 @@
+// LIB-001: immutable versioned library package model shared by the lib
+// implementations, resolver, tests and Developer library view.
+import { to_string } from "std/string";
+import {
+    Diagnostic,
+    Parameter,
+    makeDiagnostic
+} from "../src/program.bv";
+
+struct LibrarySignature {
+    name: String;
+    parameters: List<Parameter>;
+    returns: String;
+    kind: String;
+};
+
+struct LibraryEffects {
+    memoryReads: Bool;
+    memoryWrites: Bool;
+    registerReads: List<Int>;
+    registerWrites: List<Int>;
+    clobbers: List<String>;
+    flags: String;
+    stackBytes: Int;
+    canFault: Bool;
+};
+
+struct LibraryDependency {
+    packageId: String;
+    version: String;
+};
+
+struct LibraryFixture {
+    id: String;
+    name: String;
+    arguments: List<Int>;
+    state: List<Int>;
+    expectedState: List<Int>;
+    expectedResult: Int;
+    expectedFault: String;
+};
+
+struct LibraryTarget {
+    profile: Int;
+    profileName: String;
+    source: String;
+    sourceKind: String;
+    implementation: String;
+    verified: Bool;
+};
+
+struct LibraryPackage {
+    id: String;
+    blockName: String;
+    version: String;
+    title: String;
+    summary: String;
+    signature: LibrarySignature;
+    effects: LibraryEffects;
+    dependencies: List<LibraryDependency>;
+    fixtures: List<LibraryFixture>;
+    targets: List<LibraryTarget>;
+};
+
+struct ResolvedBlock {
+    packageId: String;
+    blockName: String;
+    version: String;
+    title: String;
+    summary: String;
+    profile: Int;
+    profileName: String;
+    source: String;
+    sourceKind: String;
+    implementation: String;
+    usedFallback: Bool;
+    signature: LibrarySignature;
+    effects: LibraryEffects;
+    dependencies: List<LibraryDependency>;
+    fixtures: List<LibraryFixture>;
+    targets: List<LibraryTarget>;
+};
+
+struct LibraryBinding {
+    definitionId: String;
+    packageId: String;
+    version: String;
+    profile: Int;
+};
+
+struct LibraryProject {
+    id: String;
+    bindings: List<LibraryBinding>;
+};
+
+struct LibraryCallTrace {
+    instructionId: String;
+    definitionId: String;
+    definitionName: String;
+    packageId: String;
+    version: String;
+    profile: Int;
+    profileName: String;
+    source: String;
+    sourceKind: String;
+    implementation: String;
+    signature: LibrarySignature;
+    effects: LibraryEffects;
+    dependencies: List<LibraryDependency>;
+    fixtures: List<LibraryFixture>;
+};
+
+struct LibraryFixtureReport {
+    packageId: String;
+    version: String;
+    profile: Int;
+    implementation: String;
+    total: Int;
+    passed: Int;
+    failed: Int;
+    firstFailure: String;
+};
+
+defn libraryDiagnostic(code: String, message: String, subject: String) -> Diagnostic {
+    term makeDiagnostic(code, message, subject);
+};
+
+defn libraryOneError(code: String, message: String, subject: String) -> List<Diagnostic> {
+    let errors: List<Diagnostic> = [];
+    errors <- libraryDiagnostic(code, message, subject);
+    term errors;
+};
+
+defn libraryParameter(name: String, typeName: String) -> Parameter {
+    term Parameter { name: name, typeName: typeName };
+};
+
+defn librarySignature(
+    name: String,
+    kind: String,
+    returns: String,
+    parameters: List<Parameter>
+) -> LibrarySignature {
+    term LibrarySignature {
+        name: name, parameters: parameters, returns: returns, kind: kind,
+    };
+};
+
+defn libraryEffects(
+    memoryReads: Bool,
+    memoryWrites: Bool,
+    registerReads: List<Int>,
+    registerWrites: List<Int>,
+    clobbers: List<String>,
+    flags: String,
+    stackBytes: Int,
+    canFault: Bool
+) -> LibraryEffects {
+    term LibraryEffects {
+        memoryReads: memoryReads,
+        memoryWrites: memoryWrites,
+        registerReads: registerReads,
+        registerWrites: registerWrites,
+        clobbers: clobbers,
+        flags: flags,
+        stackBytes: stackBytes,
+        canFault: canFault,
+    };
+};
+
+defn libraryDependency(packageId: String, version: String) -> LibraryDependency {
+    term LibraryDependency { packageId: packageId, version: version };
+};
+
+defn libraryFixture(
+    id: String,
+    name: String,
+    arguments: List<Int>,
+    state: List<Int>,
+    expectedState: List<Int>,
+    expectedResult: Int,
+    expectedFault: String
+) -> LibraryFixture {
+    term LibraryFixture {
+        id: id,
+        name: name,
+        arguments: arguments,
+        state: state,
+        expectedState: expectedState,
+        expectedResult: expectedResult,
+        expectedFault: expectedFault,
+    };
+};
+
+defn libraryProfileName(profile: Int) -> String {
+    when profile == 0 { term "portable"; };
+    when profile == 1 { term "aarch64"; };
+    when profile == 2 { term "riscv64"; };
+    term "";
+};
+
+defn libraryProfileSupported(profile: Int) -> Bool {
+    term profile >= 0 && profile <= 2;
+};
+
+defn librarySource(
+    packageId: String,
+    version: String,
+    profileName: String,
+    implementation: String,
+    code: String
+) -> String {
+    term "// " + packageId + "@" + version + " · target=" + profileName
+        + " · implementation=" + implementation + "\n" + code;
+};
+
+defn libraryTarget(
+    profile: Int,
+    implementation: String,
+    source: String,
+    verified: Bool
+) -> LibraryTarget {
+    term LibraryTarget {
+        profile: profile,
+        profileName: libraryProfileName(profile),
+        source: source,
+        sourceKind: "briev",
+        implementation: implementation,
+        verified: verified,
+    };
+};
+
+defn libraryPackage(
+    id: String,
+    blockName: String,
+    version: String,
+    title: String,
+    summary: String,
+    signature: LibrarySignature,
+    effects: LibraryEffects,
+    dependencies: List<LibraryDependency>,
+    fixtures: List<LibraryFixture>,
+    targets: List<LibraryTarget>
+) -> LibraryPackage {
+    term LibraryPackage {
+        id: id,
+        blockName: blockName,
+        version: version,
+        title: title,
+        summary: summary,
+        signature: signature,
+        effects: effects,
+        dependencies: dependencies,
+        fixtures: fixtures,
+        targets: targets,
+    };
+};
+
+defn libraryStringListContains(items: List<String>, value: String) -> Bool {
+    foreach item in items {
+        when item == value { term true; };
+    };
+    term false;
+};
+
+defn libraryIntListContains(items: List<Int>, value: Int) -> Bool {
+    foreach item in items {
+        when item == value { term true; };
+    };
+    term false;
+};
+
+defn librarySignatureText(signature: LibrarySignature) -> String {
+    let text: String = signature.name + "(";
+    foreach i in 0..signature.parameters::Length {
+        when i > 0 { text = text + ", "; };
+        text = text + signature.parameters[i].name + ": "
+            + signature.parameters[i].typeName;
+    };
+    term text + ") -> " + signature.returns + " · " + signature.kind;
+};
+
+defn libraryEffectsText(effects: LibraryEffects) -> String {
+    let text: String = "memory ";
+    when effects.memoryReads && effects.memoryWrites { text = "read/write"; };
+    when effects.memoryReads && !effects.memoryWrites { text = "read"; };
+    when !effects.memoryReads && effects.memoryWrites { text = "write"; };
+    when !effects.memoryReads && !effects.memoryWrites { text = "none"; };
+    text = text + " · flags " + effects.flags
+        + " · stack " + to_string(effects.stackBytes) + " B";
+    when effects.canFault { text = text + " · can fault"; };
+    when effects.clobbers::Length > 0 {
+        text = text + " · clobbers";
+        foreach i in 0..effects.clobbers::Length {
+            text = text + " " + effects.clobbers[i];
+        };
+    };
+    term text;
+};
+
+defn libraryDependencyText(dependency: LibraryDependency) -> String {
+    term dependency.packageId + "@" + dependency.version;
+};
+
+defn libraryBindingText(binding: LibraryBinding) -> String {
+    term "def #" + binding.definitionId + " → " + binding.packageId
+        + "@" + binding.version + " · "
+        + libraryProfileName(binding.profile);
+};

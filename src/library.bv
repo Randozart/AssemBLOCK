@@ -1,0 +1,1019 @@
+// LIB-001: versioned inspectable library catalog, resolver, fixture runner,
+// call tracing and project-local definition bindings. Library packages expose
+// semantic Briev reference/optimized implementations; actual target lowering
+// and native compilation belong to SYS-002/PERF. Binding records are local
+// project metadata and do not change the v1 .assemblock schema.
+import { split, to_string } from "std/string";
+import {
+    StringBuilder,
+    append_str,
+    into_string,
+    new_builder
+} from "std/string_builder";
+import {
+    Body,
+    Definition,
+    Diagnostic,
+    Document,
+    Instruction
+} from "./program.bv";
+import { findBodyById, findDefinitionById } from "./definitions.bv";
+import {
+    LibraryBinding,
+    LibraryCallTrace,
+    LibraryDependency,
+    LibraryEffects,
+    LibraryFixture,
+    LibraryFixtureReport,
+    LibraryPackage,
+    LibraryProject,
+    LibrarySignature,
+    LibraryTarget,
+    ResolvedBlock,
+    libraryDependencyText,
+    libraryDiagnostic,
+    libraryEffectsText,
+    libraryIntListContains,
+    libraryOneError,
+    libraryProfileName,
+    libraryProfileSupported,
+    librarySignatureText,
+    libraryStringListContains
+} from "../lib/library_model.bv";
+import {
+    memoryFillOptimized,
+    memoryFillReference,
+    memoryMoveOptimized,
+    memoryMoveReference,
+    memoryPackages,
+    memorySearchOptimized,
+    memorySearchReference
+} from "../lib/memory.bv";
+import {
+    mathPackages,
+    saturatingAdd8Optimized,
+    saturatingAdd8Reference,
+    saturatingSub8Optimized,
+    saturatingSub8Reference
+} from "../lib/math.bv";
+import {
+    blendOptimized,
+    blendReference,
+    pixelPackages
+} from "../lib/pixel.bv";
+
+defn libraryCatalog() -> List<LibraryPackage> {
+    let catalog: List<LibraryPackage> = [];
+    let memory: List<LibraryPackage> = memoryPackages();
+    foreach i in 0..memory::Length { catalog <- memory[i]; };
+    let math: List<LibraryPackage> = mathPackages();
+    foreach i in 0..math::Length { catalog <- math[i]; };
+    let pixel: List<LibraryPackage> = pixelPackages();
+    foreach i in 0..pixel::Length { catalog <- pixel[i]; };
+    term catalog;
+};
+
+defn libraryEmptyTarget() -> LibraryTarget {
+    term LibraryTarget {
+        profile: 0 - 1,
+        profileName: "",
+        source: "",
+        sourceKind: "",
+        implementation: "",
+        verified: false,
+    };
+};
+
+defn libraryEmptyInstruction() -> Instruction {
+    term Instruction {
+        id: "", kind: 0, dst: 0, lhs: 0, rhs: 0, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
+defn libraryEmptyProject(projectId: String) -> LibraryProject {
+    let bindings: List<LibraryBinding> = [];
+    term LibraryProject { id: projectId, bindings: bindings };
+};
+
+defn libraryPackageIndex(
+    catalog: List<LibraryPackage>,
+    packageId: String,
+    version: String
+) -> Int {
+    foreach i in 0..catalog::Length {
+        when catalog[i].id == packageId && catalog[i].version == version {
+            term i;
+        };
+    };
+    term 0 - 1;
+};
+
+defn libraryAnyVersionIndex(catalog: List<LibraryPackage>, packageId: String) -> Int {
+    foreach i in 0..catalog::Length {
+        when catalog[i].id == packageId { term i; };
+    };
+    term 0 - 1;
+};
+
+defn libraryMatchingPackageCount(
+    catalog: List<LibraryPackage>,
+    packageId: String,
+    version: String
+) -> Int {
+    let count: Int = 0;
+    foreach i in 0..catalog::Length {
+        when catalog[i].id == packageId && catalog[i].version == version {
+            count += 1;
+        };
+    };
+    term count;
+};
+
+defn libraryPackageMetadataErrors(package: LibraryPackage) -> List<Diagnostic> {
+    let errors: List<Diagnostic> = [];
+    when package.id::Length == 0 {
+        errors <- libraryDiagnostic("invalid-package-id", "A library package needs a nonempty id.", package.id);
+    };
+    when package.blockName::Length == 0 {
+        errors <- libraryDiagnostic("invalid-block-name", "A library package needs a block name.", package.id);
+    };
+    when package.version::Length == 0 {
+        errors <- libraryDiagnostic("invalid-version", "A library package needs a version.", package.id);
+    };
+    when package.title::Length == 0 {
+        errors <- libraryDiagnostic("invalid-title", "A library package needs a title.", package.id);
+    };
+    when package.signature.name::Length == 0 {
+        errors <- libraryDiagnostic("invalid-signature", "A library package needs a block signature.", package.id);
+    };
+    when package.signature.kind != "inline" && package.signature.kind != "callable" {
+        errors <- libraryDiagnostic("invalid-definition-kind", "A library signature kind is inline or callable.", package.id);
+    };
+    when package.signature.returns != "none" && package.signature.returns != "r0" && package.signature.returns != "reg" {
+        errors <- libraryDiagnostic("invalid-return-shape", "A library return shape is none, r0 or reg.", package.id);
+    };
+    when package.targets::Length == 0 {
+        errors <- libraryDiagnostic("missing-target", "A library package needs at least one target.", package.id);
+    };
+    let profilesSeen: List<Int> = [];
+    foreach i in 0..package.targets::Length {
+        let target: LibraryTarget = package.targets[i];
+        when !libraryProfileSupported(target.profile) {
+            errors <- libraryDiagnostic("invalid-target-profile", "Library target profiles are 0 portable, 1 aarch64 or 2 riscv64.", package.id);
+        };
+        when libraryIntListContains(profilesSeen, target.profile) {
+            errors <- libraryDiagnostic("duplicate-target-profile", "A library package may list one target per profile.", package.id);
+        };
+        profilesSeen <- target.profile;
+        when target.source::Length == 0 {
+            errors <- libraryDiagnostic("missing-target-source", "A library target needs source text.", package.id);
+        };
+        when target.sourceKind == "" || target.implementation == "" {
+            errors <- libraryDiagnostic("invalid-target-metadata", "A library target needs source kind and implementation.", package.id);
+        };
+    };
+    let dependenciesSeen: List<String> = [];
+    foreach i in 0..package.dependencies::Length {
+        let dependency: LibraryDependency = package.dependencies[i];
+        when dependency.packageId::Length == 0 || dependency.version::Length == 0 {
+            errors <- libraryDiagnostic("invalid-dependency", "A library dependency needs package id and version.", package.id);
+        };
+        let key: String = dependency.packageId + "@" + dependency.version;
+        when libraryStringListContains(dependenciesSeen, key) {
+            errors <- libraryDiagnostic("duplicate-dependency", "A library package cannot repeat a dependency.", package.id);
+        };
+        dependenciesSeen <- key;
+    };
+    let fixturesSeen: List<String> = [];
+    foreach i in 0..package.fixtures::Length {
+        let fixture: LibraryFixture = package.fixtures[i];
+        when fixture.id::Length == 0 {
+            errors <- libraryDiagnostic("invalid-fixture", "A library fixture needs an id.", package.id);
+        };
+        when libraryStringListContains(fixturesSeen, fixture.id) {
+            errors <- libraryDiagnostic("duplicate-fixture", "Library fixture ids must be unique within a package.", package.id);
+        };
+        fixturesSeen <- fixture.id;
+    };
+    term errors;
+};
+
+defn libraryExactTarget(package: LibraryPackage, profile: Int) -> LibraryTarget {
+    foreach i in 0..package.targets::Length {
+        when package.targets[i].profile == profile { term package.targets[i]; };
+    };
+    term libraryEmptyTarget();
+};
+
+defn libraryTargetAvailabilityError(package: LibraryPackage, profile: Int) -> String {
+    let exactTarget: LibraryTarget = libraryExactTarget(package, profile);
+    when exactTarget.sourceKind::Length > 0 {
+        when !exactTarget.verified { term "target-unverified"; };
+        term "";
+    };
+    when profile != 0 {
+        let portable: LibraryTarget = libraryExactTarget(package, 0);
+        when portable.sourceKind::Length > 0 {
+            when !portable.verified { term "target-unverified"; };
+            term "";
+        };
+    };
+    term "missing-target";
+};
+
+defn libraryDependencyErrors(
+    catalog: List<LibraryPackage>,
+    package: LibraryPackage,
+    profile: Int,
+    visiting: List<String>,
+    depth: Int
+) -> List<Diagnostic> {
+    let errors: List<Diagnostic> = [];
+    when depth > 8 {
+        errors <- libraryDiagnostic("dependency-depth", "Library dependency depth exceeds 8.", package.id);
+        term errors;
+    };
+    let key: String = package.id + "@" + package.version + "#" + to_string(profile);
+    when libraryStringListContains(visiting, key) {
+        errors <- libraryDiagnostic("dependency-cycle", "Library dependencies form a cycle.", package.id);
+        term errors;
+    };
+    let next: List<String> = [];
+    foreach i in 0..visiting::Length { next <- visiting[i]; };
+    next <- key;
+    foreach i in 0..package.dependencies::Length {
+        let dependency: LibraryDependency = package.dependencies[i];
+        let index: Int = libraryPackageIndex(catalog, dependency.packageId, dependency.version);
+        when index < 0 {
+            let anyIndex: Int = libraryAnyVersionIndex(catalog, dependency.packageId);
+            when anyIndex < 0 {
+                errors <- libraryDiagnostic(
+                    "dependency-missing",
+                    "Required library dependency " + dependency.packageId + "@" + dependency.version + " is missing.",
+                    package.id
+                );
+            };
+            when anyIndex >= 0 {
+                errors <- libraryDiagnostic(
+                    "dependency-version",
+                    "Required library dependency version " + dependency.version + " is not available.",
+                    dependency.packageId
+                );
+            };
+        };
+        when index >= 0 {
+            when libraryMatchingPackageCount(catalog, dependency.packageId, dependency.version) > 1 {
+                errors <- libraryDiagnostic(
+                    "duplicate-package",
+                    "A catalog package id/version must be unique.",
+                    dependency.packageId
+                );
+            };
+            let dependencyPackage: LibraryPackage = catalog[index];
+            let metadataErrors: List<Diagnostic> = libraryPackageMetadataErrors(dependencyPackage);
+            foreach e in 0..metadataErrors::Length { errors <- metadataErrors[e]; };
+            let availability: String = libraryTargetAvailabilityError(dependencyPackage, profile);
+            when availability != "" {
+                errors <- libraryDiagnostic(
+                    availability,
+                    "Dependency " + dependency.packageId + "@" + dependency.version
+                        + " cannot serve profile " + libraryProfileName(profile) + ".",
+                    dependency.packageId
+                );
+            };
+            when availability == "" {
+                let nested: List<Diagnostic> = libraryDependencyErrors(
+                    catalog, dependencyPackage, profile, next, depth + 1
+                );
+                foreach e in 0..nested::Length { errors <- nested[e]; };
+            };
+        };
+    };
+    term errors;
+};
+
+defn resolveBlockIn(
+    catalog: List<LibraryPackage>,
+    packageId: String,
+    version: String,
+    profile: Int
+) -> Result<ResolvedBlock, List<Diagnostic>> {
+    when !libraryProfileSupported(profile) {
+        term Err(libraryOneError(
+            "unsupported-profile",
+            "Library profiles are 0 portable, 1 aarch64 or 2 riscv64.",
+            packageId
+        ));
+    };
+    let index: Int = libraryPackageIndex(catalog, packageId, version);
+    when index < 0 {
+        let anyIndex: Int = libraryAnyVersionIndex(catalog, packageId);
+        when anyIndex < 0 {
+            term Err(libraryOneError(
+                "unknown-package", "No library package has that id.", packageId
+            ));
+        };
+        term Err(libraryOneError(
+            "unknown-version",
+            "The library package exists but that version is not available.",
+            packageId + "@" + version
+        ));
+    };
+    when libraryMatchingPackageCount(catalog, packageId, version) > 1 {
+        term Err(libraryOneError(
+            "duplicate-package", "A catalog package id/version must be unique.",
+            packageId + "@" + version
+        ));
+    };
+    let package: LibraryPackage = catalog[index];
+    let metadataErrors: List<Diagnostic> = libraryPackageMetadataErrors(package);
+    when metadataErrors::Length > 0 { term Err(metadataErrors); };
+
+    let exactTarget: LibraryTarget = libraryExactTarget(package, profile);
+    let chosen: LibraryTarget = exactTarget;
+    let usedFallback: Bool = false;
+    when chosen.sourceKind::Length == 0 && profile != 0 {
+        chosen = libraryExactTarget(package, 0);
+        when chosen.sourceKind::Length > 0 { usedFallback = true; };
+    };
+    when chosen.sourceKind::Length == 0 {
+        term Err(libraryOneError(
+            "missing-target",
+            "No target source exists for this profile and no portable fallback is available.",
+            packageId + "@" + version
+        ));
+    };
+    when !chosen.verified {
+        term Err(libraryOneError(
+            "target-unverified",
+            "The requested library target has not passed its fixtures.",
+            packageId + "@" + version + ":" + chosen.profileName
+        ));
+    };
+    let dependencyErrors: List<Diagnostic> = libraryDependencyErrors(
+        catalog, package, profile, [], 0
+    );
+    when dependencyErrors::Length > 0 { term Err(dependencyErrors); };
+
+    term Ok(ResolvedBlock {
+        packageId: package.id,
+        blockName: package.blockName,
+        version: package.version,
+        title: package.title,
+        summary: package.summary,
+        profile: profile,
+        profileName: libraryProfileName(profile),
+        source: chosen.source,
+        sourceKind: chosen.sourceKind,
+        implementation: chosen.implementation,
+        usedFallback: usedFallback,
+        signature: package.signature,
+        effects: package.effects,
+        dependencies: package.dependencies,
+        fixtures: package.fixtures,
+        targets: package.targets,
+    });
+};
+
+defn resolveBlock(
+    packageId: String,
+    version: String,
+    profile: Int
+) -> Result<ResolvedBlock, List<Diagnostic>> {
+    term resolveBlockIn(libraryCatalog(), packageId, version, profile);
+};
+
+// ── definition compatibility and project bindings ─────────────────────────
+
+defn libraryDefinitionCompatibility(
+    document: Document,
+    definitionId: String,
+    resolved: ResolvedBlock
+) -> String {
+    let definition: Definition = findDefinitionById(document.definitions, definitionId);
+    when definition.id::Length == 0 { term "unknown-definition"; };
+    let body: Body = findBodyById(document.bodies, definition.bodyId);
+    when body.id::Length == 0 { term "unknown-definition-body"; };
+    when body.kind != resolved.signature.kind { term "signature-kind-mismatch"; };
+    when definition.parameters::Length != resolved.signature.parameters::Length {
+        term "signature-arity-mismatch";
+    };
+    foreach i in 0..definition.parameters::Length {
+        when definition.parameters[i].typeName != resolved.signature.parameters[i].typeName {
+            term "signature-type-mismatch";
+        };
+    };
+    term "";
+};
+
+defn libraryMissingEffect(
+    required: LibraryEffects,
+    candidate: LibraryEffects
+) -> String {
+    when required.memoryReads && !candidate.memoryReads { term "memory-read"; };
+    when required.memoryWrites && !candidate.memoryWrites { term "memory-write"; };
+    when required.canFault && !candidate.canFault { term "fault-reporting"; };
+    when required.stackBytes > candidate.stackBytes { term "stack-bytes"; };
+    foreach i in 0..required.registerReads::Length {
+        let lane: Int = required.registerReads[i];
+        when !libraryIntListContains(candidate.registerReads, lane) {
+            term "register-read-" + to_string(lane);
+        };
+    };
+    foreach i in 0..required.registerWrites::Length {
+        let lane: Int = required.registerWrites[i];
+        when !libraryIntListContains(candidate.registerWrites, lane) {
+            term "register-write-" + to_string(lane);
+        };
+    };
+    foreach i in 0..required.clobbers::Length {
+        when !libraryStringListContains(candidate.clobbers, required.clobbers[i]) {
+            term "clobber-" + required.clobbers[i];
+        };
+    };
+    when required.flags != "none" && candidate.flags == "none" {
+        term "flag-" + required.flags;
+    };
+    when required.flags != "none" && required.flags != "unknown"
+        && candidate.flags != "unknown" && candidate.flags != required.flags {
+        term "flag-" + required.flags;
+    };
+    term "";
+};
+
+defn libraryBindingIndex(project: LibraryProject, definitionId: String) -> Int {
+    foreach i in 0..project.bindings::Length {
+        when project.bindings[i].definitionId == definitionId { term i; };
+    };
+    term 0 - 1;
+};
+
+defn libraryWithBinding(
+    project: LibraryProject,
+    definitionId: String,
+    packageId: String,
+    version: String,
+    profile: Int
+) -> LibraryProject {
+    let next: List<LibraryBinding> = [];
+    let replaced: Bool = false;
+    foreach i in 0..project.bindings::Length {
+        let binding: LibraryBinding = project.bindings[i];
+        when binding.definitionId == definitionId {
+            next <- LibraryBinding {
+                definitionId: definitionId,
+                packageId: packageId,
+                version: version,
+                profile: profile,
+            };
+            replaced = true;
+        };
+        when binding.definitionId != definitionId { next <- binding; };
+    };
+    when !replaced {
+        next <- LibraryBinding {
+            definitionId: definitionId,
+            packageId: packageId,
+            version: version,
+            profile: profile,
+        };
+    };
+    term LibraryProject { id: project.id, bindings: next };
+};
+
+defn libraryActionMessage(code: String) -> String {
+    when code == "unknown-definition" { term "The call target definition does not exist."; };
+    when code == "unknown-definition-body" { term "The call target definition has no body."; };
+    when code == "signature-kind-mismatch" { term "The replacement kind does not match the definition kind."; };
+    when code == "signature-arity-mismatch" { term "The replacement parameter count does not match the definition."; };
+    when code == "signature-type-mismatch" { term "The replacement parameter types do not match the definition."; };
+    when code == "unbound-definition" { term "That definition has no library binding to replace."; };
+    when code == "definition-already-bound" { term "That definition already has a library binding."; };
+    when code == "return-shape-mismatch" { term "The replacement return shape differs from the bound block."; };
+    when code == "missing-required-effect" { term "The replacement is missing an effect required by the bound block."; };
+    when code == "external-storage" { term "The project-local library binding could not be stored."; };
+    term "The library block could not be resolved.";
+};
+
+defn libraryActionError(
+    document: Document,
+    project: LibraryProject,
+    definitionId: String,
+    packageId: String,
+    version: String,
+    profile: Int,
+    replacing: Bool
+) -> String {
+    let resolvedResult: Result<ResolvedBlock, List<Diagnostic>> = resolveBlock(
+        packageId, version, profile
+    );
+    let candidate: ResolvedBlock = match resolvedResult {
+        Ok(value) => value,
+        Err(errors) => {
+            when errors::Length > 0 { term errors[0].code; };
+            term "library-unresolved";
+        },
+    };
+    let compatibility: String = libraryDefinitionCompatibility(
+        document, definitionId, candidate
+    );
+    when compatibility::Length > 0 { term compatibility; };
+    let bindingIndex: Int = libraryBindingIndex(project, definitionId);
+    when replacing && bindingIndex < 0 { term "unbound-definition"; };
+    when !replacing && bindingIndex >= 0 { term "definition-already-bound"; };
+    when replacing {
+        let existing: LibraryBinding = project.bindings[bindingIndex];
+        let previousResult: Result<ResolvedBlock, List<Diagnostic>> = resolveBlock(
+            existing.packageId, existing.version, existing.profile
+        );
+        let previous: ResolvedBlock = match previousResult {
+            Ok(value) => value,
+            Err(errors) => {
+                when errors::Length > 0 { term errors[0].code; };
+                term "library-unresolved";
+            },
+        };
+        when previous.signature.returns != candidate.signature.returns {
+            term "return-shape-mismatch";
+        };
+        when libraryMissingEffect(previous.effects, candidate.effects)::Length > 0 {
+            term "missing-required-effect";
+        };
+    };
+    term "";
+};
+
+defn bindDefinition(
+    document: Document,
+    project: LibraryProject,
+    definitionId: String,
+    packageId: String,
+    version: String,
+    profile: Int
+) -> Result<LibraryProject, List<Diagnostic>> {
+    let code: String = libraryActionError(
+        document, project, definitionId, packageId, version, profile, false
+    );
+    when code::Length > 0 {
+        term Err(libraryOneError(code, libraryActionMessage(code), definitionId));
+    };
+    term Ok(libraryWithBinding(project, definitionId, packageId, version, profile));
+};
+
+defn replaceDefinition(
+    document: Document,
+    project: LibraryProject,
+    definitionId: String,
+    packageId: String,
+    version: String,
+    profile: Int
+) -> Result<LibraryProject, List<Diagnostic>> {
+    let code: String = libraryActionError(
+        document, project, definitionId, packageId, version, profile, true
+    );
+    when code::Length > 0 {
+        term Err(libraryOneError(code, libraryActionMessage(code), definitionId));
+    };
+    term Ok(libraryWithBinding(project, definitionId, packageId, version, profile));
+};
+
+// ── instruction lookup and call tracing ───────────────────────────────────
+
+defn libraryFindInstruction(document: Document, instructionId: String) -> Instruction {
+    foreach bi in 0..document.bodies::Length {
+        let body: Body = document.bodies[bi];
+        foreach ii in 0..body.instructions::Length {
+            when body.instructions[ii].id == instructionId {
+                term body.instructions[ii];
+            };
+        };
+    };
+    term libraryEmptyInstruction();
+};
+
+defn libraryCallDefinitionId(document: Document, instructionId: String) -> String {
+    let instruction: Instruction = libraryFindInstruction(document, instructionId);
+    when instruction.id::Length > 0 && instruction.kind == 10 {
+        term instruction.symbol;
+    };
+    term "";
+};
+
+defn traceCall(
+    document: Document,
+    project: LibraryProject,
+    instructionId: String
+) -> Result<LibraryCallTrace, List<Diagnostic>> {
+    let instruction: Instruction = libraryFindInstruction(document, instructionId);
+    when instruction.id::Length == 0 {
+        term Err(libraryOneError(
+            "unknown-instruction", "No instruction has that stable id.", instructionId
+        ));
+    };
+    when instruction.kind != 10 {
+        term Err(libraryOneError(
+            "not-a-call", "Library source tracing requires a call instruction.", instructionId
+        ));
+    };
+    let definitionId: String = instruction.symbol;
+    let definition: Definition = findDefinitionById(document.definitions, definitionId);
+    when definition.id::Length == 0 {
+        term Err(libraryOneError(
+            "unknown-definition", "The call references a missing definition.", instructionId
+        ));
+    };
+    let bindingIndex: Int = libraryBindingIndex(project, definitionId);
+    when bindingIndex < 0 {
+        term Err(libraryOneError(
+            "unbound-call", "The called definition has no project-local library binding.",
+            instructionId
+        ));
+    };
+    let binding: LibraryBinding = project.bindings[bindingIndex];
+    let resolvedResult: Result<ResolvedBlock, List<Diagnostic>> = resolveBlock(
+        binding.packageId, binding.version, binding.profile
+    );
+    let resolved: ResolvedBlock = match resolvedResult {
+        Ok(value) => value,
+        Err(errors) => { term Err(errors); },
+    };
+    let compatibility: String = libraryDefinitionCompatibility(
+        document, definitionId, resolved
+    );
+    when compatibility::Length > 0 {
+        term Err(libraryOneError(
+            compatibility, libraryActionMessage(compatibility), instructionId
+        ));
+    };
+    term Ok(LibraryCallTrace {
+        instructionId: instructionId,
+        definitionId: definitionId,
+        definitionName: definition.name,
+        packageId: resolved.packageId,
+        version: resolved.version,
+        profile: resolved.profile,
+        profileName: resolved.profileName,
+        source: resolved.source,
+        sourceKind: resolved.sourceKind,
+        implementation: resolved.implementation,
+        signature: resolved.signature,
+        effects: resolved.effects,
+        dependencies: resolved.dependencies,
+        fixtures: resolved.fixtures,
+    });
+};
+
+// ── fixtures: reference and optimized implementations ─────────────────────
+
+defn libraryIntListsEqual(left: List<Int>, right: List<Int>) -> Bool {
+    when left::Length != right::Length { term false; };
+    foreach i in 0..left::Length {
+        when left[i] != right[i] { term false; };
+    };
+    term true;
+};
+
+defn libraryMemoryResultMatches(
+    result: Result<List<Int>, String>,
+    fixture: LibraryFixture
+) -> Bool {
+    term match result {
+        Ok(value) => fixture.expectedFault::Length == 0
+            && libraryIntListsEqual(value, fixture.expectedState),
+        Err(fault) => fixture.expectedFault::Length > 0 && fixture.expectedFault == fault,
+    };
+};
+
+defn libraryValueResultMatches(
+    result: Result<Int, String>,
+    fixture: LibraryFixture
+) -> Bool {
+    term match result {
+        Ok(value) => fixture.expectedFault::Length == 0
+            && value == fixture.expectedResult,
+        Err(fault) => fixture.expectedFault::Length > 0 && fixture.expectedFault == fault,
+    };
+};
+
+defn libraryFixtureArgument(fixture: LibraryFixture, index: Int) -> Int {
+    when index >= 0 && index < fixture.arguments::Length {
+        term fixture.arguments[index];
+    };
+    term 0;
+};
+
+defn libraryFillResult(
+    implementation: String,
+    fixture: LibraryFixture
+) -> Result<List<Int>, String> {
+    let offset: Int = libraryFixtureArgument(fixture, 0);
+    let length: Int = libraryFixtureArgument(fixture, 1);
+    let value: Int = libraryFixtureArgument(fixture, 2);
+    when implementation == "optimized" {
+        term memoryFillOptimized(fixture.state, offset, length, value);
+    };
+    term memoryFillReference(fixture.state, offset, length, value);
+};
+
+defn libraryMoveResult(
+    implementation: String,
+    fixture: LibraryFixture
+) -> Result<List<Int>, String> {
+    let destination: Int = libraryFixtureArgument(fixture, 0);
+    let source: Int = libraryFixtureArgument(fixture, 1);
+    let length: Int = libraryFixtureArgument(fixture, 2);
+    when implementation == "optimized" {
+        term memoryMoveOptimized(fixture.state, destination, source, length);
+    };
+    term memoryMoveReference(fixture.state, destination, source, length);
+};
+
+defn librarySearchResult(
+    implementation: String,
+    fixture: LibraryFixture
+) -> Result<Int, String> {
+    let offset: Int = libraryFixtureArgument(fixture, 0);
+    let length: Int = libraryFixtureArgument(fixture, 1);
+    let value: Int = libraryFixtureArgument(fixture, 2);
+    when implementation == "optimized" {
+        term memorySearchOptimized(fixture.state, offset, length, value);
+    };
+    term memorySearchReference(fixture.state, offset, length, value);
+};
+
+defn librarySaturatingResult(
+    packageId: String,
+    implementation: String,
+    fixture: LibraryFixture
+) -> Result<Int, String> {
+    let left: Int = libraryFixtureArgument(fixture, 0);
+    let right: Int = libraryFixtureArgument(fixture, 1);
+    when packageId == "math.saturating-add8" {
+        when implementation == "optimized" {
+            term saturatingAdd8Optimized(left, right);
+        };
+        term saturatingAdd8Reference(left, right);
+    };
+    when implementation == "optimized" {
+        term saturatingSub8Optimized(left, right);
+    };
+    term saturatingSub8Reference(left, right);
+};
+
+defn libraryPixelResult(
+    implementation: String,
+    fixture: LibraryFixture
+) -> Result<Int, String> {
+    let destination: Int = libraryFixtureArgument(fixture, 0);
+    let source: Int = libraryFixtureArgument(fixture, 1);
+    let alpha: Int = libraryFixtureArgument(fixture, 2);
+    when implementation == "optimized" {
+        term blendOptimized(destination, source, alpha);
+    };
+    term blendReference(destination, source, alpha);
+};
+
+defn libraryFixturePasses(
+    packageId: String,
+    implementation: String,
+    fixture: LibraryFixture
+) -> Bool {
+    when packageId == "memory.fill" {
+        term libraryMemoryResultMatches(libraryFillResult(implementation, fixture), fixture);
+    };
+    when packageId == "memory.move" {
+        term libraryMemoryResultMatches(libraryMoveResult(implementation, fixture), fixture);
+    };
+    when packageId == "memory.search" {
+        term libraryValueResultMatches(librarySearchResult(implementation, fixture), fixture);
+    };
+    when packageId == "math.saturating-add8"
+        || packageId == "math.saturating-sub8" {
+        term libraryValueResultMatches(
+            librarySaturatingResult(packageId, implementation, fixture), fixture
+        );
+    };
+    when packageId == "pixel.blend" {
+        term libraryValueResultMatches(libraryPixelResult(implementation, fixture), fixture);
+    };
+    term false;
+};
+
+defn libraryRunFixturesFor(resolved: ResolvedBlock) -> LibraryFixtureReport {
+    let total: Int = resolved.fixtures::Length;
+    let passed: Int = 0;
+    let firstFailure: String = "";
+    foreach i in 0..resolved.fixtures::Length {
+        let fixture: LibraryFixture = resolved.fixtures[i];
+        when libraryFixturePasses(resolved.packageId, resolved.implementation, fixture) {
+            passed += 1;
+        };
+        when !libraryFixturePasses(resolved.packageId, resolved.implementation, fixture)
+            && firstFailure::Length == 0 {
+            firstFailure = fixture.id + ": " + fixture.name;
+        };
+    };
+    term LibraryFixtureReport {
+        packageId: resolved.packageId,
+        version: resolved.version,
+        profile: resolved.profile,
+        implementation: resolved.implementation,
+        total: total,
+        passed: passed,
+        failed: total - passed,
+        firstFailure: firstFailure,
+    };
+};
+
+defn runLibraryFixtures(
+    packageId: String,
+    version: String,
+    profile: Int
+) -> Result<LibraryFixtureReport, List<Diagnostic>> {
+    let resolvedResult: Result<ResolvedBlock, List<Diagnostic>> = resolveBlock(
+        packageId, version, profile
+    );
+    let resolved: ResolvedBlock = match resolvedResult {
+        Ok(value) => value,
+        Err(errors) => { term Err(errors); },
+    };
+    term Ok(libraryRunFixturesFor(resolved));
+};
+
+defn rerunDefinitionFixtures(
+    document: Document,
+    project: LibraryProject,
+    definitionId: String
+) -> Result<LibraryFixtureReport, List<Diagnostic>> {
+    let index: Int = libraryBindingIndex(project, definitionId);
+    when index < 0 {
+        term Err(libraryOneError(
+            "unbound-definition", "The definition has no library binding to verify.", definitionId
+        ));
+    };
+    let binding: LibraryBinding = project.bindings[index];
+    let resolvedResult: Result<ResolvedBlock, List<Diagnostic>> = resolveBlock(
+        binding.packageId, binding.version, binding.profile
+    );
+    let resolved: ResolvedBlock = match resolvedResult {
+        Ok(value) => value,
+        Err(errors) => { term Err(errors); },
+    };
+    let compatibility: String = libraryDefinitionCompatibility(
+        document, definitionId, resolved
+    );
+    when compatibility::Length > 0 {
+        term Err(libraryOneError(
+            compatibility, libraryActionMessage(compatibility), definitionId
+        ));
+    };
+    term Ok(libraryRunFixturesFor(resolved));
+};
+
+// ── binding storage encoding (UI-local project metadata) ──────────────────
+
+defn libraryStorageKey(projectId: String) -> String {
+    term "assemblock:v1:library:" + projectId;
+};
+
+defn encodeLibraryBindings(bindings: List<LibraryBinding>) -> String {
+    let builder: StringBuilder = new_builder();
+    foreach i in 0..bindings::Length {
+        let binding: LibraryBinding = bindings[i];
+        when i > 0 { builder = append_str(builder, "\n"); };
+        builder = append_str(builder, binding.definitionId + "|" + binding.packageId
+            + "|" + binding.version + "|" + to_string(binding.profile));
+    };
+    term into_string(builder);
+};
+
+defn libraryParseBindingProfile(text: String) -> Int {
+    when text == "0" { term 0; };
+    when text == "1" { term 1; };
+    when text == "2" { term 2; };
+    term 0 - 1;
+};
+
+defn decodeLibraryBindings(text: String) -> List<LibraryBinding> {
+    let bindings: List<LibraryBinding> = [];
+    when text::Length == 0 { term bindings; };
+    let lines: List<String> = split(text, "\n");
+    foreach i in 0..lines::Length {
+        let line: String = lines[i];
+        when line::Length > 0 {
+            let fields: List<String> = split(line, "|");
+            when fields::Length == 4 && fields[0]::Length > 0
+                && fields[1]::Length > 0 && fields[2]::Length > 0 {
+                let profile: Int = libraryParseBindingProfile(fields[3]);
+                when profile >= 0 {
+                    bindings <- LibraryBinding {
+                        definitionId: fields[0],
+                        packageId: fields[1],
+                        version: fields[2],
+                        profile: profile,
+                    };
+                };
+            };
+        };
+    };
+    term bindings;
+};
+
+defn libraryProjectFromBindings(
+    projectId: String,
+    bindings: List<LibraryBinding>
+) -> LibraryProject {
+    term LibraryProject { id: projectId, bindings: bindings };
+};
+
+// ── primitive UI helpers (avoid aggregate Results in transactions) ────────
+
+defn libraryBlockSource(packageId: String, version: String, profile: Int) -> String {
+    let result: Result<ResolvedBlock, List<Diagnostic>> = resolveBlock(
+        packageId, version, profile
+    );
+    term match result {
+        Ok(value) => value.source,
+        Err(_) => "",
+    };
+};
+
+defn libraryBlockDetail(packageId: String, version: String, profile: Int) -> String {
+    let result: Result<ResolvedBlock, List<Diagnostic>> = resolveBlock(
+        packageId, version, profile
+    );
+    term match result {
+        Ok(value) => value.title + " · " + value.packageId + "@" + value.version
+            + " · " + value.profileName + " · " + value.implementation
+            + "\n" + value.summary
+            + "\nSignature: " + librarySignatureText(value.signature)
+            + "\nEffects: " + libraryEffectsText(value.effects)
+            + "\nTargets: " + to_string(value.targets::Length)
+            + " · Fixtures: " + to_string(value.fixtures::Length)
+            + " · Dependencies: " + to_string(value.dependencies::Length),
+        Err(errors) => {
+            when errors::Length > 0 {
+                term "Unresolved: " + errors[0].code + " — " + errors[0].message;
+            };
+            term "Unresolved library block";
+        },
+    };
+};
+
+defn libraryBlockFixtureSummary(
+    packageId: String,
+    version: String,
+    profile: Int
+) -> String {
+    let fixturesResult: Result<LibraryFixtureReport, List<Diagnostic>> = runLibraryFixtures(
+        packageId, version, profile
+    );
+    let report: LibraryFixtureReport = match fixturesResult {
+        Ok(value) => value,
+        Err(errors) => {
+            when errors::Length > 0 {
+                term "Fixtures unavailable: " + errors[0].code;
+            };
+            term "Fixtures unavailable";
+        },
+    };
+    let suffix: String = "";
+    when report.firstFailure::Length > 0 {
+        suffix = " · first failure " + report.firstFailure;
+    };
+    term "Fixtures " + to_string(report.passed) + "/"
+        + to_string(report.total) + " passed · " + report.implementation
+        + suffix;
+};
+
+defn libraryTraceText(
+    document: Document,
+    project: LibraryProject,
+    instructionId: String
+) -> String {
+    let result: Result<LibraryCallTrace, List<Diagnostic>> = traceCall(
+        document, project, instructionId
+    );
+    term match result {
+        Ok(value) => "Traced " + value.definitionName + " → " + value.packageId
+            + "@" + value.version + " · " + value.profileName
+            + " · " + value.implementation,
+        Err(errors) => {
+            when errors::Length > 0 { term "Trace unavailable: " + errors[0].code; };
+            term "Trace unavailable";
+        },
+    };
+};
+
+defn libraryProjectSummary(project: LibraryProject) -> String {
+    when project.bindings::Length == 0 { term "No library bindings in this project."; };
+    let text: String = "";
+    foreach i in 0..project.bindings::Length {
+        when i > 0 { text = text + "\n"; };
+        let binding: LibraryBinding = project.bindings[i];
+        text = text + "def #" + binding.definitionId + " → " + binding.packageId
+            + "@" + binding.version + " · " + libraryProfileName(binding.profile);
+    };
+    term text;
+};
