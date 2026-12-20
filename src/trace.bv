@@ -1,0 +1,30 @@
+// Source provenance is relative to the portable .bad bytes. Native
+// disassembly addresses are not mapped back to these spans by this emitter.
+import { to_string } from "std/string.bv";
+import { StringBuilder, append_str, into_string, new_builder } from "std/string_builder";
+import { Document } from "./program.bv";
+import { EmitResult, SourceSpan, emit } from "./emit.bv";
+import { runnerQuote } from "./runner.bv";
+
+defn encodeSourceSpan(span: SourceSpan) -> String {
+    term "{\"instructionId\":" + runnerQuote(span.instructionId)
+        + ",\"callPath\":" + runnerQuote(span.callPath)
+        + ",\"start\":" + to_string(span.start) + ",\"end\":" + to_string(span.end)
+        + ",\"target\":" + runnerQuote(span.target) + ",\"kind\":" + runnerQuote(span.kind) + "}";
+};
+
+defn nativeExport(document: Document, projectId: String) -> String {
+    let exported: EmitResult = emit(document, []);
+    when exported.diagnostics::Length > 0 { term ""; };
+    let text: StringBuilder = new_builder();
+    text = append_str(text, "{\"schema\":1,\"projectId\":" + runnerQuote(projectId)
+        + ",\"revision\":" + to_string(document.revision)
+        + ",\"source\":" + runnerQuote(exported.source) + ",\"spans\":[");
+    let spans: List<SourceSpan> = exported.spans;
+    foreach i in 0..spans::Length {
+        when i > 0 { text = append_str(text, ","); };
+        text = append_str(text, encodeSourceSpan(spans[i]));
+    };
+    text = append_str(text, "]}");
+    term into_string(text);
+};

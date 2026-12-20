@@ -97,21 +97,47 @@ const TOOL_PROFILES = Object.freeze({
         executable: '/bin/sh',
         args: Object.freeze(['-c', SLEEP_SCRIPT]),
     }),
+    'aarch64-brievc': Object.freeze({
+        id: 'aarch64-brievc',
+        tool: 'brievc',
+        purpose: 'Lower exact portable .bad bytes for aarch64',
+        acceptsInput: true,
+        executable: '/compiler/brievc',
+        args: Object.freeze(['bad', '/work/input.bad', '--target', 'aarch64', '--emit-asm']),
+        outputFile: 'input.s',
+    }),
     'aarch64-gcc': Object.freeze({
         id: 'aarch64-gcc',
         tool: 'aarch64-linux-gnu-gcc',
-        purpose: 'Compile staged assembly for AArch64',
+        purpose: 'Assemble and link the staged source and harness for AArch64',
         acceptsInput: true,
         executable: '/usr/bin/aarch64-linux-gnu-gcc',
-        args: Object.freeze(['-x', 'assembler', '-static', '-o', '/work/program', '/work/input']),
+        outputFile: 'program',
+        args: Object.freeze([
+            '-x', 'assembler', '-nostdlib', '-static', '-no-pie', '-Wl,--build-id=none',
+            '-o', '/work/program', '/work/input.s', '/work/harness.s',
+        ]),
+    }),
+    'riscv64-brievc': Object.freeze({
+        id: 'riscv64-brievc',
+        tool: 'brievc',
+        purpose: 'Lower exact portable .bad bytes for riscv64',
+        acceptsInput: true,
+        executable: '/compiler/brievc',
+        args: Object.freeze(['bad', '/work/input.bad', '--target', 'riscv64', '--emit-asm']),
+        outputFile: 'input.s',
     }),
     'riscv64-gcc': Object.freeze({
         id: 'riscv64-gcc',
         tool: 'riscv64-linux-gnu-gcc',
-        purpose: 'Compile staged assembly for RV64',
+        purpose: 'Assemble and link the staged source and harness for RV64',
         acceptsInput: true,
         executable: '/usr/bin/riscv64-linux-gnu-gcc',
-        args: Object.freeze(['-x', 'assembler', '-static', '-o', '/work/program', '/work/input']),
+        outputFile: 'program',
+        args: Object.freeze([
+            '-x', 'assembler', '-nostdlib', '-static', '-no-pie', '-Wl,--build-id=none',
+            '-o', '/work/program', '/work/input.s', '/work/harness.s',
+        ]),
     }),
     'aarch64-objdump': Object.freeze({
         id: 'aarch64-objdump',
@@ -119,7 +145,7 @@ const TOOL_PROFILES = Object.freeze({
         purpose: 'Disassemble the staged AArch64 artifact',
         acceptsInput: false,
         executable: '/usr/bin/aarch64-linux-gnu-objdump',
-        args: Object.freeze(['-d', '/work/program']),
+        args: Object.freeze(['-d', '-r', '-w', '-M', 'no-aliases', '/work/program']),
     }),
     'riscv64-objdump': Object.freeze({
         id: 'riscv64-objdump',
@@ -127,7 +153,7 @@ const TOOL_PROFILES = Object.freeze({
         purpose: 'Disassemble the staged RV64 artifact',
         acceptsInput: false,
         executable: '/usr/bin/riscv64-linux-gnu-objdump',
-        args: Object.freeze(['-d', '/work/program']),
+        args: Object.freeze(['-d', '-r', '-w', '-M', 'no-aliases', '/work/program']),
     }),
     'qemu-aarch64': Object.freeze({
         id: 'qemu-aarch64',
@@ -531,7 +557,7 @@ function handleShapeValid(handle) {
         && handle.stagingPath.length > 0;
 }
 
-function buildBwrapArgs(stageDir, profile) {
+function buildBwrapArgs(stageDir, profile, native) {
     return [
         '--unshare-all',
         '--die-with-parent',
@@ -542,7 +568,8 @@ function buildBwrapArgs(stageDir, profile) {
         '--symlink', 'usr/lib', '/lib64',
         '--proc', '/proc',
         '--dev', '/dev',
-        '--bind', stageDir, '/work',
+        profile.id.startsWith('qemu-') ? '--ro-bind' : '--bind', stageDir, '/work',
+        ...(native?.compiler ? ['--ro-bind', native.compiler, profile.executable] : []),
         '--chdir', '/work',
         '--clearenv',
         '--setenv', 'PATH', '/usr/bin:/bin',
@@ -601,7 +628,6 @@ function attachJobHandlers(job) {
         const endedAt = Date.now();
         // Kill any surviving process-group member before checking cleanup.
         killTree(child);
-        const stagingRemoved = removeStage(job.stageDir);
         const processesStopped = !processGroupAlive(child.pid);
         let status = 'failed';
         if (job.cancelRequested) {
@@ -615,6 +641,15 @@ function attachJobHandlers(job) {
         } else if (signal === 'SIGXCPU' || code === 152) {
             status = 'limit-exceeded';
         }
+        let artifact;
+        if (status === 'completed' && processesStopped && job.artifactName) {
+            try {
+                artifact = readStageArtifact(job);
+            } catch {
+                status = 'artifact-unavailable';
+            }
+        }
+        const stagingRemoved = removeStage(job.stageDir);
         const cleanup = {
             protocol: PROTOCOL_VERSION,
             jobId: job.jobId,
@@ -636,12 +671,36 @@ function attachJobHandlers(job) {
             durationMs: endedAt - job.startedAt,
             cleanup,
         };
+        if (job.native) {
+            result.artifact = artifact;
+            result.stdoutBytes = Buffer.concat(job.stdoutChunks);
+        }
         job.result = result;
         job.resolveDone(result);
     });
 }
 
-async function submit(requestInput, policyInput) {
+function readStageArtifact(job) {
+    // Refuse special files, symlinks, and oversized output before allocation.
+    const filename = path.join(job.stageDir, job.artifactName);
+    const fd = fs.openSync(filename, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW
+        | fs.constants.O_NONBLOCK);
+    try {
+        const stat = fs.fstatSync(fd);
+        if (!stat.isFile() || stat.nlink !== 1 || stat.size === 0 || stat.size > job.artifactLimit) {
+            throw new Error('invalid-artifact');
+        }
+        const bytes = Buffer.alloc(stat.size);
+        if (fs.readSync(fd, bytes, 0, bytes.length, 0) !== bytes.length) {
+            throw new Error('incomplete-artifact');
+        }
+        return bytes;
+    } finally {
+        fs.closeSync(fd);
+    }
+}
+
+async function submitJob(requestInput, policyInput, native) {
     // Snapshot caller objects before awaiting isolation probes so later caller
     // mutation cannot change the validated execution policy.
     const request = isPlainObject(requestInput) ? { ...requestInput } : requestInput;
@@ -670,14 +729,38 @@ async function submit(requestInput, policyInput) {
         )]);
     }
     const profile = TOOL_PROFILES[request.profileId];
+    if (jobs.has(request.jobId)) {
+        return denied([diagnostic('duplicate-job', 'A job with that id already exists.', request.jobId)]);
+    }
+    if (!native && !profile.id.startsWith('probe')) {
+        return denied([diagnostic('native-stage-required', 'Use the local native stage adapter.', profile.id)]);
+    }
+    const executable = native?.compiler || profile.executable;
+    if (!checkExecutable(executable)) {
+        return denied([diagnostic('tool-unavailable', 'The trusted tool is unavailable.', profile.id)]);
+    }
+    const stagedBytes = native
+        ? Object.values(native.files).reduce((total, bytes) => total + bytes.length, 0)
+        : byteLength(request.input);
+    const artifactLimit = policy.maxStagingBytes - stagedBytes - byteLength(request.stdin);
+    if (artifactLimit < 0 || (profile.outputFile && artifactLimit === 0)) {
+        return denied([diagnostic('staging-limit', 'Native artifacts exceed the staging budget.', profile.id)]);
+    }
+    // Reserve the identifier before the asynchronous spawn event.
+    jobs.set(request.jobId, null);
     let stageDir = '';
     try {
         fs.mkdirSync(policy.stagingRoot, { recursive: true, mode: 0o700 });
         stageDir = fs.mkdtempSync(path.join(policy.stagingRoot, 'job-'));
         fs.chmodSync(stageDir, 0o700);
-        fs.writeFileSync(path.join(stageDir, 'input'), request.input, { encoding: 'utf8', mode: 0o600 });
+        const files = native?.files || { input: request.input };
+        for (const [name, bytes] of Object.entries(files)) {
+            const mode = name === 'program' && profile.id.startsWith('qemu-') ? 0o500 : 0o600;
+            fs.writeFileSync(path.join(stageDir, name), bytes, { mode });
+        }
     } catch {
         removeStage(stageDir);
+        jobs.delete(request.jobId);
         return denied([diagnostic(
             'staging-unavailable',
             'The restricted staging directory could not be prepared.',
@@ -688,9 +771,11 @@ async function submit(requestInput, policyInput) {
     let child;
     try {
         child = spawn(DEFAULT_PRLIMIT, [
-            ...buildLimitArgs(policy),
+            ...buildLimitArgs(native
+                ? { ...policy, maxStagingBytes: Math.max(1, artifactLimit) }
+                : policy),
             '--', DEFAULT_BWRAP,
-            ...buildBwrapArgs(stageDir, profile),
+            ...buildBwrapArgs(stageDir, profile, native),
         ], {
             env: { PATH: '/usr/bin:/bin' },
             stdio: ['pipe', 'pipe', 'pipe'],
@@ -703,6 +788,7 @@ async function submit(requestInput, policyInput) {
     } catch {
         removeStage(stageDir);
         if (child) killTree(child);
+        jobs.delete(request.jobId);
         return denied([diagnostic(
             'isolation-unavailable',
             'The isolated worker could not be started.',
@@ -719,6 +805,9 @@ async function submit(requestInput, policyInput) {
         stdinText: request.stdin,
         child,
         stageDir,
+        native: Boolean(native),
+        artifactName: native && profile.outputFile,
+        artifactLimit,
         startedAt: Date.now(),
         stdoutChunks: [],
         stderrChunks: [],
@@ -734,6 +823,40 @@ async function submit(requestInput, policyInput) {
     jobs.set(job.jobId, job);
     attachJobHandlers(job);
     return { ok: true, handle: publicHandle(job) };
+}
+
+async function submit(request, policy) {
+    return submitJob(request, policy);
+}
+
+// Native files come only from the local orchestrator. Each stage has a
+// fixed set of filenames and a fresh namespace; the v1 JSON stays closed.
+async function runNativeStage(request, policy, inputs, compiler) {
+    const errors = requestStructureErrors(request);
+    if (errors.length > 0) return denied(errors);
+    const profile = Object.hasOwn(TOOL_PROFILES, request.profileId)
+        ? TOOL_PROFILES[request.profileId]
+        : null;
+    const files = {
+        brievc: { 'input.bad': Buffer.from(request.input) },
+        gcc: { 'input.s': inputs.assembly, 'harness.s': inputs.harness },
+        objdump: { program: inputs.program },
+        qemu: { program: inputs.program },
+    };
+    const kind = request.profileId.startsWith('qemu-') ? 'qemu' : request.profileId.split('-').at(-1);
+    if (!profile || !Object.hasOwn(files, kind)
+        || (kind === 'brievc' && !compiler)
+        || Object.values(files[kind]).some(bytes => !Buffer.isBuffer(bytes))) {
+        return denied([diagnostic('invalid-native-stage', 'Invalid fixed native stage.', request.profileId)]);
+    }
+    const pending = await submitJob(request, policy, {
+        files: Object.fromEntries(Object.entries(files[kind]).map(([name, bytes]) => [name, Buffer.from(bytes)])),
+        compiler: kind === 'brievc' ? compiler : undefined,
+    });
+    if (!pending.ok) return pending;
+    const result = await wait(pending.handle);
+    jobs.delete(pending.handle.jobId);
+    return { ok: true, result, tool: profile.tool, args: profile.args };
 }
 
 async function wait(handle) {
@@ -789,10 +912,12 @@ module.exports = {
     HOST_SECRET_CANARY,
     ESCAPE_CANARY,
     trustedProfiles,
+    nativeToolPath: profileId => TOOL_PROFILES[profileId]?.executable,
     policyValidation,
     requestStructureErrors,
     checkIsolationAvailable,
     submit,
+    runNativeStage,
     wait,
     cancel,
 };

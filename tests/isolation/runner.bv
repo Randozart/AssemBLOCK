@@ -232,10 +232,12 @@ defn catalogHas(profiles: List<TrustedToolProfile>, id: String) -> Bool {
 test protocol_version_and_trusted_profile_catalog {
     expect runnerProtocolVersion() == 1;
     let profiles: List<TrustedToolProfile> = trustedToolProfiles();
-    expect profiles::Length == 9;
+    expect profiles::Length == 11;
     expect catalogHas(profiles, "probe");
     expect catalogHas(profiles, "probe-flood");
     expect catalogHas(profiles, "probe-sleep");
+    expect catalogHas(profiles, "aarch64-brievc");
+    expect catalogHas(profiles, "riscv64-brievc");
     expect catalogHas(profiles, "aarch64-gcc");
     expect catalogHas(profiles, "riscv64-gcc");
     expect catalogHas(profiles, "qemu-aarch64");

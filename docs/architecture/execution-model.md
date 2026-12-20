@@ -75,6 +75,40 @@ SYS-002 `buildAndRun` consumes this boundary for artifact compilation and
 execution, and trusted fixtures remain the only programs the smoke harness
 compiles. See [the isolation contract](isolation.md).
 
+## Two-target comparison (SYS-002, 2026-12-20)
+
+Developer's native export pairs the exact portable `.bad` download bytes
+with the project id, document revision and emitter's half-open UTF-8 byte
+spans. Preparing it is explicit. Document refreshes and forks invalidate
+the prepared download. This bundle has a separate schema from
+`.assemblock` v1.
+
+The local `buildAndRun(job, fixture)` lowers those exact bytes with Briev,
+assembles and statically links a bundled harness, disassembles the ELF, and
+runs the same ELF in QEMU user mode. Each phase has a separate result and
+fixed SYS-001 profile. The report retains assembly, ELF, disassembly,
+digests of direct stage tools and artifact inputs/outputs, and the
+portable source-map digest. The source map identifies spans in the portable
+export. Native instruction-to-source attribution is unavailable.
+
+The signed SEXTH fixture expects `r0 = -32767` as a signed 64-bit value.
+The ADD fixture expects `r0 = 12` when either architecture overrides ADD
+with its shift form, with the other target using portable ADD. Both start
+with `r0 = r1 = 0`, check `r1 = 0`, verify the original stack pointer,
+and check two callee-saved canaries. The complete trace has two entries:
+fixture-specified input and a 32-byte harness result. It covers the
+declared effects at the harness boundary. Instruction stepping, CPU
+flags, and whole-register-bank or arbitrary memory assertions remain
+outside this comparison. The executable shares the harness address space,
+so this harness report is evidence for trusted fixtures.
+
+Failed stages and missing or partial observations block a match. The
+local caller supplies the current export at completion. The CLI rereads
+the export file and requires a new browser export to compare against
+subsequent editor changes. For an existing report, callers use
+`reportStatus(report, currentExport, fixture)` to check project, revision,
+source/map digests, and fixture before displaying a current result.
+
 ## Replay and profiling
 
 Keep simple prefix replay until a bounded snapshot and event log passes equivalent forward, reverse and branch-after-edit tests. Invalidate the future on edits. Do not reissue external I/O when replaying. State outside the captured boundary disables reverse step with a reason. Show inline expansion steps separately from a call-level step.

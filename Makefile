@@ -39,5 +39,5 @@ test: build format-check
 	$(BRIEVC) test $(CURDIR)/tests/roundtrip/import.bv
 	$(BRIEVC) test $(CURDIR)/tests/library.bv
 	$(BRIEVC) test $(CURDIR)/tests/isolation/runner.bv
-	node --test $(CURDIR)/tests/isolation/host.test.cjs
+	BRIEVC=$(BRIEVC) node --test $(CURDIR)/tests/isolation/host.test.cjs $(CURDIR)/tests/isolation/native.test.cjs
 	NODE_PATH=$(abspath $(BRIEV_ROOT))/node_modules BRIEVC=$(BRIEVC) node smoke.cjs

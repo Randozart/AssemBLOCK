@@ -299,7 +299,7 @@ Next — implement profile metadata and wire the shared inspector/operand surfac
 
 Baseline and plan — `8ea6c7d` (ISA-002 complete); plan [reg-001-profile-register-banks](../plans/2026-12-17-221026-reg-001-profile-register-banks.md). Briev checkout `ebfa36c74` with unrelated external edits preserved; pinned release binary SHA-256 `3df3ececf927858526662f8cdfca9a30fee1c97b100db20cabe7056692b275e0`.
 Changed files — `src/profiles.bv`, `src/instructions.bv`, `index.rbv`, `tests/profiles.bv`, `Makefile`, `smoke.cjs`, `README.md`, `docs/architecture/instruction-model.md`, `docs/architecture/execution-model.md`, `ISSUES.md` and queue/handoff records.
-Behavior — `src/profiles.bv` publishes reviewed Portable/AArch64/RV64 profiles, full target register banks, storage identities, xN/wN and a0/x10 aliases, bit ranges, access, ABI/preservation roles, reserved locations and pin validation. `resolveRegister` matches x0 and a0 to logical r0 and exposes overlapping aliases; special locations resolve as metadata without live values. `src/instructions.bv` delegates register naming to the profile bank. `index.rbv` generates inspector rows and target-aware operand labels from that metadata, shows reserved summaries for enabled tracks and highlights the logical row of the last committed write.
+Behavior — `src/profiles.bv` publishes reviewed Portable/AArch64/RV64 profiles, full target register banks, storage identities, xN/wN and a0/x10 aliases, bit ranges, access and ABI preservation roles, reserved locations and pin validation. `resolveRegister` matches x0 and a0 to logical r0 and exposes overlapping aliases; special locations resolve as metadata without live values. `src/instructions.bv` delegates register naming to the profile bank. `index.rbv` generates inspector rows and target-aware operand labels from that metadata, shows reserved summaries for enabled tracks and highlights the logical row of the last committed write.
 Checks — `tests/profiles.bv` passed 5/5; existing instruction, execution and emission suites remained green. Full `make test` passed 49 Briev tests, 20 legacy fixtures with 38 QEMU AArch64/RV64 target runs, five-instruction real-target checks, the portrait/editor suite and `registerBanks` (default labels, generated rows, r1 last-write highlight, x0/w0 and a0/x10 mappings, reserved summaries, target-aware operand labels and 320/390/1280-pixel geometry). `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `git diff --check`, `praetor validate --warn --target src` and root Praetor validation passed.
 Evidence — portable label `reg-001-profile-register-banks`; private logs remain outside the checkout. No Briev source changes; b-each nested-div and `spec` identifier findings are recorded as GAP-2026-12-17-05.
 Blockers — none in AssemBLOCK; do not rebuild the externally dirty Briev checkout.
@@ -714,7 +714,7 @@ Baseline and plan — `7ce2073`; plan [mem-005-visual-structure-editor](../plans
 
 Final verification — `make test` passed: 6/6 format tests, **117/117 Briev tests across 17 suites**, 20 legacy fixtures with 38 QEMU target runs, and all Chromium smoke cases including the new MEM-005 editor scenario and final responsive widths 320/390/768/801/1024/1152/1366. `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `git diff --check` and `praetor validate --warn` passed.
 
-Result — MEM-005 is complete: optional validated project layout persistence, pure layout preview diff/affected-use API, reorder/width/alignment draft controls, field/padding byte ruler, apply/undo/autosave/reopen, hidden-profile track behavior and repairable blocked deletion are all verified. `nextId` and existing project fixtures are unchanged when layout data is absent; default sample layouts use stable slug ids.
+Result — MEM-005 is complete: optional validated project layout persistence, a pure layout preview API for diffs and affected uses, draft controls for order, width and alignment, field/padding byte ruler, apply/undo/autosave/reopen, hidden-profile track behavior and repairable blocked deletion are all verified. `nextId` and existing project fixtures are unchanged when layout data is absent; default sample layouts use stable slug ids.
 
 Next — `MEM-006` (`packages/memory.md#mem-006`), *Address and pointer operands*.
 
@@ -1020,3 +1020,30 @@ Checks — final `make test` passed on the recorded tree: build, format tests 6/
 Evidence — `tests/isolation/` and private logs; real isolation requires Linux with unprivileged Bubblewrap and util-linux `prlimit`.
 Blockers — none.
 Next — SYS-002 (`packages/projects.md#sys-002`), *Compile and compare two targets*.
+
+## SYS-002 · active · 2026-12-20T11:42:04+01:00 · codex
+
+Baseline and plan — `ce041b1`; [compile and compare plan](../plans/2026-12-20-114204-sys-002-compile-compare.md).
+Scope — Developer export and local worker comparison for exact .bad bytes, with separated native build stages and source-map provenance.
+Checks — focused and full checks pending.
+Evidence — local runner and integration suites, with full logs retained privately.
+Blockers — none.
+Next — implement the isolated toolchain, portable export and acceptance fixtures.
+
+## SYS-002 · review · 2026-12-20T11:51:15+01:00 · codex
+
+Baseline and plan — `ce041b1`; [compile and compare plan](../plans/2026-12-20-114204-sys-002-compile-compare.md).
+Behavior — Developer exports identical .bad bytes with source spans and revision. The isolated local runner lowers, links, disassembles and executes both profiles with separate artifacts and provenance. Fixed harnesses observe full-width r0/r1, stack restoration and two saved-register canaries.
+Checks — focused runs matched signed SEXTH and both ADD variants across AArch64 and RV64. Chromium confirmed source-map bytes and invalidation on document edit. Full repository gate pending.
+Evidence — `tests/isolation/native.test.cjs` and private logs under the SYS-002 evidence label.
+Blockers — none.
+Next — final validation and commit.
+
+## SYS-002 · done · 2026-12-20T12:07:38+01:00 · codex
+
+Baseline and plan — `ce041b1`; [compile and compare plan](../plans/2026-12-20-114204-sys-002-compile-compare.md).
+Behavior — Local target comparison exports source and portable byte spans, compiles the exact export, and records separate compilation, linking, disassembly, execution and map provenance. The native runner gates declared-effect success on complete harness records and current export identity.
+Checks — `make test` passed 28 Briev suites with 221 tests, 16 Node isolation and native tests, formatting and Chromium smoke including 20 legacy fixtures with 38 QEMU runs. Earlier runs recorded wall and browser timeouts under host contention. The unchanged native retry and full suite passed.
+Evidence — SYS-002 full build and test logs are retained outside the checkout. Final docs and shared checks run against the committed tree.
+Blockers — none.
+Next — SYS-002 unblocks ACA-004, NATIVE-001 and BOOT-001.

@@ -274,14 +274,32 @@ kills the process tree, and removes the staging directory on every terminal
 path. A harmless probe fixture proves no ambient secret, no `/home`, no external
 network and isolated writes; the test suite also covers output flooding, wall
 timeout, cancellation, cleanup, unknown profiles and unavailable isolation.
-The browser app still does not execute untrusted native code; SYS-002 will
-build on this host boundary. See [the isolation contract](docs/architecture/isolation.md).
+See [the isolation contract](docs/architecture/isolation.md).
+
+## Local target comparison (SYS-002)
+
+In Developer, expand **Local target comparison**, choose **Prepare native
+export**, then download `shipment.native.json`. Build MOV r0, 32769 followed
+by SEXTH r0, r0 for `signed-sexth`, or MOV r0, 6 followed by ADD r0, r0, r0
+with either architecture override for `add-alternative`.
+
+```sh
+BRIEVC=/path/to/brievc node tools/native-compare.cjs shipment.native.json signed-sexth > report.json
+```
+
+The local runner uses Bubblewrap, `prlimit`, the AArch64 and RV64 GNU cross-GCC
+and binutils, and both QEMU user emulators. The JSON report includes the
+compiled assembly, linked ELF, disassembly, execution and portable source
+map. It compares both full-width return lanes, stack restoration, and two
+callee-saved register canaries per target. The trace records the fixture's
+entry inputs and harness-observed return state. Use it with trusted projects.
+[Execution contract](docs/architecture/execution-model.md)
 
 ## Verification
 
 The [RBV app](index.rbv) simulates portable operations and previews assembler text with local formatting rules for the two tested profiles. It does not invoke a compiler or emulator in the browser.
 
-Run `make test` with Node, Playwright installed in the Briev checkout, Playwright Chromium, GNU cross-binutils for aarch64-linux-gnu and riscv64-linux-gnu, QEMU user emulators on PATH, and Linux Bubblewrap (`bwrap`) plus util-linux `prlimit` for the isolated-worker tests. `make test` also runs `make format-check` for the repository formatting gate. The external test drives Chromium, compares example tracks with brievc assembly and checks the full return register inside each emulated process. No test code ships in the app.
+Run `make test` with Node, Playwright installed in the Briev checkout, Playwright Chromium, GNU cross-GCC and cross-binutils for aarch64-linux-gnu and riscv64-linux-gnu, QEMU user emulators on PATH, and Linux Bubblewrap (`bwrap`) plus util-linux `prlimit` for the isolated-worker tests. `make test` also runs `make format-check` for the repository formatting gate. The external test drives Chromium, compares example tracks with brievc assembly and checks the full return register inside each emulated process. No test code ships in the app.
 
 See the [master plan](docs/plans/2026-12-17-111426-assemblock-academy-and-developer-environment.md) for separate projects, persistence, full native traces and bootloader milestones.
 

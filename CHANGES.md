@@ -141,3 +141,11 @@ staging, captured output bounds, wall timeout, process-tree termination and
 mandatory cleanup. Added 7 pure protocol tests and 8 real host isolation tests
 covering the harmless probe, no ambient credentials or home, blocked network,
 applied limits, output flood, timeout, cancellation, cleanup and denial cases.
+
+## 2026-12-20 12:07 CET
+
+Added SYS-002 local target comparison. Developer exports the exact portable
+source with byte spans and revision. The isolated runner records compilation,
+linking, disassembly and execution separately for AArch64 and RV64, with
+fixture boundary traces and declared-effect comparisons. Missing tools,
+incomplete results and stale exports cannot report a current match.

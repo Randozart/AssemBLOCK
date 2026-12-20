@@ -4,7 +4,7 @@ SYS-001 adds the local boundary that must exist before imported code can be
 compiled or executed outside the deterministic browser preview. The browser
 never spawns host processes. `src/runner.bv` owns the pure v1 protocol,
 validation and handle/cleanup model; `tools/isolated-worker.cjs` is the local
-host enforcement used by tests and reserved for SYS-002 `buildAndRun`.
+host enforcement used by tests and SYS-002 `buildAndRun`.
 
 ## Versioned request protocol
 
@@ -51,17 +51,23 @@ before staging or spawning.
 | `probe` | fixed `/bin/sh` witness | Harmless environment, network and staging witness |
 | `probe-flood` | fixed `/bin/sh` script | Bounded-output witness |
 | `probe-sleep` | fixed `/bin/sh` script | Wall-timeout and cancellation witness |
-| `aarch64-gcc` | `aarch64-linux-gnu-gcc` | Fixed compile argv for SYS-002 build/run |
-| `riscv64-gcc` | `riscv64-linux-gnu-gcc` | Fixed compile argv for SYS-002 build/run |
+| `aarch64-brievc` | operator-configured `brievc` | Lower exact portable bytes to AArch64 assembly |
+| `riscv64-brievc` | operator-configured `brievc` | Lower exact portable bytes to RV64 assembly |
+| `aarch64-gcc` | `aarch64-linux-gnu-gcc` | Assemble and statically link the AArch64 harness |
+| `riscv64-gcc` | `riscv64-linux-gnu-gcc` | Assemble and statically link the RV64 harness |
 | `aarch64-objdump` | `aarch64-linux-gnu-objdump` | Fixed disassembly argv |
 | `riscv64-objdump` | `riscv64-linux-gnu-objdump` | Fixed disassembly argv |
 | `qemu-aarch64` | `qemu-aarch64` | Fixed user-mode run argv |
 | `qemu-riscv64` | `qemu-riscv64` | Fixed user-mode run argv |
 
-The three probe profiles are fixed diagnostic witnesses, not arbitrary shell
-access. The cross-tool profiles are allowlisted for the next package; SYS-002
-owns compilation, linking, observability and provenance checks and must expand
-the mount/argument contract only through reviewed trusted profiles.
+The three probe profiles are fixed diagnostic witnesses. Native stages use
+an in-process local adapter with known filenames and bounded artifact
+buffers. No native request can specify its tool path or arguments. The
+operator configures a trusted compiler, whose executable alone is mounted
+read-only at `/compiler/brievc` for lowering. QEMU receives the linked ELF
+in a read-only stage. All phases retain fresh per-stage namespaces and
+cleanup. The adapter passes artifacts onward only after a successful phase
+and confirmed cleanup.
 
 ## Isolation construction
 

@@ -182,6 +182,7 @@ import {
     instructionLine,
     renderPreview
 } from "./src/emit.bv";
+import { nativeExport } from "./src/trace.bv";
 import {
     DeleteAt,
     DeleteGesture,
@@ -738,6 +739,7 @@ let stackObservedCount: Int = 0;
 let stackInferredCount: Int = 0;
 let projectGeneration: Int = 0;
 let projectFileUrl: String = "#";
+let nativeExportUrl: String = "#";
 let importProjectText: String = "";
 let projectIoNotice: String = "";
 let autosaveShort: String = "Local draft";
@@ -1761,6 +1763,7 @@ txn library_verify_selected [true][libraryProfile >= 0] {
 // re-windows the current document after scroll, selection, track or pc changes.
 txn sync_view(fullDocument: Int) [true][count >= 0] {
     when fullDocument == 1 {
+        nativeExportUrl = "#";
         let derived: DerivedView = deriveView(documents[0]);
         count = derived.count;
         source = derived.source;
@@ -3236,6 +3239,13 @@ txn set_signedness(s: Int) [true][signedness >= 0] {
 txn attempt_export [true][width >= 0] {
     when !exportAllowed {
         notice = "Export refused · choose a supported width and signedness.";
+    };
+    term;
+};
+
+txn prepare_native_export [true][width >= 0] {
+    when exportAllowed {
+        nativeExportUrl = projectExportUrl(nativeExport(documents[0], activeProjectId));
     };
     term;
 };
@@ -5029,6 +5039,7 @@ txn fork_current [true][count >= 0] {
         let attempt: SaveAttempt = forkAttempt(currentProjectText(), sourceId, targetId);
         when attempt.ok {
             activeProjectId = targetId;
+            nativeExportUrl = "#";
             projectGeneration = attempt.generation;
             local_set(activeProjectKey(), targetId);
             // A fresh fork namespace inherits no project-local library bindings.
@@ -6487,6 +6498,14 @@ hold true { reside; };
 <text x="550" y="695" fill="#FFE600" font-family="system-ui, sans-serif" font-size="150" font-weight="900" letter-spacing="1">AD</text>
 </svg> Briev .bad source</h2><small b-attr="data-model-error: modelError">shipment.bad</small></div>
 <a id="download" download="shipment.bad" b-attr="href: fileUrl" b-class="{ 'refused': exportAllowed == false }" b-on:click="attempt_export"><span b-show="exportAllowed">↓ Download .bad</span><span b-hide="exportAllowed">∅ Export refused</span></a>
+<details class="nativeExport" b-show="mode == 1">
+<summary>Local target comparison</summary>
+<small>Export the .bad source and its source map for the local AArch64 and RV64 runner.</small>
+<div class="ioActions" b-show="exportAllowed">
+<button id="prepareNativeExport" type="button" b-on:click="prepare_native_export">Prepare native export</button>
+<a id="nativeExport" download="shipment.native.json" b-attr="href: nativeExportUrl" b-show="nativeExportUrl != '#'">Download native export</a>
+</div>
+</details>
 <small class="exportNote" b-hide="exportAllowed">Unsupported width or interpretation · no file is produced.</small>
 <div class="saveStrip" role="status" aria-live="polite">
 <div class="saveHead"><span class="savePill" b-class="{ 'dirty': autosaveDirty }"><i></i><b b-text="autosaveShort"></b></span><small b-text="autosaveLabel"></small></div>
@@ -6927,6 +6946,9 @@ main:not(.studio) .piece{pointer-events:none}
 main:not(.studio) .stack{display:contents}
 #download{font:13px var(--mono);align-self:flex-end;color:var(--mint);margin-top:12px;text-decoration:none}
 #download:hover{text-decoration:underline}
+.nativeExport{margin-top:10px;font-size:13px}
+.nativeExport summary{cursor:pointer;color:var(--mint)}
+.nativeExport a{color:var(--mint)}
 .studio{width:100%;max-width:none;padding:0;height:100dvh;display:flex;flex-direction:column;--panel:#191b21}
 .studio header{flex:none;padding:0 24px;height:68px;background:#16181e}
 .studio .grid{flex:1;min-height:0;display:grid;grid-template-columns:clamp(245px,20vw,310px) minmax(0,1fr) clamp(280px,23vw,370px);gap:0}

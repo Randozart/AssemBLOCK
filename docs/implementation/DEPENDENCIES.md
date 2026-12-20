@@ -39,7 +39,7 @@ Allowed states are queued, active, review, blocked and done. Transition from que
 | SRC-002 | IV | PROJ-001 | done | [Lossless import experiment](packages/projects.md#src-002) |
 | LIB-001 | IV | PROJ-001 ABI-001 | done | [Inspectable library interface](packages/projects.md#lib-001) |
 | SYS-001 | IV | PROJ-001 | done | [Local isolated worker boundary](packages/projects.md#sys-001) |
-| SYS-002 | IV | SYS-001 ABI-001 | queued | [Compile and compare two targets](packages/projects.md#sys-002) |
+| SYS-002 | IV | SYS-001 ABI-001 | done | [Compile and compare two targets](packages/projects.md#sys-002) |
 | ACA-004 | IV | ACA-003 LIB-001 SYS-002 | queued | [Ticket economy project](packages/projects.md#aca-004) |
 | VM-001 | V | MEM-010 PROJ-001 | queued | [Hosted machine profile](packages/machine.md#vm-001) |
 | GFX-001 | V | VM-001 LIB-001 | queued | [Framebuffer and drawing](packages/machine.md#gfx-001) |

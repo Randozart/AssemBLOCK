@@ -122,15 +122,27 @@ defn trustedToolProfiles() -> List<TrustedToolProfile> {
         acceptsInput: false,
     };
     profiles <- TrustedToolProfile {
+        id: "aarch64-brievc",
+        tool: "brievc",
+        purpose: "Lower exact portable .bad bytes for aarch64",
+        acceptsInput: true,
+    };
+    profiles <- TrustedToolProfile {
         id: "aarch64-gcc",
         tool: "aarch64-linux-gnu-gcc",
-        purpose: "Compile staged assembly for AArch64",
+        purpose: "Assemble and link the staged source and harness for AArch64",
+        acceptsInput: true,
+    };
+    profiles <- TrustedToolProfile {
+        id: "riscv64-brievc",
+        tool: "brievc",
+        purpose: "Lower exact portable .bad bytes for riscv64",
         acceptsInput: true,
     };
     profiles <- TrustedToolProfile {
         id: "riscv64-gcc",
         tool: "riscv64-linux-gnu-gcc",
-        purpose: "Compile staged assembly for RV64",
+        purpose: "Assemble and link the staged source and harness for RV64",
         acceptsInput: true,
     };
     profiles <- TrustedToolProfile {
@@ -165,6 +177,8 @@ defn runnerKnownProfileId(id: String) -> Bool {
         "probe" => true,
         "probe-flood" => true,
         "probe-sleep" => true,
+        "aarch64-brievc" => true,
+        "riscv64-brievc" => true,
         "aarch64-gcc" => true,
         "riscv64-gcc" => true,
         "aarch64-objdump" => true,
