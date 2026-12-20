@@ -107,3 +107,12 @@ Added the GPL-2.0-only license, filed the reproduced Briev nested-list
 `foreach` compiler panic as upstream issue #327, published the public source
 repository at https://github.com/Randozart/AssemBLOCK, and deployed the
 PROJ-001 build to https://assemblock.randoz.art.
+
+## 2026-12-20 08:15 CET
+
+Added the SRC-002 lossless import experiment: byte-exact source snapshots with
+owned ranges, opaque macro/raw/unknown regions that disable simulation,
+isolated range patches that preserve CRLF/comments/site rows, deterministic
+external-change detection with dual-copy conflicts, and layout-free candidate
+rebuilds. Recorded a deferred source-first adoption decision; structured
+`.assemblock` projects remain authoritative.

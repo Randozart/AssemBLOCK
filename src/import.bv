@@ -1,0 +1,702 @@
+// SRC-002: lossless .bad source import and byte-preserving range patches.
+// The experiment keeps original bytes, owned ranges, opaque regions and
+// external-change conflicts outside the structured project store until a dated
+// adoption decision says source-first storage is safe.
+import { contains, starts_with, to_string } from "std/string";
+import {
+    StringBuilder,
+    append_str,
+    into_string,
+    new_builder
+} from "std/string_builder";
+import { Diagnostic, makeDiagnostic } from "./program.bv";
+
+struct SourceRange {
+    id: String;
+    kind: String;
+    start: Int;
+    end: Int;
+    structured: Bool;
+    opaque: Bool;
+};
+
+struct SourceEdit {
+    rangeId: String;
+    expectedBytes: String;
+    replacementBytes: String;
+};
+
+struct ImportSummary {
+    bytes: Int;
+    lines: Int;
+    crlfCount: Int;
+    lfCount: Int;
+    crCount: Int;
+    lineEnding: String;
+    finalNewline: Bool;
+    comments: Int;
+    instructions: Int;
+    siteRows: Int;
+    macroLines: Int;
+    rawLines: Int;
+    opaqueLines: Int;
+    simulationEnabled: Bool;
+};
+
+struct ImportedSource {
+    originalBytes: String;
+    digest: String;
+    ranges: List<SourceRange>;
+    summary: ImportSummary;
+    diagnostics: List<Diagnostic>;
+};
+
+struct PatchedSource {
+    sourceBytes: String;
+    digest: String;
+    byteLength: Int;
+    appliedEdits: Int;
+};
+
+struct PatchConflict {
+    code: String;
+    message: String;
+    currentBytes: String;
+    candidateBytes: String;
+    expectedDigest: String;
+    actualDigest: String;
+};
+
+enum PatchOutcome {
+    Applied(PatchedSource),
+    Conflict(PatchConflict),
+};
+
+struct LineClass {
+    kind: String;
+    structured: Bool;
+    opaque: Bool;
+    inRaw: Bool;
+    inMacro: Bool;
+    inSite: Bool;
+};
+
+struct LineBounds {
+    indentEnd: Int;
+    bodyEnd: Int;
+};
+
+// ── deterministic content fingerprint ────────────────────────────────────
+// Four 16-bit mixed lanes keep all arithmetic inside the browser signed-i32
+// domain. This detects accidental external edits; it is not an authentication
+// primitive, and source-first persistence would require a cryptographic hash.
+
+defn digestHexNibble(value: Int) -> String {
+    term match value {
+        0 => "0", 1 => "1", 2 => "2", 3 => "3",
+        4 => "4", 5 => "5", 6 => "6", 7 => "7",
+        8 => "8", 9 => "9", 10 => "a", 11 => "b",
+        12 => "c", 13 => "d", 14 => "e", _ => "f",
+    };
+};
+
+defn digestHex4(value: Int) -> String {
+    let bounded: Int = value % 65536;
+    term digestHexNibble(bounded / 4096)
+        + digestHexNibble((bounded / 256) % 16)
+        + digestHexNibble((bounded / 16) % 16)
+        + digestHexNibble(bounded % 16);
+};
+
+defn contentDigest(bytes: String) -> String {
+    let lane0: Int = 1;
+    let lane1: Int = 2;
+    let lane2: Int = 3;
+    let lane3: Int = 4;
+    foreach i in 0..bytes::Length {
+        let value: Int = byte_at(bytes, i);
+        let mix: Int = (i % 251) + 1;
+        lane0 = (lane0 * 31 + value + mix + 17) % 65521;
+        lane1 = (lane1 * 37 + value + mix + 53) % 65519;
+        lane2 = (lane2 * 41 + value + mix + 97) % 65513;
+        lane3 = (lane3 * 43 + value + mix + 193) % 65507;
+    };
+    let tail: Int = bytes::Length % 251;
+    lane0 = (lane0 * 31 + tail + 17) % 65521;
+    lane1 = (lane1 * 37 + tail + 53) % 65519;
+    lane2 = (lane2 * 41 + tail + 97) % 65513;
+    lane3 = (lane3 * 43 + tail + 193) % 65507;
+    term digestHex4(lane0) + digestHex4(lane1)
+        + digestHex4(lane2) + digestHex4(lane3);
+};
+
+// ── lexical classification ───────────────────────────────────────────────
+
+defn importIsSpace(value: Int) -> Bool {
+    term value == 32 || value == 9;
+};
+
+defn importIsWordByte(value: Int) -> Bool {
+    let letter: Bool = (value >= 65 && value <= 90)
+        || (value >= 97 && value <= 122);
+    let digit: Bool = value >= 48 && value <= 57;
+    term letter || digit || value == 95 || value == 46;
+};
+
+defn importIsIdentifier(text: String) -> Bool {
+    when text::Length == 0 { term false; };
+    foreach i in 0..text::Length {
+        when !importIsWordByte(byte_at(text, i)) { term false; };
+    };
+    term true;
+};
+
+defn importToken(text: String) -> String {
+    let end: Int = text::Length;
+    let stopped: Bool = false;
+    foreach i in 0..text::Length {
+        when !stopped {
+            let value: Int = byte_at(text, i);
+            let separator: Bool = value == 32 || value == 9 || value == 10
+                || value == 13 || value == 44 || value == 40 || value == 41
+                || value == 59;
+            when separator {
+                end = i;
+                stopped = true;
+            };
+        };
+    };
+    term text[0:end];
+};
+
+defn importIsLabel(text: String) -> Bool {
+    when text::Length < 2 { term false; };
+    when byte_at(text, text::Length - 1) != 58 { term false; };
+    term importIsIdentifier(text[0:text::Length - 1]);
+};
+
+defn importIsComment(text: String) -> Bool {
+    when text::Length == 0 { term false; };
+    let first: Int = byte_at(text, 0);
+    when first == 59 || first == 35 { term true; };
+    when text::Length >= 2 && first == 47 && byte_at(text, 1) == 47 {
+        term true;
+    };
+    term false;
+};
+
+defn importIsHeader(text: String) -> Bool {
+    term starts_with(text, "section ") || starts_with(text, "global ");
+};
+
+defn importIsRawStart(text: String) -> Bool {
+    term text == "raw" || starts_with(text, "raw ");
+};
+
+defn importIsMacroStart(text: String) -> Bool {
+    term text == ".macro" || starts_with(text, ".macro ")
+        || text == "macro" || starts_with(text, "macro ");
+};
+
+defn importIsPortableInstruction(word: String) -> Bool {
+    when word == "mov" || word == "add" || word == "sub" { term true; };
+    when word == "and" || word == "or" || word == "xor" { term true; };
+    when word == "sexth" || word == "jmp" || word == "ret" { term true; };
+    when word == "jz" || word == "jnz" || word == "jlt" { term true; };
+    when word == "jle" || word == "jgt" || word == "jge" { term true; };
+    when word == "jlo" || word == "jls" || word == "jhi" { term true; };
+    when word == "jhs" || word == "call" { term true; };
+    term false;
+};
+
+defn importIsTargetInstruction(word: String) -> Bool {
+    when word == "bl" || word == "b" || word == "j" { term true; };
+    when word == "b.eq" || word == "b.ne" || word == "b.lt" { term true; };
+    when word == "b.le" || word == "b.gt" || word == "b.ge" { term true; };
+    when word == "b.lo" || word == "b.ls" || word == "b.hi" { term true; };
+    when word == "b.hs" || word == "beq" || word == "bne" { term true; };
+    when word == "blt" || word == "ble" || word == "bgt" { term true; };
+    when word == "bge" || word == "bltu" || word == "bgeu" { term true; };
+    when word == "lsl" || word == "slli" || word == "srl" { term true; };
+    when word == "sra" || word == "srai" || word == "li" { term true; };
+    when word == "mv" || word == "cmp" || word == "nop" { term true; };
+    when word == "addi" || word == "subi" { term true; };
+    term false;
+};
+
+defn importIsMemoryInstruction(word: String) -> Bool {
+    when word == "ldub" || word == "ldb" || word == "lduh" { term true; };
+    when word == "ldh" || word == "lduw" || word == "ldw" { term true; };
+    when word == "stb" || word == "sth" || word == "stw" { term true; };
+    when word == "ldr" || word == "str" || word == "ldrb" { term true; };
+    when word == "strb" || word == "ldrh" || word == "strh" { term true; };
+    when word == "ldrsw" || word == "lbu" || word == "lb" { term true; };
+    when word == "lhu" || word == "lh" || word == "lwu" { term true; };
+    when word == "lw" || word == "sb" || word == "sh" { term true; };
+    when word == "sw" || word == "sd" || word == "ld" { term true; };
+    term false;
+};
+
+defn importKnownInstruction(word: String) -> Bool {
+    when importIsPortableInstruction(word) { term true; };
+    when importIsTargetInstruction(word) { term true; };
+    term importIsMemoryInstruction(word);
+};
+
+defn importTokenAfterSpaces(text: String) -> String {
+    let start: Int = 0;
+    let scanning: Bool = true;
+    foreach i in 0..text::Length {
+        when scanning {
+            let current: Int = byte_at(text, i);
+            when current == 32 || current == 9 { start = i + 1; };
+            when current != 32 && current != 9 { scanning = false; };
+        };
+    };
+    when start >= text::Length { term ""; };
+    term importToken(text[start:text::Length]);
+};
+
+// Declarations count only at a physical line start. Comments and inactive raw
+// text cannot make an otherwise unknown call look structured.
+defn importDeclaresDefinition(originalBytes: String, name: String) -> Bool {
+    let length: Int = originalBytes::Length;
+    foreach start in 0..(length + 1) {
+        let atLineStart: Bool = start == 0
+            || (start <= length
+                && (byte_at(originalBytes, start - 1) == 10
+                    || byte_at(originalBytes, start - 1) == 13));
+        when atLineStart && start + 5 <= length
+            && originalBytes[start:start + 5] == "defn " {
+            let rest: String = originalBytes[start + 5:length];
+            when importTokenAfterSpaces(rest) == name { term true; };
+        };
+    };
+    term false;
+};
+
+defn importLooksLikeCall(text: String) -> Bool {
+    let token: String = importToken(text);
+    when !importIsIdentifier(token) || token::Length == 0 { term false; };
+    let first: Int = byte_at(token, 0);
+    when first < 65 || first > 90 { term false; };
+    when text == token { term true; };
+    term byte_at(text, token::Length) == 40
+        && byte_at(text, text::Length - 1) == 41;
+};
+
+defn importLineBounds(original: String, lineStart: Int, contentEnd: Int) -> LineBounds {
+    let indentEnd: Int = lineStart;
+    foreach offset in 0..(contentEnd - lineStart) {
+        let position: Int = lineStart + offset;
+        when position == indentEnd && importIsSpace(byte_at(original, position)) {
+            indentEnd = position + 1;
+        };
+    };
+    let bodyEnd: Int = contentEnd;
+    let trimming: Bool = true;
+    foreach offset in 0..(contentEnd - indentEnd) {
+        when trimming {
+            let position: Int = contentEnd - 1 - offset;
+            when importIsSpace(byte_at(original, position)) {
+                bodyEnd = position;
+            };
+            when !importIsSpace(byte_at(original, position)) {
+                trimming = false;
+            };
+        };
+    };
+    term LineBounds { indentEnd: indentEnd, bodyEnd: bodyEnd };
+};
+
+defn importNormalClass(kind: String, structured: Bool, opaque: Bool, site: Bool) -> LineClass {
+    term LineClass {
+        kind: kind,
+        structured: structured,
+        opaque: opaque,
+        inRaw: false,
+        inMacro: false,
+        inSite: site,
+    };
+};
+
+defn importClassifyBody(
+    originalBytes: String,
+    body: String,
+    inRaw: Bool,
+    inMacro: Bool,
+    inSite: Bool
+) -> LineClass {
+    when inRaw || inMacro {
+        let kind: String = "raw";
+        when inMacro { kind = "macro"; };
+        term LineClass {
+            kind: kind,
+            structured: false,
+            opaque: true,
+            inRaw: inRaw && body != "end",
+            inMacro: inMacro && body != ".endm" && body != "endm",
+            inSite: inSite,
+        };
+    };
+    when importIsComment(body) {
+        term importNormalClass("comment", false, false, inSite);
+    };
+    when body == "site" {
+        term LineClass {
+            kind: "site-open", structured: true, opaque: false,
+            inRaw: false, inMacro: false, inSite: true,
+        };
+    };
+    when inSite && body == "end site" {
+        term importNormalClass("site-close", true, false, false);
+    };
+    when inSite && contains(body, " => ") {
+        term importNormalClass("site-row", true, false, true);
+    };
+    when importIsRawStart(body) {
+        term LineClass {
+            kind: "raw", structured: false, opaque: true,
+            inRaw: true, inMacro: false, inSite: inSite,
+        };
+    };
+    when importIsMacroStart(body) {
+        term LineClass {
+            kind: "macro", structured: false, opaque: true,
+            inRaw: false, inMacro: true, inSite: inSite,
+        };
+    };
+    when importIsHeader(body) {
+        term importNormalClass("header", true, false, inSite);
+    };
+    when importIsLabel(body) {
+        term importNormalClass("label", true, false, inSite);
+    };
+    when body == "defn" || starts_with(body, "defn ") {
+        term importNormalClass("definition", true, false, inSite);
+    };
+    when importKnownInstruction(importToken(body)) {
+        term importNormalClass("instruction", true, false, inSite);
+    };
+    when importLooksLikeCall(body)
+        && importDeclaresDefinition(originalBytes, importToken(body)) {
+        term importNormalClass("call", true, false, inSite);
+    };
+    term importNormalClass("opaque", false, true, inSite);
+};
+
+defn importLineEnding(crlfCount: Int, lfCount: Int, crCount: Int) -> String {
+    let styles: Int = 0;
+    when crlfCount > 0 { styles += 1; };
+    when lfCount > 0 { styles += 1; };
+    when crCount > 0 { styles += 1; };
+    when styles == 0 { term "none"; };
+    when styles > 1 { term "mixed"; };
+    when crlfCount > 0 { term "crlf"; };
+    when lfCount > 0 { term "lf"; };
+    term "cr";
+};
+
+defn sourceHasString(items: List<String>, value: String) -> Bool {
+    foreach item in items {
+        when item == value { term true; };
+    };
+    term false;
+};
+
+// ── importer ──────────────────────────────────────────────────────────────
+
+defn importSource(originalBytes: String) -> ImportedSource {
+    let ranges: List<SourceRange> = [];
+    let diagnostics: List<Diagnostic> = [];
+    let length: Int = originalBytes::Length;
+    let lineStart: Int = 0;
+    let lineNumber: Int = 0;
+    let nextScan: Int = 0;
+    let inRaw: Bool = false;
+    let inMacro: Bool = false;
+    let inSite: Bool = false;
+    let crlfCount: Int = 0;
+    let lfCount: Int = 0;
+    let crCount: Int = 0;
+    let comments: Int = 0;
+    let instructions: Int = 0;
+    let siteRows: Int = 0;
+    let macroLines: Int = 0;
+    let rawLines: Int = 0;
+    let opaqueLines: Int = 0;
+
+    foreach index in 0..(length + 1) {
+        let isEnd: Bool = index == length;
+        let isBreak: Bool = false;
+        when !isEnd {
+            let current: Int = byte_at(originalBytes, index);
+            isBreak = current == 13 || current == 10;
+        };
+        when index >= nextScan && (isBreak || isEnd) {
+            when !(isEnd && lineStart == length) {
+                let contentEnd: Int = index;
+                let bounds: LineBounds = importLineBounds(
+                    originalBytes, lineStart, contentEnd
+                );
+                let lineId: String = "line-" + to_string(lineNumber + 1);
+                when bounds.indentEnd > lineStart {
+                    ranges <- SourceRange {
+                        id: lineId + "-indent", kind: "trivia",
+                        start: lineStart, end: bounds.indentEnd,
+                        structured: false, opaque: false,
+                    };
+                };
+                when bounds.bodyEnd > bounds.indentEnd {
+                    let body: String = originalBytes[bounds.indentEnd:bounds.bodyEnd];
+                    let classified: LineClass = importClassifyBody(
+                        originalBytes, body, inRaw, inMacro, inSite
+                    );
+                    inRaw = classified.inRaw;
+                    inMacro = classified.inMacro;
+                    inSite = classified.inSite;
+                    ranges <- SourceRange {
+                        id: lineId + "-body", kind: classified.kind,
+                        start: bounds.indentEnd, end: bounds.bodyEnd,
+                        structured: classified.structured, opaque: classified.opaque,
+                    };
+                    when classified.opaque {
+                        opaqueLines += 1;
+                        diagnostics <- makeDiagnostic(
+                            "opaque-source",
+                            "Opaque " + classified.kind
+                                + " source is preserved byte-for-byte; simulation is disabled across its effects.",
+                            lineId + "-body"
+                        );
+                    };
+                    when classified.kind == "comment" { comments += 1; };
+                    when classified.kind == "instruction" { instructions += 1; };
+                    when classified.kind == "site-row" { siteRows += 1; };
+                    when classified.kind == "macro" { macroLines += 1; };
+                    when classified.kind == "raw" { rawLines += 1; };
+                };
+                when contentEnd > bounds.bodyEnd {
+                    ranges <- SourceRange {
+                        id: lineId + "-trailing", kind: "trivia",
+                        start: bounds.bodyEnd, end: contentEnd,
+                        structured: false, opaque: false,
+                    };
+                };
+                let newlineEnd: Int = index;
+                when isBreak {
+                    let current: Int = byte_at(originalBytes, index);
+                    newlineEnd = index + 1;
+                    when current == 13 && index + 1 < length
+                        && byte_at(originalBytes, index + 1) == 10 {
+                        newlineEnd = index + 2;
+                        crlfCount += 1;
+                    };
+                    when current == 10 { lfCount += 1; };
+                    when current == 13 && newlineEnd == index + 1 { crCount += 1; };
+                    ranges <- SourceRange {
+                        id: lineId + "-newline", kind: "newline",
+                        start: index, end: newlineEnd,
+                        structured: false, opaque: false,
+                    };
+                    nextScan = newlineEnd;
+                };
+                lineNumber += 1;
+                lineStart = newlineEnd;
+            };
+        };
+    };
+
+    let finalNewline: Bool = length > 0
+        && (byte_at(originalBytes, length - 1) == 10
+            || byte_at(originalBytes, length - 1) == 13);
+    let summary: ImportSummary = ImportSummary {
+        bytes: length,
+        lines: lineNumber,
+        crlfCount: crlfCount,
+        lfCount: lfCount,
+        crCount: crCount,
+        lineEnding: importLineEnding(crlfCount, lfCount, crCount),
+        finalNewline: finalNewline,
+        comments: comments,
+        instructions: instructions,
+        siteRows: siteRows,
+        macroLines: macroLines,
+        rawLines: rawLines,
+        opaqueLines: opaqueLines,
+        simulationEnabled: opaqueLines == 0,
+    };
+    term ImportedSource {
+        originalBytes: originalBytes,
+        digest: contentDigest(originalBytes),
+        ranges: ranges,
+        summary: summary,
+        diagnostics: diagnostics,
+    };
+};
+
+defn rangeBytes(originalBytes: String, sourceRange: SourceRange) -> String {
+    when sourceRange.start < 0 || sourceRange.end < sourceRange.start
+        || sourceRange.end > originalBytes::Length {
+        term "";
+    };
+    term originalBytes[sourceRange.start:sourceRange.end];
+};
+
+defn opaqueRanges(imported: ImportedSource) -> List<SourceRange> {
+    let result: List<SourceRange> = [];
+    let ranges: List<SourceRange> = imported.ranges;
+    foreach i in 0..ranges::Length {
+        let sourceRange: SourceRange = ranges[i];
+        when sourceRange.opaque { result <- sourceRange; };
+    };
+    term result;
+};
+
+// ── range ownership and patch composition ─────────────────────────────────
+
+defn sourceRangeIndex(ranges: List<SourceRange>, rangeId: String) -> Int {
+    foreach i in 0..ranges::Length {
+        when ranges[i].id == rangeId { term i; };
+    };
+    term 0 - 1;
+};
+
+defn sourceEditIndex(edits: List<SourceEdit>, rangeId: String) -> Int {
+    foreach i in 0..edits::Length {
+        when edits[i].rangeId == rangeId { term i; };
+    };
+    term 0 - 1;
+};
+
+defn sourceRangeError(ranges: List<SourceRange>, byteLength: Int) -> String {
+    let seen: List<String> = [];
+    let previousEnd: Int = 0;
+    foreach i in 0..ranges::Length {
+        let sourceRange: SourceRange = ranges[i];
+        when sourceRange.id::Length == 0 { term "invalid-range-id"; };
+        when sourceHasString(seen, sourceRange.id) { term "duplicate-range-id"; };
+        when sourceRange.start < 0 || sourceRange.end < sourceRange.start
+            || sourceRange.end > byteLength {
+            term "invalid-range-bounds";
+        };
+        when i > 0 && sourceRange.start < previousEnd {
+            term "overlapping-ranges";
+        };
+        seen <- sourceRange.id;
+        previousEnd = sourceRange.end;
+    };
+    term "";
+};
+
+defn sourceEditError(
+    originalBytes: String,
+    ranges: List<SourceRange>,
+    edits: List<SourceEdit>
+) -> String {
+    let seen: List<String> = [];
+    foreach i in 0..edits::Length {
+        let edit: SourceEdit = edits[i];
+        when sourceHasString(seen, edit.rangeId) { term "duplicate-edit"; };
+        let rangeIndex: Int = sourceRangeIndex(ranges, edit.rangeId);
+        when rangeIndex < 0 { term "unknown-range"; };
+        let sourceRange: SourceRange = ranges[rangeIndex];
+        let actual: String = originalBytes[sourceRange.start:sourceRange.end];
+        when actual != edit.expectedBytes { term "stale-edit"; };
+        seen <- edit.rangeId;
+    };
+    term "";
+};
+
+defn sourceComposeCandidate(
+    originalBytes: String,
+    ranges: List<SourceRange>,
+    edits: List<SourceEdit>
+) -> String {
+    let builder: StringBuilder = new_builder();
+    let cursor: Int = 0;
+    foreach i in 0..ranges::Length {
+        let sourceRange: SourceRange = ranges[i];
+        builder = append_str(builder, originalBytes[cursor:sourceRange.start]);
+        let editIndex: Int = sourceEditIndex(edits, sourceRange.id);
+        when editIndex >= 0 {
+            builder = append_str(builder, edits[editIndex].replacementBytes);
+        };
+        when editIndex < 0 {
+            builder = append_str(
+                builder, originalBytes[sourceRange.start:sourceRange.end]
+            );
+        };
+        cursor = sourceRange.end;
+    };
+    builder = append_str(builder, originalBytes[cursor:originalBytes::Length]);
+    term into_string(builder);
+};
+
+defn sourceConflict(
+    code: String,
+    message: String,
+    currentBytes: String,
+    candidateBytes: String,
+    expectedDigest: String,
+    actualDigest: String
+) -> PatchOutcome {
+    term Conflict(PatchConflict {
+        code: code,
+        message: message,
+        currentBytes: currentBytes,
+        candidateBytes: candidateBytes,
+        expectedDigest: expectedDigest,
+        actualDigest: actualDigest,
+    });
+};
+
+defn patch(
+    originalBytes: String,
+    expectedDigest: String,
+    ownedRanges: List<SourceRange>,
+    edits: List<SourceEdit>
+) -> PatchOutcome {
+    let actualDigest: String = contentDigest(originalBytes);
+    let rangeError: String = sourceRangeError(ownedRanges, originalBytes::Length);
+    when rangeError != "" {
+        term sourceConflict(
+            rangeError,
+            "The source range table is invalid; current bytes were preserved unmodified.",
+            originalBytes, originalBytes, expectedDigest, actualDigest
+        );
+    };
+    let editError: String = sourceEditError(originalBytes, ownedRanges, edits);
+    let candidate: String = originalBytes;
+    when editError == "" {
+        candidate = sourceComposeCandidate(originalBytes, ownedRanges, edits);
+    };
+    when actualDigest != expectedDigest {
+        term sourceConflict(
+            "external-edit",
+            "The source bytes changed since the snapshot digest was captured. Both copies are preserved.",
+            originalBytes, candidate, expectedDigest, actualDigest
+        );
+    };
+    when editError != "" {
+        let message: String = "A requested edit is invalid: " + editError + ".";
+        term sourceConflict(
+            editError, message, originalBytes, originalBytes,
+            expectedDigest, actualDigest
+        );
+    };
+    term Applied(PatchedSource {
+        sourceBytes: candidate,
+        digest: contentDigest(candidate),
+        byteLength: candidate::Length,
+        appliedEdits: edits::Length,
+    });
+};
+
+defn rebuildImported(
+    imported: ImportedSource,
+    edits: List<SourceEdit>
+) -> PatchOutcome {
+    term patch(
+        imported.originalBytes, imported.digest, imported.ranges, edits
+    );
+};

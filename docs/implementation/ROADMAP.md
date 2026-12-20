@@ -7,7 +7,7 @@ Read [the agent guide](../AGENT_GUIDE.md) first. The [master plan](../plans/2026
 | I | [Editor foundations](packages/foundation.md) | CORE-001 freezes current behavior. Replace encoded slots with typed operations, grow beyond four instructions, save a project and solve the calculator job in ACA-001. |
 | II | [Control flow](packages/control.md) | ACA-002 runs a seeded guessing game with graph and breakpoint inspection. |
 | III | [Memory](packages/memory.md) | ACA-003 lets the learner inspect an inventory record, watch it change and reverse a store. |
-| IV | [Projects](packages/projects.md) | ACA-004 runs a modular ticket economy. SRC-002 independently evaluates lossless import. |
+| IV | [Projects](packages/projects.md) | ACA-004 runs a modular ticket economy. SRC-002 evaluated lossless import and deferred source-first storage; structured projects remain authoritative. |
 | V | [Hosted machine](packages/machine.md) | ACA-005 draws a reproducible picture from input. |
 | VI | [Time and audio](packages/machine.md) | ACA-006 replays an arcade game at different frame rates. |
 | VII | [Geometry](packages/world.md) | ACA-007 supports isometric construction. |

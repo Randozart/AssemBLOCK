@@ -195,6 +195,29 @@ shows a recovery notice and offers **Export copy**.
   keeps its 2 MiB project limit. The browser path is exercised end to end in
   `smoke.cjs` at 512 instructions.
 
+## Lossless import experiment (SRC-002)
+
+`src/import.bv` is an experimental byte-preserving import boundary, not the
+active project store. `importSource(bytes)` keeps the original bytes and
+classifies every physical line into owned indentation, body and line-ending
+ranges. Known headers, labels, instructions, declared calls, definitions,
+comments and `site` rows remain structured; macro, raw and unknown constructs stay editable
+as opaque source and set `simulationEnabled=false` across unknown effects.
+
+`patch(originalBytes, expectedDigest, ownedRanges, edits)` applies edits only
+when each range id is unique, ranges are sorted and non-overlapping, and the
+exact expected bytes match. Untouched slices are copied verbatim, so CRLF,
+comments, spacing, macros, raw code and site rows survive isolated edits
+byte-for-byte. A digest mismatch returns both the current external bytes and a
+tentative local candidate instead of overwriting either copy. The interface
+takes no editor layout, selection, scroll or open-track state.
+
+The focused suite is in [`tests/roundtrip/`](tests/roundtrip/README.md). The
+dated [SRC-002 decision](docs/decisions/2026-12-20-src-002-source-first-adoption.md)
+defers source-first storage: structured v1 projects remain authoritative until
+a complete semantic rebuild, cryptographic digest and conflict-merge workflow
+exist.
+
 ## Verification
 
 The [RBV app](index.rbv) simulates portable operations and previews assembler text with local formatting rules for the two tested profiles. It does not invoke a compiler or emulator in the browser.

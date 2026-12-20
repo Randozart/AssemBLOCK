@@ -54,6 +54,18 @@ assemble source themselves.
 
 Initially the structured project is authoritative and source is a deterministic export. A lossless import experiment stores original bytes, trivia, unknown constructs and ownership of changed ranges. Test exact no-edit output, one isolated patch, rename, comments, macros, raw text, alternative syntax, CRLF and external edits. Unknown or invalid text remains editable as opaque source, with simulation disabled across unknown effects. Reject ambiguous merges without overwriting either side. Require a rebuild without the layout companion and a dated migration decision before adopting source-first storage. See [project format](project-format.md).
 
+### SRC-002 experiment and adoption decision (2026-12-20)
+
+`src/import.bv` implements the prototype: exact source bytes, ordered half-open
+`SourceRange` ownership, opaque/raw/macro diagnostics, content digest,
+`patch(originalBytes, expectedDigest, ownedRanges, edits)` and
+`rebuildImported` without layout state. `tests/roundtrip/import.bv` covers
+no-edit parity, CRLF/trivia/macros/raw/site rows, isolated and multi-edit
+rebuilds, opaque-source conversion, stale external conflicts and invalid edit
+negatives. The [adoption decision](../decisions/2026-12-20-src-002-source-first-adoption.md)
+defers source-first storage: structured v1 JSON remains authoritative until a
+complete semantic rebuild, cryptographic digest and merge workflow exist.
+
 ## Control-flow emission (FLOW-001, 2026-12-18)
 
 `src/emit.bv` resolves stable branch targets to label names after flow

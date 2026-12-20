@@ -1,0 +1,494 @@
+// SRC-002: lossless import and byte-preserving patch experiment. Fixtures are
+// embedded so the suite stays independent of native filesystem assumptions;
+// expected candidate bytes are formed only from the input fixture and the
+// isolated replacement being tested.
+import { replace } from "std/string";
+import {
+    ImportedSource,
+    ImportSummary,
+    PatchConflict,
+    PatchOutcome,
+    PatchedSource,
+    SourceEdit,
+    SourceRange,
+    contentDigest,
+    importSource,
+    opaqueRanges,
+    patch,
+    rangeBytes,
+    rebuildImported
+} from "../../src/import.bv";
+
+defn emptyRange() -> SourceRange {
+    term SourceRange {
+        id: "", kind: "", start: 0, end: 0,
+        structured: false, opaque: false,
+    };
+};
+
+defn emptyPatched() -> PatchedSource {
+    term PatchedSource {
+        sourceBytes: "", digest: "", byteLength: 0, appliedEdits: 0,
+    };
+};
+
+defn emptyConflict() -> PatchConflict {
+    term PatchConflict {
+        code: "", message: "", currentBytes: "", candidateBytes: "",
+        expectedDigest: "", actualDigest: "",
+    };
+};
+
+defn applied(outcome: PatchOutcome) -> PatchedSource {
+    term match outcome {
+        Applied(value) => value,
+        Conflict(_) => emptyPatched(),
+    };
+};
+
+defn conflict(outcome: PatchOutcome) -> PatchConflict {
+    term match outcome {
+        Applied(_) => emptyConflict(),
+        Conflict(value) => value,
+    };
+};
+
+defn oneEdit(edit: SourceEdit) -> List<SourceEdit> {
+    let edits: List<SourceEdit> = [];
+    edits <- edit;
+    term edits;
+};
+
+defn noEdits() -> List<SourceEdit> {
+    let edits: List<SourceEdit> = [];
+    term edits;
+};
+
+defn rangeWithText(original: String, ranges: List<SourceRange>, text: String) -> SourceRange {
+    foreach i in 0..ranges::Length {
+        let candidate: SourceRange = ranges[i];
+        when original[candidate.start:candidate.end] == text { term candidate; };
+    };
+    term emptyRange();
+};
+
+defn firstRangeOfKind(ranges: List<SourceRange>, kind: String) -> SourceRange {
+    foreach i in 0..ranges::Length {
+        let candidate: SourceRange = ranges[i];
+        when candidate.kind == kind { term candidate; };
+    };
+    term emptyRange();
+};
+
+defn editFor(
+    original: String,
+    ranges: List<SourceRange>,
+    expectedBytes: String,
+    replacementBytes: String
+) -> SourceEdit {
+    let selected: SourceRange = rangeWithText(original, ranges, expectedBytes);
+    term SourceEdit {
+        rangeId: selected.id,
+        expectedBytes: expectedBytes,
+        replacementBytes: replacementBytes,
+    };
+};
+
+defn exactCoverage(ranges: List<SourceRange>, original: String) -> Bool {
+    let cursor: Int = 0;
+    let ok: Bool = true;
+    foreach i in 0..ranges::Length {
+        let candidate: SourceRange = ranges[i];
+        when candidate.start != cursor { ok = false; };
+        when candidate.end < candidate.start { ok = false; };
+        cursor = candidate.end;
+    };
+    term ok && cursor == original::Length;
+};
+
+defn isolatedEditMatches(
+    original: String,
+    imported: ImportedSource,
+    expectedBytes: String,
+    replacementBytes: String
+) -> Bool {
+    let edit: SourceEdit = editFor(original, imported.ranges, expectedBytes, replacementBytes);
+    let outcome: PatchOutcome = rebuildImported(imported, oneEdit(edit));
+    let expected: String = replace(original, expectedBytes, replacementBytes);
+    term match outcome {
+        Applied(value) => value.sourceBytes == expected
+            && value.byteLength == expected::Length
+            && value.appliedEdits == 1,
+        Conflict(_) => false,
+    };
+};
+
+defn canonicalLfSource() -> String {
+    term "section .text\nglobal shipment\nshipment:\n    mov r0, 6\n    add r0, r0, r0\n    ret";
+};
+
+defn mixedCrlfSource() -> String {
+    term "; header comment\r\n"
+        + "section .text\r\n"
+        + "global shipment\r\n"
+        + "shipment:\r\n"
+        + "    mov r0, 6\r\n"
+        + "    ; keep this comment\r\n"
+        + "    add r0, r0, r0\r\n"
+        + "    ret\r\n"
+        + "\r\n"
+        + "    site\r\n"
+        + "    aarch64 => lsl r0, r0, #1\r\n"
+        + "    riscv64 => slli r0, r0, 1\r\n"
+        + "    end site\r\n"
+        + ".macro RESET reg\r\n"
+        + "    mov r0, 0\r\n"
+        + ".endm\r\n"
+        + "raw aarch64\r\n"
+        + "    mov x0, #6\r\n"
+        + "end";
+};
+
+test canonical_no_edit_patch_is_byte_identical {
+    let source: String = canonicalLfSource();
+    let imported: ImportedSource = importSource(source);
+    expect imported.originalBytes == source;
+    expect imported.digest == contentDigest(source);
+    expect imported.digest::Length == 16;
+    expect exactCoverage(imported.ranges, source);
+    expect imported.summary.bytes == source::Length;
+    expect imported.summary.lines == 6;
+    expect imported.summary.lfCount == 5;
+    expect imported.summary.crlfCount == 0;
+    expect imported.summary.lineEnding == "lf";
+    expect imported.summary.finalNewline == false;
+    expect imported.summary.instructions == 3;
+    expect imported.summary.comments == 0;
+    expect imported.summary.siteRows == 0;
+    expect imported.summary.opaqueLines == 0;
+    expect imported.summary.simulationEnabled;
+    expect imported.diagnostics::Length == 0;
+    expect rangeWithText(source, imported.ranges, "global shipment").kind == "header";
+    expect rangeWithText(source, imported.ranges, "shipment:").kind == "label";
+    expect rangeWithText(source, imported.ranges, "mov r0, 6").kind == "instruction";
+
+    let patched: PatchedSource = applied(rebuildImported(imported, noEdits()));
+    expect patched.sourceBytes == source;
+    expect patched.digest == imported.digest;
+    expect patched.byteLength == source::Length;
+    expect patched.appliedEdits == 0;
+};
+
+test digest_is_deterministic_and_change_sensitive {
+    let source: String = canonicalLfSource();
+    let lf: String = contentDigest(source);
+    let crlf: String = contentDigest(replace(source, "\n", "\r\n"));
+    let changed: String = contentDigest(replace(source, "mov r0, 6", "mov r0, 9"));
+    expect contentDigest("") == "0030007f00dc016d";
+    expect lf == "8603385c653d7da6";
+    expect contentDigest(source) == lf;
+    expect lf::Length == 16;
+    expect lf != crlf;
+    expect lf != changed;
+    expect crlf != changed;
+};
+
+test mixed_crlf_trivia_macros_raw_sites_and_opaque_import {
+    let source: String = mixedCrlfSource();
+    let imported: ImportedSource = importSource(source);
+    expect imported.originalBytes == source;
+    expect exactCoverage(imported.ranges, source);
+    expect imported.summary.bytes == source::Length;
+    expect imported.summary.lines == 19;
+    expect imported.summary.crlfCount == 18;
+    expect imported.summary.lfCount == 0;
+    expect imported.summary.crCount == 0;
+    expect imported.summary.lineEnding == "crlf";
+    expect imported.summary.finalNewline == false;
+    expect imported.summary.comments == 2;
+    expect imported.summary.instructions == 3;
+    expect imported.summary.siteRows == 2;
+    expect imported.summary.macroLines == 3;
+    expect imported.summary.rawLines == 3;
+    expect imported.summary.opaqueLines == 6;
+    expect imported.summary.simulationEnabled == false;
+    expect imported.diagnostics::Length == 6;
+    expect opaqueRanges(imported)::Length == 6;
+    expect rangeWithText(source, imported.ranges, "; keep this comment").kind == "comment";
+    expect rangeWithText(source, imported.ranges, "site").kind == "site-open";
+    expect rangeWithText(source, imported.ranges, "aarch64 => lsl r0, r0, #1").kind == "site-row";
+    expect rangeWithText(source, imported.ranges, "end site").kind == "site-close";
+    expect rangeWithText(source, imported.ranges, ".macro RESET reg").kind == "macro";
+    expect rangeWithText(source, imported.ranges, "raw aarch64").kind == "raw";
+    expect rangeWithText(source, imported.ranges, "end").kind == "raw";
+
+    let newline: SourceRange = firstRangeOfKind(imported.ranges, "newline");
+    expect newline.id::Length > 0;
+    expect rangeBytes(source, newline) == "\r\n";
+
+    let patched: PatchedSource = applied(rebuildImported(imported, noEdits()));
+    expect patched.sourceBytes == source;
+};
+
+test isolated_edits_preserve_every_other_byte {
+    let source: String = mixedCrlfSource();
+    let imported: ImportedSource = importSource(source);
+    expect isolatedEditMatches(source, imported, "mov r0, 6", "mov r0, 9");
+    expect isolatedEditMatches(source, imported, "; keep this comment", "; edited comment");
+    expect isolatedEditMatches(source, imported, "shipment:", "entry:");
+    expect isolatedEditMatches(source, imported, "add r0, r0, r0", "sub r0, r0, r0");
+    expect isolatedEditMatches(
+        source, imported, "aarch64 => lsl r0, r0, #1", "aarch64 => lsl r0, r0, #2"
+    );
+    expect isolatedEditMatches(source, imported, "mov r0, 0", "mov r0, 1");
+    expect isolatedEditMatches(source, imported, "mov x0, #6", "mov x0, #7");
+
+    let rawEdit: SourceEdit = editFor(source, imported.ranges, "mov x0, #6", "mov x0, #7");
+    let candidate: PatchedSource = applied(rebuildImported(imported, oneEdit(rawEdit)));
+    let reimported: ImportedSource = importSource(candidate.sourceBytes);
+    expect reimported.summary.lines == 19;
+    expect reimported.summary.crlfCount == 18;
+    expect reimported.summary.lfCount == 0;
+    expect reimported.summary.rawLines == 3;
+    expect reimported.summary.opaqueLines == 6;
+    expect reimported.summary.simulationEnabled == false;
+    expect reimported.digest == candidate.digest;
+};
+
+test rebuild_without_layout_accepts_multiple_isolated_edits {
+    let source: String = mixedCrlfSource();
+    let imported: ImportedSource = importSource(source);
+    let edits: List<SourceEdit> = [];
+    edits <- editFor(source, imported.ranges, "mov r0, 6", "mov r0, 9");
+    edits <- editFor(source, imported.ranges, "; keep this comment", "; rebuilt comment");
+    edits <- editFor(source, imported.ranges, "shipment:", "entry:");
+    edits <- editFor(
+        source, imported.ranges, "aarch64 => lsl r0, r0, #1", "aarch64 => lsl r0, r0, #2"
+    );
+    edits <- editFor(source, imported.ranges, "mov r0, 0", "mov r0, 1");
+    edits <- editFor(source, imported.ranges, "mov x0, #6", "mov x0, #7");
+
+    let outcome: PatchOutcome = rebuildImported(imported, edits);
+    let patched: PatchedSource = applied(outcome);
+    expect patched.appliedEdits == 6;
+    let expected: String = replace(source, "mov r0, 6", "mov r0, 9");
+    expected = replace(expected, "; keep this comment", "; rebuilt comment");
+    expected = replace(expected, "shipment:", "entry:");
+    expected = replace(expected, "aarch64 => lsl r0, r0, #1", "aarch64 => lsl r0, r0, #2");
+    expected = replace(expected, "mov r0, 0", "mov r0, 1");
+    expected = replace(expected, "mov x0, #6", "mov x0, #7");
+    expect patched.sourceBytes == expected;
+    expect patched.byteLength == expected::Length;
+    expect patched.digest == contentDigest(expected);
+    expect patched.digest != imported.digest;
+
+    let reimported: ImportedSource = importSource(patched.sourceBytes);
+    expect exactCoverage(reimported.ranges, patched.sourceBytes);
+    expect reimported.summary.lines == imported.summary.lines;
+    expect reimported.summary.crlfCount == 18;
+    expect reimported.summary.comments == 2;
+    expect reimported.summary.instructions == 3;
+    expect reimported.summary.siteRows == 2;
+    expect reimported.summary.macroLines == 3;
+    expect reimported.summary.rawLines == 3;
+    expect reimported.summary.opaqueLines == 6;
+    expect reimported.summary.simulationEnabled == false;
+};
+
+test unknown_opaque_source_remains_editable_and_can_reenable_simulation {
+    let source: String = "section .text\nfrobnicate r0\n    ret";
+    let imported: ImportedSource = importSource(source);
+    expect imported.summary.instructions == 1;
+    expect imported.summary.opaqueLines == 1;
+    expect imported.summary.simulationEnabled == false;
+    expect imported.diagnostics::Length == 1;
+    expect imported.diagnostics[0].code == "opaque-source";
+    expect imported.diagnostics[0].subject == "line-2-body";
+    expect opaqueRanges(imported)::Length == 1;
+
+    let edit: SourceEdit = editFor(source, imported.ranges, "frobnicate r0", "mov r0, 6");
+    let patched: PatchedSource = applied(rebuildImported(imported, oneEdit(edit)));
+    expect patched.sourceBytes == replace(source, "frobnicate r0", "mov r0, 6");
+    let reimported: ImportedSource = importSource(patched.sourceBytes);
+    expect reimported.summary.instructions == 2;
+    expect reimported.summary.opaqueLines == 0;
+    expect reimported.summary.simulationEnabled;
+    expect reimported.diagnostics::Length == 0;
+    expect opaqueRanges(reimported)::Length == 0;
+
+    let undefinedCall: String = "section .text\n    Missing(r0)\n    ret";
+    let missing: ImportedSource = importSource(undefinedCall);
+    expect missing.summary.opaqueLines == 1;
+    expect missing.summary.simulationEnabled == false;
+    expect rangeWithText(undefinedCall, missing.ranges, "Missing(r0)").kind == "opaque";
+
+    let declared: String = "section .text\ndefn Double\n"
+        + "    add r0, r0, r0\nDouble(r0)\n    ret";
+    let withCall: ImportedSource = importSource(declared);
+    expect withCall.summary.opaqueLines == 0;
+    expect withCall.summary.instructions == 2;
+    expect withCall.summary.simulationEnabled;
+    expect rangeWithText(declared, withCall.ranges, "defn Double").kind == "definition";
+    expect rangeWithText(declared, withCall.ranges, "Double(r0)").kind == "call";
+
+    let commentTrap: String = "section .text\n; defn Ghost\n    Ghost(r0)\n    ret";
+    let guarded: ImportedSource = importSource(commentTrap);
+    expect guarded.summary.comments == 1;
+    expect guarded.summary.opaqueLines == 1;
+    expect guarded.summary.simulationEnabled == false;
+    expect rangeWithText(commentTrap, guarded.ranges, "Ghost(r0)").kind == "opaque";
+};
+
+test external_edit_conflict_preserves_current_and_candidate_copies {
+    let base: String = canonicalLfSource();
+    let imported: ImportedSource = importSource(base);
+    let external: String = replace(base, "mov r0, 6", "mov r0, 9");
+    let edit: SourceEdit = editFor(base, imported.ranges, "add r0, r0, r0", "sub r0, r0, r0");
+    let localCandidate: String = replace(external, "add r0, r0, r0", "sub r0, r0, r0");
+
+    let outcome: PatchOutcome = patch(external, imported.digest, imported.ranges, oneEdit(edit));
+    let refused: PatchConflict = conflict(outcome);
+    expect refused.code == "external-edit";
+    expect refused.currentBytes == external;
+    expect refused.candidateBytes == localCandidate;
+    expect refused.currentBytes != refused.candidateBytes;
+    expect refused.expectedDigest == imported.digest;
+    expect refused.actualDigest == contentDigest(external);
+
+    let fresh: PatchOutcome = patch(
+        external, contentDigest(external), imported.ranges, oneEdit(edit)
+    );
+    expect applied(fresh).sourceBytes == localCandidate;
+};
+
+test invalid_ranges_and_edits_are_refused_without_overwriting {
+    let source: String = canonicalLfSource();
+    let digest: String = contentDigest(source);
+    let imported: ImportedSource = importSource(source);
+    let verbatim: PatchedSource = applied(
+        patch(source, digest, imported.ranges, noEdits())
+    );
+    expect verbatim.sourceBytes == source;
+
+    let goodEdit: SourceEdit = editFor(source, imported.ranges, "mov r0, 6", "mov r0, 9");
+    let stale: SourceEdit = SourceEdit {
+        rangeId: goodEdit.rangeId,
+        expectedBytes: "mov r0, 7",
+        replacementBytes: "mov r0, 9",
+    };
+    let staleConflict: PatchConflict = conflict(
+        patch(source, digest, imported.ranges, oneEdit(stale))
+    );
+    expect staleConflict.code == "stale-edit";
+    expect staleConflict.currentBytes == source;
+    expect staleConflict.candidateBytes == source;
+
+    let unknown: SourceEdit = SourceEdit {
+        rangeId: "missing-range",
+        expectedBytes: "mov r0, 6",
+        replacementBytes: "mov r0, 9",
+    };
+    let unknownConflict: PatchConflict = conflict(
+        patch(source, digest, imported.ranges, oneEdit(unknown))
+    );
+    expect unknownConflict.code == "unknown-range";
+    expect unknownConflict.currentBytes == source;
+
+    let duplicate: SourceEdit = editFor(source, imported.ranges, "mov r0, 6", "mov r0, 9");
+    let duplicated: List<SourceEdit> = [];
+    duplicated <- duplicate;
+    duplicated <- duplicate;
+    let duplicateConflict: PatchConflict = conflict(
+        patch(source, digest, imported.ranges, duplicated)
+    );
+    expect duplicateConflict.code == "duplicate-edit";
+
+    let overlap: List<SourceRange> = [];
+    overlap <- SourceRange {
+        id: "a", kind: "instruction", start: 0, end: 8,
+        structured: true, opaque: false,
+    };
+    overlap <- SourceRange {
+        id: "b", kind: "instruction", start: 4, end: 12,
+        structured: true, opaque: false,
+    };
+    let overlapConflict: PatchConflict = conflict(patch(source, digest, overlap, noEdits()));
+    expect overlapConflict.code == "overlapping-ranges";
+    expect overlapConflict.currentBytes == source;
+
+    let oversized: List<SourceRange> = [];
+    oversized <- SourceRange {
+        id: "a", kind: "instruction", start: 0, end: source::Length + 1,
+        structured: true, opaque: false,
+    };
+    let boundsConflict: PatchConflict = conflict(patch(source, digest, oversized, noEdits()));
+    expect boundsConflict.code == "invalid-range-bounds";
+
+    let duplicates: List<SourceRange> = [];
+    duplicates <- SourceRange {
+        id: "same", kind: "instruction", start: 0, end: 1,
+        structured: true, opaque: false,
+    };
+    duplicates <- SourceRange {
+        id: "same", kind: "instruction", start: 2, end: 3,
+        structured: true, opaque: false,
+    };
+    let duplicateRange: PatchConflict = conflict(patch(source, digest, duplicates, noEdits()));
+    expect duplicateRange.code == "duplicate-range-id";
+};
+
+test empty_source_final_newline_and_alternate_syntax_edges {
+    let empty: ImportedSource = importSource("");
+    expect empty.originalBytes == "";
+    expect empty.ranges::Length == 0;
+    expect empty.summary.bytes == 0;
+    expect empty.summary.lines == 0;
+    expect empty.summary.lineEnding == "none";
+    expect empty.summary.finalNewline == false;
+    expect empty.summary.simulationEnabled;
+    expect empty.digest == "0030007f00dc016d";
+    let patchedEmpty: PatchedSource = applied(rebuildImported(empty, noEdits()));
+    expect patchedEmpty.sourceBytes == "";
+    expect patchedEmpty.byteLength == 0;
+
+    let withNewline: String = canonicalLfSource() + "\n";
+    let trailing: ImportedSource = importSource(withNewline);
+    expect trailing.summary.finalNewline;
+    expect trailing.summary.lines == 6;
+    expect applied(rebuildImported(trailing, noEdits())).sourceBytes == withNewline;
+
+    let alternate: String = "section .text\nloop:\n    cmp r0, r1\n    b.eq done\n"
+        + "done:\n    ret";
+    let parsed: ImportedSource = importSource(alternate);
+    expect parsed.summary.instructions == 3;
+    expect parsed.summary.opaqueLines == 0;
+    expect parsed.summary.simulationEnabled;
+    expect rangeWithText(alternate, parsed.ranges, "b.eq done").kind == "instruction";
+};
+
+test hash_and_slash_comments_are_preserved_trivia {
+    let source: String = "# hash comment\n// slash comment\n    mov r0, 6";
+    let imported: ImportedSource = importSource(source);
+    expect imported.summary.comments == 2;
+    expect imported.summary.instructions == 1;
+    expect imported.summary.opaqueLines == 0;
+    expect imported.summary.simulationEnabled;
+    expect exactCoverage(imported.ranges, source);
+    expect rangeWithText(source, imported.ranges, "# hash comment").kind == "comment";
+    expect rangeWithText(source, imported.ranges, "// slash comment").kind == "comment";
+    expect isolatedEditMatches(source, imported, "mov r0, 6", "mov r0, 7");
+};
+
+test comments_inside_site_groups_stay_trivia {
+    let source: String = "section .text\n    site\n    ; keep => note\n"
+        + "    aarch64 => nop\n    end site\n    ret";
+    let imported: ImportedSource = importSource(source);
+    expect imported.summary.comments == 1;
+    expect imported.summary.siteRows == 1;
+    expect imported.summary.instructions == 1;
+    expect imported.summary.opaqueLines == 0;
+    expect imported.summary.simulationEnabled;
+    expect rangeWithText(source, imported.ranges, "; keep => note").kind == "comment";
+    expect rangeWithText(source, imported.ranges, "end site").kind == "site-close";
+    expect isolatedEditMatches(source, imported, "; keep => note", "; edited note");
+};
