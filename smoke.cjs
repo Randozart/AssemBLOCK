@@ -2775,6 +2775,47 @@ async function debugBreakpoints(page) {
     console.log('Passed DBG-001 breakpoint stepping, bounded trace, pause/cancel and stale-edit checks');
 }
 
+async function blockPicker(page) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await freshPage(page, { guided: true });
+    const panel = page.locator('#blockPicker');
+    const query = page.locator('#blockPickerQuery');
+    const result = name => panel.getByRole('button', { name });
+    await page.locator('#academyBlockSearch').tap();
+    await panel.waitFor();
+    assert(await query.evaluate(el => document.activeElement === el));
+    await query.fill('nonsense');
+    await panel.getByText('No matching blocks.').waitFor();
+    await query.fill('  load literal  ');
+    await result(/^MOV/).tap();
+    await panel.waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => document.querySelector('#source')?.textContent.includes('mov r0, 6'));
+
+    await page.locator('#dev').click();
+    await page.locator('.row .piece').first().click();
+    await page.locator('#pickAppendBlock').tap();
+    await query.fill('subtract');
+    await result(/^SUB/).focus();
+    await page.keyboard.press('Enter');
+    await panel.waitFor({ state: 'hidden' });
+    assert.match(await page.locator('#source').textContent(), /mov r0, 6\s+sub r0, r0, r0/);
+
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.locator('#clear').click();
+    await page.locator('#pickEmptyBlock').focus();
+    await page.keyboard.press('Enter');
+    await panel.waitFor();
+    await page.keyboard.press('Escape');
+    await panel.waitFor({ state: 'hidden' });
+    assert(!/mov |sub /.test(await page.locator('#source').textContent()));
+    await page.locator('#pickEmptyBlock').click();
+    await query.fill('bitwise');
+    await result(/^XOR/).click();
+    await page.waitForFunction(() => document.querySelector('#source')?.textContent.includes('xor r0, r0, r0'));
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    console.log('Passed portrait and desktop block picker filtering, append, focus, and Escape');
+}
+
 async function academyWorkbench(page) {
     await page.setViewportSize({ width: 390, height: 844 });
     await freshPage(page, { guided: true });
@@ -4174,6 +4215,7 @@ async function main() {
         await legacyBoundary(page, source);
         await controlFlowGraph(page);
         await debugBreakpoints(page);
+        await blockPicker(page);
         await academyWorkbench(page);
         await academyCampaign(page);
         await pixelWorkbench(page);

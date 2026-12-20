@@ -270,3 +270,11 @@ below distinguish related symptoms before assigning one upstream cause.
   a native Briev test. The regression prevented re-scoring a stored attempt.
 - **Workaround:** spell out each string arm. Add a native and RBV fixture
   that exercises each alternative and the fallback before consolidating.
+
+### GAP-2026-12-20-05 · Reactive foreach over a list-returning call
+
+A transaction that directly uses `foreach choice in searchableBlocks()`
+panics during RBV LLVM lowering at `emit_stmt.rs:378`. The diagnostic
+recognizes `List<BlockChoice>` but rejects it as a reactive iterable.
+The picker filters the catalogue in a pure function through a local
+typed list, then publishes the result in its input transaction.

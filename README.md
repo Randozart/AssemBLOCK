@@ -21,7 +21,11 @@ Academy opens in **Field Manual**. Use **Theme** to preview **Blueprint** or
 
 Start the first job with **Add MOV**, edit the destination and literal, then
 press **Step** to inspect the register write. **Show full program editor**
-opens the shared editor. **Jobs** and **Saved attempts** open on demand.
+opens the shared editor. Select **Add a block** in an empty program or at its
+end, then type a mnemonic or a phrase such as `load literal` or `subtract`.
+Select a result to insert it, or press Escape to close the picker. In the first
+Academy job, **Search blocks** opens the same picker alongside **Add MOV**.
+**Jobs** and **Saved attempts** open on demand.
 See the [workbench design plan](docs/plans/2026-12-20-170836-academy-workbench-themes.md)
 for the theme rationale and usability checks.
 
