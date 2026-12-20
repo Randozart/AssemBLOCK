@@ -18,8 +18,8 @@ Run `make build` with a current Briev checkout in `../briev-lang` and its releas
 
 Academy opens in **Field Manual**. Use **Theme** to preview **Blueprint** or
 **Digital Field Manual**. The choice is saved in this browser and applies in Developer.
-Use **Program**, **Blocks**, or **Inspect** to focus one panel, and **All** to
-bring the full workspace back. Developer's −, percentage, and + buttons scale
+Toggle **Program**, **Blocks**, and **Inspect** independently. Choose **Show all**
+to bring the full workspace back. Developer's −, percentage, and + buttons scale
 the workspace and reset it to 100%. Browser pinch and keyboard zoom are also
 available.
 
@@ -101,7 +101,7 @@ Paint one teal runway row by touch or keyboard, inspect its RGBA bytes, and
 replay the identical image. Saved attempts preserve the ordered strokes.
 [Pixel Editor lesson](lessons/pixels/README.md)
 
-## Register lab
+## Developer workspace
 
 - Search by mnemonic or keyword such as `double`. Set **Write**, **Read A**, **Read B** and **Literal** as needed. With no block selected, clicking a library entry appends. Drag a library entry onto an existing block to replace it, onto a **+** seam to insert before it, or onto the empty append row to add at the end. Drag a block within the program to reorder it.
 - The program canvas scrolls with a virtual window: only visible rows plus a bounded margin are rendered, so long programs stay responsive. The UI accepts up to 512 entry instructions and rejects the next insertion with a visible notice.

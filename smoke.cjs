@@ -260,7 +260,8 @@ async function exercise(page) {
     const source = await page.textContent('#source');
     assert.equal(source, 'section .text\nglobal shipment\nshipment:\n    mov r0, 6\n    add r0, r0, r0\n    ret');
     await click('dev');
-    await page.getByText('Register lab').waitFor();
+    await page.locator('#programPanel').waitFor();
+    assert.equal(await page.getByRole('heading', { name: 'Register lab' }).count(), 0);
     assert.equal(await page.textContent('#source'), source);
     await click('undo');
     await expectValue(0);
@@ -2785,15 +2786,21 @@ async function workspacePanels(page) {
     const inspect = page.locator('#inspectPanel');
     await page.locator('#mov').click();
     const source = await page.locator('#source').textContent();
-    await page.locator('#workspaceBlocks').click();
-    assert(await blocks.isVisible());
-    assert(!(await program.isVisible()));
-    await page.locator('#workspaceInspect').click();
-    assert(await inspect.isVisible());
+    const toggle = async (name, visible) => {
+        await page.locator('#workspace' + name).click();
+        assert.equal(await page.locator('#workspace' + name).getAttribute('aria-pressed'), String(visible));
+    };
+    assert(await program.isVisible() && await blocks.isVisible() && await inspect.isVisible());
+    await toggle('Blocks', false);
+    assert(await program.isVisible() && !await blocks.isVisible() && await inspect.isVisible());
+    await toggle('Program', false);
+    assert(!await program.isVisible() && !await blocks.isVisible() && await inspect.isVisible());
+    await toggle('Inspect', false);
+    await page.getByText('Turn on a panel above or choose Show all.').waitFor();
+    assert(!await program.isVisible() && !await blocks.isVisible() && !await inspect.isVisible());
+    await toggle('Program', true);
+    assert(await program.isVisible() && !await blocks.isVisible() && !await inspect.isVisible());
     assert.equal(await page.locator('#source').textContent(), source);
-    await page.locator('#workspaceProgram').click();
-    assert(await program.isVisible());
-    assert(!(await inspect.isVisible()));
     await page.locator('#workspaceZoomIn').click();
     await page.waitForFunction(() => getComputedStyle(document.getElementById('workspaceGrid')).zoom === '1.1');
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -2805,9 +2812,102 @@ async function workspacePanels(page) {
     await page.setViewportSize({ width: 1280, height: 900 });
     assert(await program.isVisible() && await blocks.isVisible() && await inspect.isVisible());
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await toggle('Program', false);
+    assert(!await program.isVisible() && await blocks.isVisible() && await inspect.isVisible());
+    const [libraryBox, inspectBox] = await Promise.all([blocks.boundingBox(), inspect.boundingBox()]);
+    assert(libraryBox.x < inspectBox.x && libraryBox.y === inspectBox.y);
+    await page.locator('#workspaceAll').click();
+    const panels = { Program: program, Blocks: blocks, Inspect: inspect };
+    for (const width of [390, 870, 1280]) {
+        await page.setViewportSize({ width, height: 900 });
+        for (const hidden of [[], ['Program'], ['Blocks'], ['Inspect'],
+            ['Program', 'Blocks'], ['Program', 'Inspect'], ['Blocks', 'Inspect'], Object.keys(panels)]) {
+            await page.locator('#workspaceAll').click();
+            for (const name of hidden) await toggle(name, false);
+            for (const [name, panel] of Object.entries(panels)) {
+                assert.equal(await panel.isVisible(), !hidden.includes(name));
+            }
+            assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth),
+                `workspace overflow at ${width}px with ${hidden.join(', ')} hidden`);
+        }
+    }
+    await page.locator('#workspaceAll').click();
     const viewport = await page.locator('meta[name="viewport"]').getAttribute('content');
     assert(!/user-scalable\s*=\s*no|maximum-scale\s*=\s*1(?:[.,]|$)/i.test(viewport));
     console.log('Passed themed Developer panels, program retention, workspace and native zoom');
+}
+
+async function componentThemes(page) {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await freshPage(page, { guided: true });
+    await page.locator('#academyMovAdd').tap();
+    await openAcademyEditor(page);
+
+    const academy = page.locator('main.workbench');
+    assert.equal((await academy.boundingBox()).width, 390);
+    const theme = page.locator('#workbenchTheme');
+    const palettes = [
+        ['0', 'main:not(.theme-blueprint,.theme-digital)'],
+        ['1', 'main.theme-blueprint'],
+        ['2', 'main.theme-digital'],
+    ];
+    const colors = async selector => page.locator(selector).evaluate(element => {
+        const style = getComputedStyle(element);
+        return [style.color, style.backgroundColor, style.borderTopColor];
+    });
+    const minimumContrast = async selectors => page.evaluate(items => {
+        const luminance = rgb => rgb.match(/\d+(?:\.\d+)?/g).slice(0, 3)
+            .map(value => value / 255)
+            .map(value => value <= .04045 ? value / 12.92 : ((value + .055) / 1.055) ** 2.4)
+            .reduce((sum, value, index) => sum + value * [.2126, .7152, .0722][index], 0);
+        return items.map(selector => {
+            const element = document.querySelector(selector);
+            const foreground = luminance(getComputedStyle(element).color);
+            let surface = element;
+            while (getComputedStyle(surface).backgroundColor === 'rgba(0, 0, 0, 0)') {
+                surface = surface.parentElement;
+            }
+            const background = luminance(getComputedStyle(surface).backgroundColor);
+            const ratio = (Math.max(foreground, background) + .05) / (Math.min(foreground, background) + .05);
+            return [selector, ratio];
+        });
+    }, selectors);
+    const checkContrast = async selectors => {
+        for (const [selector, ratio] of await minimumContrast(selectors)) {
+            assert(ratio >= 4.5, `${selector} contrast was ${ratio.toFixed(2)} in theme ${await theme.inputValue()}`);
+        }
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    };
+    for (const [value, selector] of palettes) {
+        await theme.selectOption(value);
+        await page.locator(selector).waitFor();
+        await checkContrast(['.academyAssignment', '#academyMovStep', '.movControls code', '#op11', '.row .moveBlock', '#download']);
+        assert.deepEqual(await colors('#op11'), await colors('.row .moveBlock'));
+    }
+
+    await page.setViewportSize({ width: 1280, height: 900 });
+    assert.equal((await academy.boundingBox()).width, 1180);
+    await page.locator('#dev').click();
+    await page.locator('#add').click();
+    await page.locator('.row .mathBlock').waitFor();
+    const surfaces = new Set();
+    for (const [value, selector] of palettes) {
+        await theme.selectOption(value);
+        await page.locator(selector).waitFor();
+        await checkContrast([
+            '#op11', '#op12', '#op64 b', '#mov span', '.row .mathBlock', '#workspaceAll',
+            '.debugBarHead strong', '#wideBits', '#carryFlag', '.inspectGuestBtn b',
+            '.inspectByteCell b', '.stackRowMain b', '.layoutTypeBtn b', '.libPkgTitle',
+            '.projectIO summary', '#source',
+        ]);
+        assert.deepEqual(await colors('#op12'), await colors('.row .mathBlock'));
+        assert.notDeepEqual(await colors('#op11'), await colors('#op12'));
+        surfaces.add((await colors('.debugBar'))[1]);
+    }
+    assert.equal(surfaces.size, palettes.length);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    console.log('Passed shared block styles and component contrast across Academy, Developer and all three themes');
 }
 
 async function blockPicker(page) {
@@ -4267,6 +4367,7 @@ async function main() {
         await controlFlowGraph(page);
         await debugBreakpoints(page);
         await workspacePanels(page);
+        await componentThemes(page);
         await blockPicker(page);
         await academyWorkbench(page);
         await academyCampaign(page);
