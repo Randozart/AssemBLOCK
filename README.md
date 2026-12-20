@@ -16,9 +16,14 @@ Run `make build` with a current Briev checkout in `../briev-lang` and its releas
 
 ## Academy campaign (ACA-001)
 
-The [Academy workbench redesign](docs/plans/2026-12-20-170836-academy-workbench-themes.md)
-records the Field Manual direction and the Blueprint and Digital Field Manual
-explorations.
+Academy opens in **Field Manual**. Use **Theme** to preview **Blueprint** or
+**Digital Field Manual**. The choice is saved in this browser.
+
+Start the first job with **Add MOV**, edit the destination and literal, then
+press **Step** to inspect the register write. **Show full program editor**
+opens the shared editor. **Jobs** and **Saved attempts** open on demand.
+See the [workbench design plan](docs/plans/2026-12-20-170836-academy-workbench-themes.md)
+for the theme rationale and usability checks.
 
 Academy uses the same typed `Document`, editor commands, source emitter and execution module as Developer for its first four jobs, plus dedicated Inventory through Save labs. Its campaign contains eleven versioned assignments in `src/academy.bv`:
 

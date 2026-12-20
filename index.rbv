@@ -6,6 +6,7 @@ import { char_at } from "std/char.bv";
 import { is_ok } from "std/result";
 import { StringBuilder, append_char, append_str, into_string, new_builder } from "std/string_builder";
 import { local_get, local_set, local_remove } from "std/web/storage.bv";
+import { select_value } from "std/web/controls.bv";
 import { event_after, event_cancel, web_set_unload_warning } from "std/web/events.bv";
 import {
     Body,
@@ -530,6 +531,8 @@ let finished: Bool = false;
 // Program and execution view state. `slot` is the active 1-based anchor in
 // the full ordered program, not a fixed visual slot.
 let mode: Int = 0;
+let workbenchTheme: Int = 0;
+let academyFullEditor: Bool = false;
 let hand: Int = 0;
 let dragOp: Int = 0;
 let dragId: String = "";
@@ -846,6 +849,12 @@ let academyStars7: String = "☆☆☆";
 let academyStars8: String = "☆☆☆";
 let academyStars9: String = "☆☆☆";
 let academyStars10: String = "☆☆☆";
+
+let academyMovEditable: Bool = false;
+let academyMovDestination: Int = 0;
+let academyMovLiteral: String = "6";
+let academyMovInstruction: String = "";
+let academyMovNotice: String = "";
 
 // ACA-003: Inventory lab root state stays primitive for the reactive view.
 let inventoryRecordInput: String = "7";
@@ -1895,6 +1904,7 @@ txn sync_view(fullDocument: Int) [true][count >= 0] {
         when exportAllowed { fileUrl = download_url(source); };
         when !exportAllowed { fileUrl = "#"; };
         limitCount = maxInstructions();
+        sync_academy_mov();
     };
     graphVisible = mode == 1 && view == 1;
     listingVisible = !graphVisible;
@@ -5403,6 +5413,94 @@ defn nextUnlockText(index: Int, bestStars: Int) -> String {
     term "Earn " + to_string(unlockStars()) + " stars to unlock the next stage.";
 };
 
+txn academy_mov_set_destination(register: Int) [true][academyMovDestination >= 0 && academyMovDestination <= 1] {
+    when register == 0 || register == 1 {
+        academyMovDestination = register;
+        select_value("academyMovDestination", to_string(register));
+    };
+    term;
+};
+
+txn academy_mov_set_literal(text: String) [true][academyMovLiteral == text] {
+    academyMovLiteral = text;
+    term;
+};
+
+// Keep the first lesson's short operands synchronized with the real entry
+// document after edits, undo/redo, and import.
+txn sync_academy_mov [true][academyMovDestination >= 0 && academyMovDestination <= 1] {
+    let first: Instruction = instructionAtPosition(documents[0], 1);
+    academyMovEditable = !symbolic && first.kind == 1 && (first.dst == 0 || first.dst == 1);
+    academyMovNotice = "";
+    when !academyMovEditable {
+        academy_mov_set_destination(0);
+        academy_mov_set_literal("6");
+        academyMovInstruction = "";
+    };
+    when academyMovEditable {
+        academy_mov_set_destination(first.dst);
+        academy_mov_set_literal(to_string(first.literal));
+        academyMovInstruction = "MOV r" + to_string(first.dst) + ", " + to_string(first.literal);
+    };
+    term;
+};
+
+txn academy_mov_add [mode == 0 && academyIndex == 0][count >= 0] {
+    when !academyMovEditable {
+        when symbolic { academyMovNotice = "Clear the symbolic example to try this job."; };
+        when !symbolic && !withinInstructionLimit(count, 1) {
+            academyMovNotice = "The program is full. Remove one block to add MOV.";
+        };
+        when !symbolic && withinInstructionLimit(count, 1) {
+            let command: EditCommand = dispatch(InsertAt(InsertGesture {
+                bodyId: documents[0].entryBodyId,
+                beforeId: instructionIdAt(documents[0], 1),
+                instruction: instructionFromOp(block(1, 0, 0, 0, 6), ""),
+            }));
+            commit_change(command, "", 0);
+        };
+    };
+    term;
+};
+
+txn academy_mov_apply [mode == 0 && academyIndex == 0 && academyMovEditable][count >= 0] {
+    let number: Int = parse_literal(academyMovLiteral);
+    when number < 0 { academyMovNotice = "Enter a whole number from 0 to 65535."; };
+    when number >= 0 && academyMovDestination >= 0 && academyMovDestination <= 1 {
+        let first: Instruction = instructionAtPosition(documents[0], 1);
+        let edited: Bool = first.literal != number || first.dst != academyMovDestination;
+        when !edited { sync_academy_mov(); };
+        when edited {
+            let replacement: Instruction = instructionFromOp(block(1, academyMovDestination, 0, 0, number), "");
+            let command: EditCommand = dispatch(PatchAt(PatchGesture {
+                bodyId: documents[0].entryBodyId, instructionId: first.id, instruction: replacement,
+            }));
+            commit_change(command, "", 0);
+            academyMovNotice = "Operands applied. Step to execute the block.";
+        };
+    };
+    term;
+};
+
+txn academy_mov_step [mode == 0 && academyIndex == 0 && academyMovEditable][pc >= 0] {
+    let number: Int = parse_literal(academyMovLiteral);
+    when number < 0 { academyMovNotice = "Enter a whole number from 0 to 65535."; };
+    when number >= 0 && academyMovDestination >= 0 && academyMovDestination <= 1 {
+        academy_mov_apply();
+        let beforeR0: Int = value;
+        let beforeR1: Int = other;
+        let beforeSteps: Int = executed;
+        advance(1);
+        when executed > beforeSteps && lastWrite == 0 {
+            academyMovNotice = "r0: " + to_string(beforeR0) + " → " + to_string(value) + " · r1 unchanged";
+        };
+        when executed > beforeSteps && lastWrite == 1 {
+            academyMovNotice = "r1: " + to_string(beforeR1) + " → " + to_string(other) + " · r0 unchanged";
+        };
+    };
+    term;
+};
+
 txn sync_stage_map [true][count >= 0] {
     academyStars0 = starText(academyBest0);
     academyStars1 = starText(academyBest1);
@@ -5840,7 +5938,32 @@ txn return_to_academy [true][count >= 0] {
     term;
 };
 
+txn toggle_academy_editor [mode == 0 && academyIndex == 0][mode == 0] {
+    academyFullEditor = !academyFullEditor;
+    term;
+};
+
+txn academy_mov_reset [mode == 0 && academyIndex == 0][pc == 0] {
+    advance(0);
+    academyMovNotice = "";
+    term;
+};
+
+txn select_workbench_theme(n: Int) [n >= 0 && n <= 2][workbenchTheme == n] {
+    workbenchTheme = n;
+    let choice: String = to_string(n);
+    select_value("workbenchTheme", choice);
+    local_set(preferencesKey("workbench-theme"), choice);
+    term;
+};
+
 txn boot_project [true][count >= 0] {
+    let savedTheme: String = local_get(preferencesKey("workbench-theme"), "");
+    match savedTheme {
+        "1" => { select_workbench_theme(1); },
+        "2" => { select_workbench_theme(2); },
+        _ => {},
+    };
     let storedId: String = local_get(activeProjectKey(), "main");
     when storedId::Length > 0 { activeProjectId = storedId; };
     recover_project(0);
@@ -7114,20 +7237,33 @@ txn calculator_preset(kind: Int) [true][width >= 0] {
 };
 hold true { reside; };
 <view>
-<main b-class="{ 'studio': mode == 1 }" b-window:load="boot_project" b-window:assemblock_autosave="autosave_from_timer" b-window:assemblock_debug_tick="debug_tick" b-window:pointerup="cancel_drag" b-window:pointercancel="cancel_drag" b-window:blur="cancel_drag">
+<main b-class="{ 'studio': mode == 1, 'workbench': mode == 0, 'mov-job': academyIndex == 0, 'full-editor': academyFullEditor, 'theme-blueprint': workbenchTheme == 1, 'theme-digital': workbenchTheme == 2 }" b-window:load="boot_project" b-window:assemblock_autosave="autosave_from_timer" b-window:assemblock_debug_tick="debug_tick" b-window:pointerup="cancel_drag" b-window:pointercancel="cancel_drag" b-window:blur="cancel_drag">
 
 <header><div class="brand"><svg width="35" height="36" viewBox="0 0 32 32" fill="#ff8546" aria-hidden="true"><path d="M1 9L16 1L31 9L16 17Z M1 13L16 21L31 13V18L16 26L1 18Z M1 22L16 30L31 22V26L16 34L1 26Z"/></svg>Assem<b>BLOCK</b></div>
 <nav aria-label="Workspace">
 <button id="academy" b-on:click="return_to_academy" b-class="{ 'chosen': mode == 0 }"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9L12 4L22 9L12 14Z M6 12V17L12 20L18 17V12 M22 9V16"/></svg> Academy</button>
 <button id="dev" b-on:click="open_lab(1)" b-class="{ 'chosen': mode == 1 }"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 6L1 12L7 18M17 6L23 12L17 18M14 3L10 21"/></svg> Developer</button>
 </nav>
+<label class="themePicker" b-show="mode == 0">Theme
+<select id="workbenchTheme" b-bind:value="workbenchTheme">
+<option value="0">Field Manual</option>
+<option value="1">Blueprint</option>
+<option value="2">Digital Field Manual</option>
+</select>
+</label>
 <div class="local"><i></i><span b-text="autosaveShort"></span></div></header>
 <section class="brief">
 <div class="academyContent" b-show="mode == 0">
 <div class="eyebrow" b-text="academyEyebrow"></div>
 <h1 b-text="academyTitle"></h1>
-<p b-text="academyPrompt"></p>
-<p class="academyHint" b-text="academyHint"></p>
+<div class="academyOpening" b-show="academyIndex == 0">
+<p class="academyAssignment">Put 6 in <code>r0</code>.</p>
+<p class="academyInstruction">Leave <code>r1</code> alone.</p>
+</div>
+<p class="academyPrompt" b-show="academyIndex != 0" b-text="academyPrompt"></p>
+<p class="academyHint" b-show="academyIndex != 0" b-text="academyHint"></p>
+<details id="academyJobsDisclosure" class="academyDisclosure academyJobs">
+<summary>Jobs</summary>
 <nav class="academyStages" aria-label="Academy stages">
 <button id="stage0" type="button" b-on:click="choose_assignment(0)" b-class="{ 'chosen': academyIndex == 0 }"><span class="stageNo">01</span><span class="stageCopy"><b>MOV</b><small b-text="academyStars0"></small></span></button>
 <button id="stage1" type="button" b-on:click="choose_assignment(1)" b-class="{ 'chosen': academyIndex == 1, 'locked': academyUnlocked1 == false }"><span class="stageNo">02</span><span class="stageCopy"><b>Double</b><small b-text="academyStars1"></small></span></button>
@@ -7141,6 +7277,30 @@ hold true { reside; };
 <button id="stage9" type="button" b-on:click="choose_assignment(9)" b-class="{ 'chosen': academyIndex == 9, 'locked': academyUnlocked9 == false }"><span class="stageNo">10</span><span class="stageCopy"><b>Crowds</b><small b-text="academyStars9"></small></span></button>
 <button id="stage10" type="button" b-on:click="choose_assignment(10)" b-class="{ 'chosen': academyIndex == 10, 'locked': academyUnlocked10 == false }"><span class="stageNo">11</span><span class="stageCopy"><b>Saves</b><small b-text="academyStars10"></small></span></button>
 </nav>
+</details>
+<section class="movGuide" b-show="academyIndex == 0" aria-label="MOV workbench">
+<div class="movWorkflow">
+<h2>Program</h2>
+<div b-hide="academyMovEditable">
+<button id="academyMovAdd" type="button" class="movStep" b-on:click="academy_mov_add">Add MOV</button>
+</div>
+<div class="movControls" b-show="academyMovEditable">
+<code b-text="academyMovInstruction"></code>
+<label>Destination <select id="academyMovDestination" b-bind:value="academyMovDestination">
+<option value="0">r0</option><option value="1">r1</option>
+</select></label>
+<label>Literal <input id="academyMovLiteral" type="text" inputmode="numeric" maxlength="6" b-attr="value: academyMovLiteral" b-bind:value="academyMovLiteral" /></label>
+<button id="academyMovApply" type="button" b-on:click="academy_mov_apply">Apply</button>
+<button id="academyMovStep" type="button" class="movStep" b-on:click="academy_mov_step">Step</button>
+<button id="academyMovReset" type="button" b-on:click="academy_mov_reset">Reset</button>
+</div>
+</div>
+<div class="mov-registers" aria-label="Live registers">
+<div class="mov-register" b-class="{ 'written': lastWrite == 0 }"><small>r0</small><output id="academyMovR0" b-text="value"></output></div>
+<div class="mov-register" b-class="{ 'written': lastWrite == 1 }"><small>r1</small><output id="academyMovR1" b-text="other"></output></div>
+</div>
+<p class="movOutcome" role="status" b-show="academyMovNotice != ''" b-text="academyMovNotice"></p>
+</section>
 <div class="academyJob">
 <div class="jobHead"><b>Criteria</b><small b-text="academyNextRequirement"></small></div>
 <ul class="criteria">
@@ -7319,39 +7479,23 @@ hold true { reside; };
 <button id="checkAcademy" type="button" b-on:click="check_academy">Check &amp; save attempt</button>
 <button id="openDeveloper" type="button" b-on:click="open_lab(1)">Open in Developer</button>
 </div>
-<div class="attempts" b-show="academyHasAttempts">
-<div class="jobHead"><b>Saved attempts</b><small>Separate copies · best stays until beaten</small></div>
+<details id="academyAttemptsDisclosure" class="academyDisclosure attempts" b-show="academyHasAttempts">
+<summary>Saved attempts</summary>
 <div class="attemptList">
 <div b-each:attempt="academy_attempts" b-key="attempt.id"><button type="button" class="attemptBtn" b-class="{ 'best': attempt.best }" b-on:click="load_attempt(attempt.slot)"><b b-text="attempt.label"></b><span b-text="attempt.stars"></span><small b-text="attempt.summary"></small></button></div>
 </div>
+</details>
 </div>
 </div>
-</div>
-<svg class="scene" aria-hidden="true" viewBox="0 0 360 112" shape-rendering="crispEdges">
-<defs>
-<pattern id="dots" width="5" height="5" patternUnits="userSpaceOnUse"><rect width="1" height="1" fill="#78503b"/></pattern>
-<g id="crate"><path fill="#582c20" d="M0 0H28V28H0Z"/><path fill="#ff8b45" d="M1 1H27V26H1Z"/><path fill="#c94d25" d="M4 4H24V23H4Z"/><path stroke="#ff9c54" stroke-width="3" d="M4 4L24 23M4 23L24 4"/><path stroke="#ffd19a" stroke-width="2" d="M1 2H27"/></g>
-<g id="wheel"><path fill="#141619" stroke="#42454b" stroke-width="2" d="M4 0H16V3H20V17H16V20H4V17H0V3H4Z"/><path fill="#bab8ad" d="M6 6H14V14H6Z"/><path fill="#454958" d="M8 8H12V12H8Z"/></g>
-</defs>
-<path fill="url(#dots)" d="M10 0H360V112H10Z"/>
-<circle cx="256" cy="50" r="44" fill="#ff8847"/>
-<path stroke="#392c2c" stroke-width="2" d="M209 38H301M209 45H301M209 52H301M209 59H301"/>
-<path fill="#55352f" d="M30 90H60V78H82V66H107V57H120V43H132V33H151V42H163V51H180V63H212V52H233V63H268V50H287V40H299V29H314V38H326V46H339V56H360V96H30Z"/>
-<path fill="#35292a" d="M0 91H42V84H66V74H90V67H117V78H161V70H208V68H232V78H278V69H298V59H321V65H346V73H360V100H0Z"/>
-<path stroke="#a75434" stroke-width="2" d="M54 95H360M24 99H88M181 101H285M300 104H335M78 52H115M48 61H99M88 74H124"/>
-<path fill="#101315" d="M116 71H267V86H116Z"/>
-<use href="#crate" x="125" y="42"/><use href="#crate" x="153" y="42"/><use href="#crate" x="181" y="42"/><use href="#crate" x="125" y="14"/><use href="#crate" x="153" y="14"/><use href="#crate" x="181" y="14"/>
-<path fill="#f3642d" d="M216 34H250V40H255V48H259V57H264V62H272V82H216Z"/>
-<path fill="#ffd9ad" d="M215 32H251V36H215ZM117 69H214V74H117ZM261 64H272V71H261Z"/>
-<path fill="#202c36" d="M223 40H247V45H251V52H255V57H223Z"/>
-<path fill="#89c9c8" d="M226 42H245V46H234V50H230V54H226Z"/>
-<path fill="#ff9957" d="M216 60H259V64H216Z"/>
-<path fill="#aba79d" d="M254 78H276V84H254ZM118 78H129V83H118Z"/>
-<use href="#wheel" x="133" y="75"/><use href="#wheel" x="158" y="75"/><use href="#wheel" x="230" y="75"/>
-</svg>
 </section>
 <div class="compact" b-show="mode == 1"><div><b>r0</b> <span b-text="value"></span><small><span b-show="armVisible" b-text="armReg0"></span><span b-show="armVisible"> </span><span b-show="rvVisible" b-text="rvReg0"></span></small></div>
 <div><b>r1</b> <span b-text="other"></span><small><span b-show="armVisible" b-text="armReg1"></span><span b-show="armVisible"> </span><span b-show="rvVisible" b-text="rvReg1"></span></small></div><small>Step <span b-text="pc"></span> / <span b-text="count"></span></small></div>
+<div class="academyEditorSwitch" b-show="mode == 0">
+<button id="academyFullEditor" type="button" b-on:click="toggle_academy_editor">
+<span b-hide="academyFullEditor">Show full program editor</span>
+<span b-show="academyFullEditor">Hide full program editor</span>
+</button>
+</div>
 <div class="grid">
 <article class="library" b-show="mode == 1">
 <details open><summary>Block library</summary>
@@ -8794,5 +8938,170 @@ summary{font-size:17px;font-weight:650;cursor:pointer}
 .libraryPackage{padding:6px}
 .libProfileBtn{font-size:10px}
 .libActions button{min-height:36px}
+}
+/* Academy workbench themes share the same hierarchy and controls. */
+.workbench{
+    --paper:#f8eedc;--sheet:#fff8eb;--ink:#281915;--soft-ink:#65524b;
+    --rule:#b6a08b;--mark:#922b21;--marked:#fff8ed;--wash:#efdac7;
+    --signal:#265948;--signal-wash:#dce9d9;--grid-rule:#a86a3624;
+    --accent:var(--mark);--mint:var(--signal);--muted:var(--soft-ink);--line:var(--rule);
+    --editorial:Georgia,"Times New Roman",serif;
+    width:min(940px,100%);max-width:940px;min-height:100dvh;
+    padding:0 clamp(14px,4vw,36px) 36px;background:var(--paper);color:var(--ink);
+}
+body:has(.workbench){background:#e7d8c2}
+body:has(.workbench.theme-blueprint){background:#0b1c2b}
+body:has(.workbench.theme-digital){background:#dad8d3}
+.workbench.theme-blueprint{
+    --paper:#122b40;--sheet:#18364d;--ink:#edfaff;--soft-ink:#b8d7e5;
+    --rule:#668ea4;--mark:#9ee5f5;--marked:#0d2b37;--wash:#234964;
+    --signal:#a2f5e5;--signal-wash:#234c57;--grid-rule:#9ee5f529;
+    --editorial:system-ui,sans-serif;
+    color-scheme:dark;
+}
+.workbench.theme-digital{
+    --paper:#f0ede7;--sheet:#fffdf9;--ink:#282521;--soft-ink:#605b53;
+    --rule:#a8a095;--mark:#843c2f;--marked:#fffdf9;--wash:#e7e1d8;
+    --signal:#205e57;--signal-wash:#dbeae3;--grid-rule:#615b5120;
+}
+.workbench header{
+    height:auto;min-height:62px;gap:12px;padding:8px 0;
+    border-bottom:3px double var(--mark);flex-wrap:wrap;
+}
+.workbench .brand{font:700 clamp(20px,4.4vw,29px)/1 var(--editorial);letter-spacing:-.04em}
+.workbench .brand svg{fill:currentColor;width:23px;margin-right:8px;color:var(--mark)}
+.workbench header nav{
+    position:static;transform:none;padding:0;gap:4px;
+    background:none;border:0;border-radius:0;margin-left:auto;
+}
+.workbench header nav button{min-height:40px;padding:0 10px}
+.workbench header .local{display:none}
+.workbench .themePicker{
+    display:flex;align-items:center;gap:6px;margin:0;
+    font:600 12px system-ui;color:var(--soft-ink);
+}
+.workbench select,.workbench input{
+    background:var(--sheet);color:var(--ink);border:1px solid var(--rule);
+    border-radius:4px;padding:6px 8px;min-height:38px;max-width:100%;
+}
+.workbench .brief{margin:0;padding:16px 0 10px;overflow:visible;background:none;border:0;border-radius:0}
+.workbench .academyContent{max-width:none;gap:10px;z-index:auto}
+.workbench :is(small,.jobHead small,.academyHint,.inventoryLayout,.inventoryControls label){color:var(--soft-ink)}
+.workbench .eyebrow{font:650 11px/1.3 var(--mono);letter-spacing:.045em}
+.workbench .academyContent h1,.workbench .academyAssignment{
+    color:var(--ink);font:700 clamp(26px,5.3vw,44px)/1.07 var(--editorial);letter-spacing:-.035em;margin:0;
+}
+.workbench .academyContent p{margin:0}
+.workbench .academyOpening{display:grid;gap:3px;padding:2px 0 9px;border-bottom:1px solid var(--rule)}
+.workbench.mov-job .academyContent h1{
+    font:600 14px/1.35 system-ui;letter-spacing:0;color:var(--soft-ink);
+}
+.workbench .academyAssignment code,.workbench .academyInstruction code{font-size:.86em}
+.workbench .academyInstruction{font:italic 20px/1.4 var(--editorial);color:var(--soft-ink)}
+.workbench .academyPrompt{font:17px/1.45 system-ui;max-width:70ch}
+.workbench .academyContent .academyHint{font:14px/1.4 var(--editorial)}
+.workbench .academyDisclosure,.workbench .academyJob{
+    border:1px solid var(--rule);border-radius:5px;background:var(--sheet);color:var(--ink);
+}
+.workbench .academyDisclosure>summary{
+    padding:10px 12px;min-height:42px;cursor:pointer;font:650 14px/1.4 system-ui;
+}
+.workbench .academyDisclosure[open]>summary{border-bottom:1px solid var(--rule);margin-bottom:8px}
+.workbench .academyDisclosure .attemptList{padding:0 8px 8px}
+.workbench .academyStages{
+    grid-template-columns:repeat(auto-fit,minmax(110px,1fr));gap:6px;padding:0 8px 8px;
+}
+.workbench :is(.stageCopy b,.jobHead b,.criteria li b,.fixtureBtn b,#academyBest){color:var(--ink)}
+.workbench :is(.stageCopy small,#academyStars,.attemptBtn span){color:var(--mark)}
+.workbench .academyJob{gap:9px;padding:10px 12px}
+.workbench :is(.criteria li,.inventoryLab,.inventoryLayout span,.inventoryReadout>div,.inventoryHex code){
+    border-color:var(--rule);background:var(--paper);color:var(--ink);
+}
+.workbench :is(.inventoryReadout b,.inventoryReadout em,.inventoryLayout b){color:var(--ink)}
+.workbench .inventoryLab{gap:10px;padding:12px;border-radius:4px}
+.workbench .inventoryLab .jobHead b{font:700 19px/1.2 var(--editorial)}
+.workbench .inventoryActions{gap:8px}
+.workbench .inventoryActions a{color:var(--mark)}
+.workbench :is(.criteria li.met,.inventoryMessage){
+    color:var(--signal);background:var(--signal-wash);border-color:var(--signal);
+}
+.workbench :is(.inventoryMessage.fault,#academyFailure){color:var(--mark)}
+.workbench #academyNotice{color:var(--signal)}
+.workbench :is(.attemptBtn,.fixtureBtn,.academyStages button,.academyActions button,.inventoryActions button,
+.inventoryControls button,.inventoryOps button,.controls button,header nav button){
+    color:var(--ink);background:var(--sheet);border:1px solid var(--rule);
+    min-height:40px;border-radius:4px;box-shadow:none;
+}
+.workbench :is(.attemptBtn.best,.fixtureBtn.chosen,.academyStages button.chosen,header nav button.chosen){
+    border-color:var(--mark);background:var(--wash);color:var(--mark);
+}
+.workbench .academyStages button.locked{opacity:1;border-style:dashed}
+.workbench .academyStages button.locked .stageCopy b::after{color:var(--soft-ink)}
+.workbench :is(.fixtureBtn,.academyStages button,.inventoryControls button,.inventoryOps button){padding-inline:8px}
+.workbench :is(#checkAcademy,#run,#academyMovAdd,#academyMovStep){
+    background:var(--mark);color:var(--marked);border-color:var(--mark);
+}
+.workbench :is(button,input,select,summary,a):focus-visible{outline:2px solid var(--signal);outline-offset:3px}
+.workbench button:not(:disabled):hover{filter:none;box-shadow:inset 0 0 0 1px currentColor}
+.workbench button:disabled{opacity:.55;cursor:default}
+.workbench .grid{grid-template-columns:1fr;gap:12px}
+.workbench.mov-job:not(.full-editor) .grid{display:none}
+.academyEditorSwitch{display:none}
+.workbench.mov-job .academyEditorSwitch{display:block;margin:10px 0}
+.workbench #academyFullEditor{padding:5px 12px;color:var(--ink);border:1px solid var(--rule);border-radius:4px}
+.workbench .grid article{background:var(--sheet);border:1px solid var(--rule);border-radius:5px}
+.workbench :is(#drop,.movWorkflow){
+    background:linear-gradient(to right,var(--grid-rule) 1px,transparent 1px) 0 0/19px 19px,
+        linear-gradient(to bottom,var(--grid-rule) 1px,transparent 1px) 0 0/19px 19px,var(--paper);
+    border-color:var(--rule);color:var(--ink);
+}
+.workbench .slot{border-color:var(--grid-rule)}
+.workbench :is(.empty,.exit,.legend,.status){color:var(--soft-ink)}
+.workbench .row{background:var(--wash);color:var(--ink)}
+.workbench .next{box-shadow:inset 3px 0 var(--mark)}
+.workbench .next:after{color:var(--mark)}
+.workbench .tray button,.workbench #add{
+    background:var(--wash);border-color:var(--rule);color:var(--ink);box-shadow:none;
+}
+.workbench .tray button span{color:var(--soft-ink)}
+.workbench .display{background:var(--paper);border-color:var(--rule)}
+.workbench :is(.read b,#bits .on){background:var(--signal-wash);color:var(--signal);box-shadow:none}
+.workbench #bits span{background:var(--sheet);border-color:var(--rule);color:var(--ink)}
+.workbench pre{background:var(--paper);color:var(--ink);border:1px solid var(--rule)}
+.workbench #crowdLab{border-top:3px solid var(--mark)}
+.workbench #crowdGuestText{color:var(--signal);font-weight:650;overflow-wrap:anywhere}
+.workbench #crowdNotice{color:var(--soft-ink);overflow-wrap:anywhere}
+.workbench .movGuide{display:grid;gap:12px}
+.workbench .movWorkflow{border:1px solid var(--rule);border-radius:5px;padding:12px}
+.workbench .movWorkflow h2{color:var(--ink);font:700 22px/1.1 var(--editorial);margin:0 0 10px}
+.workbench :is(.movControls,.mov-registers){display:flex;flex-wrap:wrap;gap:8px}
+.workbench .mov-register{
+    flex:1 1 92px;padding:8px 12px;border:1px solid var(--rule);
+    background:var(--sheet);border-radius:4px;color:var(--ink);font:650 18px/1.25 var(--mono);
+}
+.workbench .mov-register small{margin-right:8px;font-weight:650}
+.workbench .mov-register.written{background:var(--signal-wash);border-color:var(--signal)}
+.workbench .movControls{align-items:end}
+.workbench .movControls code{
+    flex-basis:100%;padding:10px 12px;background:var(--wash);border:1px solid var(--mark);
+    border-inline-start-width:4px;border-radius:4px;font:700 19px/1.2 var(--mono);
+}
+.workbench .movControls label{display:grid;gap:4px;font-size:13px;font-weight:650}
+.workbench #academyMovLiteral{width:8ch;font:600 16px var(--mono)}
+.workbench .movControls button:not(.movStep){
+    padding:6px 12px;border:1px solid var(--rule);background:var(--sheet);color:var(--ink);
+}
+.workbench .movOutcome{color:var(--signal);overflow-wrap:anywhere;font-weight:650}
+.workbench .movOutcome:empty{display:none}
+.workbench .movStep,.workbench #academyMovAdd{
+    min-height:44px;padding:7px 18px;border:1px solid var(--mark);border-radius:4px;
+}
+@media(max-width:540px){
+    .workbench header{gap:6px}
+    .workbench header nav button{padding-inline:7px;font-size:12px}
+    .workbench .themePicker{width:100%;padding-bottom:2px}
+    .workbench .themePicker select{min-height:36px}
+    .workbench .brief{padding-top:12px}
+    .workbench .academyJob{padding:9px}
 }
 </style>

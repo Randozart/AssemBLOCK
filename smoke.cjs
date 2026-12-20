@@ -10,12 +10,27 @@ const LEGACY_ROOT = resolve('tests/legacy');
 const LEGACY_MANIFEST = JSON.parse(readFileSync(resolve(LEGACY_ROOT, 'manifest.json'), 'utf8'));
 const PAGE_URL = pathToFileURL(resolve('build/index.html')).href;
 
+async function openAcademyEditor(page) {
+    const toggle = page.locator('#academyFullEditor');
+    const program = page.locator('#drop');
+    await program.or(toggle).filter({ visible: true }).first().waitFor({ timeout: 15000 });
+    if (await toggle.isVisible() && !(await program.isVisible())) {
+        await toggle.click();
+        await program.waitFor({ timeout: 15000 });
+    }
+}
+
+async function reloadPage(page, { guided = false } = {}) {
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    if (!guided) await openAcademyEditor(page);
+}
+
 // SAVE-002 browser checks share localStorage by origin. Most legacy cases are
 // independent fresh sessions, so clear storage and reload before each one.
-async function freshPage(page) {
+async function freshPage(page, options) {
     await page.goto(PAGE_URL, { waitUntil: 'domcontentloaded', timeout: 15000 });
     await page.evaluate(() => localStorage.clear());
-    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await reloadPage(page, options);
 }
 
 // UI-001: rows are virtualized and stable IDs live in a hidden .rowId span.
@@ -260,6 +275,7 @@ async function exercise(page) {
     assert.equal(await page.locator('.row:visible').count(), 5);
     await click('academy');
     await page.getByText('Load the parcel count').waitFor();
+    await openAcademyEditor(page);
     await click('reset');
     await expectValue(0);
     await click('clear');
@@ -618,7 +634,7 @@ async function definitionsLab(page) {
         undefined,
         { timeout: 15000 }
     );
-    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await reloadPage(page);
     await sourceHas('BlockDouble(r0)');
     assert.equal(await sourceCount('BlockDouble(r0)'), 2);
     assert.equal(await page.textContent('#call'), 'BlockDouble');
@@ -663,7 +679,7 @@ async function definitionsLab(page) {
         undefined,
         { timeout: 15000 }
     );
-    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await reloadPage(page);
     await sourceHas('BlockDouble(r0)');
     await sourceHas('BlockSet(r0, 9)');
     assert.equal(await sourceCount('BlockDouble(r0)'), 2);
@@ -812,7 +828,7 @@ async function abiLab(page) {
         undefined,
         { timeout: 15000 }
     );
-    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await reloadPage(page);
     await sourceHas('call assemblock_abi_5');
     await sourceHas('call assemblock_abi_7');
     assert.equal((await page.textContent('#source')).split('call assemblock_abi_').length - 1, 2);
@@ -970,7 +986,7 @@ async function libraryLab(page) {
         undefined,
         { timeout: 15000 }
     );
-    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await reloadPage(page);
     await click('dev');
     await page.waitForFunction(
         () => document.querySelectorAll('.libraryPackage').length === 6,
@@ -1289,7 +1305,7 @@ async function projLab(page) {
     assert.equal(mathModule.path, 'src/math.assemblock');
     assert.equal(mathModule.bodies[0].instructions[0].op, 'add');
 
-    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await reloadPage(page);
     await click('dev');
     await page.waitForFunction(
         () => document.querySelectorAll('.moduleOpen').length === 2,
@@ -1892,7 +1908,7 @@ async function uiWindow(page) {
     const parsed = JSON.parse(exported);
     assert.equal(parsed.modules[0].bodies[0].instructions.length, 512);
 
-    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await reloadPage(page);
     await page.waitForFunction(
         () => document.querySelector('article.source')?.getAttribute('data-model-count') === '512',
         undefined,
@@ -1927,7 +1943,7 @@ async function uiWindow(page) {
         undefined,
         { timeout: 30000 }
     );
-    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await reloadPage(page);
     await page.waitForFunction(
         () => document.querySelector('article.source')?.getAttribute('data-model-count') === '512',
         undefined,
@@ -2204,7 +2220,7 @@ async function autosaveAndProjectIO(page) {
     assert.deepEqual(await readJson(indexFor('main')), {schema: 1, current: 2, previous: 1});
 
     // Reload the draft from the newest verified local generation.
-    await page.reload({waitUntil: 'domcontentloaded', timeout: 15000});
+    await reloadPage(page);
     await page.waitForFunction(
         () => (document.querySelector('#source')?.textContent || '').includes('add r0, r0, r0'),
         undefined,
@@ -2241,7 +2257,7 @@ async function autosaveAndProjectIO(page) {
     const forkSource = await page.textContent('#source');
     assert.match(forkSource, /mov r0, 9/);
 
-    await page.reload({waitUntil: 'domcontentloaded', timeout: 15000});
+    await reloadPage(page);
     await page.waitForFunction(
         () => (document.querySelector('#source')?.textContent || '').includes('mov r0, 9'),
         undefined,
@@ -2337,7 +2353,7 @@ async function recoveryConflictAndLayout(page) {
 
     // Truncate the current generation, reload and recover the previous copy.
     await page.evaluate(k => localStorage.setItem(k, '{"schema":1'), genFor('main', 2));
-    await page.reload({waitUntil: 'domcontentloaded', timeout: 15000});
+    await reloadPage(page);
     await page.waitForFunction(
         () => (document.querySelector('.recoveryNotice')?.textContent || '').includes('Recovered generation 1'),
         undefined,
@@ -2759,8 +2775,94 @@ async function debugBreakpoints(page) {
     console.log('Passed DBG-001 breakpoint stepping, bounded trace, pause/cancel and stale-edit checks');
 }
 
+async function academyWorkbench(page) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await freshPage(page, { guided: true });
+    const main = page.locator('main');
+    const guideAdd = page.locator('#academyMovAdd');
+    const guideLiteral = page.locator('#academyMovLiteral');
+    const theme = page.locator('#workbenchTheme');
+    const academyTitle = page.locator('.academyContent h1');
+    const waitTheme = className => page.waitForFunction(
+        name => document.querySelector('main')?.classList.contains(name), className
+    );
+    await page.waitForFunction(() => document.querySelector('.academyContent h1')?.textContent === 'Load the parcel count');
+    await waitTheme('workbench');
+    const addBox = await guideAdd.boundingBox();
+    assert(addBox && addBox.y >= 0 && addBox.y + addBox.height <= 844, 'first action needs an initial portrait tap');
+    assert.equal(await page.locator('#academyJobsDisclosure').evaluate(el => el.open), false);
+    assert.equal(await page.locator('#academyAttemptsDisclosure').evaluate(el => el.open), false);
+    assert(!(await page.locator('#drop').isVisible()));
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await guideAdd.focus();
+    assert(await guideAdd.evaluate(el => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle !== 'none'));
+    await guideAdd.tap();
+    await page.waitForFunction(() => document.querySelector('#source')?.textContent.includes('mov r0, 6'));
+    assert.equal(await page.locator('#academyMovR0').textContent(), '0');
+    await guideLiteral.fill('65536');
+    await page.locator('#academyMovApply').tap();
+    assert.match(await page.locator('.movOutcome').textContent(), /from 0 to 65535/);
+    assert.match(await page.locator('#source').textContent(), /mov r0, 6/);
+    await page.locator('#academyMovDestination').selectOption('1');
+    await guideLiteral.fill('9');
+    await page.locator('#academyMovApply').tap();
+    await page.waitForFunction(() => document.querySelector('#source')?.textContent.includes('mov r1, 9'));
+    await page.locator('#academyMovStep').tap();
+    await page.waitForFunction(() => document.querySelector('#academyMovR1')?.textContent.trim() === '9');
+    assert.equal(await page.locator('#academyMovR0').textContent(), '0');
+    assert(await page.locator('#academyMovR1').locator('..').evaluate(el => el.classList.contains('written')));
+    assert.match(await page.locator('.movOutcome').textContent(), /r1: 0 → 9 · r0 unchanged/);
+    await page.locator('#academyMovReset').tap();
+    await page.waitForFunction(() => document.querySelector('#academyMovR1')?.textContent.trim() === '0');
+    assert.match(await page.locator('#source').textContent(), /mov r1, 9/);
+    assert.match(await academyTitle.textContent(), /Load the parcel count/);
+
+    await theme.selectOption('1');
+    await waitTheme('theme-blueprint');
+    const blueprintSurface = await main.evaluate(el => getComputedStyle(el).backgroundColor);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await theme.selectOption('2');
+    await waitTheme('theme-digital');
+    assert(!(await main.evaluate(el => el.classList.contains('theme-blueprint'))));
+    assert.notEqual(await main.evaluate(el => getComputedStyle(el).backgroundColor), blueprintSurface);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await reloadPage(page, { guided: true });
+    await waitTheme('theme-digital');
+    assert.equal(await theme.inputValue(), '2');
+    assert.match(await academyTitle.textContent(), /Load the parcel count/);
+    await page.waitForFunction(() => document.querySelector('#source')?.textContent.includes('mov r1, 9'));
+    assert.equal(await page.locator('#academyMovDestination').inputValue(), '1');
+    assert.equal(await guideLiteral.inputValue(), '9');
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await theme.selectOption('1');
+    await waitTheme('theme-blueprint');
+    assert.equal(await page.locator('#dev').evaluate(el => getComputedStyle(el).transitionDuration), '0s');
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await theme.selectOption('0');
+    await page.waitForFunction(() => !document.querySelector('main')?.matches('.theme-blueprint,.theme-digital'));
+    await openAcademyEditor(page);
+    assert(await page.locator('#drop').isVisible());
+    await page.locator('#dev').click();
+    assert(!(await theme.isVisible()));
+    assert(await page.locator('main.studio').isVisible());
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    console.log('Passed portrait Academy first MOV, source/register feedback and persistent theme previews');
+}
+
 async function academyCampaign(page) {
-    const click = id => page.click('#' + id);
+    const openDisclosure = async id => {
+        const panel = page.locator('#' + id);
+        if (!(await panel.evaluate(el => el.open))) await panel.locator(':scope > summary').click();
+    };
+    const click = async id => {
+        if (/^stage\d+$/.test(id)) await openDisclosure('academyJobsDisclosure');
+        await page.click('#' + id);
+    };
+    const reopenFirstAttempt = async () => {
+        await openDisclosure('academyAttemptsDisclosure');
+        await page.locator('.attemptBtn').first().click();
+    };
     const select = (id, value) => page.selectOption('#' + id, String(value));
     const seam = async n => {
         await page.locator('.row:visible').nth(n - 1).locator('.seam').click();
@@ -2804,13 +2906,15 @@ async function academyCampaign(page) {
 
     await freshPage(page);
     await waitTitle('Load the parcel count');
+    assert.equal(await page.locator('#academyJobsDisclosure').evaluate(el => el.open), false);
+    assert.equal(await page.locator('#academyAttemptsDisclosure').evaluate(el => el.open), false);
     await page.waitForFunction(() => document.querySelector('#stage1')?.classList.contains('locked'), undefined, { timeout: 15000 });
     assert(await page.locator('#stage2').evaluate(el => el.classList.contains('locked')));
     assert(await page.locator('#stage3').evaluate(el => el.classList.contains('locked')));
     assert(await page.locator('#stage4').evaluate(el => el.classList.contains('locked')));
 
-    // The stage strip is normal flow, not the centered header nav: it must not
-    // overlap the prompt/hint or the assignment card at any supported width.
+    // Expanded Jobs must remain in normal flow at every supported width.
+    await openDisclosure('academyJobsDisclosure');
     for (const width of [320, 390, 768, 1024, 1280]) {
         await page.setViewportSize({ width, height: 844 });
         await page.waitForTimeout(80);
@@ -2879,7 +2983,7 @@ async function academyCampaign(page) {
     assert.equal(await page.locator('.criteria li.met').count(), 3);
 
     // Reload keeps the credited attempt and unlock. Capture this project as a later import probe.
-    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await reloadPage(page);
     await waitTitle('Load the parcel count');
     await waitBest('Best: ★★★');
     await page.waitForFunction(() => !document.querySelector('#stage1')?.classList.contains('locked'), undefined, { timeout: 15000 });
@@ -2937,7 +3041,7 @@ async function academyCampaign(page) {
     assert.equal(await page.locator('.attemptBtn').count(), 1);
 
     // Reopen the 2-star copy, improve it to the single ADD and keep both attempts.
-    await page.locator('.attemptBtn').first().click();
+    await reopenFirstAttempt();
     await waitNotice('Reopened attempt #1');
     assert.match(await text('#source'), /and r1, r1, r1/);
     await click('clear');
@@ -3002,7 +3106,7 @@ async function academyCampaign(page) {
     assert.match(await text('#overflowFlag'), /1 · set/);
 
     // Reload keeps every stage best and the selected Calculator stage.
-    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await reloadPage(page);
     await waitTitle('Word calculator: 255 + 1');
     await waitBest('Best: ★★★');
     assert.equal(await page.locator('.attemptBtn').count(), 1);
@@ -3131,7 +3235,7 @@ async function academyCampaign(page) {
     assert.match(await text('#source'), /jmp spin/);
     assert.equal(await text('#academyBest'), 'Best: ★★★');
     assert.equal(await page.locator('.attemptBtn').count(), 1);
-    await page.locator('.attemptBtn').first().click();
+    await reopenFirstAttempt();
     await waitNotice('Reopened attempt #1');
     assert.equal(await text('#source'), guessSource);
 
@@ -3263,10 +3367,10 @@ async function academyCampaign(page) {
         }, fixture);
         assert.equal(report.status, 'match', JSON.stringify(report.targets.map(target => target.stages)));
     }
-    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await reloadPage(page);
     await waitTitle('Ticket economy: open the booth');
     await waitBest('Best: ★★★');
-    await page.locator('.attemptBtn').first().click();
+    await reopenFirstAttempt();
     await waitNotice('Reopened attempt #1');
     await waitStars('★★★');
     assert.equal(await text('#ticketGuest'), '42');
@@ -3309,9 +3413,9 @@ async function academyCampaign(page) {
     await click('checkAcademy');
     await waitStars('★★★');
     await waitBest('Best: ★★★');
-    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await reloadPage(page);
     await waitTitle('Pixel editor: light the runway');
-    await page.locator('.attemptBtn').first().click();
+    await reopenFirstAttempt();
     await waitStars('★★★');
     assert.equal(await text('#academyPixelHash'), keyboardHash);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
@@ -3340,9 +3444,9 @@ async function academyCampaign(page) {
     await click('checkAcademy');
     await waitStars('★★★');
     await waitBest('Best: ★★★');
-    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await reloadPage(page);
     await waitTitle('Arcade project: grid catch');
-    await page.locator('.attemptBtn').first().click();
+    await reopenFirstAttempt();
     await waitStars('★★★');
     assert.match(await text('#arcadeInfo'), /Tick 3 \/ 24 · Score 1/);
     console.log('Passed ACA-006 pause, collision, optional PCM cue, replay parity and saved match');
@@ -3380,9 +3484,9 @@ async function academyCampaign(page) {
     await click('checkAcademy');
     await waitStars('★★★');
     await waitBest('Best: ★★★');
-    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await reloadPage(page);
     await waitTitle('World editor: first ride');
-    await page.locator('.attemptBtn').first().click();
+    await reopenFirstAttempt();
     await waitStars('★★★');
     assert.equal(await text('#worldBalance'), '10 credits');
     await terrain.nth(14).click();
@@ -3392,6 +3496,8 @@ async function academyCampaign(page) {
 
     await click('stage9');
     await waitTitle('Crowd project: reopen the route');
+    assert(await page.locator('#crowdLab').isVisible());
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await click('crowdRepair');
     assert.match(await text('#crowdNotice'), /Inspect the blocked guest first/);
     await click('crowdInspect');
@@ -3405,9 +3511,9 @@ async function academyCampaign(page) {
     await click('checkAcademy');
     await waitStars('★★★');
     await waitBest('Best: ★★★');
-    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await reloadPage(page);
     await waitTitle('Crowd project: reopen the route');
-    await page.locator('.attemptBtn').first().click();
+    await reopenFirstAttempt();
     await waitStars('★★★');
     console.log('Passed ACA-008 blocked guest inspection, repair, capacity replay and saved attempt');
 
@@ -3443,7 +3549,7 @@ async function academyCampaign(page) {
     await click('recoveryDamage');
     assert.match(await text('#recoveryStatus'), /working copy of generation 2 is damaged/);
     assert.equal(await text('#recoveryDownload'), 'Download original checkpoint');
-    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await reloadPage(page);
     await waitTitle('Save project: recover the park');
     assert.match(await text('#recoveryStatus'), /Generation 2 is damaged/);
     await click('recoveryOpen');
@@ -3452,9 +3558,9 @@ async function academyCampaign(page) {
     assert.match(recoveryReadout, /1:10:51626:1,2/);
     await click('checkAcademy');
     await waitBest('Best: ★★★');
-    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await reloadPage(page);
     await waitTitle('Save project: recover the park');
-    await page.locator('.attemptBtn').first().click();
+    await reopenFirstAttempt();
     await waitStars('★★★');
     assert.equal(await text('#recoveryState'), recoveryReadout);
     console.log('Passed ACA-009 checkpoint download, damaged generation fallback and fresh reload');
@@ -3480,7 +3586,7 @@ async function academyCampaign(page) {
     assert(await page.locator('#stage1').evaluate(el => el.classList.contains('locked')));
     assert.equal(await page.locator('.attemptBtn').count(), 0);
     await page.evaluate(() => localStorage.setItem('assemblock:v1:academy:progress', '{"stars":3,"unlocked":true}'));
-    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await reloadPage(page);
     await waitTitle('Load the parcel count');
     await waitBest('Best: not yet');
     assert(await page.locator('#stage1').evaluate(el => el.classList.contains('locked')));
@@ -3931,7 +4037,7 @@ async function layoutEditor(page) {
     }, 'assemblock:v1:project:main:generation:3');
     const guestType = savedProject.layout.types.find(item => item.id === 'guest');
     assert.deepEqual(guestType.fields.slice(3, 5).map(field => field.name), ['energy', 'hunger']);
-    await page.reload({waitUntil: 'domcontentloaded', timeout: 15000});
+    await reloadPage(page);
     await click('dev');
     await page.waitForFunction(
         () => document.querySelectorAll('.layoutFieldRow').length === 7,
@@ -3964,7 +4070,7 @@ async function layoutEditor(page) {
     assert.match(await page.locator('.layoutUseRow.affected').innerText(), /guests\[0\]\.wallet/);
     await click('layoutApply');
     await waitSaved(4);
-    await page.reload({waitUntil: 'domcontentloaded', timeout: 15000});
+    await reloadPage(page);
     await click('dev');
     await page.waitForFunction(
         () => document.querySelectorAll('.layoutTypeBtn').length === 2,
@@ -4065,6 +4171,7 @@ async function main() {
         await legacyBoundary(page, source);
         await controlFlowGraph(page);
         await debugBreakpoints(page);
+        await academyWorkbench(page);
         await academyCampaign(page);
         await pixelWorkbench(page);
         for (const width of [320, 390, 768, 801, 1024, 1152, 1366]) {
