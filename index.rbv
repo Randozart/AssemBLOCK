@@ -545,8 +545,14 @@ let workspaceProgramVisible: Bool = true;
 let workspaceEmpty: Bool = false;
 let workspaceZoom: Int = 100;
 let workspaceScale: String = "100%";
-let guideA: Int = 0;
-let guideB: Int = 1;
+// Register 2 is the empty selection, never an encoded operand.
+let guideA: Int = 2;
+let guideB: Int = 2;
+let guideDst: Int = 2;
+let guideOp: Int = 0;
+let guideNumber: String = "";
+let guideR1: String = "0";
+let guideTested: Bool = false;
 let guideReady: Bool = false;
 let guideR0: String = "0";
 let guideEffect: String = "";
@@ -3306,6 +3312,10 @@ txn refresh_calculator [true][width >= 0] {
         0 => unsignedText(value, calculatorWidth),
         _ => to_string(value),
     };
+    guideR1 = match fixture.signedness {
+        0 => unsignedText(other, calculatorWidth),
+        _ => to_string(other),
+    };
     exportAllowed = exportableWidth(calculatorWidth, fixture.signedness);
     supportText = widthSupportSummary(calculatorWidth, fixture.signedness);
     when exportAllowed {
@@ -3550,7 +3560,7 @@ defn searchableBlocks() -> List<BlockChoice> {
 // Stages carry forward the instructions taught in earlier programming jobs.
 defn academyBlockAvailable(command: Int, stage: Int) -> Bool {
     term (stage >= 0 && stage <= 3 && command == 11)
-        || (stage >= 1 && stage <= 3 && command == 12)
+        || (stage >= 1 && stage <= 3 && (command == 12 || command == 13))
         || (stage == 3 && (command == 60 || command == 61 || command == 64 || command == 66));
 };
 
@@ -5436,7 +5446,10 @@ defn buildAcademyFixtureRows(assignmentId: String, version: Int, selected: Int) 
         rows <- AcademyFixtureRow {
             id: "fixture-" + to_string(i),
             ordinal: i,
-            label: f.name,
+            label: match assignmentId == "calculator" {
+                true => match i { 0 => "8-bit", 1 => "16-bit", 2 => "Signed", _ => "Zero" },
+                _ => f.name,
+            },
             chosen: i == selected,
         };
     };
@@ -5532,73 +5545,93 @@ txn academy_mov_set_literal(text: String) [true][academyMovLiteral == text] {
     term;
 };
 
-txn set_guide_a(n: Int) [true][guideA == n] { guideA = n; guideEffect = ""; term; }
-txn set_guide_b(n: Int) [true][guideB == n] { guideB = n; guideEffect = ""; term; }
-
-// Only offer a one-block rewrite when no other instructions or overrides can be lost.
-txn sync_guide [true][count >= 0] {
-    let first: Instruction = instructionAtPosition(documents[0], 1);
-    guideReady = !symbolic && (count == 0 || (count == 1 && first.overrideMask == 0
-        && first.authored == "" && (first.kind == 1 || first.kind == 2)));
-    set_guide_a(0);
-    set_guide_b(1);
-    when guideReady && first.kind == 2 {
-        set_guide_a(first.lhs);
-        set_guide_b(first.rhs);
-    };
-    select_value("guideA", to_string(guideA));
-    select_value("guideB", to_string(guideB));
+txn guide_changed [true][guideTested == false] {
+    guideEffect = "";
+    guideTested = false;
     term;
 };
 
-// Use the real instruction and fixture for every retry, including wraparound.
-txn guide_add [mode == 0 && guideReady && (academyIndex == 1 || academyIndex == 2)][count >= 0] {
-    let sum: Instruction = instructionFromOp(block(2, 0, guideA, guideB, 0), "");
-    let insertingSum: Bool = count == 0;
-    when insertingSum {
+txn set_guide_a(n: Int) [true][guideA == n] { guideA = n; guide_changed(); term; }
+txn set_guide_b(n: Int) [true][guideB == n] { guideB = n; guide_changed(); term; }
+txn set_guide_dst(n: Int) [true][guideDst == n] { guideDst = n; guide_changed(); term; }
+txn set_guide_number(n: String) [true][guideNumber == n] { guideNumber = n; guide_changed(); term; }
+txn choose_guide_op(n: Int) [true][guideOp == n] { guideOp = n; guide_changed(); term; }
+
+// Keep a solved program available in the editor without pre-filling the next puzzle.
+txn blank_guide [true][guideOp == 0] {
+    choose_guide_op(0);
+    set_guide_a(2);
+    set_guide_b(2);
+    set_guide_dst(2);
+    set_guide_number("");
+    select_value("guideA", "2");
+    select_value("guideB", "2");
+    select_value("guideDst", "2");
+    term;
+};
+
+txn sync_guide [true][count >= 0] {
+    let first: Instruction = instructionAtPosition(documents[0], 1);
+    guideReady = !symbolic && (count == 0 || (count == 1 && first.overrideMask == 0
+        && first.authored == "" && first.kind >= 1 && first.kind <= 3));
+    guide_changed();
+    term;
+};
+
+txn try_guide [mode == 0 && guideReady && (academyIndex == 1 || academyIndex == 2)][count >= 0] {
+    let number: Int = parse_literal(guideNumber);
+    when {
+        guideOp == 0 => { guideEffect = "Choose an instruction first. The field manual explains each one."; },
+        guideDst == 2 => { guideEffect = "Choose the register to write."; },
+        guideOp == 1 && number < 0 => { guideEffect = "Enter a whole number from 0 to 65535."; },
+        guideOp == 1 => { place_guide(block(1, guideDst, 0, 0, number)); },
+        guideA == 2 || guideB == 2 => { guideEffect = "Choose both registers to read."; },
+        _ => { place_guide(block(guideOp, guideDst, guideA, guideB, 0)); },
+    };
+    term;
+};
+
+// A different opcode needs Replace. Patching can only change operands.
+txn place_guide(op: Int) [guideReady][count >= 0] {
+    let candidate: Instruction = instructionFromOp(op, "");
+    let empty: Bool = count == 0;
+    when empty {
         let command: EditCommand = dispatch(InsertAt(InsertGesture {
-            bodyId: documents[0].entryBodyId, beforeId: "", instruction: sum,
+            bodyId: documents[0].entryBodyId, beforeId: "", instruction: candidate,
         }));
         commit_change(command, "", 0);
     };
-    when !insertingSum {
+    when !empty {
         let command: EditCommand = dispatch(ReplaceAt(ReplaceGesture {
-            bodyId: documents[0].entryBodyId, instructionId: instructionIdAt(documents[0], 1), instruction: sum,
+            bodyId: documents[0].entryBodyId, instructionId: instructionIdAt(documents[0], 1), instruction: candidate,
         }));
         commit_change(command, "", 0);
     };
     let active: Instruction = instructionAtPosition(documents[0], 1);
-    let placed: Bool = active.kind == 2 && active.dst == 0 && active.lhs == guideA && active.rhs == guideB;
-    when !placed { guideEffect = "Could not place ADD. Open the full editor to inspect your program."; };
-    when placed { run_guide_sum(); };
+    let placed: Bool = active.kind == guideOp && active.dst == guideDst
+        && block(active.kind, active.dst, active.lhs, active.rhs, active.literal) == op;
+    when !placed { guideEffect = "Could not place the block. Open the full editor to inspect your program."; };
+    when placed { run_guide(); };
     term;
 };
 
-// The simulator sign-extends narrow words. Use the fixture's interpretation on both sides.
-txn run_guide_sum [true][count == 1] {
+// Describe the observed step, without consulting the assignment's solution.
+txn run_guide [true][count == 1] {
     advance(0);
-    let initial: String = guideR0;
-    let a: String = match guideA { 0 => initial, _ => to_string(other) };
-    let b: String = match guideB { 0 => initial, _ => to_string(other) };
-    advance(1);
-    guideEffect = a + " + " + b + " → r0 holds " + guideR0 + ". ";
-    when {
-        academyIndex == 1 && guideA == 0 && guideB == 0 => {
-            guideEffect += "Both reads used the original r0. Try another input.";
-        },
-        academyIndex == 1 => {
-            guideEffect += "To double " + initial + ", which register could you read twice?";
-        },
-        guideA == guideB => { guideEffect += "You read the same register twice. Use both registers."; },
-        academyFixtureIndex == 0 => {
-            guideEffect += "256 needs a ninth bit. Carry catches that bit. Try 16 bits below.";
-        },
-        academyFixtureIndex == 1 => { guideEffect += "All nine bits fit this time. Try signed 8-bit next."; },
-        academyFixtureIndex == 2 => {
-            guideEffect += "Signed 8-bit values stop at 127. The next bit pattern means −128. Overflow marks that crossing.";
-        },
-        _ => { guideEffect += "Zero fits without carry or overflow."; },
+    let a: String = match guideA { 0 => guideR0, _ => guideR1 };
+    let b: String = match guideB { 0 => guideR0, _ => guideR1 };
+    let expression: String = match guideOp {
+        1 => guideNumber,
+        2 => a + " + " + b,
+        _ => a + " − " + b,
     };
+    advance(1);
+    let result: String = match guideDst { 0 => guideR0, _ => guideR1 };
+    guideEffect = expression + " → r" + to_string(guideDst) + " holds " + result + ".";
+    when academyIndex == 2 {
+        guideEffect += " Carry " + carryLabel + " · Overflow " + overflowLabel;
+    };
+    guideTested = true;
     term;
 };
 
@@ -5766,7 +5799,7 @@ txn sync_academy_stage [true][count >= 0] {
     let current: AcademyAssignment = assignmentAt(academyIndex);
     academyEyebrow = "Academy / " + to_string(academyIndex + 1) + " / " + current.category;
     academyTitle = current.title;
-    guideEffect = "";
+    blank_guide();
     academyMovNotice = "";
     academyPrompt = current.prompt;
     academyHint = current.hint;
@@ -5884,7 +5917,7 @@ txn select_academy_fixture(n: Int) [true][count >= 0] {
     let total: Int = fixtureCountAt(current.id, current.version);
     when n >= 0 && n < total {
         academyFixtureIndex = n;
-        guideEffect = "";
+        guide_changed();
         academyMovNotice = "";
         let rows: List<AcademyFixtureRow> = buildAcademyFixtureRows(
             current.id, current.version, academyFixtureIndex
@@ -7453,7 +7486,7 @@ txn calculator_preset(kind: Int) [true][width >= 0] {
 };
 hold true { reside; };
 <view>
-<main b-class="{ 'studio': mode == 1, 'workbench': mode == 0, 'mov-job': academyIndex == 0, 'guided-job': academyIndex <= 2, 'full-editor': academyFullEditor, 'academy-programming': academyIndex <= 3, 'calculator-job': academyIndex == 2, 'guess-job': academyIndex == 3, 'theme-blueprint': workbenchTheme == 1, 'theme-digital': workbenchTheme == 2, 'hide-program': workspaceProgramVisible == false, 'hide-blocks': workspaceBlocksVisible == false, 'hide-inspect': workspaceInspectVisible == false }" b-window:load="boot_project" b-window:assemblock_autosave="autosave_from_timer" b-window:assemblock_debug_tick="debug_tick" b-window:pointerup="cancel_drag" b-window:pointercancel="cancel_drag" b-window:blur="cancel_drag">
+<main b-class="{ 'studio': mode == 1, 'workbench': mode == 0, 'mov-job': academyIndex == 0, 'guided-job': academyIndex <= 2, 'tested': guideTested, 'single-block': guideReady, 'full-editor': academyFullEditor, 'academy-programming': academyIndex <= 3, 'calculator-job': academyIndex == 2, 'guess-job': academyIndex == 3, 'theme-blueprint': workbenchTheme == 1, 'theme-digital': workbenchTheme == 2, 'hide-program': workspaceProgramVisible == false, 'hide-blocks': workspaceBlocksVisible == false, 'hide-inspect': workspaceInspectVisible == false }" b-window:load="boot_project" b-window:assemblock_autosave="autosave_from_timer" b-window:assemblock_debug_tick="debug_tick" b-window:pointerup="cancel_drag" b-window:pointercancel="cancel_drag" b-window:blur="cancel_drag">
 
 <header><div class="brand"><svg width="35" height="36" viewBox="0 0 32 32" fill="#ff8546" aria-hidden="true"><path d="M1 9L16 1L31 9L16 17Z M1 13L16 21L31 13V18L16 26L1 18Z M1 22L16 30L31 22V26L16 34L1 26Z"/></svg>Assem<b>BLOCK</b></div>
 <nav aria-label="Workspace">
@@ -7476,9 +7509,7 @@ hold true { reside; };
 <p class="academyAssignment">Put 6 in <code>r0</code>.</p>
 <p class="academyInstruction">A register holds a number. MOV replaces the number in one register. Leave <code>r1</code> alone.</p>
 </div>
-<p class="academyPrompt" b-show="academyIndex == 1">Double the number in r0. Keep r1 unchanged.</p>
-<p class="academyPrompt" b-show="academyIndex == 2">Add r0 and r1. What happens when the sum needs more than eight bits?</p>
-<p class="academyPrompt" b-show="academyIndex > 2" b-text="academyPrompt"></p>
+<p class="academyPrompt" b-show="academyIndex > 0" b-text="academyPrompt"></p>
 <p class="academyHint" b-show="academyIndex > 2" b-text="academyHint"></p>
 <section class="movGuide" b-show="academyIndex == 0" aria-label="MOV workbench">
 <div class="movWorkflow">
@@ -7506,32 +7537,54 @@ hold true { reside; };
 </div>
 <p class="movOutcome" role="status" b-show="academyMovNotice != ''" b-text="academyMovNotice"></p>
 </section>
-<section class="movGuide" b-show="academyIndex >= 1 && academyIndex <= 2" aria-label="ADD workbench">
+<section class="movGuide" b-show="academyIndex >= 1 && academyIndex <= 2" aria-label="Instruction puzzle">
+<div class="dispatch">
+<div class="jobHead"><b>Inspect a record</b><small b-text="academyFixtureInput"></small></div>
+<div class="fixtureButtons">
+<div b-each:record="academy_fixture_rows" b-key="record.id"><button type="button" class="recordBtn" b-class="{ 'chosen': record.chosen }" b-on:click="select_academy_fixture(record.ordinal)"><b b-text="record.label"></b></button></div>
+</div>
+<output id="recordTarget" b-text="academyFixtureExpected"></output>
+</div>
+<details id="fieldManual" class="academyDisclosure">
+<summary>Field manual · Instructions and flags</summary>
+<div class="manualBody">
+<p>Each example starts with r0 holding 8 and r1 holding 3. The first register after the instruction is where the result goes.</p>
+<p><code>MOV r1, 5</code> replaces r1 with the number 5, regardless of its old value.</p>
+<p><code>ADD r1, r1, r0</code> reads 3 and 8 before writing 11 to r1. You can read a register more than once.</p>
+<p><code>SUB r1, r0, r1</code> subtracts the second read from the first. Here r1 becomes 5.</p>
+<p b-show="academyIndex == 2">An 8-bit register keeps eight bits. Unsigned values span 0 to 255. Signed values span −128 to 127. The bits 11111110 mean 254 unsigned or −2 signed.</p>
+<p b-show="academyIndex == 2">Carry signals an extra unsigned bit on addition or a borrow on subtraction. Overflow signals that a signed result fell outside the signed range. MOV does not perform arithmetic.</p>
+</div>
+</details>
 <div class="movWorkflow" b-show="guideReady">
-<h2>ADD · Combine two numbers</h2>
-<p>Choose two registers to read. ADD puts their sum in r0.</p>
+<div class="opTray" role="group" aria-label="Choose an instruction">
+<button id="tryMov" b-class="{ 'chosen': guideOp == 1 }" b-on:click="choose_guide_op(1)">MOV</button>
+<button id="tryAdd" b-class="{ 'chosen': guideOp == 2 }" b-on:click="choose_guide_op(2)">ADD</button>
+<button id="trySub" b-class="{ 'chosen': guideOp == 3 }" b-on:click="choose_guide_op(3)">SUB</button>
+</div>
 <div class="sumLine">
-<label>Read A<select id="guideA" b-bind:value="guideA"><option value="0">r0</option><option value="1">r1</option></select></label>
-<span>+</span>
-<label>Read B<select id="guideB" b-bind:value="guideB"><option value="0">r0</option><option value="1">r1</option></select></label>
-<span>→ r0</span>
-<button id="guideRun" class="movStep" b-on:click="guide_add">Run ADD</button>
+<label>Write<select id="guideDst" b-bind:value="guideDst"><option value="2">—</option><option value="0">r0</option><option value="1">r1</option></select></label>
+<label b-show="guideOp == 1">Number<input id="guideNumber" inputmode="numeric" maxlength="6" b-attr="value: guideNumber" b-bind:value="guideNumber" /></label>
+<label b-show="guideOp != 1">Read A<select id="guideA" b-bind:value="guideA"><option value="2">—</option><option value="0">r0</option><option value="1">r1</option></select></label>
+<label b-show="guideOp != 1">Read B<select id="guideB" b-bind:value="guideB"><option value="2">—</option><option value="0">r0</option><option value="1">r1</option></select></label>
+<button id="guideRun" class="movStep" b-on:click="try_guide">Run</button>
 </div>
-<small b-show="count == 1">Replaces one block. Undo in the full editor.</small>
+<small b-show="count == 1">Run replaces one block. Undo in the full editor.</small>
 </div>
-<p b-hide="guideReady">Keep your existing program and work in the full editor below. The quick ADD tool needs an empty program or one plain MOV or ADD.</p>
+<p b-hide="guideReady">Your program needs the full editor below. The single block tool accepts one plain MOV, ADD or SUB.</p>
 <div class="mov-registers">
 <div class="mov-register" b-class="{ 'written': lastWrite == 0 }"><small>r0</small><output id="guideR0" b-text="guideR0"></output></div>
-<div class="mov-register"><small>r1</small><output b-text="other"></output></div>
+<div class="mov-register" b-class="{ 'written': lastWrite == 1 }"><small>r1</small><output id="guideR1" b-text="guideR1"></output></div>
 </div>
 <div class="guideBits" b-show="academyIndex == 2"><span b-text="calculatorWidth"></span> bits · r0 <code b-text="wideBinary"></code> · 0x<span b-text="wideHex"></span></div>
 <p id="guideEffect" role="status" b-text="guideEffect"></p>
+<details class="academyDisclosure"><summary>Need a clue?</summary><p class="manualBody" b-text="academyHint"></p></details>
 </section>
 <details id="academyJobsDisclosure" class="academyDisclosure academyJobs">
 <summary>Jobs</summary>
 <nav class="academyStages" aria-label="Academy stages">
 <button id="stage0" type="button" b-on:click="choose_assignment(0)" b-class="{ 'chosen': academyIndex == 0 }"><span class="stageNo">01</span><span class="stageCopy"><b>MOV</b><small b-text="academyStars0"></small></span></button>
-<button id="stage1" type="button" b-on:click="choose_assignment(1)" b-class="{ 'chosen': academyIndex == 1, 'locked': academyUnlocked1 == false }"><span class="stageNo">02</span><span class="stageCopy"><b>Double</b><small b-text="academyStars1"></small></span></button>
+<button id="stage1" type="button" b-on:click="choose_assignment(1)" b-class="{ 'chosen': academyIndex == 1, 'locked': academyUnlocked1 == false }"><span class="stageNo">02</span><span class="stageCopy"><b>Packing</b><small b-text="academyStars1"></small></span></button>
 <button id="stage2" type="button" b-on:click="choose_assignment(2)" b-class="{ 'chosen': academyIndex == 2, 'locked': academyUnlocked2 == false }"><span class="stageNo">03</span><span class="stageCopy"><b>Calculator</b><small b-text="academyStars2"></small></span></button>
 <button id="stage3" type="button" b-on:click="choose_assignment(3)" b-class="{ 'chosen': academyIndex == 3, 'locked': academyUnlocked3 == false }"><span class="stageNo">04</span><span class="stageCopy"><b>Guess</b><small b-text="academyStars3"></small></span></button>
 <button id="stage4" type="button" b-on:click="choose_assignment(4)" b-class="{ 'chosen': academyIndex == 4, 'locked': academyUnlocked4 == false }"><span class="stageNo">05</span><span class="stageCopy"><b>Inventory</b><small b-text="academyStars4"></small></span></button>
@@ -7719,7 +7772,7 @@ hold true { reside; };
 </div>
 <div class="academyActions">
 <button id="checkAcademy" type="button" b-on:click="check_academy">Check &amp; save attempt</button>
-<button id="nextDouble" b-show="academyIndex == 0 && academyUnlocked1" b-on:click="choose_assignment(1)">Next · Double</button>
+<button id="nextDouble" b-show="academyIndex == 0 && academyUnlocked1" b-on:click="choose_assignment(1)">Next · Packing</button>
 <button id="nextCalc" b-show="academyIndex == 1 && academyUnlocked2" b-on:click="choose_assignment(2)">Next · Calculator</button>
 <button id="nextGuess" b-show="academyIndex == 2 && academyUnlocked3" b-on:click="choose_assignment(3)">Next · Guess</button>
 <button id="openDeveloper" type="button" b-on:click="open_lab(1)">Open in Developer</button>
@@ -7769,7 +7822,7 @@ hold true { reside; };
 <div class="palette">
 <div b-class="{ 'filteredBlock': showMove == false }"><button id="op11" b-on:pointerdown="pick(11)" b-on:click="edit(11)">MOV<span>Load literal</span></button></div>
 <div class="addChoice" b-class="{ 'filteredBlock': showAdd == false }"><button id="op12" b-on:pointerdown="pick(12)" b-on:click="edit(12)">ADD<span>A + B</span></button></div>
-<div b-show="mode == 1 && showSub"><button id="op13" b-on:pointerdown="pick(13)" b-on:click="edit(13)">SUB<span>A − B</span></button></div>
+<div class="addChoice" b-class="{ 'filteredBlock': showSub == false }"><button id="op13" b-on:pointerdown="pick(13)" b-on:click="edit(13)">SUB<span>A − B</span></button></div>
 <div b-show="mode == 1 && showAnd"><button id="op14" b-on:pointerdown="pick(14)" b-on:click="edit(14)">AND<span>Mask A with B</span></button></div>
 <div b-show="mode == 1 && showOr"><button id="op15" b-on:pointerdown="pick(15)" b-on:click="edit(15)">OR<span>A or B</span></button></div>
 <div b-show="mode == 1 && showXor"><button id="op16" b-on:pointerdown="pick(16)" b-on:click="edit(16)">XOR<span>Toggle A with B</span></button></div>
@@ -9535,4 +9588,18 @@ main :is(button,input,select,textarea,summary,a):focus-visible{outline:2px solid
 .workbench #guideEffect{font:600 16px/1.45 system-ui;color:var(--signal)}
 .workbench #guideEffect:empty{display:none}
 .workbench .guideBits{font:14px/1.5 var(--mono);overflow-wrap:anywhere}
+.workbench.guided-job:not(.mov-job) .fixtureStrip,
+.workbench.guided-job:not(.mov-job).single-block:not(.tested):not(.full-editor) :is(#checkAcademy,.academyResult){display:none}
+.workbench .dispatch{display:grid;gap:8px;padding:10px;border:1px solid var(--rule);background:var(--sheet)}
+.workbench .dispatch .jobHead{flex-wrap:wrap;gap:4px}
+.workbench .dispatch :is(small,output){font:600 13px/1.45 var(--mono);overflow-wrap:anywhere}
+.workbench .manualBody{padding:10px 12px;display:grid;gap:10px;font:16px/1.45 system-ui}
+.workbench .manualBody code{font-weight:bold;color:var(--signal)}
+.workbench .opTray{display:flex;gap:8px}
+.workbench :is(.recordBtn,.opTray button){min-height:44px;background:var(--paper);color:var(--ink);border:1px solid var(--rule);padding:5px 9px;font:650 14px var(--mono)}
+.workbench .opTray button{flex:1}
+.workbench :is(.recordBtn,.opTray button).chosen{background:var(--signal-wash);color:var(--signal);border-color:var(--signal);box-shadow:inset 0 -3px var(--signal)}
+.workbench #guideNumber{min-height:44px;width:9ch;background:var(--sheet);color:var(--ink);border:1px solid var(--rule);font-size:16px}
+.workbench .sumLine{gap:7px}
+.workbench #guideRun{padding-inline:13px}
 </style>

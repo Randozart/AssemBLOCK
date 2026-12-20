@@ -7,8 +7,8 @@ Run `make build` with a current Briev checkout in `../briev-lang` and its releas
 ## First delivery
 
 1. In **MOV**, choose the register and number. **Place MOV** adds the instruction. **Run MOV** shows which register changed. Try the overwrite input to see what happens to the old value. **Check & save attempt** checks every input and records progress.
-2. **Next · Double** opens an ADD block. Choose two registers and press **Run ADD**. Each run starts from the selected input. Try doubling six and nine with the same block.
-3. In **Calculator**, read both registers. Compare the same addition at eight and sixteen bits, then try the signed case. The digits under the registers show the bits stored in r0.
+2. **Next · Packing** opens a missing-rule puzzle. Inspect at least two dispatch records. Choose a block, a destination and its inputs. **Run** starts from the selected record every time. **Check & save attempt** tries the same program on every record.
+3. In **Calculator**, compare the same inputs on counters of different widths. The field manual explains the instruction set and flags using independent examples. The clue is optional.
 4. In **Guess**, build a comparison tree for a seeded secret in `r1`: return `0` for a low guess, `1` for exact and `2` for high. Replay the low, exact and high fixtures, then inspect the final branch through Graph or a breakpoint.
 5. In **Inventory**, inspect record 7, apply a watched quantity update through the 8-byte indexed layout, rewind the store with memory history, and check the 79 unrelated bytes. Out-of-range attempts explain the error and leave the saved best untouched.
 6. Saved attempts are separate copies. Reopen one, improve it, and check again: the old copy remains while the best score updates. **Fork copy** creates an independent project namespace without awarding or changing stars.
@@ -23,8 +23,9 @@ to bring the full workspace back. Developer's −, percentage, and + buttons sca
 the workspace and reset it to 100%. Browser pinch and keyboard zoom are also
 available.
 
-In Double and Calculator, **Run ADD** inserts a block or replaces one plain MOV
-or ADD. **Show full program editor** opens the shared editor for undo, longer
+In Packing and Calculator, **Run** inserts a block or replaces one plain MOV,
+ADD or SUB. The draft starts blank on each job. Your actual program stays
+intact until you run a complete instruction. **Show full program editor** opens the shared editor for undo, longer
 programs and scoring criteria. Select **Add a block** in an empty program or at its
 end, then type a mnemonic or a phrase such as `load literal` or `subtract`.
 Select a result to insert it, or press Escape to close the picker. In the first
@@ -38,8 +39,8 @@ Academy uses the same typed `Document`, editor commands, source emitter and exec
 | Stage | Job | Fixtures / goal | Extra stars |
 |---|---|---|---|
 | 01 | MOV · Load the parcel count | `r0 = 6` for varied incoming values, `r1` unchanged | preserve `r1`, at most one instruction |
-| 02 | Double the shipment | `r0 = 2 × input` for 6, 9, 0, 17 and 65535; hard-coded 12 fails 9 | preserve `r1`, at most one instruction |
-| 03 | Word calculator · 255 + 1 | 8-bit unsigned wrap (0, carry), 16-bit 256, signed 8-bit −128 (overflow) | preserve `r1`, at most one instruction |
+| 02 | The packing rule | `r0 = 2 × input` for 6, 9, 0, 17 and 65535; hard-coded 12 fails 9 | preserve `r1`, at most one instruction |
+| 03 | The short counter | 8-bit unsigned wrap (0, carry), 16-bit 256, signed 8-bit −128 (overflow) | preserve `r1`, at most one instruction |
 | 04 | Guess · Number guessing | seeded secret in `r1`; low → 0, exact → 1, high → 2 for seeds 7 and 23 | every guess exits and preserves `r1`, within 8 executed steps |
 | 05 | Inventory project: record 7 | 10 × 8 B indexed layout; inspect record 7, watched quantity store, rewind and compare 79 unrelated bytes | watched hit, exact rewind and unrelated-record preservation |
 | 06 | Ticket economy: open the booth | Sell a 42-credit ticket and observe both balances | refuse a duplicate, rewind and refuse a price of 43 |
