@@ -130,3 +130,14 @@ compatible, traces calls to source, verifies fixtures (including input-state
 immutability on success and fault paths) and keeps deduplicated bindings in
 per-project local storage. Library routines are not yet lowered to native ISA
 output or run by the isolated native runner.
+
+## 2026-12-20 11:20 CET
+
+Added SYS-001 local isolated worker boundary: strict v1 request protocol and
+policy validation in `src/runner.bv`, fixed trusted profile metadata, bounded
+submission and cancellation results, and a Bubblewrap + `prlimit` host worker
+in `tools/isolated-worker.cjs` with cleared environment, no network, disposable
+staging, captured output bounds, wall timeout, process-tree termination and
+mandatory cleanup. Added 7 pure protocol tests and 8 real host isolation tests
+covering the harmless probe, no ambient credentials or home, blocked network,
+applied limits, output flood, timeout, cancellation, cleanup and denial cases.

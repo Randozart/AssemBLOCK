@@ -1,0 +1,439 @@
+// SYS-001: pure runner protocol, policy, trust, bound and cleanup contract.
+import { contains } from "std/string";
+import { Diagnostic } from "../../src/program.bv";
+import {
+    CleanupResult,
+    IsolationPolicy,
+    JobHandle,
+    RunnerRequest,
+    TrustedToolProfile,
+    cancel,
+    decodeRequest,
+    encodeRequest,
+    runnerProtocolVersion,
+    submit,
+    trustedToolProfiles
+} from "../../src/runner.bv";
+
+defn isolatedProfiles() -> List<String> {
+    let profiles: List<String> = [];
+    profiles <- "probe";
+    profiles <- "probe-flood";
+    profiles <- "probe-sleep";
+    term profiles;
+};
+
+defn basePolicy() -> IsolationPolicy {
+    term IsolationPolicy {
+        schema: 1,
+        isolationAvailable: true,
+        mechanism: "bubblewrap",
+        allowedProfiles: isolatedProfiles(),
+        stagingRoot: "/tmp/assemblock-runner-test",
+        maxInputBytes: 1024,
+        maxStdinBytes: 256,
+        maxOutputBytes: 2048,
+        maxWallMs: 2000,
+        maxCpuMs: 2000,
+        maxMemoryBytes: 134217728,
+        maxStagingBytes: 2048,
+        allowNetwork: false,
+        passAmbientEnv: false,
+    };
+};
+
+defn policyLimits(
+    maxInput: Int,
+    maxStdin: Int,
+    maxOutput: Int,
+    maxWall: Int,
+    maxCpu: Int,
+    maxMemory: Int,
+    maxStaging: Int
+) -> IsolationPolicy {
+    let base: IsolationPolicy = basePolicy();
+    term IsolationPolicy {
+        schema: base.schema,
+        isolationAvailable: base.isolationAvailable,
+        mechanism: base.mechanism,
+        allowedProfiles: base.allowedProfiles,
+        stagingRoot: base.stagingRoot,
+        maxInputBytes: maxInput,
+        maxStdinBytes: maxStdin,
+        maxOutputBytes: maxOutput,
+        maxWallMs: maxWall,
+        maxCpuMs: maxCpu,
+        maxMemoryBytes: maxMemory,
+        maxStagingBytes: maxStaging,
+        allowNetwork: base.allowNetwork,
+        passAmbientEnv: base.passAmbientEnv,
+    };
+};
+
+defn policySecurity(
+    available: Bool,
+    mechanism: String,
+    allowNetwork: Bool,
+    passAmbientEnv: Bool
+) -> IsolationPolicy {
+    let base: IsolationPolicy = basePolicy();
+    term IsolationPolicy {
+        schema: base.schema,
+        isolationAvailable: available,
+        mechanism: mechanism,
+        allowedProfiles: base.allowedProfiles,
+        stagingRoot: base.stagingRoot,
+        maxInputBytes: base.maxInputBytes,
+        maxStdinBytes: base.maxStdinBytes,
+        maxOutputBytes: base.maxOutputBytes,
+        maxWallMs: base.maxWallMs,
+        maxCpuMs: base.maxCpuMs,
+        maxMemoryBytes: base.maxMemoryBytes,
+        maxStagingBytes: base.maxStagingBytes,
+        allowNetwork: allowNetwork,
+        passAmbientEnv: passAmbientEnv,
+    };
+};
+
+defn policyProfiles(profiles: List<String>) -> IsolationPolicy {
+    let base: IsolationPolicy = basePolicy();
+    term IsolationPolicy {
+        schema: base.schema,
+        isolationAvailable: base.isolationAvailable,
+        mechanism: base.mechanism,
+        allowedProfiles: profiles,
+        stagingRoot: base.stagingRoot,
+        maxInputBytes: base.maxInputBytes,
+        maxStdinBytes: base.maxStdinBytes,
+        maxOutputBytes: base.maxOutputBytes,
+        maxWallMs: base.maxWallMs,
+        maxCpuMs: base.maxCpuMs,
+        maxMemoryBytes: base.maxMemoryBytes,
+        maxStagingBytes: base.maxStagingBytes,
+        allowNetwork: base.allowNetwork,
+        passAmbientEnv: base.passAmbientEnv,
+    };
+};
+
+defn policyStaging(root: String) -> IsolationPolicy {
+    let base: IsolationPolicy = basePolicy();
+    term IsolationPolicy {
+        schema: base.schema,
+        isolationAvailable: base.isolationAvailable,
+        mechanism: base.mechanism,
+        allowedProfiles: base.allowedProfiles,
+        stagingRoot: root,
+        maxInputBytes: base.maxInputBytes,
+        maxStdinBytes: base.maxStdinBytes,
+        maxOutputBytes: base.maxOutputBytes,
+        maxWallMs: base.maxWallMs,
+        maxCpuMs: base.maxCpuMs,
+        maxMemoryBytes: base.maxMemoryBytes,
+        maxStagingBytes: base.maxStagingBytes,
+        allowNetwork: base.allowNetwork,
+        passAmbientEnv: base.passAmbientEnv,
+    };
+};
+
+defn requestWith(
+    jobId: String,
+    profileId: String,
+    input: String,
+    stdinText: String,
+    timeoutMs: Int,
+    maxOutputBytes: Int
+) -> RunnerRequest {
+    term RunnerRequest {
+        schema: 1,
+        jobId: jobId,
+        profileId: profileId,
+        input: input,
+        stdin: stdinText,
+        timeoutMs: timeoutMs,
+        maxOutputBytes: maxOutputBytes,
+    };
+};
+
+defn baseRequest() -> RunnerRequest {
+    term requestWith("job-1", "probe", "hello", "stdin", 500, 1024);
+};
+
+defn requestSchema(request: RunnerRequest, schema: Int) -> RunnerRequest {
+    term RunnerRequest {
+        schema: schema,
+        jobId: request.jobId,
+        profileId: request.profileId,
+        input: request.input,
+        stdin: request.stdin,
+        timeoutMs: request.timeoutMs,
+        maxOutputBytes: request.maxOutputBytes,
+    };
+};
+
+defn submitErrorCode(result: Result<JobHandle, List<Diagnostic>>) -> String {
+    term match result {
+        Ok(_) => "",
+        Err(errors) => match errors::Length {
+            0 => "missing-error",
+            _ => errors[0].code,
+        },
+    };
+};
+
+defn submitAccepted(result: Result<JobHandle, List<Diagnostic>>) -> Bool {
+    term match result {
+        Ok(handle) => handle.protocol == 1 && handle.status == "accepted"
+            && handle.stagingPath == "/work",
+        Err(_) => false,
+    };
+};
+
+defn encodeValue(result: Result<String, List<Diagnostic>>) -> String {
+    term match result {
+        Ok(value) => value,
+        Err(_) => "",
+    };
+};
+
+defn encodeErrorCode(result: Result<String, List<Diagnostic>>) -> String {
+    term match result {
+        Ok(_) => "",
+        Err(errors) => match errors::Length {
+            0 => "missing-error",
+            _ => errors[0].code,
+        },
+    };
+};
+
+defn decodeErrorCode(result: Result<RunnerRequest, List<Diagnostic>>) -> String {
+    term match result {
+        Ok(_) => "",
+        Err(errors) => match errors::Length {
+            0 => "missing-error",
+            _ => errors[0].code,
+        },
+    };
+};
+
+defn decodedRequest(result: Result<RunnerRequest, List<Diagnostic>>) -> RunnerRequest {
+    term match result {
+        Ok(value) => value,
+        Err(_) => requestWith("", "", "", "", 0, 0),
+    };
+};
+
+defn catalogHas(profiles: List<TrustedToolProfile>, id: String) -> Bool {
+    foreach i in 0..profiles::Length {
+        when profiles[i].id == id { term true; };
+    };
+    term false;
+};
+
+test protocol_version_and_trusted_profile_catalog {
+    expect runnerProtocolVersion() == 1;
+    let profiles: List<TrustedToolProfile> = trustedToolProfiles();
+    expect profiles::Length == 9;
+    expect catalogHas(profiles, "probe");
+    expect catalogHas(profiles, "probe-flood");
+    expect catalogHas(profiles, "probe-sleep");
+    expect catalogHas(profiles, "aarch64-gcc");
+    expect catalogHas(profiles, "riscv64-gcc");
+    expect catalogHas(profiles, "qemu-aarch64");
+    expect catalogHas(profiles, "qemu-riscv64");
+    let seen: List<String> = [];
+    foreach i in 0..profiles::Length {
+        expect profiles[i].id::Length > 0;
+        expect profiles[i].tool::Length > 0;
+        expect profiles[i].purpose::Length > 0;
+        let duplicate: Bool = false;
+        foreach j in 0..seen::Length {
+            when seen[j] == profiles[i].id { duplicate = true; };
+        };
+        expect !duplicate;
+        seen <- profiles[i].id;
+    };
+};
+
+test submit_accepts_a_bounded_job_handle {
+    let result: Result<JobHandle, List<Diagnostic>> = submit(baseRequest(), basePolicy());
+    expect submitAccepted(result);
+    expect submitErrorCode(result) == "";
+    expect match result {
+        Ok(handle) => handle.jobId == "job-1" && handle.profileId == "probe"
+            && handle.timeoutMs == 500 && handle.maxOutputBytes == 1024,
+        Err(_) => false,
+    };
+};
+
+test request_json_round_trips_with_v1_schema {
+    let request: RunnerRequest = requestWith(
+        "job-json", "probe", "line1\n\"quoted\"", "stdin-token", 750, 512
+    );
+    let encoded: Result<String, List<Diagnostic>> = encodeRequest(request);
+    expect encodeErrorCode(encoded) == "";
+    let text: String = encodeValue(encoded);
+    expect contains(text, "\"schema\":1");
+    expect contains(text, "\"jobId\":\"job-json\"");
+    let decoded: Result<RunnerRequest, List<Diagnostic>> = decodeRequest(text);
+    expect decodeErrorCode(decoded) == "";
+    let back: RunnerRequest = decodedRequest(decoded);
+    expect back.schema == 1;
+    expect back.jobId == "job-json";
+    expect back.profileId == "probe";
+    expect back.input == "line1\n\"quoted\"";
+    expect back.stdin == "stdin-token";
+    expect back.timeoutMs == 750;
+    expect back.maxOutputBytes == 512;
+};
+
+test request_decode_and_encode_reject_malformed_payloads {
+    expect decodeErrorCode(decodeRequest("not-json")) == "invalid-protocol-json";
+    expect decodeErrorCode(decodeRequest(
+        "{\"schema\":1,\"jobId\":\"j\",\"profileId\":\"probe\",\"input\":\"\","
+        + "\"timeoutMs\":1,\"maxOutputBytes\":1}"
+    )) == "invalid-protocol-shape";
+    expect decodeErrorCode(decodeRequest(
+        "{\"schema\":1,\"jobId\":\"j\",\"profileId\":\"probe\",\"input\":\"\","
+        + "\"stdin\":\"\",\"timeoutMs\":1,\"maxOutputBytes\":1,\"extra\":1}"
+    )) == "invalid-protocol-shape";
+    expect decodeErrorCode(decodeRequest(
+        "{\"schema\":1,\"schema\":1,\"jobId\":\"j\",\"profileId\":\"probe\","
+        + "\"input\":\"\",\"stdin\":\"\",\"timeoutMs\":1,\"maxOutputBytes\":1}"
+    )) == "invalid-protocol-shape";
+    expect decodeErrorCode(decodeRequest(
+        "{\"schema\":2,\"jobId\":\"j\",\"profileId\":\"probe\",\"input\":\"\","
+        + "\"stdin\":\"\",\"timeoutMs\":1,\"maxOutputBytes\":1}"
+    )) == "unsupported-request-version";
+    expect decodeErrorCode(decodeRequest(
+        "{\"schema\":1,\"jobId\":\"../evil\",\"profileId\":\"probe\",\"input\":\"\","
+        + "\"stdin\":\"\",\"timeoutMs\":1,\"maxOutputBytes\":1}"
+    )) == "invalid-job-id";
+    expect decodeErrorCode(decodeRequest(
+        "{\"schema\":1,\"jobId\":\"j\",\"profileId\":\"ghost\",\"input\":\"\","
+        + "\"stdin\":\"\",\"timeoutMs\":1,\"maxOutputBytes\":1}"
+    )) == "unknown-profile";
+    expect encodeErrorCode(encodeRequest(requestSchema(baseRequest(), 2)))
+        == "unsupported-request-version";
+    expect encodeErrorCode(encodeRequest(requestWith("../bad", "probe", "", "", 1, 1)))
+        == "invalid-job-id";
+};
+
+test policy_denies_unavailable_unknown_and_insecure_isolation {
+    expect submitErrorCode(submit(
+        baseRequest(), policySecurity(false, "bubblewrap", false, false)
+    )) == "isolation-unavailable";
+    expect submitErrorCode(submit(
+        baseRequest(), policySecurity(true, "none", false, false)
+    )) == "unsupported-isolation-mechanism";
+    expect submitErrorCode(submit(
+        baseRequest(), policySecurity(true, "bubblewrap", true, false)
+    )) == "insecure-isolation-policy";
+    expect submitErrorCode(submit(
+        baseRequest(), policySecurity(true, "bubblewrap", false, true)
+    )) == "insecure-isolation-policy";
+    expect submitErrorCode(submit(baseRequest(), policyStaging("")))
+        == "invalid-staging-root";
+    expect submitErrorCode(submit(baseRequest(), policyStaging("relative/stage")))
+        == "invalid-staging-root";
+
+    let oneBad: List<String> = [];
+    oneBad <- "probe";
+    oneBad <- "ghost";
+    expect submitErrorCode(submit(baseRequest(), policyProfiles(oneBad)))
+        == "unknown-profile";
+    let duplicated: List<String> = [];
+    duplicated <- "probe";
+    duplicated <- "probe";
+    expect submitErrorCode(submit(baseRequest(), policyProfiles(duplicated)))
+        == "duplicate-profile";
+    let noneAllowed: List<String> = [];
+    expect submitErrorCode(submit(baseRequest(), policyProfiles(noneAllowed)))
+        == "no-trusted-profiles";
+
+    expect submitErrorCode(submit(
+        baseRequest(), policyLimits(1024, 256, 2048, 2000, 2000, 134217728, 0)
+    )) == "invalid-limit";
+    expect submitErrorCode(submit(
+        baseRequest(), policyLimits(1024, 256, 2048, 2000, 2000, 1073741825, 2048)
+    )) == "invalid-limit";
+};
+
+test submit_enforces_request_limits_and_profile_allowlist {
+    let onlyProbe: List<String> = [];
+    onlyProbe <- "probe";
+    let policy: IsolationPolicy = policyProfiles(onlyProbe);
+    expect submitErrorCode(submit(
+        requestWith("j1", "probe", "0123456789", "", 1, 1), policy
+    )) == "";
+    let longInput: String = "";
+    foreach i in 0..1025 { longInput = longInput + "a"; };
+    expect submitErrorCode(submit(
+        requestWith("j2", "probe", longInput, "", 500, 512), policy
+    )) == "input-too-large";
+    let longStdin: String = "";
+    foreach i in 0..257 { longStdin = longStdin + "b"; };
+    expect submitErrorCode(submit(
+        requestWith("j3", "probe", "", longStdin, 500, 512), policy
+    )) == "stdin-too-large";
+    let input900: String = "";
+    foreach i in 0..900 { input900 = input900 + "c"; };
+    let stdin200: String = "";
+    foreach i in 0..200 { stdin200 = stdin200 + "d"; };
+    expect submitErrorCode(submit(
+        requestWith("j4", "probe", input900, stdin200, 500, 512),
+        policyLimits(1024, 256, 2048, 2000, 2000, 134217728, 1000)
+    )) == "staging-limit";
+    expect submitErrorCode(submit(
+        requestWith("j5", "probe", "", "", 2001, 512), policy
+    )) == "timeout-limit";
+    expect submitErrorCode(submit(
+        requestWith("j6", "probe", "", "", 500, 2049), policy
+    )) == "output-limit";
+    expect submitErrorCode(submit(
+        requestWith("j7", "probe", "", "", 500, 0), policy
+    )) == "output-limit";
+    expect submitErrorCode(submit(
+        requestWith("j8", "probe-sleep", "", "", 500, 512), policy
+    )) == "profile-not-allowed";
+    expect submitErrorCode(submit(
+        requestWith("j9", "ghost", "", "", 500, 512), policy
+    )) == "unknown-profile";
+    expect submitErrorCode(submit(
+        requestSchema(requestWith("j10", "probe", "", "", 500, 512), 2), policy
+    )) == "unsupported-request-version";
+};
+
+test cancel_returns_cleanup_for_active_and_terminal_handles {
+    let result: Result<JobHandle, List<Diagnostic>> = submit(baseRequest(), basePolicy());
+    let handle: JobHandle = match result {
+        Ok(value) => value,
+        Err(_) => JobHandle {
+            protocol: 0, jobId: "", profileId: "", stagingPath: "", status: "bad",
+            timeoutMs: 0, maxOutputBytes: 0,
+        },
+    };
+    let cleaned: CleanupResult = cancel(handle);
+    expect cleaned.protocol == 1;
+    expect cleaned.jobId == "job-1";
+    expect cleaned.status == "cancelled";
+    expect cleaned.stagingRemoved;
+    expect cleaned.processesStopped;
+
+    let terminal: JobHandle = JobHandle {
+        protocol: 1, jobId: "job-2", profileId: "probe", stagingPath: "/work",
+        status: "completed", timeoutMs: 500, maxOutputBytes: 512,
+    };
+    let already: CleanupResult = cancel(terminal);
+    expect already.status == "already-cleaned";
+    expect already.stagingRemoved;
+    expect already.processesStopped;
+
+    let invalid: JobHandle = JobHandle {
+        protocol: 9, jobId: "../bad", profileId: "", stagingPath: "", status: "accepted",
+        timeoutMs: 0, maxOutputBytes: 0,
+    };
+    let rejected: CleanupResult = cancel(invalid);
+    expect rejected.status == "rejected";
+    expect !rejected.stagingRemoved;
+    expect !rejected.processesStopped;
+};

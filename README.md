@@ -254,11 +254,34 @@ original project's bindings. This package adds the library model and panel;
 the legacy core simulator does not yet execute library routines, and the
 isolated native runner remains future work.
 
+## Local isolated worker boundary (SYS-001)
+
+`src/runner.bv` defines the versioned local runner request protocol and
+isolation policy: strict v1 JSON, allowed profile ids, input/stdin/output/wall
+and staging bounds, `submit(request, isolationPolicy)`, and `cancel(handle)`.
+`tools/isolated-worker.cjs` is the host-side enforcement for that contract. It
+never accepts an executable or argument vector from a request; fixed trusted
+profiles own the executable and arguments. A job is denied before staging or
+spawning when isolation is unavailable, the profile is unknown or disallowed,
+the policy asks for network or ambient environment, or a limit is exceeded.
+
+The host worker uses Bubblewrap (`bwrap --unshare-all --die-with-parent`) and
+`prlimit` to give each job user/PID/IPC/network/UTS/cgroup namespaces, read-only
+`/usr` plus a disposable stage at `/work`, a cleared environment with fixed
+`PATH`/`HOME`/`TMPDIR`/`LANG`, and CPU/address-space/file-size/open-file limits.
+It bounds captured stdout/stderr, enforces the wall timeout and cancellation,
+kills the process tree, and removes the staging directory on every terminal
+path. A harmless probe fixture proves no ambient secret, no `/home`, no external
+network and isolated writes; the test suite also covers output flooding, wall
+timeout, cancellation, cleanup, unknown profiles and unavailable isolation.
+The browser app still does not execute untrusted native code; SYS-002 will
+build on this host boundary. See [the isolation contract](docs/architecture/isolation.md).
+
 ## Verification
 
 The [RBV app](index.rbv) simulates portable operations and previews assembler text with local formatting rules for the two tested profiles. It does not invoke a compiler or emulator in the browser.
 
-Run `make test` with Node, Playwright installed in the Briev checkout, Playwright Chromium, GNU cross-binutils for aarch64-linux-gnu and riscv64-linux-gnu, and QEMU user emulators on PATH. `make test` also runs `make format-check` for the repository formatting gate. The external test drives Chromium, compares example tracks with brievc assembly and checks the full return register inside each emulated process. No test code ships in the app.
+Run `make test` with Node, Playwright installed in the Briev checkout, Playwright Chromium, GNU cross-binutils for aarch64-linux-gnu and riscv64-linux-gnu, QEMU user emulators on PATH, and Linux Bubblewrap (`bwrap`) plus util-linux `prlimit` for the isolated-worker tests. `make test` also runs `make format-check` for the repository formatting gate. The external test drives Chromium, compares example tracks with brievc assembly and checks the full return register inside each emulated process. No test code ships in the app.
 
 See the [master plan](docs/plans/2026-12-17-111426-assemblock-academy-and-developer-environment.md) for separate projects, persistence, full native traces and bootloader milestones.
 

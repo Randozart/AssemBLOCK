@@ -991,3 +991,32 @@ Checks — final `make test` passed on the recorded tree: build, format tests 6/
 Evidence — portable label `lib-001-inspectable-library-interface`; complete logs remain private outside the checkout.
 Blockers — none.
 Next — SYS-001 (`packages/projects.md#sys-001`), *Local isolated worker boundary*.
+
+## SYS-001 · active · 2026-12-20T10:46:32+01:00 · codex
+
+Baseline and plan — `2bce3fc6a034e696a7147b893a422ef3cb79afe2`; [local isolated worker plan](../plans/2026-12-20-104632-sys-001-local-isolated-worker.md).
+Scope — v1 runner request/policy/cancellation contract in `src/runner.bv`; Bubblewrap-backed fixed-profile host worker in `tools/isolated-worker.cjs`; pure protocol and real isolation tests under `tests/isolation/`; Makefile/docs/queue integration.
+Checks — implementation and focused isolation tests pending; full gate pending on the final tree.
+Evidence — `tests/isolation/` and private logs; real isolation requires the installed unprivileged Bubblewrap mechanism.
+Blockers — none.
+Next — implement the Briev protocol contract and real host worker, then run the harmless fixture and negative-limit tests.
+
+## SYS-001 · review · 2026-12-20T11:07:47+01:00 · codex
+
+Baseline and plan — `2bce3fc6a034e696a7147b893a422ef3cb79afe2`; [local isolated worker plan](../plans/2026-12-20-104632-sys-001-local-isolated-worker.md); Briev compiler `08e9211b6394d947cdc6b77541d7d1b0abfa22e4` (scratch release `brievc`).
+Changed files — `src/runner.bv`, `tools/isolated-worker.cjs`, `tests/isolation/runner.bv`, `tests/isolation/host.test.cjs`, `tests/isolation/README.md`, `Makefile`, `README.md`, `CHANGES.md`, `docs/architecture/isolation.md`, `docs/architecture/execution-model.md`, queue/handoff records and the SYS-001 plan.
+Behavior — added the strict v1 local runner request protocol and policy/handle/cleanup contract in Briev, nine fixed trusted profile metadata entries, and a host worker backed by Bubblewrap namespaces plus `prlimit`. `submit` validates closed request/policy objects, clears ambient environment, rejects unavailable isolation/unknown or disallowed profiles/insecure policy/limit overflows before staging, and returns a bounded handle. The host uses read-only `/usr`, disposable `/work` staging, no host home/checkout, no external network, CPU/address-space/file-size/open-file rlimits, incremental combined output capture with a hard cap, wall timeout, process-group cancellation and mandatory staging cleanup. A harmless fixed probe fixture verifies no parent secret, no home/host temp access, blocked network and loopback-only interfaces, applied limits, read-only `/usr`, captured stdout/stderr and isolated staging; real tests cover output flood, timeout, cancellation and all denial paths. Browser code still does not invoke native execution; SYS-002 will consume this boundary.
+Checks — focused `brievc check src/runner.bv`, `tests/isolation/runner.bv` **7/7**, real host `node --test tests/isolation/host.test.cjs` **8/8**, `node --check tools/isolated-worker.cjs`, format and docs checks passed on the review tree. Full `make test` pending.
+Evidence — `tests/isolation/` and private logs; real isolation requires Linux with unprivileged Bubblewrap and util-linux `prlimit`.
+Blockers — none.
+Next — run final `make test` and closing gates, then record done and commit.
+
+## SYS-001 · done · 2026-12-20T11:19:49+01:00 · codex
+
+Baseline and plan — `2bce3fc6a034e696a7147b893a422ef3cb79afe2`; [local isolated worker plan](../plans/2026-12-20-104632-sys-001-local-isolated-worker.md); Briev compiler `08e9211b6394d947cdc6b77541d7d1b0abfa22e4` (scratch release `brievc` SHA-256 `cf2121299b5cd55a6f0675b5425f528d421a63c21e2f4e4df7427428e081402b`).
+Changed files — `src/runner.bv`, `tools/isolated-worker.cjs`, `tests/isolation/runner.bv`, `tests/isolation/host.test.cjs`, `tests/isolation/README.md`, `Makefile`, `README.md`, `CHANGES.md`, `docs/architecture/isolation.md`, `docs/architecture/execution-model.md`, queue/handoff records and the SYS-001 plan.
+Behavior — added the strict v1 local runner request protocol and policy/handle/cleanup contract in Briev, nine fixed trusted profile metadata entries, and a host worker backed by Bubblewrap namespaces plus `prlimit`. `submit` validates closed request/policy objects, rejects unavailable isolation, unknown/disallowed profiles, insecure policy (network or ambient environment), invalid/over-limit bounds and staging failures before creating staging or spawning. The host uses read-only `/usr`, disposable `/work` staging, no host home/checkout, no external network, cleared fixed environment, CPU/address-space/file-size/open-file rlimits, combined bounded stdout/stderr capture, wall timeout, process-group cancellation and mandatory staging cleanup. A harmless fixed probe verifies no parent secret, no home or host temp access, blocked network and loopback-only interfaces, applied limits, read-only `/usr`, captured stderr/stdout and isolated staging; real tests cover output flood, timeout, cancellation, repeated cancel, all denial paths and cleanup. Browser code still does not invoke native execution; SYS-002 consumes this boundary.
+Checks — final `make test` passed on the recorded tree: build, format tests 6/6 over 62 files, **28 Briev suites with 221/221 tests** (including `tests/isolation/runner.bv` **7/7**), **8/8 real host isolation tests** (`tests/isolation/host.test.cjs`), Chromium smoke, and 20 legacy fixtures with 38 QEMU AArch64/RV64 target runs. `node docs/implementation/check.cjs --test`, `node --check tools/isolated-worker.cjs`, `node --check tests/isolation/host.test.cjs`, `node --check smoke.cjs`, `praetor validate --warn` and `git diff --check` passed after recording completion.
+Evidence — `tests/isolation/` and private logs; real isolation requires Linux with unprivileged Bubblewrap and util-linux `prlimit`.
+Blockers — none.
+Next — SYS-002 (`packages/projects.md#sys-002`), *Compile and compare two targets*.

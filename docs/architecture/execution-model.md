@@ -62,6 +62,19 @@ unresolved.
 
 The current smoke test compiles trusted fixtures only. Do not turn it into a public compiler endpoint. Before running external projects require sandboxed compilation and execution, a fresh restricted working directory, no ambient credentials or network, argument vectors from allowlisted tools and profiles, bounded process tree, CPU, memory, wall time and output, cancellation and cleanup. Deny execution if isolation cannot be established. QEMU alone provides no such guarantee.
 
+## Local isolated worker boundary (SYS-001, 2026-12-20)
+
+`src/runner.bv` now defines the versioned local request protocol, isolation
+policy, fixed trusted profile metadata, bounded job handle and cleanup result.
+`tools/isolated-worker.cjs` enforces the boundary with Bubblewrap namespaces,
+read-only `/usr`, disposable `/work` staging, cleared environment, no network,
+`prlimit` ceilings, bounded output capture, wall timeout and cancellation with
+process-tree and staging cleanup. `tests/isolation/` proves the harmless probe
+and its denial paths. The browser still does not invoke the host worker;
+SYS-002 `buildAndRun` consumes this boundary for artifact compilation and
+execution, and trusted fixtures remain the only programs the smoke harness
+compiles. See [the isolation contract](isolation.md).
+
 ## Replay and profiling
 
 Keep simple prefix replay until a bounded snapshot and event log passes equivalent forward, reverse and branch-after-edit tests. Invalidate the future on edits. Do not reissue external I/O when replaying. State outside the captured boundary disables reverse step with a reason. Show inline expansion steps separately from a call-level step.

@@ -1,0 +1,690 @@
+// SYS-001: versioned local isolated worker contract. The pure model validates
+// requests, isolation policy, trusted tool profiles, bounded handles and
+// cancellation before the host boundary stages or runs anything. Browser code
+// never spawns host processes; tools/isolated-worker.cjs enforces the same v1
+// contract with Bubblewrap and fixed profiles.
+import { to_string } from "std/string";
+import { json_parse, json_stringify, JsonValue } from "std/json.bv";
+import { Diagnostic, makeDiagnostic } from "./program.bv";
+
+const RUNNER_PROTOCOL_VERSION: Int = 1;
+const RUNNER_MAX_INPUT_BYTES: Int = 1048576;
+const RUNNER_MAX_STDIN_BYTES: Int = 65536;
+const RUNNER_MAX_OUTPUT_BYTES: Int = 1048576;
+const RUNNER_MAX_WALL_MS: Int = 300000;
+const RUNNER_MAX_CPU_MS: Int = 300000;
+const RUNNER_MAX_MEMORY_BYTES: Int = 1073741824;
+const RUNNER_MAX_STAGING_BYTES: Int = 16777216;
+const RUNNER_MAX_ID_LENGTH: Int = 64;
+const RUNNER_MAX_PATH_LENGTH: Int = 4096;
+
+struct RunnerRequest {
+    schema: Int;
+    jobId: String;
+    profileId: String;
+    input: String;
+    stdin: String;
+    timeoutMs: Int;
+    maxOutputBytes: Int;
+};
+
+struct IsolationPolicy {
+    schema: Int;
+    isolationAvailable: Bool;
+    mechanism: String;
+    allowedProfiles: List<String>;
+    stagingRoot: String;
+    maxInputBytes: Int;
+    maxStdinBytes: Int;
+    maxOutputBytes: Int;
+    maxWallMs: Int;
+    maxCpuMs: Int;
+    maxMemoryBytes: Int;
+    maxStagingBytes: Int;
+    allowNetwork: Bool;
+    passAmbientEnv: Bool;
+};
+
+struct TrustedToolProfile {
+    id: String;
+    tool: String;
+    purpose: String;
+    acceptsInput: Bool;
+};
+
+struct JobHandle {
+    protocol: Int;
+    jobId: String;
+    profileId: String;
+    stagingPath: String;
+    status: String;
+    timeoutMs: Int;
+    maxOutputBytes: Int;
+};
+
+struct CleanupResult {
+    protocol: Int;
+    jobId: String;
+    status: String;
+    stagingRemoved: Bool;
+    processesStopped: Bool;
+    message: String;
+};
+
+struct JobResult {
+    protocol: Int;
+    jobId: String;
+    profileId: String;
+    status: String;
+    exitCode: Int;
+    stdout: String;
+    stderr: String;
+    outputBytes: Int;
+    outputTruncated: Bool;
+    durationMs: Int;
+    cleanup: CleanupResult;
+};
+
+defn runnerProtocolVersion() -> Int {
+    term RUNNER_PROTOCOL_VERSION;
+};
+
+defn runnerDiagnostic(code: String, message: String, subject: String) -> Diagnostic {
+    term makeDiagnostic(code, message, subject);
+};
+
+defn runnerErrors(code: String, message: String, subject: String) -> List<Diagnostic> {
+    let errors: List<Diagnostic> = [];
+    errors <- runnerDiagnostic(code, message, subject);
+    term errors;
+};
+
+// Trusted profiles are closed metadata. The host worker owns the executable
+// and fixed argument vector for the same ids; requests can only name an id.
+defn trustedToolProfiles() -> List<TrustedToolProfile> {
+    let profiles: List<TrustedToolProfile> = [];
+    profiles <- TrustedToolProfile {
+        id: "probe",
+        tool: "bubblewrap:/bin/sh",
+        purpose: "Harmless isolation witness for environment, network and cleanup",
+        acceptsInput: true,
+    };
+    profiles <- TrustedToolProfile {
+        id: "probe-flood",
+        tool: "bubblewrap:/bin/sh",
+        purpose: "Harmless bounded-output witness",
+        acceptsInput: false,
+    };
+    profiles <- TrustedToolProfile {
+        id: "probe-sleep",
+        tool: "bubblewrap:/bin/sh",
+        purpose: "Harmless wall-timeout and cancellation witness",
+        acceptsInput: false,
+    };
+    profiles <- TrustedToolProfile {
+        id: "aarch64-gcc",
+        tool: "aarch64-linux-gnu-gcc",
+        purpose: "Compile staged assembly for AArch64",
+        acceptsInput: true,
+    };
+    profiles <- TrustedToolProfile {
+        id: "riscv64-gcc",
+        tool: "riscv64-linux-gnu-gcc",
+        purpose: "Compile staged assembly for RV64",
+        acceptsInput: true,
+    };
+    profiles <- TrustedToolProfile {
+        id: "aarch64-objdump",
+        tool: "aarch64-linux-gnu-objdump",
+        purpose: "Disassemble the staged AArch64 artifact",
+        acceptsInput: false,
+    };
+    profiles <- TrustedToolProfile {
+        id: "riscv64-objdump",
+        tool: "riscv64-linux-gnu-objdump",
+        purpose: "Disassemble the staged RV64 artifact",
+        acceptsInput: false,
+    };
+    profiles <- TrustedToolProfile {
+        id: "qemu-aarch64",
+        tool: "qemu-aarch64",
+        purpose: "Run the staged AArch64 artifact in user mode",
+        acceptsInput: false,
+    };
+    profiles <- TrustedToolProfile {
+        id: "qemu-riscv64",
+        tool: "qemu-riscv64",
+        purpose: "Run the staged RV64 artifact in user mode",
+        acceptsInput: false,
+    };
+    term profiles;
+};
+
+defn runnerKnownProfileId(id: String) -> Bool {
+    term match id {
+        "probe" => true,
+        "probe-flood" => true,
+        "probe-sleep" => true,
+        "aarch64-gcc" => true,
+        "riscv64-gcc" => true,
+        "aarch64-objdump" => true,
+        "riscv64-objdump" => true,
+        "qemu-aarch64" => true,
+        "qemu-riscv64" => true,
+        _ => false,
+    };
+};
+
+defn runnerStringListContains(items: List<String>, value: String) -> Bool {
+    foreach i in 0..items::Length {
+        when items[i] == value { term true; };
+    };
+    term false;
+};
+
+defn runnerValidIdentifier(text: String) -> Bool {
+    when text::Length == 0 || text::Length > RUNNER_MAX_ID_LENGTH { term false; };
+    foreach i in 0..text::Length {
+        let c: Int = byte_at(text, i);
+        let lower: Bool = c >= 97 && c <= 122;
+        let upper: Bool = c >= 65 && c <= 90;
+        let digit: Bool = c >= 48 && c <= 57;
+        let joiner: Bool = c == 45 || c == 95;
+        when !(lower || upper || digit || joiner) { term false; };
+    };
+    term true;
+};
+
+defn runnerValidStagingRoot(text: String) -> Bool {
+    when text::Length < 2 || text::Length > RUNNER_MAX_PATH_LENGTH { term false; };
+    when byte_at(text, 0) != 47 { term false; };
+    foreach i in 0..text::Length {
+        let c: Int = byte_at(text, i);
+        when c < 32 || c == 127 { term false; };
+    };
+    term true;
+};
+
+defn runnerLimitValid(value: Int, ceiling: Int) -> Bool {
+    term value > 0 && value <= ceiling;
+};
+
+defn runnerPolicyValidation(policy: IsolationPolicy) -> List<Diagnostic> {
+    let errors: List<Diagnostic> = [];
+    when policy.schema != RUNNER_PROTOCOL_VERSION {
+        errors <- runnerDiagnostic(
+            "unsupported-policy-version",
+            "Isolation policy schema is not supported.",
+            "policy.schema"
+        );
+    };
+    when !policy.isolationAvailable {
+        errors <- runnerDiagnostic(
+            "isolation-unavailable",
+            "Execution is denied because isolation cannot be established.",
+            "policy.isolationAvailable"
+        );
+    };
+    when policy.mechanism != "bubblewrap" {
+        errors <- runnerDiagnostic(
+            "unsupported-isolation-mechanism",
+            "Only the Bubblewrap isolation mechanism is supported by SYS-001.",
+            "policy.mechanism"
+        );
+    };
+    when policy.allowNetwork {
+        errors <- runnerDiagnostic(
+            "insecure-isolation-policy",
+            "Isolation policy cannot permit network access.",
+            "policy.allowNetwork"
+        );
+    };
+    when policy.passAmbientEnv {
+        errors <- runnerDiagnostic(
+            "insecure-isolation-policy",
+            "Isolation policy cannot pass ambient environment variables.",
+            "policy.passAmbientEnv"
+        );
+    };
+    when !runnerValidStagingRoot(policy.stagingRoot) {
+        errors <- runnerDiagnostic(
+            "invalid-staging-root",
+            "Isolation policy needs a bounded, nonempty staging root.",
+            "policy.stagingRoot"
+        );
+    };
+    when !runnerLimitValid(policy.maxInputBytes, RUNNER_MAX_INPUT_BYTES) {
+        errors <- runnerDiagnostic(
+            "invalid-limit",
+            "maxInputBytes must be positive and within the hard ceiling.",
+            "policy.maxInputBytes"
+        );
+    };
+    when !runnerLimitValid(policy.maxStdinBytes, RUNNER_MAX_STDIN_BYTES) {
+        errors <- runnerDiagnostic(
+            "invalid-limit",
+            "maxStdinBytes must be positive and within the hard ceiling.",
+            "policy.maxStdinBytes"
+        );
+    };
+    when !runnerLimitValid(policy.maxOutputBytes, RUNNER_MAX_OUTPUT_BYTES) {
+        errors <- runnerDiagnostic(
+            "invalid-limit",
+            "maxOutputBytes must be positive and within the hard ceiling.",
+            "policy.maxOutputBytes"
+        );
+    };
+    when !runnerLimitValid(policy.maxWallMs, RUNNER_MAX_WALL_MS) {
+        errors <- runnerDiagnostic(
+            "invalid-limit",
+            "maxWallMs must be positive and within the hard ceiling.",
+            "policy.maxWallMs"
+        );
+    };
+    when !runnerLimitValid(policy.maxCpuMs, RUNNER_MAX_CPU_MS) {
+        errors <- runnerDiagnostic(
+            "invalid-limit",
+            "maxCpuMs must be positive and within the hard ceiling.",
+            "policy.maxCpuMs"
+        );
+    };
+    when !runnerLimitValid(policy.maxMemoryBytes, RUNNER_MAX_MEMORY_BYTES) {
+        errors <- runnerDiagnostic(
+            "invalid-limit",
+            "maxMemoryBytes must be positive and within the hard ceiling.",
+            "policy.maxMemoryBytes"
+        );
+    };
+    when !runnerLimitValid(policy.maxStagingBytes, RUNNER_MAX_STAGING_BYTES) {
+        errors <- runnerDiagnostic(
+            "invalid-limit",
+            "maxStagingBytes must be positive and within the hard ceiling.",
+            "policy.maxStagingBytes"
+        );
+    };
+    when policy.allowedProfiles::Length == 0 {
+        errors <- runnerDiagnostic(
+            "no-trusted-profiles",
+            "Isolation policy needs at least one trusted tool profile.",
+            "policy.allowedProfiles"
+        );
+    };
+    let seenProfiles: List<String> = [];
+    foreach i in 0..policy.allowedProfiles::Length {
+        let profileId: String = policy.allowedProfiles[i];
+        when !runnerKnownProfileId(profileId) {
+            errors <- runnerDiagnostic(
+                "unknown-profile",
+                "A trusted profile id is not in the closed runner profile catalog.",
+                "policy.allowedProfiles[" + to_string(i) + "]"
+            );
+        };
+        when runnerStringListContains(seenProfiles, profileId) {
+            errors <- runnerDiagnostic(
+                "duplicate-profile",
+                "A trusted profile id cannot be repeated.",
+                "policy.allowedProfiles[" + to_string(i) + "]"
+            );
+        };
+        seenProfiles <- profileId;
+    };
+    term errors;
+};
+
+defn runnerRequestStructureErrors(request: RunnerRequest) -> List<Diagnostic> {
+    let errors: List<Diagnostic> = [];
+    when request.schema != RUNNER_PROTOCOL_VERSION {
+        errors <- runnerDiagnostic(
+            "unsupported-request-version",
+            "Runner protocol schema is not supported.",
+            "request.schema"
+        );
+    };
+    when !runnerValidIdentifier(request.jobId) {
+        errors <- runnerDiagnostic(
+            "invalid-job-id",
+            "A runner job id must be 1-64 letters, digits, hyphens or underscores.",
+            "request.jobId"
+        );
+    };
+    when !runnerKnownProfileId(request.profileId) {
+        errors <- runnerDiagnostic(
+            "unknown-profile",
+            "The requested trusted profile id is not known.",
+            "request.profileId"
+        );
+    };
+    when request.input::Length > RUNNER_MAX_INPUT_BYTES {
+        errors <- runnerDiagnostic(
+            "input-too-large",
+            "Request input exceeds the hard runner input ceiling.",
+            "request.input"
+        );
+    };
+    when request.stdin::Length > RUNNER_MAX_STDIN_BYTES {
+        errors <- runnerDiagnostic(
+            "stdin-too-large",
+            "Request stdin exceeds the hard runner stdin ceiling.",
+            "request.stdin"
+        );
+    };
+    when request.input::Length + request.stdin::Length > RUNNER_MAX_STAGING_BYTES {
+        errors <- runnerDiagnostic(
+            "staging-limit",
+            "Request input and stdin exceed the hard staging ceiling.",
+            "request.input"
+        );
+    };
+    when request.timeoutMs <= 0 || request.timeoutMs > RUNNER_MAX_WALL_MS {
+        errors <- runnerDiagnostic(
+            "timeout-limit",
+            "Request timeout must be positive and within the hard wall ceiling.",
+            "request.timeoutMs"
+        );
+    };
+    when request.maxOutputBytes <= 0 || request.maxOutputBytes > RUNNER_MAX_OUTPUT_BYTES {
+        errors <- runnerDiagnostic(
+            "output-limit",
+            "Request output cap must be positive and within the hard ceiling.",
+            "request.maxOutputBytes"
+        );
+    };
+    term errors;
+};
+
+defn runnerRequestValidation(
+    request: RunnerRequest,
+    policy: IsolationPolicy
+) -> List<Diagnostic> {
+    let errors: List<Diagnostic> = [];
+    let structural: List<Diagnostic> = runnerRequestStructureErrors(request);
+    foreach i in 0..structural::Length { errors <- structural[i]; };
+    when request.profileId::Length > 0
+        && runnerKnownProfileId(request.profileId)
+        && !runnerStringListContains(policy.allowedProfiles, request.profileId) {
+        errors <- runnerDiagnostic(
+            "profile-not-allowed",
+            "The requested profile is not allowed by this isolation policy.",
+            "request.profileId"
+        );
+    };
+    when request.input::Length > policy.maxInputBytes {
+        errors <- runnerDiagnostic(
+            "input-too-large",
+            "Request input exceeds the policy input limit.",
+            "request.input"
+        );
+    };
+    when request.stdin::Length > policy.maxStdinBytes {
+        errors <- runnerDiagnostic(
+            "stdin-too-large",
+            "Request stdin exceeds the policy stdin limit.",
+            "request.stdin"
+        );
+    };
+    when request.input::Length + request.stdin::Length > policy.maxStagingBytes {
+        errors <- runnerDiagnostic(
+            "staging-limit",
+            "Request input and stdin exceed the policy staging limit.",
+            "request.input"
+        );
+    };
+    when request.timeoutMs > 0 && request.timeoutMs > policy.maxWallMs {
+        errors <- runnerDiagnostic(
+            "timeout-limit",
+            "Request timeout exceeds the policy wall limit.",
+            "request.timeoutMs"
+        );
+    };
+    when request.maxOutputBytes > 0 && request.maxOutputBytes > policy.maxOutputBytes {
+        errors <- runnerDiagnostic(
+            "output-limit",
+            "Request output cap exceeds the policy output limit.",
+            "request.maxOutputBytes"
+        );
+    };
+    term errors;
+};
+
+// ── public contract ────────────────────────────────────────────────────────
+
+defn submit(
+    request: RunnerRequest,
+    policy: IsolationPolicy
+) -> Result<JobHandle, List<Diagnostic>> {
+    let policyErrors: List<Diagnostic> = runnerPolicyValidation(policy);
+    when policyErrors::Length > 0 { term Err(policyErrors); };
+    let requestErrors: List<Diagnostic> = runnerRequestValidation(request, policy);
+    when requestErrors::Length > 0 { term Err(requestErrors); };
+    term Ok(JobHandle {
+        protocol: RUNNER_PROTOCOL_VERSION,
+        jobId: request.jobId,
+        profileId: request.profileId,
+        stagingPath: "/work",
+        status: "accepted",
+        timeoutMs: request.timeoutMs,
+        maxOutputBytes: request.maxOutputBytes,
+    });
+};
+
+defn runnerCleanup(
+    handle: JobHandle,
+    status: String,
+    stagingRemoved: Bool,
+    processesStopped: Bool,
+    message: String
+) -> CleanupResult {
+    term CleanupResult {
+        protocol: RUNNER_PROTOCOL_VERSION,
+        jobId: handle.jobId,
+        status: status,
+        stagingRemoved: stagingRemoved,
+        processesStopped: processesStopped,
+        message: message,
+    };
+};
+
+defn cancel(handle: JobHandle) -> CleanupResult {
+    when handle.protocol != RUNNER_PROTOCOL_VERSION {
+        term runnerCleanup(
+            handle, "rejected", false, false, "unsupported-handle-version"
+        );
+    };
+    when !runnerValidIdentifier(handle.jobId) || handle.profileId::Length == 0
+        || handle.stagingPath::Length == 0 {
+        term runnerCleanup(handle, "rejected", false, false, "invalid-handle");
+    };
+    when handle.status == "accepted" || handle.status == "running" {
+        term runnerCleanup(
+            handle, "cancelled", true, true, "process tree stopped and staging removed"
+        );
+    };
+    when handle.status == "completed" || handle.status == "failed"
+        || handle.status == "timeout" || handle.status == "output-limit"
+        || handle.status == "cancelled" || handle.status == "cancelled-clean" {
+        term runnerCleanup(
+            handle, "already-cleaned", true, true, "job has no active resources"
+        );
+    };
+    term runnerCleanup(handle, "rejected", false, false, "invalid-handle-status");
+};
+
+// ── strict v1 request JSON ────────────────────────────────────────────────
+
+defn runnerQuote(text: String) -> String {
+    let encoded: Result<String, String> = json_stringify(StrVal(text));
+    term match encoded {
+        Ok(value) => value,
+        Err(_) => "\"\"",
+    };
+};
+
+defn runnerPairIndex(pairs: List<(String, JsonValue)>, key: String) -> Int {
+    foreach i in 0..pairs::Length {
+        when pairs[i].0 == key { term i; };
+    };
+    term 0 - 1;
+};
+
+defn runnerObjectFields(
+    value: JsonValue,
+    allowed: List<String>
+) -> Result<List<(String, JsonValue)>, Diagnostic> {
+    term match value {
+        Object(pairs) => {
+            foreach i in 0..pairs::Length {
+                let key: String = pairs[i].0;
+                let known: Bool = runnerStringListContains(allowed, key);
+                when !known {
+                    term Err(runnerDiagnostic(
+                        "invalid-protocol-shape",
+                        "Unexpected runner protocol field '" + key + "'.",
+                        key
+                    ));
+                };
+                foreach j in 0..i {
+                    when pairs[j].0 == key {
+                        term Err(runnerDiagnostic(
+                            "invalid-protocol-shape",
+                            "Duplicate runner protocol field '" + key + "'.",
+                            key
+                        ));
+                    };
+                };
+            };
+            Ok(pairs)
+        },
+        _ => Err(runnerDiagnostic(
+            "invalid-protocol-shape",
+            "Runner protocol payload is not an object.",
+            "request"
+        )),
+    };
+};
+
+defn runnerRequiredValue(
+    pairs: List<(String, JsonValue)>,
+    key: String
+) -> Result<JsonValue, Diagnostic> {
+    let index: Int = runnerPairIndex(pairs, key);
+    when index < 0 {
+        term Err(runnerDiagnostic(
+            "invalid-protocol-shape",
+            "Runner protocol field is missing '" + key + "'.",
+            key
+        ));
+    };
+    term Ok(pairs[index].1);
+};
+
+defn runnerRequiredString(
+    pairs: List<(String, JsonValue)>,
+    key: String
+) -> Result<String, Diagnostic> {
+    let found: Result<JsonValue, Diagnostic> = runnerRequiredValue(pairs, key);
+    let value: JsonValue = match found {
+        Ok(inner) => inner,
+        Err(error) => { term Err(error); },
+    };
+    term match value {
+        StrVal(text) => Ok(text),
+        _ => Err(runnerDiagnostic(
+            "invalid-protocol-shape",
+            "Runner protocol field '" + key + "' must be a string.",
+            key
+        )),
+    };
+};
+
+defn runnerRequiredInt(
+    pairs: List<(String, JsonValue)>,
+    key: String
+) -> Result<Int, Diagnostic> {
+    let found: Result<JsonValue, Diagnostic> = runnerRequiredValue(pairs, key);
+    let value: JsonValue = match found {
+        Ok(inner) => inner,
+        Err(error) => { term Err(error); },
+    };
+    term match value {
+        IntVal(number) => Ok(number),
+        _ => Err(runnerDiagnostic(
+            "invalid-protocol-shape",
+            "Runner protocol field '" + key + "' must be an integer.",
+            key
+        )),
+    };
+};
+
+defn encodeRequest(request: RunnerRequest) -> Result<String, List<Diagnostic>> {
+    let errors: List<Diagnostic> = runnerRequestStructureErrors(request);
+    when errors::Length > 0 { term Err(errors); };
+    term Ok("{\"schema\":" + to_string(request.schema)
+        + ",\"jobId\":" + runnerQuote(request.jobId)
+        + ",\"profileId\":" + runnerQuote(request.profileId)
+        + ",\"input\":" + runnerQuote(request.input)
+        + ",\"stdin\":" + runnerQuote(request.stdin)
+        + ",\"timeoutMs\":" + to_string(request.timeoutMs)
+        + ",\"maxOutputBytes\":" + to_string(request.maxOutputBytes) + "}");
+};
+
+defn decodeRequest(text: String) -> Result<RunnerRequest, List<Diagnostic>> {
+    let parsed: Result<JsonValue, String> = json_parse(text);
+    let value: JsonValue = match parsed {
+        Ok(inner) => inner,
+        Err(_) => {
+            term Err(runnerErrors(
+                "invalid-protocol-json",
+                "Runner protocol payload is not valid JSON.",
+                "request"
+            ));
+        },
+    };
+    let shape: Result<List<(String, JsonValue)>, Diagnostic> = runnerObjectFields(
+        value,
+        ["schema", "jobId", "profileId", "input", "stdin", "timeoutMs", "maxOutputBytes"]
+    );
+    let fields: List<(String, JsonValue)> = match shape {
+        Ok(inner) => inner,
+        Err(error) => { term Err([error]); },
+    };
+    let schema: Int = match runnerRequiredInt(fields, "schema") {
+        Ok(inner) => inner,
+        Err(error) => { term Err([error]); },
+    };
+    let jobId: String = match runnerRequiredString(fields, "jobId") {
+        Ok(inner) => inner,
+        Err(error) => { term Err([error]); },
+    };
+    let profileId: String = match runnerRequiredString(fields, "profileId") {
+        Ok(inner) => inner,
+        Err(error) => { term Err([error]); },
+    };
+    let input: String = match runnerRequiredString(fields, "input") {
+        Ok(inner) => inner,
+        Err(error) => { term Err([error]); },
+    };
+    let stdinText: String = match runnerRequiredString(fields, "stdin") {
+        Ok(inner) => inner,
+        Err(error) => { term Err([error]); },
+    };
+    let timeoutMs: Int = match runnerRequiredInt(fields, "timeoutMs") {
+        Ok(inner) => inner,
+        Err(error) => { term Err([error]); },
+    };
+    let maxOutputBytes: Int = match runnerRequiredInt(fields, "maxOutputBytes") {
+        Ok(inner) => inner,
+        Err(error) => { term Err([error]); },
+    };
+    let request: RunnerRequest = RunnerRequest {
+        schema: schema,
+        jobId: jobId,
+        profileId: profileId,
+        input: input,
+        stdin: stdinText,
+        timeoutMs: timeoutMs,
+        maxOutputBytes: maxOutputBytes,
+    };
+    let errors: List<Diagnostic> = runnerRequestStructureErrors(request);
+    when errors::Length > 0 { term Err(errors); };
+    term Ok(request);
+};
