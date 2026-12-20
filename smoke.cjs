@@ -2826,6 +2826,9 @@ async function academyWorkbench(page) {
     assert(!(await main.evaluate(el => el.classList.contains('theme-blueprint'))));
     assert.notEqual(await main.evaluate(el => getComputedStyle(el).backgroundColor), blueprintSurface);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.waitForFunction(
+        () => document.querySelector('.savePill b')?.textContent === 'Saved', undefined, { timeout: 15000 }
+    );
     await reloadPage(page, { guided: true });
     await waitTheme('theme-digital');
     assert.equal(await theme.inputValue(), '2');
