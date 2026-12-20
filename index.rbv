@@ -192,6 +192,10 @@ import {
     PaintCommand, PixelFixture, assessPixelLesson, lessonPalette, packPixelAttempt,
     paintLessonTile, pixelLessonScore, replayedAttempt, restorePixelAttempt
 } from "./lessons/pixels/lesson.bv";
+import {
+    ArcadeState, arcadeAttempt, arcadeAttemptReplayed, arcadeCue, arcadeImage, arcadePause, arcadeReplayMatches,
+    arcadeSavedScore, arcadeScore, arcadeStart, arcadeStep, restoreArcadeAttempt
+} from "./lessons/arcade/match.bv";
 import { TicketLedger, TicketSale } from "./lib/economy/ledger.bv";
 import {
     TicketLab,
@@ -804,12 +808,14 @@ let academyBest3: Int = 0;
 let academyBest4: Int = 0;
 let academyBest5: Int = 0;
 let academyBest6: Int = 0;
+let academyBest7: Int = 0;
 let academyUnlocked1: Bool = false;
 let academyUnlocked2: Bool = false;
 let academyUnlocked3: Bool = false;
 let academyUnlocked4: Bool = false;
 let academyUnlocked5: Bool = false;
 let academyUnlocked6: Bool = false;
+let academyUnlocked7: Bool = false;
 let academyStars0: String = "☆☆☆";
 let academyStars1: String = "☆☆☆";
 let academyStars2: String = "☆☆☆";
@@ -817,6 +823,7 @@ let academyStars3: String = "☆☆☆";
 let academyStars4: String = "☆☆☆";
 let academyStars5: String = "☆☆☆";
 let academyStars6: String = "☆☆☆";
+let academyStars7: String = "☆☆☆";
 
 // ACA-003: Inventory lab root state stays primitive for the reactive view.
 let inventoryRecordInput: String = "7";
@@ -869,6 +876,14 @@ let academyPixelHash: String = "";
 let academyPixelSelected: String = "";
 let academyPixelNotice: String = "";
 let academyPixelReplayed: Bool = false;
+
+let arcadeState: ArcadeState = arcadeStart(1);
+let arcadeFrame: String = "";
+let arcadeSound: String = "";
+let arcadeInfo: String = "";
+let arcadeNotice: String = "";
+let arcadeReplayed: Bool = false;
+let arcadePaused: Bool = false;
 
 // Source comes from fixed templates, decimal operands and alphanumeric names.
 // Encode every line break and assembler # before binding the download URL.
@@ -4478,8 +4493,88 @@ txn inventory_check_attempt [true][count >= 0] {
     term;
 };
 
+txn arcade_refresh [academyIndex == 7][academyCurrentStars >= 0 && academyCurrentStars <= 3] {
+    let assignment: AcademyAssignment = assignmentAt(7);
+    let game: ArcadeState = arcadeState;
+    arcadeFrame = arcadeImage(game);
+    arcadeInfo = "Tick " + to_string(game.tick) + " / 24 · Score " + to_string(game.score);
+    arcadePaused = game.paused;
+    academyCriterion0 = assignment.criterion0;
+    academyCriterion1 = assignment.criterion1;
+    academyCriterion2 = assignment.criterion2;
+    academyCriterion0Met = game.score > 0;
+    academyCriterion1Met = game.score > 0 && game.tick <= 4;
+    academyCriterion2Met = arcadeReplayed;
+    academyCurrentStars = arcadeScore(game, arcadeReplayed);
+    academyStarsText = starText(academyCurrentStars);
+    academyFailure = "";
+    term;
+};
+
+txn arcade_reset [academyIndex == 7][arcadeReplayed == false] {
+    arcadeState = arcadeStart(1);
+    arcadeSound = "";
+    arcadeReplayed = false;
+    arcadeNotice = "Move one tile per tick, or wait.";
+    arcade_refresh();
+    term;
+};
+
+txn arcade_move(n: Int) [academyIndex == 7][count >= 0] {
+    let prior: ArcadeState = arcadeState;
+    arcadeState = arcadeStep(prior, n);
+    let next: ArcadeState = arcadeState;
+    when prior.paused { arcadeNotice = "Paused. Resume to move."; };
+    when next.tick > prior.tick {
+        arcadeNotice = "";
+        when next.score > 0 {
+            arcadeSound = arcadeCue(next);
+            arcadeNotice = "Target caught. Replay the match to compare both frame rates.";
+        };
+        when next.score == 0 && next.tick == 24 { arcadeNotice = "Round over. Reset to try again."; };
+    };
+    arcade_refresh();
+    term;
+};
+
+txn arcade_pause [academyIndex == 7][count >= 0] {
+    arcadeState = arcadePause(arcadeState);
+    let game: ArcadeState = arcadeState;
+    arcadeNotice = match game.paused { true => "Paused.", false => "Resumed." };
+    arcade_refresh();
+    term;
+};
+
+txn arcade_replay [academyIndex == 7][count >= 0] {
+    arcadeReplayed = arcadeReplayMatches(arcadeState);
+    arcadeNotice = match arcadeReplayed {
+        true => "Replay matched every tick at 30 and 60 FPS.",
+        false => "Catch the target before checking replay.",
+    };
+    arcade_refresh();
+    term;
+};
+
+txn arcade_save [academyIndex == 7][academyCurrentStars <= 3] {
+    let target: Int = 0;
+    let version: Int = academyVersion();
+    let record: String = arcadeAttempt(arcadeState, arcadeReplayed);
+    when record::Length > 0 && academyCurrentStars > 0 {
+        target = savedAttemptSlot("arcade", version, record);
+        when target == 0 {
+            let slot: Int = nextAttemptSlot("arcade", version);
+            when slot > 0 && local_set(academyAttemptKey("arcade", version, slot), record) { target = slot; };
+        };
+    };
+    sync_attempt_view();
+    academyNotice = "Not saved · catch the target first.";
+    when academyCurrentStars > 0 && target == 0 { academyNotice = "Attempt could not be saved."; };
+    when target > 0 { academyNotice = "Saved attempt #" + to_string(target) + " · " + academyStarsText + "."; };
+    term;
+};
+
 defn labAssignment(id: String) -> Bool {
-    term id == "inventory" || id == "tickets" || id == "pixels";
+    term id == "inventory" || id == "tickets" || id == "pixels" || id == "arcade";
 };
 
 txn academy_pixel_refresh [academyIndex == 6][academyCurrentStars >= 0 && academyCurrentStars <= 3] {
@@ -4577,7 +4672,8 @@ txn academy_pixel_save [academyIndex == 6][academyCurrentStars <= 3] {
 defn academyLabScore(assignmentId: String, text: String) -> Int {
     when assignmentId == "inventory" { term inventorySavedScore(text); };
     when assignmentId == "tickets" { term ticketLabScore(restoreTicketLab(text)); };
-    term pixelLessonScore(restorePixelAttempt(text), replayedAttempt(text));
+    when assignmentId == "pixels" { term pixelLessonScore(restorePixelAttempt(text), replayedAttempt(text)); };
+    term arcadeSavedScore(text);
 };
 
 txn ticket_refresh_result [true][academyCurrentStars >= 0 && academyCurrentStars <= 3] {
@@ -4792,12 +4888,14 @@ txn sync_stage_map [true][count >= 0] {
     academyStars4 = starText(academyBest4);
     academyStars5 = starText(academyBest5);
     academyStars6 = starText(academyBest6);
+    academyStars7 = starText(academyBest7);
     academyUnlocked1 = academyBest0 >= unlockStars();
     academyUnlocked2 = academyBest1 >= unlockStars();
     academyUnlocked3 = academyBest2 >= unlockStars();
     academyUnlocked4 = academyBest3 >= unlockStars();
     academyUnlocked5 = academyBest4 >= unlockStars();
     academyUnlocked6 = academyBest5 >= unlockStars();
+    academyUnlocked7 = academyBest6 >= unlockStars();
     term;
 };
 
@@ -4808,6 +4906,7 @@ txn refresh_academy_result [true][count >= 0] {
     };
     when current.id == "tickets" { ticket_refresh_result(); };
     when current.id == "pixels" { academy_pixel_refresh(); };
+    when current.id == "arcade" { arcade_refresh(); };
     when !labAssignment(current.id) {
         let result: AcademyResult = evaluateAttempt(current.id, current.version, documents[0]);
         academyCurrentStars = result.stars;
@@ -4836,6 +4935,7 @@ txn sync_attempt_view [true][count >= 0] {
     when academyIndex == 4 { academyBest4 = stats.bestStars; };
     when academyIndex == 5 { academyBest5 = stats.bestStars; };
     when academyIndex == 6 { academyBest6 = stats.bestStars; };
+    when academyIndex == 7 { academyBest7 = stats.bestStars; };
     let rows: List<AcademyAttemptRow> = buildAcademyAttemptRows(
         current.id, current.version, stats.bestSlot
     );
@@ -4893,6 +4993,8 @@ txn sync_academy_progress [true][count >= 0] {
     academyBest5 = ticketStats.bestStars;
     let pixelStats: AttemptStats = attemptStats("pixels", version);
     academyBest6 = pixelStats.bestStars;
+    let arcadeStats: AttemptStats = attemptStats("arcade", version);
+    academyBest7 = arcadeStats.bestStars;
     sync_stage_map();
     let preferred: String = local_get(academySelectedKey(), "");
     let chosen: Int = assignmentIndexById(preferred);
@@ -4903,6 +5005,7 @@ txn sync_academy_progress [true][count >= 0] {
     when chosen == 4 && !academyUnlocked4 { chosen = 0; };
     when chosen == 5 && !academyUnlocked5 { chosen = 0; };
     when chosen == 6 && !academyUnlocked6 { chosen = 0; };
+    when chosen == 7 && !academyUnlocked7 { chosen = 0; };
     academyIndex = chosen;
     academyFixtureIndex = 0;
     sync_academy_stage();
@@ -4919,6 +5022,7 @@ txn choose_assignment(n: Int) [true][count >= 0] {
         when n == 4 { unlocked = academyUnlocked4; };
         when n == 5 { unlocked = academyUnlocked5; };
         when n == 6 { unlocked = academyUnlocked6; };
+        when n == 7 { unlocked = academyUnlocked7; };
         when unlocked {
             academyIndex = n;
             academyFixtureIndex = 0;
@@ -4928,6 +5032,7 @@ txn choose_assignment(n: Int) [true][count >= 0] {
                 ticket_price("42");
             };
             when n == 6 { academy_pixel_clear(); };
+            when n == 7 { arcade_reset(); };
             let current: AcademyAssignment = assignmentAt(n);
             local_set(academySelectedKey(), current.id);
             sync_academy_stage();
@@ -4967,6 +5072,7 @@ txn check_academy [true][count >= 0] {
     };
     when current.id == "tickets" { ticket_check_attempt(); };
     when current.id == "pixels" { academy_pixel_save(); };
+    when current.id == "arcade" { arcade_save(); };
     when !labAssignment(current.id) {
         check_program_academy();
     };
@@ -5050,6 +5156,19 @@ txn load_attempt(seat: Int) [true][count >= 0] {
             academyPixelSelected = "";
             academyPixelNotice = "";
             academy_pixel_refresh();
+            academyNotice = "Reopened attempt #" + to_string(seat) + ".";
+        };
+    };
+    when current.id == "arcade" {
+        let saved: String = local_get(academyAttemptKey(current.id, current.version, seat), "");
+        let restored: ArcadeState = restoreArcadeAttempt(saved);
+        academyNotice = "That saved attempt is no longer available.";
+        when restored.score > 0 {
+            arcadeState = restored;
+            arcadeSound = "";
+            arcadeReplayed = arcadeAttemptReplayed(saved) && arcadeReplayMatches(restored);
+            arcadeNotice = "Match restored.";
+            arcade_refresh();
             academyNotice = "Reopened attempt #" + to_string(seat) + ".";
         };
     };
@@ -6424,6 +6543,7 @@ hold true { reside; };
 <button id="stage4" type="button" b-on:click="choose_assignment(4)" b-class="{ 'chosen': academyIndex == 4, 'locked': academyUnlocked4 == false }"><span class="stageNo">05</span><span class="stageCopy"><b>Inventory</b><small b-text="academyStars4"></small></span></button>
 <button id="stage5" type="button" b-on:click="choose_assignment(5)" b-class="{ 'chosen': academyIndex == 5, 'locked': academyUnlocked5 == false }"><span class="stageNo">06</span><span class="stageCopy"><b>Tickets</b><small b-text="academyStars5"></small></span></button>
 <button id="stage6" type="button" b-on:click="choose_assignment(6)" b-class="{ 'chosen': academyIndex == 6, 'locked': academyUnlocked6 == false }"><span class="stageNo">07</span><span class="stageCopy"><b>Pixels</b><small b-text="academyStars6"></small></span></button>
+<button id="stage7" type="button" b-on:click="choose_assignment(7)" b-class="{ 'chosen': academyIndex == 7, 'locked': academyUnlocked7 == false }"><span class="stageNo">08</span><span class="stageCopy"><b>Arcade</b><small b-text="academyStars7"></small></span></button>
 </nav>
 <div class="academyJob">
 <div class="jobHead"><b>Criteria</b><small b-text="academyNextRequirement"></small></div>
@@ -6522,6 +6642,28 @@ hold true { reside; };
 <button id="runwayClear" type="button" b-on:click="academy_pixel_clear">Clear canvas</button>
 </div>
 <div id="academyPixelNotice" role="status" b-text="academyPixelNotice"></div>
+</div>
+<div class="inventoryLab" id="arcadeLab" b-show="academyIndex == 7">
+<div class="jobHead"><b>Grid catch</b><small id="arcadeInfo" b-text="arcadeInfo"></small></div>
+<div class="pixelGrid arcadeGrid">
+<img class="pixelImage" id="arcadeFrame" b-attr="src: arcadeFrame" alt="Teal player and amber target on a four-by-four grid">
+</div>
+<div class="inventoryActions" role="group" aria-label="Move one tick">
+<button id="arcadeUp" type="button" b-on:click="arcade_move(1)">Up</button>
+<button type="button" b-on:click="arcade_move(2)">Down</button>
+<button type="button" b-on:click="arcade_move(3)">Left</button>
+<button type="button" b-on:click="arcade_move(4)">Right</button>
+<button type="button" b-on:click="arcade_move(0)">Wait</button>
+</div>
+<div class="inventoryActions">
+<button id="arcadePause" type="button" b-on:click="arcade_pause"><span b-hide="arcadePaused">Pause</span><span b-show="arcadePaused">Resume</span></button>
+<button id="arcadeReplay" type="button" b-on:click="arcade_replay">Compare replay</button>
+<button id="arcadeReset" type="button" b-on:click="arcade_reset">Reset</button>
+</div>
+<div id="arcadeNotice" role="status" b-text="arcadeNotice"></div>
+<div b-show="arcadeSound != ''"><small>Catch sound preview</small>
+<audio id="arcadeSound" controls preload="none" b-attr="src: arcadeSound"></audio>
+</div>
 </div>
 <div class="academyResult" role="status">
 <div class="resultHead"><strong id="academyStars" b-text="academyStarsText"></strong><small id="academyBest" b-text="academyBestText"></small></div>
@@ -7337,6 +7479,7 @@ main:not(.studio) .stack{display:contents}
 width:min(100%,240px);margin:8px 0;
 background:repeating-conic-gradient(#2c3640 0% 25%,#202831 0% 50%) 0 0/14px 14px}
 .pixelImage{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated;pointer-events:none}
+.arcadeGrid{aspect-ratio:1}
 .pixelCell{position:relative;min-width:0}
 .pixelTile{display:block;width:100%;aspect-ratio:1;padding:0;min-height:0;border:1px solid #536169;
 border-radius:0;background:transparent;overflow:hidden}

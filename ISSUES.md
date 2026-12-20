@@ -201,10 +201,12 @@ A single string replacement encoded only the first newline. The RBV download bui
 
 Observed during GFX-001 with Briev `08e9211b6394d947cdc6b77541d7d1b0abfa22e4`,
 release SHA-256 `cf2121299b5cd55a6f0675b5425f528d421a63c21e2f4e4df7427428e081402b`,
-and Chromium on Linux. These are local tracked findings. The closing tests
+and Chromium on Linux. The closing tests
 below distinguish related symptoms before assigning one upstream cause.
 
 ### GAP-2026-12-20-01 · Projected aggregate Result payload emits invalid wasm32 IR
+
+- **GitHub:** [#331](https://github.com/Randozart/briev-lang/issues/331)
 
 - **Reproduction:** build an RBV entry point importing `machineWriteFrame`
   and calling it from a transaction's reachable drawing path. It matches
@@ -222,6 +224,8 @@ below distinguish related symptoms before assigning one upstream cause.
 
 ### GAP-2026-12-20-02 · Opening the hosted machine traps through an aggregate result in RBV
 
+- **GitHub:** [#332](https://github.com/Randozart/briev-lang/issues/332)
+
 - **Reproduction:** from RBV initialization, call a helper constructing a v1
   `DeviceManifest` for a 4×4 RGBA8888 framebuffer with stride 20, input
   enabled, and seed 1. Call `unwrap(openMachine(manifest, machineDefaultLimits()))`
@@ -236,6 +240,8 @@ below distinguish related symptoms before assigning one upstream cause.
   a valid frame write and an out-of-range request.
 
 ### GAP-2026-12-20-03 · Per-item dynamic styling is unavailable in generated b-each rows
+
+- **GitHub:** [#333](https://github.com/Randozart/briev-lang/issues/333)
 
 - **Reproduction:** bind `b-style="background-color: tile.color"` and
   `b-attr="aria-label: tile.label"` on descendants of a typed

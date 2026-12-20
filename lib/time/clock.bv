@@ -1,0 +1,59 @@
+// A wall millisecond contributes rate units. A simulation tick consumes 1000
+// units. Accepted unpaid units remain in the clock until drained.
+struct FixedClock {
+    rate: Int;
+    tick: Int;
+    debt: Int;
+    paused: Bool;
+};
+
+struct ClockAdvance {
+    clock: FixedClock;
+    due: Int;
+    remainder: Int;
+    status: String;
+};
+
+defn fixedClock(rate: Int) -> FixedClock {
+    term FixedClock { rate: rate, tick: 0, debt: 0, paused: false };
+};
+
+defn pauseClock(clock: FixedClock, paused: Bool) -> FixedClock {
+    term FixedClock { rate: clock.rate, tick: clock.tick, debt: clock.debt, paused: paused };
+};
+
+defn clockAdvance(clock: FixedClock, due: Int, debt: Int, status: String) -> ClockAdvance {
+    let next: FixedClock = FixedClock {
+        rate: clock.rate, tick: clock.tick + due, debt: debt, paused: clock.paused,
+    };
+    term ClockAdvance { clock: next, due: due, remainder: debt % 1000, status: status };
+};
+
+defn advanceTime(clock: FixedClock, elapsed: Int, budget: Int) -> ClockAdvance {
+    when clock.rate < 1 || clock.rate > 240 || clock.tick < 0 || clock.tick > 1000000
+        || clock.debt < 0 || clock.debt > 240000000 || elapsed < 0 || budget < 1 || budget > 240 {
+        term clockAdvance(clock, 0, clock.debt, "invalid-clock-input");
+    };
+    when clock.paused { term clockAdvance(clock, 0, clock.debt, "paused"); };
+    // A caller can retry an excessive elapsed interval in smaller pieces.
+    when elapsed > (240000000 - clock.debt) / clock.rate {
+        term clockAdvance(clock, 0, clock.debt, "elapsed-limit");
+    };
+    let units: Int = clock.debt + elapsed * clock.rate;
+    let due: Int = units / 1000;
+    when due > budget { due = budget; };
+    let remainingTicks: Int = 1000000 - clock.tick;
+    when due > remainingTicks { due = remainingTicks; };
+    let rest: Int = units - due * 1000;
+    when clock.tick + due == 1000000 { term clockAdvance(clock, due, rest, "tick-limit"); };
+    when rest >= 1000 { term clockAdvance(clock, due, rest, "overloaded"); };
+    term clockAdvance(clock, due, rest, "ready");
+};
+
+defn stepClock(clock: FixedClock) -> ClockAdvance {
+    when !clock.paused { term clockAdvance(clock, 0, clock.debt, "pause-required"); };
+    when clock.tick >= 1000000 { term clockAdvance(clock, 0, clock.debt, "tick-limit"); };
+    let debt: Int = clock.debt;
+    when debt >= 1000 { debt -= 1000; };
+    term clockAdvance(clock, 1, debt, "stepped");
+};

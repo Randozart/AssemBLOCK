@@ -1182,3 +1182,39 @@ Checks — full build, 241 Briev tests and 16 isolation tests passed. The full C
 Evidence — private ACA-005 test logs and source-bound checks.
 Blockers — none.
 Next — TIME-001 fixed-tick scheduler.
+
+## TIME-001 · active · 2026-12-20T14:46:31+01:00 · codex
+
+Baseline and plan — `9447a90`; [scheduler, audio and Arcade plan](../plans/2026-12-20-144631-fixed-tick-audio-arcade.md).
+Scope — fixed-tick clock and dependent Arcade components.
+Checks — pending.
+Evidence — repository suites and private execution logs.
+Blockers — none.
+Next — implement and verify the integer clock.
+
+## TIME-001 · done · 2026-12-20T15:07:48+01:00 · codex
+
+Baseline and plan — `9447a90`; [scheduler, audio and Arcade plan](../plans/2026-12-20-144631-fixed-tick-audio-arcade.md).
+Behavior — bounded integer clock, tick-indexed PCM and Academy Grid Catch with pause, save and replay. Live buttons advance one tick and the catch emits an optional WAV resource. Native playback remains user-controlled.
+Checks — full build, 245 Briev tests and 16 isolation tests passed. A first smoke pass timed out in the existing stack lab. The unchanged standalone Chromium/QEMU repeat passed completely, including the Arcade stage, 20 legacy fixtures and 38 QEMU runs.
+Evidence — private Arcade logs and source-bound checks; three OpenCode Go DeepSeek design briefs, verified independently.
+Blockers — none.
+Next — MATH-001, Numerical library.
+
+## AUDIO-001 · done · 2026-12-20T15:07:48+01:00 · codex
+
+Baseline and plan — `9447a90`; [scheduler, audio and Arcade plan](../plans/2026-12-20-144631-fixed-tick-audio-arcade.md).
+Behavior — bounded integer clock, tick-indexed PCM and Academy Grid Catch with pause, save and replay. Live buttons advance one tick and the catch emits an optional WAV resource. Native playback remains user-controlled.
+Checks — full build, 245 Briev tests and 16 isolation tests passed. A first smoke pass timed out in the existing stack lab. The unchanged standalone Chromium/QEMU repeat passed completely, including the Arcade stage, 20 legacy fixtures and 38 QEMU runs.
+Evidence — private Arcade logs and source-bound checks; three OpenCode Go DeepSeek design briefs, verified independently.
+Blockers — none.
+Next — MATH-001, Numerical library.
+
+## ACA-006 · done · 2026-12-20T15:07:48+01:00 · codex
+
+Baseline and plan — `9447a90`; [scheduler, audio and Arcade plan](../plans/2026-12-20-144631-fixed-tick-audio-arcade.md).
+Behavior — bounded integer clock, tick-indexed PCM and Academy Grid Catch with pause, save and replay. Live buttons advance one tick and the catch emits an optional WAV resource. Native playback remains user-controlled.
+Checks — full build, 245 Briev tests and 16 isolation tests passed. A first smoke pass timed out in the existing stack lab. The unchanged standalone Chromium/QEMU repeat passed completely, including the Arcade stage, 20 legacy fixtures and 38 QEMU runs.
+Evidence — private Arcade logs and source-bound checks; three OpenCode Go DeepSeek design briefs, verified independently.
+Blockers — none.
+Next — MATH-001, Numerical library.

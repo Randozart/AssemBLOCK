@@ -173,3 +173,9 @@ Added Academy's Pixel Editor with a runway painting fixture, raw RGBA
 inspection, keyboard and touch interaction, and replayable saved attempts.
 Recorded the Wasm aggregate-result and keyed-row presentation limitations
 in the implementation issue log.
+
+## 2026-12-20
+
+Added the fixed-tick scheduler, deterministic mono PCM mixing, and Academy
+Grid Catch with pause, replay checkpoints and a user-controlled catch sound.
+Linked the three Briev compiler findings to their GitHub issues.

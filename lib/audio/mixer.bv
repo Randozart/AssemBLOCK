@@ -1,0 +1,90 @@
+// Tick-indexed, one-channel signed PCM. Presentation state is caller-owned.
+struct AudioVoice {
+    tick: Int;
+    length: Int;
+    level: Int;
+    period: Int;
+};
+
+struct AudioSpan {
+    start: Int;
+    end: Int;
+    tickHz: Int;
+};
+
+struct AudioMix {
+    ok: Bool;
+    samples: List<Int>;
+    cursor: Int;
+    clipped: Int;
+};
+
+struct AudioGate {
+    active: Bool;
+    deviceReady: Bool;
+    replaying: Bool;
+    playedThrough: Int;
+};
+
+struct AudioOutput {
+    gate: AudioGate;
+    start: Int;
+    count: Int;
+};
+
+defn sampleAtTick(tick: Int, hz: Int, rate: Int) -> Int {
+    term (tick / hz) * rate + (tick % hz) * rate / hz;
+};
+
+defn voiceValid(voice: AudioVoice) -> Bool {
+    term voice.tick >= 0 && voice.tick <= 10000 && voice.length > 0 && voice.length <= 10000
+        && voice.level >= -32768 && voice.level <= 32767 && voice.period >= 1 && voice.period <= 48000;
+};
+
+defn voiceSample(voice: AudioVoice, sample: Int, hz: Int, rate: Int) -> Int {
+    let from: Int = sampleAtTick(voice.tick, hz, rate);
+    let to: Int = sampleAtTick(voice.tick + voice.length, hz, rate);
+    when sample < from || sample >= to { term 0; };
+    when ((sample - from) / voice.period) % 2 == 0 { term voice.level; };
+    term 0 - voice.level;
+};
+
+defn mix(voices: List<AudioVoice>, span: AudioSpan, rate: Int) -> AudioMix {
+    let samples: List<Int> = [];
+    let invalid: AudioMix = AudioMix { ok: false, samples: samples, cursor: 0, clipped: 0 };
+    when rate < 1 || rate > 48000 || span.tickHz < 1 || span.tickHz > 240
+        || span.start < 0 || span.end < span.start || span.end > 10000 || voices::Length > 16 {
+        term invalid;
+    };
+    let start: Int = sampleAtTick(span.start, span.tickHz, rate);
+    let end: Int = sampleAtTick(span.end, span.tickHz, rate);
+    when end - start > 48000 { term invalid; };
+    foreach voice in voices {
+        when !voiceValid(voice) { term invalid; };
+    };
+    let clipped: Int = 0;
+    foreach i in start..end {
+        let sum: Int = 0;
+        foreach voice in voices { sum += voiceSample(voice, i, span.tickHz, rate); };
+        when sum > 32767 { sum = 32767; clipped += 1; };
+        when sum < -32768 { sum = -32768; clipped += 1; };
+        samples <- sum;
+    };
+    term AudioMix { ok: true, samples: samples, cursor: end, clipped: clipped };
+};
+
+// Advance the host output watermark only when emitting fresh PCM. Replay,
+// missing devices and pre-activation never alter simulation or mix output.
+defn audioOutput(gate: AudioGate, mixed: AudioMix) -> AudioOutput {
+    let samples: List<Int> = mixed.samples;
+    let start: Int = mixed.cursor - samples::Length;
+    when !mixed.ok || !gate.active || !gate.deviceReady || gate.replaying || mixed.cursor <= gate.playedThrough {
+        term AudioOutput { gate: gate, start: 0, count: 0 };
+    };
+    let first: Int = start;
+    when first < gate.playedThrough { first = gate.playedThrough; };
+    let next: AudioGate = AudioGate {
+        active: gate.active, deviceReady: gate.deviceReady, replaying: gate.replaying, playedThrough: mixed.cursor,
+    };
+    term AudioOutput { gate: next, start: first - start, count: mixed.cursor - first };
+};

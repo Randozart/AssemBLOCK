@@ -3318,6 +3318,35 @@ async function academyCampaign(page) {
     await page.setViewportSize({ width: 390, height: 844 });
     console.log('Passed ACA-005 exact runway image, inspection, keyboard/touch parity and saved replay');
 
+    await click('stage7');
+    await waitTitle('Arcade project: grid catch');
+    await click('arcadeUp');
+    await click('arcadePause');
+    await click('arcadeUp');
+    assert.match(await text('#arcadeInfo'), /Tick 1 \/ 24 · Score 0/);
+    await click('arcadePause');
+    await click('arcadeUp');
+    await click('arcadeUp');
+    assert.match(await text('#arcadeInfo'), /Tick 3 \/ 24 · Score 1/);
+    await click('arcadeUp');
+    assert.match(await text('#arcadeInfo'), /Tick 3 \/ 24 · Score 1/);
+    const sound = await page.locator('#arcadeSound').getAttribute('src');
+    assert.match(sound, /^data:audio\/wav,RIFF/);
+    assert.equal(Buffer.from(sound.split(',')[1].replace(/%([0-9A-F]{2})/g,
+        (_, hex) => String.fromCharCode(parseInt(hex, 16))), 'latin1').readUInt32LE(40), 1600);
+    await click('arcadeReplay');
+    assert.match(await text('#arcadeNotice'), /30 and 60 FPS/);
+    assert(await page.locator('#arcadeSound').evaluate(el => el.paused));
+    await click('checkAcademy');
+    await waitStars('★★★');
+    await waitBest('Best: ★★★');
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await waitTitle('Arcade project: grid catch');
+    await page.locator('.attemptBtn').first().click();
+    await waitStars('★★★');
+    assert.match(await text('#arcadeInfo'), /Tick 3 \/ 24 · Score 1/);
+    console.log('Passed ACA-006 pause, collision, optional PCM cue, replay parity and saved match');
+
     // A fresh browser import of a correct project shows the provisional result but
     // cannot award best stars or unlock a stage without an Academy check/attempt.
     await freshPage(page);

@@ -1,0 +1,70 @@
+import { FixedClock, ClockAdvance, advanceTime, fixedClock, pauseClock, stepClock } from "../lib/time/clock.bv";
+import { AudioGate, AudioMix, AudioOutput, AudioSpan, AudioVoice, audioOutput, mix } from "../lib/audio/mixer.bv";
+import {
+    ArcadeState, MatchReplay, arcadeAudio, arcadePause, arcadeReplayMatches,
+    arcadeSavedScore, arcadeStart, arcadeStep, playMatch
+} from "../lessons/arcade/match.bv";
+
+test clock_preserves_backlog_and_pause_freezes_elapsed {
+    let first: ClockAdvance = advanceTime(fixedClock(60), 1000, 4);
+    expect first.due == 4 && first.clock.debt == 56000 && first.status == "overloaded";
+    let paused: FixedClock = pauseClock(first.clock, true);
+    let wait: ClockAdvance = advanceTime(paused, 1000000000, 4);
+    expect wait.due == 0 && wait.clock.debt == 56000 && wait.status == "paused";
+    let stepped: ClockAdvance = stepClock(wait.clock);
+    expect stepped.due == 1 && stepped.clock.tick == 5 && stepped.clock.debt == 55000;
+    let resumed: ClockAdvance = advanceTime(pauseClock(stepped.clock, false), 0, 60);
+    expect resumed.clock.tick == 60 && resumed.clock.debt == 0;
+    let rejected: ClockAdvance = advanceTime(resumed.clock, 1000000000, 10);
+    expect rejected.status == "elapsed-limit" && rejected.clock.tick == 60;
+};
+
+test audio_two_voices_clip_after_summing_and_split_ranges_keep_sample_count {
+    let voices: List<AudioVoice> = [
+        AudioVoice { tick: 0, length: 1, level: 20000, period: 1 },
+        AudioVoice { tick: 0, length: 1, level: 20000, period: 1 }
+    ];
+    let mixed: AudioMix = mix(voices, AudioSpan { start: 0, end: 1, tickHz: 10 }, 40);
+    expect mixed.ok && mixed.cursor == 4 && mixed.clipped == 4;
+    expect mixed.samples[0] == 32767 && mixed.samples[1] == -32768;
+    expect mixed.samples[2] == 32767 && mixed.samples[3] == -32768;
+    let a: AudioMix = mix([], AudioSpan { start: 0, end: 1, tickHz: 60 }, 8000);
+    let b: AudioMix = mix([], AudioSpan { start: 1, end: 2, tickHz: 60 }, 8000);
+    let all: AudioMix = mix([], AudioSpan { start: 0, end: 2, tickHz: 60 }, 8000);
+    expect a.samples::Length == 133 && b.samples::Length == 133 && all.samples::Length == 266;
+    expect !mix(voices, AudioSpan { start: 0, end: 10000, tickHz: 1 }, 48000).ok;
+};
+
+test audio_activation_device_and_replay_gate_never_reissues_played_samples {
+    let mixed: AudioMix = mix([], AudioSpan { start: 0, end: 1, tickHz: 10 }, 40);
+    let inactive: AudioGate = AudioGate { active: false, deviceReady: true, replaying: false, playedThrough: 0 };
+    expect audioOutput(inactive, mixed).count == 0;
+    let absent: AudioGate = AudioGate { active: true, deviceReady: false, replaying: false, playedThrough: 0 };
+    expect audioOutput(absent, mixed).count == 0;
+    let ready: AudioGate = AudioGate { active: true, deviceReady: true, replaying: false, playedThrough: 0 };
+    let output: AudioOutput = audioOutput(ready, mixed);
+    expect output.count == 4 && output.gate.playedThrough == 4;
+    expect audioOutput(output.gate, mixed).count == 0;
+    let replay: AudioGate = AudioGate { active: true, deviceReady: true, replaying: true, playedThrough: 4 };
+    expect audioOutput(replay, mixed).count == 0;
+};
+
+test arcade_pause_resume_collision_and_presentation_parity {
+    let running: ArcadeState = arcadeStep(arcadeStart(1), 1);
+    let paused: ArcadeState = arcadePause(running);
+    let blocked: ArcadeState = arcadeStep(paused, 1);
+    expect blocked.tick == 1 && blocked.player == 9 && blocked.recording::Length == 1;
+    let resumed: ArcadeState = arcadePause(blocked);
+    let hit: ArcadeState = arcadeStep(arcadeStep(resumed, 1), 1);
+    expect hit.score == 1 && hit.hitTick == 2 && hit.tick == 3;
+    expect arcadeStep(hit, 0).tick == 3 && arcadeStep(hit, 0).score == 1;
+    expect arcadeReplayMatches(hit);
+    expect arcadeSavedScore("r111") == 3;
+    expect arcadeSavedScore("r1111") == 0;
+    let at30: MatchReplay = playMatch(1, [1, 1, 1], 30);
+    let at60: MatchReplay = playMatch(1, [1, 1, 1], 60);
+    expect at30.checkpoints::Length == 3 && at60.checkpoints::Length == 3;
+    expect at30.checkpoints[0] == 25 && at60.checkpoints[2] == 273;
+    let audio: AudioMix = arcadeAudio(hit);
+    expect audio.ok && audio.cursor == 2400 && audio.samples[1599] == 0 && audio.samples[1600] == 12000;
+};

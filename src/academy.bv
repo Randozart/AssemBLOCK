@@ -55,7 +55,7 @@ import { StackMachine, newStackMachine } from "./stack.bv";
 import { AccessProfile, accessProfile } from "./profiles.bv";
 
 const ACADEMY_VERSION: Int = 1;
-const ACADEMY_ASSIGNMENT_COUNT: Int = 7;
+const ACADEMY_ASSIGNMENT_COUNT: Int = 8;
 const UNLOCK_STARS: Int = 2;
 const MAX_ATTEMPTS: Int = 8;
 
@@ -241,6 +241,18 @@ defn assignmentAt(index: Int) -> AcademyAssignment {
             compactSteps: 4,
         };
     };
+    when index == 7 {
+        term AcademyAssignment {
+            id: "arcade", version: ACADEMY_VERSION, title: "Arcade project: grid catch",
+            category: "Timing project",
+            prompt: "Catch the amber target before the 24-tick round ends.",
+            hint: "Each movement advances one simulation tick. The target moves every four ticks.",
+            criterion0: "Catch the amber target",
+            criterion1: "Catch it within four ticks",
+            criterion2: "Replay with matching 30 and 60 FPS checkpoints",
+            compactSteps: 4,
+        };
+    };
     term emptyAssignment();
 };
 
@@ -253,6 +265,7 @@ defn assignmentById(id: String) -> AcademyAssignment {
         "inventory" => assignmentAt(4),
         "tickets" => assignmentAt(5),
         "pixels" => assignmentAt(6),
+        "arcade" => assignmentAt(7),
         _ => emptyAssignment(),
     };
 };
@@ -266,6 +279,7 @@ defn assignmentIndexById(id: String) -> Int {
         "inventory" => 4,
         "tickets" => 5,
         "pixels" => 6,
+        "arcade" => 7,
         _ => 0 - 1,
     };
 };

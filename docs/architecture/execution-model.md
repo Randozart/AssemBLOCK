@@ -189,6 +189,27 @@ the hosted framebuffer and check its demo pixels against the browser
 fixture. ACA-005 uses the same browser presentation and pixel operations
 with its own palette, exact image criteria and saved command replay.
 
+## Fixed ticks, PCM and Grid Catch (TIME-001, AUDIO-001, ACA-006)
+
+[advanceTime](../../lib/time/clock.bv) converts elapsed wall milliseconds
+to integer simulation debt at a configured tick rate. One tick consumes
+1000 units. A per-call budget bounds catch-up, and unpaid accepted debt
+remains available to drain. Excessive elapsed input returns a limit without
+consuming it. Pausing freezes scheduled work. Explicit paused steps
+advance one tick and consume one whole unit of queued tick work if available.
+
+[mix](../../lib/audio/mixer.bv) converts half-open tick intervals to exact
+sample offsets and sums up to 16 timestamped square voices before clipping
+to signed 16-bit mono PCM. A presentation watermark excludes already played
+samples from later output and suppresses replay, inactive output, or an
+unavailable device. The Arcade app exposes a manually played WAV cue on a
+new collision. Replay and saved-match restoration emit no cue.
+
+[Grid Catch](../../lessons/arcade/README.md) uses the compact image view
+model with explicit player actions that advance one tick. The deterministic
+match runner consumes those same recorded moves using the fixed clock at
+30 and 60 presentation FPS and compares every checkpoint.
+
 ## Replay and profiling
 
 Keep simple prefix replay until a bounded snapshot and event log passes equivalent forward, reverse and branch-after-edit tests. Invalidate the future on edits. Do not reissue external I/O when replaying. State outside the captured boundary disables reverse step with a reason. Show inline expansion steps separately from a call-level step.

@@ -1,0 +1,29 @@
+import { StringBuilder, append_str, into_string, new_builder } from "std/string_builder";
+
+defn wavByte(value: Int) -> String {
+    let digits: String = "0123456789ABCDEF";
+    let high: Int = value / 16;
+    let low: Int = value % 16;
+    term "%" + digits[high:(high + 1)] + digits[low:(low + 1)];
+};
+
+defn wav16(value: Int) -> String {
+    let bits: Int = value;
+    when bits < 0 { bits += 65536; };
+    term wavByte(bits % 256) + wavByte(bits / 256);
+};
+
+defn wav32(value: Int) -> String {
+    term wav16(value % 65536) + wav16(value / 65536);
+};
+
+defn wavUrl(samples: List<Int>, rate: Int) -> String {
+    let bytes: Int = samples::Length * 2;
+    let header: String = "data:audio/wav,RIFF" + wav32(36 + bytes) + "WAVEfmt%20"
+        + wav32(16) + wav16(1) + wav16(1) + wav32(rate) + wav32(rate * 2)
+        + wav16(2) + wav16(16) + "data" + wav32(bytes);
+    let output: StringBuilder = new_builder();
+    output = append_str(output, header);
+    foreach sample in samples { output = append_str(output, wav16(sample)); };
+    term into_string(output);
+};
