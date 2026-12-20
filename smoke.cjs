@@ -2775,6 +2775,40 @@ async function debugBreakpoints(page) {
     console.log('Passed DBG-001 breakpoint stepping, bounded trace, pause/cancel and stale-edit checks');
 }
 
+async function workspacePanels(page) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await freshPage(page, { guided: true });
+    await page.locator('#dev').click();
+    const program = page.locator('#programPanel');
+    const blocks = page.locator('#blocksPanel');
+    const inspect = page.locator('#inspectPanel');
+    await page.locator('#mov').click();
+    const source = await page.locator('#source').textContent();
+    await page.locator('#workspaceBlocks').click();
+    assert(await blocks.isVisible());
+    assert(!(await program.isVisible()));
+    await page.locator('#workspaceInspect').click();
+    assert(await inspect.isVisible());
+    assert.equal(await page.locator('#source').textContent(), source);
+    await page.locator('#workspaceProgram').click();
+    assert(await program.isVisible());
+    assert(!(await inspect.isVisible()));
+    await page.locator('#workspaceZoomIn').click();
+    await page.waitForFunction(() => getComputedStyle(document.getElementById('workspaceGrid')).zoom === '1.1');
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.locator('#workspaceZoomReset').click();
+    await page.waitForFunction(() => getComputedStyle(document.getElementById('workspaceGrid')).zoom === '1');
+    await page.locator('#workbenchTheme').selectOption('1');
+    await page.locator('main.studio.theme-blueprint').waitFor();
+    await page.locator('#workspaceAll').click();
+    await page.setViewportSize({ width: 1280, height: 900 });
+    assert(await program.isVisible() && await blocks.isVisible() && await inspect.isVisible());
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    const viewport = await page.locator('meta[name="viewport"]').getAttribute('content');
+    assert(!/user-scalable\s*=\s*no|maximum-scale\s*=\s*1(?:[.,]|$)/i.test(viewport));
+    console.log('Passed themed Developer panels, program retention, workspace and native zoom');
+}
+
 async function blockPicker(page) {
     await page.setViewportSize({ width: 390, height: 844 });
     await freshPage(page, { guided: true });
@@ -2888,7 +2922,7 @@ async function academyWorkbench(page) {
     await openAcademyEditor(page);
     assert(await page.locator('#drop').isVisible());
     await page.locator('#dev').click();
-    assert(!(await theme.isVisible()));
+    assert(await theme.isVisible());
     assert(await page.locator('main.studio').isVisible());
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     console.log('Passed portrait Academy first MOV, source/register feedback and persistent theme previews');
@@ -4215,6 +4249,7 @@ async function main() {
         await legacyBoundary(page, source);
         await controlFlowGraph(page);
         await debugBreakpoints(page);
+        await workspacePanels(page);
         await blockPicker(page);
         await academyWorkbench(page);
         await academyCampaign(page);

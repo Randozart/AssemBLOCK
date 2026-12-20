@@ -17,7 +17,11 @@ Run `make build` with a current Briev checkout in `../briev-lang` and its releas
 ## Academy campaign (ACA-001)
 
 Academy opens in **Field Manual**. Use **Theme** to preview **Blueprint** or
-**Digital Field Manual**. The choice is saved in this browser.
+**Digital Field Manual**. The choice is saved in this browser and applies in Developer.
+Use **Program**, **Blocks**, or **Inspect** to focus one panel, and **All** to
+bring the full workspace back. Developer's −, percentage, and + buttons scale
+the workspace and reset it to 100%. Browser pinch and keyboard zoom are also
+available.
 
 Start the first job with **Add MOV**, edit the destination and literal, then
 press **Step** to inspect the register write. **Show full program editor**
