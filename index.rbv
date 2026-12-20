@@ -183,6 +183,17 @@ import {
     renderPreview
 } from "./src/emit.bv";
 import { nativeExport } from "./src/trace.bv";
+import { TicketLedger, TicketSale } from "./lib/economy/ledger.bv";
+import {
+    TicketLab,
+    newTicketLab,
+    restoreTicketLab,
+    ticketAttemptRecord,
+    ticketLabRewind,
+    ticketLabScore,
+    ticketLabSell,
+    ticketWalletExport
+} from "./lessons/tickets/lesson.bv";
 import {
     DeleteAt,
     DeleteGesture,
@@ -782,15 +793,18 @@ let academyBest1: Int = 0;
 let academyBest2: Int = 0;
 let academyBest3: Int = 0;
 let academyBest4: Int = 0;
+let academyBest5: Int = 0;
 let academyUnlocked1: Bool = false;
 let academyUnlocked2: Bool = false;
 let academyUnlocked3: Bool = false;
 let academyUnlocked4: Bool = false;
+let academyUnlocked5: Bool = false;
 let academyStars0: String = "☆☆☆";
 let academyStars1: String = "☆☆☆";
 let academyStars2: String = "☆☆☆";
 let academyStars3: String = "☆☆☆";
 let academyStars4: String = "☆☆☆";
+let academyStars5: String = "☆☆☆";
 
 // ACA-003: Inventory lab root state stays primitive for the reactive view.
 let inventoryRecordInput: String = "7";
@@ -819,6 +833,15 @@ let inventoryWatchHit: Bool = false;
 let inventoryRewound: Bool = false;
 let inventoryUnrelatedIntact: Bool = false;
 let inventoryWatchCount: Int = 0;
+
+let ticketLab: TicketLab = newTicketLab();
+let ticketPrice: String = "42";
+let ticketGuest: Int = 42;
+let ticketBooth: Int = 0;
+let ticketReceipt: String = "";
+let ticketNotice: String = "Set a price and try selling the ticket.";
+let ticketExportExact: String = "#";
+let ticketExportHigh: String = "#";
 
 // Source comes from fixed templates, decimal operands and alphanumeric names.
 // Encode every line break and assembler # before binding the download URL.
@@ -4378,6 +4401,76 @@ txn inventory_check_attempt [true][count >= 0] {
     term;
 };
 
+defn academyLabScore(assignmentId: String, text: String) -> Int {
+    when assignmentId == "inventory" { term inventorySavedScore(text); };
+    term ticketLabScore(restoreTicketLab(text));
+};
+
+txn ticket_refresh_result [true][academyCurrentStars >= 0 && academyCurrentStars <= 3] {
+    let lab: TicketLab = ticketLab;
+    let ledger: TicketLedger = lab.ledger;
+    let sales: List<TicketSale> = ledger.sales;
+    ticketGuest = ledger.guestBalance;
+    ticketBooth = ledger.boothBalance;
+    ticketReceipt = "";
+    when sales::Length > 0 {
+        ticketReceipt = sales[sales::Length - 1].id + " · " + to_string(sales[sales::Length - 1].price) + " credits";
+    };
+    ticketNotice = lab.notice;
+    let current: AcademyAssignment = assignmentAt(5);
+    academyCriterion0 = current.criterion0;
+    academyCriterion1 = current.criterion1;
+    academyCriterion2 = current.criterion2;
+    academyCriterion0Met = lab.exactSale;
+    academyCriterion1Met = lab.duplicateRefused;
+    academyCriterion2Met = lab.expensiveRefused;
+    academyCurrentStars = ticketLabScore(lab);
+    academyStarsText = starText(academyCurrentStars);
+    academyFailure = "";
+    term;
+};
+
+txn ticket_price(text: String) [true][ticketPrice == text] {
+    ticketPrice = text;
+    term;
+};
+
+txn ticket_sell(replay: Bool) [academyIndex == 5][ticketGuest >= 0 && ticketBooth >= 0] {
+    ticketLab = ticketLabSell(ticketLab, parseInspectOffset(ticketPrice), replay);
+    ticket_refresh_result();
+    term;
+};
+
+txn ticket_rewind [academyIndex == 5][ticketGuest >= 0 && ticketBooth >= 0] {
+    ticketLab = ticketLabRewind(ticketLab);
+    ticket_refresh_result();
+    term;
+};
+
+txn ticket_prepare_exports [academyIndex == 5][count >= 0] {
+    ticketExportExact = projectExportUrl(ticketWalletExport(false));
+    ticketExportHigh = projectExportUrl(ticketWalletExport(true));
+    term;
+};
+
+txn ticket_check_attempt [academyIndex == 5][academyCurrentStars >= 0] {
+    let current: AcademyAssignment = assignmentAt(5);
+    let record: String = ticketAttemptRecord(ticketLab);
+    let target: Int = savedAttemptSlot(current.id, current.version, record);
+    let persisted: Bool = target > 0;
+    when record::Length > 0 && !persisted {
+        target = nextAttemptSlot(current.id, current.version);
+        when target > 0 {
+            persisted = local_set(academyAttemptKey(current.id, current.version, target), record);
+        };
+    };
+    sync_attempt_view();
+    academyNotice = "Not saved · sell at 42 first.";
+    when record::Length > 0 && !persisted { academyNotice = "Attempt could not be saved."; };
+    when persisted { academyNotice = "Saved attempt #" + to_string(target) + " · " + academyStarsText + "."; };
+    term;
+};
+
 defn attemptDocument(text: String) -> Result<Document, List<Diagnostic>> {
     let decoded: Result<Project, List<Diagnostic>> = projectDecode(text, defaultProjectLimits());
     let project: Project = match decoded {
@@ -4388,7 +4481,7 @@ defn attemptDocument(text: String) -> Result<Document, List<Diagnostic>> {
 };
 
 defn attemptStats(assignmentId: String, version: Int) -> AttemptStats {
-    when assignmentId == "inventory" {
+    when assignmentId == "inventory" || assignmentId == "tickets" {
         let best: Int = 0;
         let bestSlot: Int = 0;
         foreach candidate in 1..(maxAttempts() + 1) {
@@ -4396,7 +4489,7 @@ defn attemptStats(assignmentId: String, version: Int) -> AttemptStats {
                 academyAttemptKey(assignmentId, version, candidate), ""
             );
             when text::Length > 0 {
-                let score: Int = inventorySavedScore(text);
+                let score: Int = academyLabScore(assignmentId, text);
                 when score > best {
                     best = score;
                     bestSlot = candidate;
@@ -4443,13 +4536,13 @@ defn buildAcademyFixtureRows(assignmentId: String, version: Int, selected: Int) 
 
 defn buildAcademyAttemptRows(assignmentId: String, version: Int, bestSlot: Int) -> List<AcademyAttemptRow> {
     let rows: List<AcademyAttemptRow> = [];
-    when assignmentId == "inventory" {
+    when assignmentId == "inventory" || assignmentId == "tickets" {
         foreach candidate in 1..(maxAttempts() + 1) {
             let text: String = local_get(
                 academyAttemptKey(assignmentId, version, candidate), ""
             );
-            when text::Length > 0 {
-                let score: Int = inventorySavedScore(text);
+            let score: Int = academyLabScore(assignmentId, text);
+            when score > 0 {
                 let summary: String = to_string(score) + "/3";
                 when candidate == bestSlot { summary = "best · " + summary; };
                 rows <- AcademyAttemptRow {
@@ -4523,10 +4616,12 @@ txn sync_stage_map [true][count >= 0] {
     academyStars2 = starText(academyBest2);
     academyStars3 = starText(academyBest3);
     academyStars4 = starText(academyBest4);
+    academyStars5 = starText(academyBest5);
     academyUnlocked1 = academyBest0 >= unlockStars();
     academyUnlocked2 = academyBest1 >= unlockStars();
     academyUnlocked3 = academyBest2 >= unlockStars();
     academyUnlocked4 = academyBest3 >= unlockStars();
+    academyUnlocked5 = academyBest4 >= unlockStars();
     term;
 };
 
@@ -4535,7 +4630,8 @@ txn refresh_academy_result [true][count >= 0] {
     when current.id == "inventory" {
         inventory_refresh_result();
     };
-    when current.id != "inventory" {
+    when current.id == "tickets" { ticket_refresh_result(); };
+    when current.id != "inventory" && current.id != "tickets" {
         let result: AcademyResult = evaluateAttempt(current.id, current.version, documents[0]);
         academyCurrentStars = result.stars;
         academyStarsText = starText(result.stars);
@@ -4561,6 +4657,7 @@ txn sync_attempt_view [true][count >= 0] {
     when academyIndex == 2 { academyBest2 = stats.bestStars; };
     when academyIndex == 3 { academyBest3 = stats.bestStars; };
     when academyIndex == 4 { academyBest4 = stats.bestStars; };
+    when academyIndex == 5 { academyBest5 = stats.bestStars; };
     let rows: List<AcademyAttemptRow> = buildAcademyAttemptRows(
         current.id, current.version, stats.bestSlot
     );
@@ -4614,6 +4711,8 @@ txn sync_academy_progress [true][count >= 0] {
     academyBest2 = calculatorStats.bestStars;
     academyBest3 = guessStats.bestStars;
     academyBest4 = inventoryStats.bestStars;
+    let ticketStats: AttemptStats = attemptStats("tickets", version);
+    academyBest5 = ticketStats.bestStars;
     sync_stage_map();
     let preferred: String = local_get(academySelectedKey(), "");
     let chosen: Int = assignmentIndexById(preferred);
@@ -4622,6 +4721,7 @@ txn sync_academy_progress [true][count >= 0] {
     when chosen == 2 && !academyUnlocked2 { chosen = 0; };
     when chosen == 3 && !academyUnlocked3 { chosen = 0; };
     when chosen == 4 && !academyUnlocked4 { chosen = 0; };
+    when chosen == 5 && !academyUnlocked5 { chosen = 0; };
     academyIndex = chosen;
     academyFixtureIndex = 0;
     sync_academy_stage();
@@ -4636,10 +4736,15 @@ txn choose_assignment(n: Int) [true][count >= 0] {
         when n == 2 { unlocked = academyUnlocked2; };
         when n == 3 { unlocked = academyUnlocked3; };
         when n == 4 { unlocked = academyUnlocked4; };
+        when n == 5 { unlocked = academyUnlocked5; };
         when unlocked {
             academyIndex = n;
             academyFixtureIndex = 0;
             when n == 4 { inventory_reset_lab(); };
+            when n == 5 {
+                ticketLab = newTicketLab();
+                ticket_price("42");
+            };
             let current: AcademyAssignment = assignmentAt(n);
             local_set(academySelectedKey(), current.id);
             sync_academy_stage();
@@ -4677,7 +4782,8 @@ txn check_academy [true][count >= 0] {
     when current.id == "inventory" {
         inventory_check_attempt();
     };
-    when current.id != "inventory" {
+    when current.id == "tickets" { ticket_check_attempt(); };
+    when current.id != "inventory" && current.id != "tickets" {
         check_program_academy();
     };
     term;
@@ -4738,7 +4844,18 @@ txn load_attempt(seat: Int) [true][count >= 0] {
                 + " · inventory attempt preserved.";
         };
     };
-    when current.id != "inventory" {
+    when current.id == "tickets" {
+        let saved: String = local_get(academyAttemptKey(current.id, current.version, seat), "");
+        let restored: TicketLab = restoreTicketLab(saved);
+        academyNotice = "That saved attempt is no longer available.";
+        when ticketLabScore(restored) > 0 {
+            ticketLab = restored;
+            ticket_price(match restored.expensiveRefused { true => "43", false => "42" });
+            ticket_refresh_result();
+            academyNotice = "Reopened attempt #" + to_string(seat) + ".";
+        };
+    };
+    when current.id != "inventory" && current.id != "tickets" {
         load_program_attempt(seat);
     };
     term;
@@ -6107,6 +6224,7 @@ hold true { reside; };
 <button id="stage2" type="button" b-on:click="choose_assignment(2)" b-class="{ 'chosen': academyIndex == 2, 'locked': academyUnlocked2 == false }"><span class="stageNo">03</span><span class="stageCopy"><b>Calculator</b><small b-text="academyStars2"></small></span></button>
 <button id="stage3" type="button" b-on:click="choose_assignment(3)" b-class="{ 'chosen': academyIndex == 3, 'locked': academyUnlocked3 == false }"><span class="stageNo">04</span><span class="stageCopy"><b>Guess</b><small b-text="academyStars3"></small></span></button>
 <button id="stage4" type="button" b-on:click="choose_assignment(4)" b-class="{ 'chosen': academyIndex == 4, 'locked': academyUnlocked4 == false }"><span class="stageNo">05</span><span class="stageCopy"><b>Inventory</b><small b-text="academyStars4"></small></span></button>
+<button id="stage5" type="button" b-on:click="choose_assignment(5)" b-class="{ 'chosen': academyIndex == 5, 'locked': academyUnlocked5 == false }"><span class="stageNo">06</span><span class="stageCopy"><b>Tickets</b><small b-text="academyStars5"></small></span></button>
 </nav>
 <div class="academyJob">
 <div class="jobHead"><b>Criteria</b><small b-text="academyNextRequirement"></small></div>
@@ -6156,6 +6274,32 @@ hold true { reside; };
 <div class="inventoryWatch" id="inventoryWatch" b-show="inventoryStep >= 2" b-text="inventoryWatchText"></div>
 <div class="inventoryRewindStatus" id="inventoryRewindStatus" b-show="inventoryStep >= 3" b-text="inventoryRewindText"></div>
 <div class="inventoryCompare" id="inventoryCompare" b-show="inventoryStep >= 3" b-text="inventoryCompareText"></div>
+</div>
+<div class="inventoryLab" id="ticketLab" b-show="academyIndex == 5">
+<div class="jobHead"><b>Ticket booth</b><small>Guest 1</small></div>
+<div class="inventoryReadout">
+<div><small>Guest wallet</small><b id="ticketGuest" b-text="ticketGuest"></b></div>
+<div><small>Booth till</small><b id="ticketBooth" b-text="ticketBooth"></b></div>
+</div>
+<div class="inventoryControls">
+<label>Price <input id="ticketPrice" type="text" inputmode="numeric" maxlength="5" spellcheck="false" b-bind:value="ticketPrice" /></label>
+<button id="ticketSell" type="button" b-on:click="ticket_sell(false)">Sell ticket</button>
+</div>
+<div class="inventoryActions">
+<button id="ticketReplay" type="button" b-on:click="ticket_sell(true)">Replay event</button>
+<button id="ticketRewind" type="button" b-on:click="ticket_rewind">Rewind sale</button>
+</div>
+<div id="ticketNotice" role="status" b-text="ticketNotice"></div>
+<div b-show="ticketReceipt != ''"><small>Receipt</small> <code id="ticketReceipt" b-text="ticketReceipt"></code></div>
+<details class="nativeExport">
+<summary>Wallet guard · native fixtures</summary>
+<small>Run the balance check and debit on AArch64 and RV64.</small>
+<div class="ioActions"><button id="ticketPrepare" type="button" b-on:click="ticket_prepare_exports">Prepare exports</button></div>
+<div class="ioActions" b-show="ticketExportExact != '#'">
+<a id="ticketExact" download="ticket-exact.native.json" b-attr="href: ticketExportExact">Download price 42</a>
+<a id="ticketHigh" download="ticket-unaffordable.native.json" b-attr="href: ticketExportHigh">Download price 43</a>
+</div>
+</details>
 </div>
 <div class="academyResult" role="status">
 <div class="resultHead"><strong id="academyStars" b-text="academyStarsText"></strong><small id="academyBest" b-text="academyBestText"></small></div>
@@ -6751,7 +6895,7 @@ i{display:inline-block;width:7px;height:7px;margin:0 8px 1px 0;background:var(--
 .scene{position:absolute;width:49%;right:0;bottom:0;mask-image:linear-gradient(90deg,transparent,#000 26%)}
 .academyContent{position:relative;z-index:2;max-width:50%;display:grid;gap:8px}
 .academyHint{font:11px/1.35 var(--mono);color:#b8bfca;margin-top:-2px}
-.academyStages{position:static;left:auto;transform:none;background:transparent;border:0;padding:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
+.academyStages{position:static;left:auto;transform:none;background:transparent;border:0;padding:0;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
 .academyContent{min-width:0}
 .academyStages button{justify-content:flex-start;text-align:left;min-height:44px;padding:6px 8px;background:#1a1d24;border:1px solid #3a414d;color:#e7ecf4;gap:6px}
 .academyStages button.chosen{background:#263b38;border-color:#4d9e88}

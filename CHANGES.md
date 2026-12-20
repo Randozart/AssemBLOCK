@@ -149,3 +149,10 @@ source with byte spans and revision. The isolated runner records compilation,
 linking, disassembly and execution separately for AArch64 and RV64, with
 fixture boundary traces and declared-effect comparisons. Missing tools,
 incomplete results and stale exports cannot report a current match.
+
+## 2026-12-20 12:14 CET
+
+Added the ACA-004 Ticket Economy lab. The guest wallet, booth till and
+receipt advance together, duplicates are refused, and rewind restores the
+prior ledger. The Academy saves scored event sequences and can export
+both wallet-guard outcomes for the isolated AArch64 and RV64 runner.

@@ -1047,3 +1047,30 @@ Checks — `make test` passed 28 Briev suites with 221 tests, 16 Node isolation 
 Evidence — SYS-002 full build and test logs are retained outside the checkout. Final docs and shared checks run against the committed tree.
 Blockers — none.
 Next — SYS-002 unblocks ACA-004, NATIVE-001 and BOOT-001.
+
+## ACA-004 · active · 2026-12-20T12:10:34+01:00 · codex
+
+Baseline and plan — `cb955d5`; [ticket economy plan](../plans/2026-12-20-121034-aca-004-ticket-economy.md).
+Scope — immutable economy library and Academy booth, reproducible native wallet fixtures, saved attempts.
+Checks — pending.
+Evidence — repository suites and private execution logs.
+Blockers — none.
+Next — implement the ledger, replay and native lesson surfaces.
+
+## ACA-004 · review · 2026-12-20T12:21:55+01:00 · codex
+
+Baseline and plan — `cb955d5`; [ticket economy plan](../plans/2026-12-20-121034-aca-004-ticket-economy.md).
+Behavior — Academy unlocks the booth after Inventory. A typed ledger event moves the guest debit, booth credit and receipt together. A duplicate is rejected before affordability, and rewind restores the previous balances and event set. Saved attempts replay their criteria. Two deterministic wallet leaf exports exercise both compare-and-subtract branches.
+Checks — ticket suite 5/5, Academy suite 9/9, browser sale/refusal/replay and format/queue/Praetor checks passed. Full gate running with browser export and both target runs.
+Evidence — private ACA-004 logs and source-bound checks. DeepSeek provided two tool-free design briefs through OpenCode Go.
+Blockers — none.
+Next — close the package after the full gate.
+
+## ACA-004 · done · 2026-12-20T12:46:16+01:00 · codex
+
+Baseline and plan — `cb955d5`; [ticket economy plan](../plans/2026-12-20-121034-aca-004-ticket-economy.md).
+Behavior — Academy ticket booth, immutable economy ledger, rewind and saved attempts, and two reproducible SYS-002 wallet guard exports.
+Checks — `make test` built the browser app and passed all 226 Briev and 16 isolation tests. New accordions exposed broad browser test selectors. After scoping those selectors, the complete standalone Chromium smoke gate passed, including 20 legacy fixtures with 38 QEMU runs and both wallet exports on both targets. An earlier isolated probe timed out under host load; the unchanged focused repeat passed.
+Evidence — private ACA-004 logs and source-bound checks. DeepSeek brief results informed the design, with independent integration and verification.
+Blockers — none.
+Next — VM-001 remains the first eligible queued package.

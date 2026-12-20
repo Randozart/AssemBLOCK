@@ -16,7 +16,7 @@ Run `make build` with a current Briev checkout in `../briev-lang` and its releas
 
 ## Academy campaign (ACA-001)
 
-Academy uses the same typed `Document`, editor commands, source emitter and execution module as Developer for its first four jobs, plus a dedicated memory Inventory lab for the fifth. Its campaign contains five versioned assignments in `src/academy.bv`:
+Academy uses the same typed `Document`, editor commands, source emitter and execution module as Developer for its first four jobs, plus dedicated Inventory and Ticket Economy labs. Its campaign contains six versioned assignments in `src/academy.bv`:
 
 | Stage | Job | Fixtures / goal | Extra stars |
 |---|---|---|---|
@@ -25,6 +25,7 @@ Academy uses the same typed `Document`, editor commands, source emitter and exec
 | 03 | Word calculator · 255 + 1 | 8-bit unsigned wrap (0, carry), 16-bit 256, signed 8-bit −128 (overflow) | preserve `r1`, at most one instruction |
 | 04 | Guess · Number guessing | seeded secret in `r1`; low → 0, exact → 1, high → 2 for seeds 7 and 23 | every guess exits and preserves `r1`, within 8 executed steps |
 | 05 | Inventory project: record 7 | 10 × 8 B indexed layout; inspect record 7, watched quantity store, rewind and compare 79 unrelated bytes | watched hit, exact rewind and unrelated-record preservation |
+| 06 | Ticket economy: open the booth | Sell a 42-credit ticket and observe both balances | refuse a duplicate, rewind and refuse a price of 43 |
 
 Every check shows the current stars and best score. The first star requires every correctness fixture to pass; the second and third require correctness plus the job's remaining criteria. The first failing fixture shows its input, expected effect and actual effect. Two stars unlock the next stage, so a perfect score is not required to proceed and older jobs remain worth revisiting.
 
@@ -63,6 +64,14 @@ padding remain unchanged. An out-of-range index explains that the record must
 be `0–9` and never changes the saved best or attempt list. See
 [`lessons/inventory/`](lessons/inventory/README.md) for the contract and
 address math.
+
+### Ticket Economy (ACA-004)
+
+Sell a ticket at the guest's exact balance of 42, replay the receipt, then
+rewind and try 43. The booth updates both balances and its receipt as one
+ledger event. Prepare the two wallet-guard exports to reproduce the
+affordable and unaffordable branches on AArch64 and RV64.
+[Ticket Economy lesson](lessons/tickets/README.md)
 
 ## Register lab
 

@@ -1,0 +1,100 @@
+import { Admission, admit } from "../lib/economy/booth.bv";
+import {
+    TicketLedger, TicketSale, initialTicketLedger, rewindTicketSale, ticketEventExists
+} from "../lib/economy/ledger.bv";
+import {
+    TicketLab, newTicketLab, restoreTicketLab, ticketAttemptRecord, ticketLabSell, ticketLabScore, ticketLabRewind,
+    ticketWalletExport
+} from "../lessons/tickets/lesson.bv";
+
+defn accept(ledger: TicketLedger, price: Int, id: String) -> TicketLedger {
+    let result: Result<Admission, String> = admit("guest-1", price, id, ledger);
+    term match result {
+        Ok(admission) => admission.ledger,
+        Err(_) => ledger,
+    };
+};
+
+defn refusal(guest: String, ledger: TicketLedger, price: Int, id: String) -> String {
+    let result: Result<Admission, String> = admit(guest, price, id, ledger);
+    term match result {
+        Ok(_) => "",
+        Err(code) => code,
+    };
+};
+
+test sale_moves_both_balances_and_records_one_event_without_changing_parent {
+    let start: TicketLedger = initialTicketLedger();
+    let next: TicketLedger = accept(start, 42, "first");
+    expect next.guestBalance == 0;
+    expect next.boothBalance == 42;
+    expect next.sales::Length == 1;
+    expect ticketEventExists(next, "first");
+    expect start.guestBalance == 42;
+    expect start.boothBalance == 0;
+    expect start.sales::Length == 0;
+    expect refusal("guest-1", next, 42, "first") == "duplicate-event";
+    expect next.sales::Length == 1;
+};
+
+test rewind_discards_the_future_and_allows_branching_from_restored_state {
+    let start: TicketLedger = initialTicketLedger();
+    let first: TicketLedger = accept(start, 8, "one");
+    let second: TicketLedger = accept(first, 9, "two");
+    let previous: TicketLedger = rewindTicketSale(second);
+    expect previous.guestBalance == 34;
+    expect previous.boothBalance == 8;
+    expect ticketEventExists(previous, "one");
+    expect !ticketEventExists(previous, "two");
+    expect ticketEventExists(second, "two");
+    let restored: TicketLedger = rewindTicketSale(previous);
+    expect restored.guestBalance == 42;
+    expect restored.boothBalance == 0;
+    expect restored.sales::Length == 0;
+    expect refusal("guest-1", restored, 43, "three") == "insufficient-funds";
+    let revised: TicketLedger = accept(restored, 7, "one");
+    expect revised.guestBalance == 35;
+    expect revised.boothBalance == 7;
+};
+
+test bad_input_and_overflow_leave_the_ledger_unmodified {
+    let noSales: List<TicketSale> = [];
+    let full: TicketLedger = TicketLedger {
+        guestId: "guest-1", guestBalance: 42, boothBalance: 65535, sales: noSales,
+    };
+    expect refusal("guest-1", full, 1, "new") == "booth-overflow";
+    expect refusal("guest-2", full, 1, "new") == "unknown-guest";
+    expect refusal("guest-1", full, 0, "new") == "invalid-price";
+    expect refusal("guest-1", full, 65536, "new") == "invalid-price";
+    expect refusal("guest-1", full, 1, "") == "invalid-event";
+    expect full.guestBalance == 42;
+    expect full.boothBalance == 65535;
+    expect full.sales::Length == 0;
+};
+
+test attempt_replays_only_completed_criteria {
+    let lab: TicketLab = newTicketLab();
+    lab = ticketLabSell(lab, 43, false);
+    expect ticketLabScore(lab) == 0;
+    lab = ticketLabSell(lab, 42, false);
+    expect ticketLabScore(lab) == 1;
+    lab = ticketLabSell(lab, 0, true);
+    expect ticketLabScore(lab) == 2;
+    lab = ticketLabRewind(lab);
+    expect ticketLabScore(lab) == 2;
+    lab = ticketLabSell(lab, 43, false);
+    expect ticketLabScore(lab) == 3;
+    let record: String = ticketAttemptRecord(lab);
+    expect record == "sale,duplicate,refusal";
+    let restored: TicketLab = restoreTicketLab(record);
+    expect ticketLabScore(restored) == 3;
+    expect ticketLabScore(restoreTicketLab("3")) == 0;
+};
+
+test both_wallet_guard_exports_are_available {
+    let affordable: String = ticketWalletExport(false);
+    let expensive: String = ticketWalletExport(true);
+    expect affordable::Length > 0;
+    expect expensive::Length > 0;
+    expect affordable != expensive;
+};

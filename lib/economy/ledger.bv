@@ -1,0 +1,43 @@
+// A ledger snapshot and its event log move together. An event contains the
+// complete pre-sale state needed for an exact one-event rewind.
+const MAX_CREDITS: Int = 65535;
+
+struct TicketSale {
+    id: String;
+    price: Int;
+    guestBefore: Int;
+    boothBefore: Int;
+};
+
+struct TicketLedger {
+    guestId: String;
+    guestBalance: Int;
+    boothBalance: Int;
+    sales: List<TicketSale>;
+};
+
+defn initialTicketLedger() -> TicketLedger {
+    let sales: List<TicketSale> = [];
+    term TicketLedger { guestId: "guest-1", guestBalance: 42, boothBalance: 0, sales: sales };
+};
+
+defn ticketEventExists(ledger: TicketLedger, eventId: String) -> Bool {
+    let sales: List<TicketSale> = ledger.sales;
+    foreach sale in sales {
+        when sale.id == eventId { term true; };
+    };
+    term false;
+};
+
+defn rewindTicketSale(ledger: TicketLedger) -> TicketLedger {
+    let sales: List<TicketSale> = ledger.sales;
+    let length: Int = sales::Length;
+    when length == 0 { term ledger; };
+    let last: TicketSale = sales[length - 1];
+    let earlier: List<TicketSale> = [];
+    foreach i in 0..(length - 1) { earlier <- sales[i]; };
+    term TicketLedger {
+        guestId: ledger.guestId, guestBalance: last.guestBefore,
+        boothBalance: last.boothBefore, sales: earlier,
+    };
+};

@@ -55,7 +55,7 @@ import { StackMachine, newStackMachine } from "./stack.bv";
 import { AccessProfile, accessProfile } from "./profiles.bv";
 
 const ACADEMY_VERSION: Int = 1;
-const ACADEMY_ASSIGNMENT_COUNT: Int = 5;
+const ACADEMY_ASSIGNMENT_COUNT: Int = 6;
 const UNLOCK_STARS: Int = 2;
 const MAX_ATTEMPTS: Int = 8;
 
@@ -217,6 +217,18 @@ defn assignmentAt(index: Int) -> AcademyAssignment {
             compactSteps: 3,
         };
     };
+    when index == 5 {
+        term AcademyAssignment {
+            id: "tickets", version: ACADEMY_VERSION,
+            title: "Ticket economy: open the booth", category: "Systems project",
+            prompt: "Sell a 42-credit ticket to a guest carrying exactly 42. Replay the receipt, then rewind the sale and try 43.",
+            hint: "A sale commits the guest debit, booth credit and receipt together. A refusal leaves all three alone.",
+            criterion0: "Sell at 42 and move the full payment",
+            criterion1: "Refuse a duplicate event",
+            criterion2: "Rewind and refuse a price of 43",
+            compactSteps: 4,
+        };
+    };
     term emptyAssignment();
 };
 
@@ -227,6 +239,7 @@ defn assignmentById(id: String) -> AcademyAssignment {
         "calculator" => assignmentAt(2),
         "guess" => assignmentAt(3),
         "inventory" => assignmentAt(4),
+        "tickets" => assignmentAt(5),
         _ => emptyAssignment(),
     };
 };
@@ -238,6 +251,7 @@ defn assignmentIndexById(id: String) -> Int {
         "calculator" => 2,
         "guess" => 3,
         "inventory" => 4,
+        "tickets" => 5,
         _ => 0 - 1,
     };
 };

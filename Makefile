@@ -26,6 +26,7 @@ test: build format-check
 	$(BRIEVC) test $(CURDIR)/tests/emit.bv
 	$(BRIEVC) test $(CURDIR)/tests/editor.bv
 	$(BRIEVC) test $(CURDIR)/tests/academy.bv
+	$(BRIEVC) test $(CURDIR)/tests/tickets.bv
 	$(BRIEVC) test $(CURDIR)/tests/memory/address-space.bv
 	$(BRIEVC) test $(CURDIR)/tests/memory/typed-access.bv
 	$(BRIEVC) test $(CURDIR)/tests/memory/endianness-alignment.bv

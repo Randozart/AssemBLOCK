@@ -1,0 +1,33 @@
+import { MAX_CREDITS, TicketLedger, TicketSale, ticketEventExists } from "./ledger.bv";
+
+struct Admission {
+    effect: TicketSale;
+    ledger: TicketLedger;
+};
+
+// Validate both sides before publishing the replacement ledger. Keeping the
+// receipt inside that same value makes duplicate detection and rewind agree.
+defn admit(guest: String, price: Int, eventId: String, ledger: TicketLedger) -> Result<Admission, String> {
+    when guest != ledger.guestId { term Err("unknown-guest"); };
+    when eventId::Length == 0 || eventId::Length > 64 { term Err("invalid-event"); };
+    when ticketEventExists(ledger, eventId) { term Err("duplicate-event"); };
+    when price <= 0 || price > MAX_CREDITS { term Err("invalid-price"); };
+    when ledger.guestBalance < 0 || ledger.guestBalance > MAX_CREDITS
+        || ledger.boothBalance < 0 || ledger.boothBalance > MAX_CREDITS {
+        term Err("invalid-balance");
+    };
+    when price > ledger.guestBalance { term Err("insufficient-funds"); };
+    when price > MAX_CREDITS - ledger.boothBalance { term Err("booth-overflow"); };
+    let sale: TicketSale = TicketSale {
+        id: eventId, price: price, guestBefore: ledger.guestBalance, boothBefore: ledger.boothBalance,
+    };
+    let sales: List<TicketSale> = [];
+    let prior: List<TicketSale> = ledger.sales;
+    foreach receipt in prior { sales <- receipt; };
+    sales <- sale;
+    let next: TicketLedger = TicketLedger {
+        guestId: guest, guestBalance: ledger.guestBalance - price,
+        boothBalance: ledger.boothBalance + price, sales: sales,
+    };
+    term Ok(Admission { effect: sale, ledger: next });
+};

@@ -24,9 +24,8 @@ const pieceAt = (page, n) => rowAt(page, n).locator('.piece');
 const armAt = (page, n) => rowAt(page, n).locator('.armOverride');
 const rvAt = (page, n) => rowAt(page, n).locator('.rvOverride');
 const ensureLibraryOpen = async page => {
-    if (!(await page.evaluate(() => document.querySelector('details')?.open))) {
-        await page.locator('summary').first().click();
-    }
+    const summary = page.getByText('Block library', { exact: true });
+    if (!(await summary.evaluate(el => el.parentElement.open))) await summary.click();
 };
 
 // Compare all 64 bits before reducing the outcome to a Linux exit code.
@@ -1441,7 +1440,7 @@ async function developer(page) {
     assert.match(await page.textContent('#source'), /aarch64 => lsl r0, r1, #1/);
     await compareTracks(page, 65538);
     await downloadSource(page);
-    await page.locator('.nativeExport summary').click();
+    await page.getByText('Local target comparison', { exact: true }).click();
     await click('prepareNativeExport');
     const nativeDownload = page.waitForEvent('download');
     await click('nativeExport');
@@ -1457,7 +1456,7 @@ async function developer(page) {
     assert.match(bytes.subarray(targetSpan.start, targetSpan.end).toString(), /riscv64 => slli r0, r1, 1/);
     await pieceAt(page, 2).dragTo(pieceAt(page, 1));
     await page.locator('#nativeExport').waitFor({ state: 'hidden' });
-    await page.locator('.nativeExport summary').click();
+    await page.getByText('Local target comparison', { exact: true }).click();
     console.log('Passed native export download, portable source-map offsets and invalidation on edit');
     assert.equal(await armAt(page, 1).evaluate(el => el.classList.contains('chosen')), true);
     assert.equal(await rvAt(page, 1).evaluate(el => el.classList.contains('chosen')), true);
@@ -1494,7 +1493,7 @@ async function developer(page) {
     await compareTracks(page, 18);
     await click('op28');
     await compareTracks(page, 36);
-    await page.click('summary');
+    await page.getByText('Block library', { exact: true }).click();
     assert.equal(await page.isVisible('#search'), false);
 }
 
@@ -3183,6 +3182,59 @@ async function academyCampaign(page) {
     assert.equal(await text('#academyBest'), bestBeforeInvalid);
     assert.equal(await page.locator('.attemptBtn').count(), attemptsBeforeInvalid);
     assert.equal(await text('#stage4 .stageCopy small'), '★★★');
+
+    await click('stage5');
+    await waitTitle('Ticket economy: open the booth');
+    assert.equal(await text('#ticketGuest'), '42');
+    assert.equal(await text('#ticketBooth'), '0');
+    await page.fill('#ticketPrice', '0');
+    await click('ticketSell');
+    assert.match(await text('#ticketNotice'), /Enter a whole price/);
+    await page.fill('#ticketPrice', '42');
+    await click('ticketSell');
+    assert.equal(await text('#ticketGuest'), '0');
+    assert.equal(await text('#ticketBooth'), '42');
+    const receipt = await text('#ticketReceipt');
+    await click('ticketReplay');
+    assert.match(await text('#ticketNotice'), /Duplicate event refused/);
+    assert.equal(await text('#ticketReceipt'), receipt);
+    await click('ticketRewind');
+    await page.fill('#ticketPrice', '43');
+    await click('ticketSell');
+    assert.match(await text('#ticketNotice'), /Insufficient funds/);
+    assert.equal(await text('#ticketGuest'), '42');
+    assert.equal(await text('#ticketBooth'), '0');
+    await click('checkAcademy');
+    await waitStars('★★★');
+    await waitBest('Best: ★★★');
+    await waitNotice('Saved attempt #1');
+
+    await page.locator('#ticketLab summary').click();
+    await click('ticketPrepare');
+    const { buildAndRun } = require('./tools/native-compare.cjs');
+    for (const [link, fixture] of [['ticketExact', 'ticket-exact'], ['ticketHigh', 'ticket-unaffordable']]) {
+        const download = page.waitForEvent('download');
+        await click(link);
+        const file = await download;
+        const bundle = JSON.parse(readFileSync(await file.path(), 'utf8'));
+        assert.equal(bundle.projectId, 'academy-tickets');
+        assert.equal(bundle.spans.length, 5);
+        assert.match(bundle.source, /jlt r0, r1, wallet_done/);
+        const report = await buildAndRun({
+            export: bundle, compiler: process.env.BRIEVC, currentExport: () => bundle,
+        }, fixture);
+        assert.equal(report.status, 'match', JSON.stringify(report.targets.map(target => target.stages)));
+    }
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await waitTitle('Ticket economy: open the booth');
+    await waitBest('Best: ★★★');
+    await page.locator('.attemptBtn').first().click();
+    await waitNotice('Reopened attempt #1');
+    await waitStars('★★★');
+    assert.equal(await text('#ticketGuest'), '42');
+    assert.equal(await text('#ticketBooth'), '0');
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    console.log('Passed ACA-004 ticket ledger, rewind, saved replay and two-target exports');
 
     // A fresh browser import of a correct project shows the provisional result but
     // cannot award best stars or unlock a stage without an Academy check/attempt.

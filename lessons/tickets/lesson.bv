@@ -1,0 +1,143 @@
+import { TicketLedger, TicketSale, initialTicketLedger, rewindTicketSale } from "../../lib/economy/ledger.bv";
+import { Admission, admit } from "../../lib/economy/booth.bv";
+import { Body, Definition, Document, Instruction } from "../../src/program.bv";
+import { nativeExport } from "../../src/trace.bv";
+
+struct TicketLab {
+    ledger: TicketLedger;
+    exactSale: Bool;
+    duplicateRefused: Bool;
+    rewoundSale: Bool;
+    expensiveRefused: Bool;
+    notice: String;
+};
+
+defn newTicketLab() -> TicketLab {
+    term TicketLab {
+        ledger: initialTicketLedger(), exactSale: false, duplicateRefused: false,
+        rewoundSale: false, expensiveRefused: false, notice: "Set a price and try selling the ticket.",
+    };
+};
+
+defn ticketLabNotice(lab: TicketLab, notice: String) -> TicketLab {
+    term TicketLab {
+        ledger: lab.ledger, exactSale: lab.exactSale, duplicateRefused: lab.duplicateRefused,
+        rewoundSale: lab.rewoundSale, expensiveRefused: lab.expensiveRefused, notice: notice,
+    };
+};
+
+defn ticketLabRefusal(lab: TicketLab, code: String, amount: Int) -> TicketLab {
+    let notice: String = match code {
+        "duplicate-event" => "Duplicate event refused. Balances and receipt are unchanged.",
+        "insufficient-funds" => "Insufficient funds. No sale and no ledger changes.",
+        "invalid-price" => "Enter a whole price from 1 to 65535.",
+        _ => "Sale refused: " + code,
+    };
+    term TicketLab {
+        ledger: lab.ledger, exactSale: lab.exactSale,
+        duplicateRefused: lab.duplicateRefused || (code == "duplicate-event" && lab.exactSale),
+        rewoundSale: lab.rewoundSale,
+        expensiveRefused: lab.expensiveRefused
+            || (code == "insufficient-funds" && lab.rewoundSale && amount == 43),
+        notice: notice,
+    };
+};
+
+defn ticketLabSell(lab: TicketLab, price: Int, replay: Bool) -> TicketLab {
+    let ledger: TicketLedger = lab.ledger;
+    let sales: List<TicketSale> = ledger.sales;
+    let eventId: String = "ticket-1";
+    let amount: Int = price;
+    when replay {
+        when sales::Length == 0 { term ticketLabNotice(lab, "Sell a ticket before replaying its event."); };
+        let last: TicketSale = sales[sales::Length - 1];
+        eventId = last.id;
+        amount = last.price;
+    };
+    when !replay && sales::Length > 0 {
+        term ticketLabNotice(lab, "One ticket per run. Replay its event or rewind the sale.");
+    };
+    let result: Result<Admission, String> = admit(ledger.guestId, amount, eventId, ledger);
+    term match result {
+        Ok(admission) => TicketLab {
+            ledger: admission.ledger, exactSale: amount == 42, duplicateRefused: false,
+            rewoundSale: false, expensiveRefused: false,
+            notice: "Sale committed: guest debited and booth credited.",
+        },
+        Err(code) => ticketLabRefusal(lab, code, amount),
+    };
+};
+
+defn ticketLabRewind(lab: TicketLab) -> TicketLab {
+    let ledger: TicketLedger = lab.ledger;
+    let sales: List<TicketSale> = ledger.sales;
+    when sales::Length == 0 { term ticketLabNotice(lab, "There is no sale to rewind."); };
+    term TicketLab {
+        ledger: rewindTicketSale(ledger), exactSale: lab.exactSale,
+        duplicateRefused: lab.duplicateRefused, rewoundSale: lab.exactSale,
+        expensiveRefused: false, notice: "Rewound the sale. Both balances and event history are restored.",
+    };
+};
+
+defn ticketLabScore(lab: TicketLab) -> Int {
+    when !lab.exactSale { term 0; };
+    let score: Int = 1;
+    when lab.duplicateRefused { score += 1; };
+    when lab.expensiveRefused { score += 1; };
+    term score;
+};
+
+// Reconstruct earned attempts by replaying the compact, versioned proof.
+defn restoreTicketLab(record: String) -> TicketLab {
+    let lab: TicketLab = newTicketLab();
+    when record != "sale" && record != "sale,duplicate" && record != "sale,refusal"
+        && record != "sale,duplicate,refusal" { term lab; };
+    lab = ticketLabSell(lab, 42, false);
+    when record == "sale,duplicate" || record == "sale,duplicate,refusal" {
+        lab = ticketLabSell(lab, 0, true);
+    };
+    when record == "sale,refusal" || record == "sale,duplicate,refusal" {
+        lab = ticketLabRewind(lab);
+        lab = ticketLabSell(lab, 43, false);
+    };
+    term lab;
+};
+
+defn ticketAttemptRecord(lab: TicketLab) -> String {
+    when !lab.exactSale { term ""; };
+    let record: String = "sale";
+    when lab.duplicateRefused { record = record + ",duplicate"; };
+    when lab.expensiveRefused { record = record + ",refusal"; };
+    term record;
+};
+
+defn ticketInstruction(id: String, kind: Int, literal: Int, symbol: String) -> Instruction {
+    let dst: Int = 0;
+    when id == "3" { dst = 1; };
+    let rhs: Int = 0;
+    when kind == 3 || kind == 15 { rhs = 1; };
+    term Instruction {
+        id: id, kind: kind, dst: dst, lhs: 0, rhs: rhs, literal: literal,
+        overrideMask: 0, symbol: symbol, authored: "",
+    };
+};
+
+// The two exports exercise the identical wallet guard with the two prices.
+// The ledger and its event log are verified by the Briev lesson tests.
+defn ticketWalletExport(expensive: Bool) -> String {
+    let price: Int = 42;
+    when expensive { price = 43; };
+    let instructions: List<Instruction> = [];
+    instructions <- ticketInstruction("2", 1, 42, "");
+    instructions <- ticketInstruction("3", 1, price, "");
+    instructions <- ticketInstruction("4", 15, 0, "6");
+    instructions <- ticketInstruction("5", 3, 0, "");
+    instructions <- ticketInstruction("6", 11, 0, "wallet_done");
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "1", kind: "entry", name: "shipment", instructions: instructions };
+    let definitions: List<Definition> = [];
+    let document: Document = Document {
+        revision: 1, nextId: 7, entryBodyId: "1", bodies: bodies, definitions: definitions,
+    };
+    term nativeExport(document, "academy-tickets");
+};

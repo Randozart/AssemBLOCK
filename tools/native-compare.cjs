@@ -11,6 +11,8 @@ const FIXTURE_VERSION = 1;
 const FIXTURES = Object.freeze({
     'signed-sexth': Object.freeze({ r0: '-32767', r1: '0' }),
     'add-alternative': Object.freeze({ r0: '12', r1: '0' }),
+    'ticket-exact': Object.freeze({ r0: '0', r1: '42' }),
+    'ticket-unaffordable': Object.freeze({ r0: '42', r1: '43' }),
 });
 const EFFECTS = ['r0', 'r1', 'stackRestored', 'calleeSavedCanaries'];
 const SPAN_FIELDS = ['instructionId', 'callPath', 'start', 'end', 'target', 'kind'];
@@ -233,7 +235,7 @@ function readBundle(filename) {
 async function main(args) {
     const [filename, fixture] = args;
     if (args.length !== 2 || !process.env.BRIEVC) {
-        throw new Error('Usage: BRIEVC=/path/to/brievc node tools/native-compare.cjs shipment.native.json <signed-sexth|add-alternative>');
+        throw new Error('Usage: BRIEVC=/path/to/brievc node tools/native-compare.cjs shipment.native.json <fixture>');
     }
     const report = await buildAndRun({
         export: readBundle(filename), compiler: process.env.BRIEVC,
