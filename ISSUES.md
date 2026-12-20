@@ -259,3 +259,14 @@ below distinguish related symptoms before assigning one upstream cause.
 - **Closing regression:** update a keyed row's color and accessible label
   from its data and assert the live computed style and accessible name
   update without replacing the button or losing focus.
+
+### GAP-2026-12-20-04 · RBV grouped string match arms select the fallback
+
+- **Reproduction:** in RBV, pass `"inspect,repair,replay"` to a function
+  whose match includes `"inspect,repair,replay" | "inspect,repair,5,replay" => 3`
+  and `_ => 0`. Assign the result to view state in a transaction.
+- **Observed 2026-12-20T16:35:24+01:00:** on Briev `08e9211b6`, Chromium displays 0 for
+  the grouped arm and 3 for separate literal arms. The grouped shape passes
+  a native Briev test. The regression prevented re-scoring a stored attempt.
+- **Workaround:** spell out each string arm. Add a native and RBV fixture
+  that exercises each alternative and the fallback before consolidating.
