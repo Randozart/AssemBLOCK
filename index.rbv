@@ -115,6 +115,8 @@ import {
     inventoryFixture,
     inventoryLayout,
     maxAttempts,
+    practiceGoal,
+    practiceFailure,
     unlockStars
 } from "./src/academy.bv";
 import {
@@ -545,18 +547,6 @@ let workspaceProgramVisible: Bool = true;
 let workspaceEmpty: Bool = false;
 let workspaceZoom: Int = 100;
 let workspaceScale: String = "100%";
-// Register 2 is the empty selection, never an encoded operand.
-let guideA: Int = 2;
-let guideB: Int = 2;
-let guideDst: Int = 2;
-let guideOp: Int = 0;
-let guideNumber: String = "";
-let guideR1: String = "0";
-let guideTested: Bool = false;
-let guideReady: Bool = false;
-let guideR0: String = "0";
-let guideEffect: String = "";
-let academyFullEditor: Bool = false;
 let hand: Int = 0;
 let dragOp: Int = 0;
 let dragId: String = "";
@@ -666,7 +656,9 @@ let noResults: Bool = false;
 let destination: Int = 0;
 let left: Int = 0;
 let right: Int = 0;
-let literal: String = "6";
+let literal: String = "0";
+let literalDefault: String = "0";
+let literalEdited: Bool = false;
 let slot: Int = 0;
 let notice: String = "";
 let armVisible: Bool = false;
@@ -878,11 +870,13 @@ let academyStars8: String = "☆☆☆";
 let academyStars9: String = "☆☆☆";
 let academyStars10: String = "☆☆☆";
 
-let academyMovEditable: Bool = false;
-let academyMovDestination: Int = 0;
-let academyMovLiteral: String = "6";
-let academyMovInstruction: String = "";
-let academyMovNotice: String = "";
+let academyR0: String = "0";
+let academyR1: String = "0";
+// Practice reuses the MOV workspace without adding scored assignments or save keys.
+let practiceStep: Int = 0;
+let practicePassed: Bool = false;
+let practiceMessage: String = "";
+let practicePrompt: String = "";
 
 // ACA-003: Inventory lab root state stays primitive for the reactive view.
 let inventoryRecordInput: String = "7";
@@ -1494,6 +1488,9 @@ defn debugEventsAtOrBefore(events: List<DebugEvent>, maxCursor: Int) -> List<Deb
 
 defn executionFixture() -> Fixture {
     let runFixture: Fixture = runtimeFixture(width, signedness);
+    when mode == 0 && practiceStep == 3 {
+        term Fixture { r0: 4, r1: 7, width: 32, signedness: 1 };
+    };
     when mode == 0 {
         let current: AcademyAssignment = assignmentAt(academyIndex);
         let active: AcademyFixture = fixtureAt(
@@ -1932,8 +1929,8 @@ txn sync_view(fullDocument: Int) [true][count >= 0] {
         when exportAllowed { fileUrl = download_url(source); };
         when !exportAllowed { fileUrl = "#"; };
         limitCount = maxInstructions();
-        sync_academy_mov();
-        sync_guide();
+        practicePassed = false;
+        practiceMessage = "";
     };
     graphVisible = mode == 1 && view == 1;
     listingVisible = !graphVisible;
@@ -3308,11 +3305,11 @@ defn flagText(defined: Bool, set: Bool) -> String {
 txn refresh_calculator [true][width >= 0] {
     let fixture: Fixture = executionFixture();
     calculatorWidth = fixture.width;
-    guideR0 = match fixture.signedness {
+    academyR0 = match fixture.signedness {
         0 => unsignedText(value, calculatorWidth),
         _ => to_string(value),
     };
-    guideR1 = match fixture.signedness {
+    academyR1 = match fixture.signedness {
         0 => unsignedText(other, calculatorWidth),
         _ => to_string(other),
     };
@@ -3560,6 +3557,7 @@ defn searchableBlocks() -> List<BlockChoice> {
 // Stages carry forward the instructions taught in earlier programming jobs.
 defn academyBlockAvailable(command: Int, stage: Int) -> Bool {
     term (stage >= 0 && stage <= 3 && command == 11)
+        || (stage == 0 && practiceStep >= 2 && command == 12)
         || (stage >= 1 && stage <= 3 && (command == 12 || command == 13))
         || (stage == 3 && (command == 60 || command == 61 || command == 64 || command == 66));
 };
@@ -3597,10 +3595,8 @@ txn open_block_picker [true][slot == 0] {
 
 txn insert_block_choice(command: Int) [true][count >= 0] {
     choose_position(0, 0);
-    when {
-        mode == 0 && academyIndex == 0 && !academyFullEditor && command == 11 => { academy_mov_add(); },
-        mode == 1 || academyIndex > 3 || academyBlockAvailable(command, academyIndex) => { edit(command); },
-        _ => {},
+    when mode == 1 || academyIndex > 3 || academyBlockAvailable(command, academyIndex) {
+        edit(command);
     };
     term;
 };
@@ -3637,7 +3633,7 @@ txn track(n: Int) [true][targetMenu == false] {
 }
 txn search(text: String) [true][query == text] {
     query = text;
-    let q: String = to_lower_str(text);
+    let q: String = match mode { 0 => "", _ => to_lower_str(text) };
     showMove = searchMatches("mov.imm", q);
     showAdd = searchMatches("add", q);
     showSub = searchMatches("sub", q);
@@ -3656,7 +3652,11 @@ txn search(text: String) [true][query == text] {
 txn set_dest(n: Int) [true][destination == n] { destination = n; term; }
 txn set_left(n: Int) [true][left == n] { left = n; term; }
 txn set_right(n: Int) [true][right == n] { right = n; term; }
-txn set_literal(n: String) [true][literal == n] { literal = n; term; }
+txn set_literal(n: String) [true][literal == n] {
+    literal = n;
+    literalEdited = true;
+    term;
+}
 txn set_import_project_text(text: String) [true][importProjectText == text] { importProjectText = text; term; }
 // Each block button resets the number form to its bound default before editing.
 txn type_number(text: String) [true][editInput == text] {
@@ -3787,6 +3787,13 @@ txn open_lab(n: Int) [true][mode == n] {
         set_module_name_draft(projectModuleName);
     };
     mode = n;
+    // The Developer search field is hidden in Academy. Keep its query for the return trip.
+    search(query);
+    when !literalEdited {
+        literalDefault = match mode { 0 => "0", _ => "6" };
+        set_literal(literalDefault);
+        literalEdited = false;
+    };
     refresh_calculator();
     when exportAllowed { fileUrl = download_url(source); };
     when !exportAllowed { fileUrl = "#"; };
@@ -5532,184 +5539,52 @@ defn nextUnlockText(index: Int, bestStars: Int) -> String {
     term "Earn " + to_string(unlockStars()) + " stars to unlock the next stage.";
 };
 
-txn academy_mov_set_destination(register: Int) [true][academyMovDestination >= 0 && academyMovDestination <= 1] {
-    when register == 0 || register == 1 {
-        academyMovDestination = register;
-        select_value("academyMovDestination", to_string(register));
+// Only a checked solution may advance to the next exercise. Keep the track
+// and its undo history intact while changing the machine's starting inputs.
+txn open_practice(n: Int) [true][practiceStep >= 0 && practiceStep <= 3] {
+    when mode == 0 && academyIndex == 0 && academyUnlocked1
+        && (n == 1 || (practicePassed && n == practiceStep + 1 && n <= 3)) {
+        practiceStep = n;
+        practicePassed = false;
+        practiceMessage = "";
+        practicePrompt = practiceGoal(n);
+        academyEyebrow = "Academy / Practice " + to_string(n) + " of 3";
+        academyTitle = match n {
+            1 => "Two registers",
+            2 => "Add the numbers",
+            _ => "Changing inputs",
+        };
+        academyFixtureIndex = 0;
+        academyCurrentStars = 0;
+        academyStarsText = starText(0);
+        academyFailure = "";
+        academyNotice = "";
+        choose_position(0, 0);
+        advance(0);
     };
     term;
 };
 
-txn academy_mov_set_literal(text: String) [true][academyMovLiteral == text] {
-    academyMovLiteral = text;
-    term;
-};
-
-txn guide_changed [true][guideTested == false] {
-    guideEffect = "";
-    guideTested = false;
-    term;
-};
-
-txn set_guide_a(n: Int) [true][guideA == n] { guideA = n; guide_changed(); term; }
-txn set_guide_b(n: Int) [true][guideB == n] { guideB = n; guide_changed(); term; }
-txn set_guide_dst(n: Int) [true][guideDst == n] { guideDst = n; guide_changed(); term; }
-txn set_guide_number(n: String) [true][guideNumber == n] { guideNumber = n; guide_changed(); term; }
-txn choose_guide_op(n: Int) [true][guideOp == n] { guideOp = n; guide_changed(); term; }
-
-// Keep a solved program available in the editor without pre-filling the next puzzle.
-txn blank_guide [true][guideOp == 0] {
-    choose_guide_op(0);
-    set_guide_a(2);
-    set_guide_b(2);
-    set_guide_dst(2);
-    set_guide_number("");
-    select_value("guideA", "2");
-    select_value("guideB", "2");
-    select_value("guideDst", "2");
-    term;
-};
-
-txn sync_guide [true][count >= 0] {
-    let first: Instruction = instructionAtPosition(documents[0], 1);
-    guideReady = !symbolic && (count == 0 || (count == 1 && first.overrideMask == 0
-        && first.authored == "" && first.kind >= 1 && first.kind <= 3));
-    guide_changed();
-    term;
-};
-
-txn try_guide [mode == 0 && guideReady && (academyIndex == 1 || academyIndex == 2)][count >= 0] {
-    let number: Int = parse_literal(guideNumber);
-    when {
-        guideOp == 0 => { guideEffect = "Choose an instruction first. The field manual explains each one."; },
-        guideDst == 2 => { guideEffect = "Choose the register to write."; },
-        guideOp == 1 && number < 0 => { guideEffect = "Enter a whole number from 0 to 65535."; },
-        guideOp == 1 => { place_guide(block(1, guideDst, 0, 0, number)); },
-        guideA == 2 || guideB == 2 => { guideEffect = "Choose both registers to read."; },
-        _ => { place_guide(block(guideOp, guideDst, guideA, guideB, 0)); },
+txn check_practice [mode == 0 && practiceStep > 0][practiceStep <= 3] {
+    let failure: String = practiceFailure(practiceStep, documents[0]);
+    practicePassed = failure::Length == 0;
+    practiceMessage = failure;
+    when practicePassed {
+        practiceMessage = match practiceStep {
+            1 => "Passed. r0 holds 6 and r1 holds 9.",
+            2 => "Passed. r0 holds 15 and r1 still holds 9.",
+            _ => "Passed. Your program works on every test.",
+        };
     };
     term;
 };
 
-// A different opcode needs Replace. Patching can only change operands.
-txn place_guide(op: Int) [guideReady][count >= 0] {
-    let candidate: Instruction = instructionFromOp(op, "");
-    let empty: Bool = count == 0;
-    when empty {
-        let command: EditCommand = dispatch(InsertAt(InsertGesture {
-            bodyId: documents[0].entryBodyId, beforeId: "", instruction: candidate,
-        }));
-        commit_change(command, "", 0);
-    };
-    when !empty {
-        let command: EditCommand = dispatch(ReplaceAt(ReplaceGesture {
-            bodyId: documents[0].entryBodyId, instructionId: instructionIdAt(documents[0], 1), instruction: candidate,
-        }));
-        commit_change(command, "", 0);
-    };
-    let active: Instruction = instructionAtPosition(documents[0], 1);
-    let placed: Bool = active.kind == guideOp && active.dst == guideDst
-        && block(active.kind, active.dst, active.lhs, active.rhs, active.literal) == op;
-    when !placed { guideEffect = "Could not place the block. Open the full editor to inspect your program."; };
-    when placed { run_guide(); };
-    term;
-};
-
-// Describe the observed step, without consulting the assignment's solution.
-txn run_guide [true][count == 1] {
-    advance(0);
-    let a: String = match guideA { 0 => guideR0, _ => guideR1 };
-    let b: String = match guideB { 0 => guideR0, _ => guideR1 };
-    let expression: String = match guideOp {
-        1 => guideNumber,
-        2 => a + " + " + b,
-        _ => a + " − " + b,
-    };
-    advance(1);
-    let result: String = match guideDst { 0 => guideR0, _ => guideR1 };
-    guideEffect = expression + " → r" + to_string(guideDst) + " holds " + result + ".";
-    when academyIndex == 2 {
-        guideEffect += " Carry " + carryLabel + " · Overflow " + overflowLabel;
-    };
-    guideTested = true;
-    term;
-};
-
-// Keep the first lesson's short operands synchronized with the real entry
-// document after edits, undo/redo, and import.
-txn sync_academy_mov [true][academyMovDestination >= 0 && academyMovDestination <= 1] {
-    let first: Instruction = instructionAtPosition(documents[0], 1);
-    academyMovEditable = !symbolic && first.kind == 1 && (first.dst == 0 || first.dst == 1);
-    academyMovNotice = "";
-    when !academyMovEditable {
-        academy_mov_set_destination(0);
-        academy_mov_set_literal("6");
-        academyMovInstruction = "";
-    };
-    when academyMovEditable {
-        academy_mov_set_destination(first.dst);
-        academy_mov_set_literal(to_string(first.literal));
-        academyMovInstruction = "MOV r" + to_string(first.dst) + ", " + to_string(first.literal);
-    };
-    term;
-};
-
-txn academy_mov_add [mode == 0 && academyIndex == 0][count >= 0] {
-    let number: Int = parse_literal(academyMovLiteral);
-    when !academyMovEditable {
+txn continue_practice [true][practiceStep >= 0 && practiceStep <= 3] {
+    when mode == 0 && practicePassed {
         when {
-            symbolic => { academyMovNotice = "Clear the symbolic example to try this job."; },
-            !withinInstructionLimit(count, 1) => { academyMovNotice = "The program is full. Remove one block to add MOV."; },
-            number < 0 => { academyMovNotice = "Enter a whole number from 0 to 65535."; },
-            _ => {
-                let command: EditCommand = dispatch(InsertAt(InsertGesture {
-                    bodyId: documents[0].entryBodyId,
-                    beforeId: instructionIdAt(documents[0], 1),
-                    instruction: instructionFromOp(block(1, academyMovDestination, 0, 0, number), ""),
-                }));
-                commit_change(command, "", 0);
-            },
-        };
-    };
-    term;
-};
-
-txn academy_mov_apply [mode == 0 && academyIndex == 0 && academyMovEditable][count >= 0] {
-    let number: Int = parse_literal(academyMovLiteral);
-    when number < 0 { academyMovNotice = "Enter a whole number from 0 to 65535."; };
-    when number >= 0 && academyMovDestination >= 0 && academyMovDestination <= 1 {
-        let first: Instruction = instructionAtPosition(documents[0], 1);
-        let edited: Bool = first.literal != number || first.dst != academyMovDestination;
-        when !edited { sync_academy_mov(); };
-        when edited {
-            let replacement: Instruction = instructionFromOp(block(1, academyMovDestination, 0, 0, number), "");
-            let command: EditCommand = dispatch(PatchAt(PatchGesture {
-                bodyId: documents[0].entryBodyId, instructionId: first.id, instruction: replacement,
-            }));
-            commit_change(command, "", 0);
-            academyMovNotice = "Operands applied. Step to execute the block.";
-        };
-    };
-    term;
-};
-
-txn academy_mov_step [mode == 0 && academyIndex == 0 && academyMovEditable][pc >= 0] {
-    let number: Int = parse_literal(academyMovLiteral);
-    when number < 0 { academyMovNotice = "Enter a whole number from 0 to 65535."; };
-    when number >= 0 && academyMovDestination >= 0 && academyMovDestination <= 1 {
-        academy_mov_apply();
-        when count == 1 { advance(0); };
-        let beforeR0: Int = value;
-        let beforeR1: Int = other;
-        let beforeSteps: Int = executed;
-        advance(1);
-        when executed > beforeSteps && lastWrite == 0 {
-            academyMovNotice = "r0: " + to_string(beforeR0) + " → " + to_string(value) + " · r1 unchanged.";
-            when value != 6 { academyMovNotice += " Change the number to 6 and try again."; };
-            when value == 6 { academyMovNotice += " Now check your program on all inputs."; };
-        };
-        when executed > beforeSteps && lastWrite == 1 {
-            academyMovNotice = "r1: " + to_string(beforeR1) + " → " + to_string(other) + " · r0 unchanged. Choose r0 as the destination and try again.";
+            practiceStep == 3 => { choose_assignment(1); },
+            practiceStep > 0 => { open_practice(practiceStep + 1); },
+            _ => {},
         };
     };
     term;
@@ -5751,7 +5626,7 @@ txn refresh_academy_result [true][count >= 0] {
     when current.id == "world" { world_refresh(); };
     when current.id == "crowds" { crowd_refresh(); };
     when current.id == "saves" { recovery_refresh(); };
-    when !labAssignment(current.id) {
+    when practiceStep == 0 && !labAssignment(current.id) {
         let result: AcademyResult = evaluateAttempt(current.id, current.version, documents[0]);
         academyCurrentStars = result.stars;
         academyStarsText = starText(result.stars);
@@ -5799,8 +5674,10 @@ txn sync_academy_stage [true][count >= 0] {
     let current: AcademyAssignment = assignmentAt(academyIndex);
     academyEyebrow = "Academy / " + to_string(academyIndex + 1) + " / " + current.category;
     academyTitle = current.title;
-    blank_guide();
-    academyMovNotice = "";
+    practiceStep = 0;
+    practicePassed = false;
+    practicePrompt = "";
+    practiceMessage = "";
     academyPrompt = current.prompt;
     academyHint = current.hint;
     let fixtureTotal: Int = fixtureCountAt(current.id, current.version);
@@ -5915,10 +5792,8 @@ txn choose_assignment(n: Int) [true][count >= 0] {
 txn select_academy_fixture(n: Int) [true][count >= 0] {
     let current: AcademyAssignment = assignmentAt(academyIndex);
     let total: Int = fixtureCountAt(current.id, current.version);
-    when n >= 0 && n < total {
+    when practiceStep == 0 && n >= 0 && n < total {
         academyFixtureIndex = n;
-        guide_changed();
-        academyMovNotice = "";
         let rows: List<AcademyFixtureRow> = buildAcademyFixtureRows(
             current.id, current.version, academyFixtureIndex
         );
@@ -5943,7 +5818,7 @@ txn check_academy [true][count >= 0] {
     when current.id == "world" { world_save(); };
     when current.id == "crowds" { crowd_save(); };
     when current.id == "saves" { recovery_save(); };
-    when !labAssignment(current.id) {
+    when practiceStep == 0 && !labAssignment(current.id) {
         check_program_academy();
     };
     term;
@@ -6151,19 +6026,9 @@ txn load_program_attempt(seat: Int) [true][count >= 0] {
 txn return_to_academy [true][count >= 0] {
     when mode == 1 {
         open_lab(0);
-        check_academy();
+        when practiceStep > 0 || executed == 0 { advance(0); };
+        when practiceStep == 0 { check_academy(); };
     };
-    term;
-};
-
-txn toggle_academy_editor [mode == 0 && academyIndex <= 2][mode == 0] {
-    academyFullEditor = !academyFullEditor;
-    term;
-};
-
-txn academy_mov_reset [mode == 0 && academyIndex == 0][pc == 0] {
-    advance(0);
-    academyMovNotice = "";
     term;
 };
 
@@ -6341,7 +6206,7 @@ txn import_project [true][count >= 0] {
         autosave_now();
         library_sync_panel();
         projectIoNotice = "Project validated and imported. " + autosaveLabel + ".";
-        when mode == 0 {
+        when mode == 0 && practiceStep == 0 {
             refresh_academy_result();
             academyNotice = "Project imported · check to score; saved attempts and bests are unchanged.";
         };
@@ -6497,7 +6362,7 @@ txn commit_change(command: EditCommand, commitNotice: String, focusMode: Int) [t
                 reset_execution();
                 sync_view(1);
                 queue_autosave();
-                when mode == 0 {
+                when mode == 0 && practiceStep == 0 {
                     refresh_academy_result();
                     academyNotice = "Program changed · check to rescore.";
                 };
@@ -6949,7 +6814,7 @@ txn edit(command: Int) [true][count >= 0] {
                     reset_execution();
                     sync_view(1);
                     queue_autosave();
-                    when mode == 0 {
+                    when mode == 0 && practiceStep == 0 {
                         refresh_academy_result();
                         academyNotice = "Program changed · check to rescore.";
                     };
@@ -6983,7 +6848,7 @@ txn edit(command: Int) [true][count >= 0] {
                     reset_execution();
                     sync_view(1);
                     queue_autosave();
-                    when mode == 0 {
+                    when mode == 0 && practiceStep == 0 {
                         refresh_academy_result();
                         academyNotice = "Program changed · check to rescore.";
                     };
@@ -7486,7 +7351,7 @@ txn calculator_preset(kind: Int) [true][width >= 0] {
 };
 hold true { reside; };
 <view>
-<main b-class="{ 'studio': mode == 1, 'workbench': mode == 0, 'mov-job': academyIndex == 0, 'guided-job': academyIndex <= 2, 'tested': guideTested, 'single-block': guideReady, 'full-editor': academyFullEditor, 'academy-programming': academyIndex <= 3, 'calculator-job': academyIndex == 2, 'guess-job': academyIndex == 3, 'theme-blueprint': workbenchTheme == 1, 'theme-digital': workbenchTheme == 2, 'hide-program': workspaceProgramVisible == false, 'hide-blocks': workspaceBlocksVisible == false, 'hide-inspect': workspaceInspectVisible == false }" b-window:load="boot_project" b-window:assemblock_autosave="autosave_from_timer" b-window:assemblock_debug_tick="debug_tick" b-window:pointerup="cancel_drag" b-window:pointercancel="cancel_drag" b-window:blur="cancel_drag">
+<main b-class="{ 'studio': mode == 1, 'workbench': mode == 0, 'mov-job': academyIndex == 0, 'guided-job': academyIndex <= 2, 'practice': practiceStep > 0, 'arithmetic': practiceStep >= 2, 'academy-programming': academyIndex <= 3, 'calculator-job': academyIndex == 2, 'guess-job': academyIndex == 3, 'theme-blueprint': workbenchTheme == 1, 'theme-digital': workbenchTheme == 2, 'hide-program': workspaceProgramVisible == false, 'hide-blocks': workspaceBlocksVisible == false, 'hide-inspect': workspaceInspectVisible == false }" b-window:load="boot_project" b-window:assemblock_autosave="autosave_from_timer" b-window:assemblock_debug_tick="debug_tick" b-window:pointerup="cancel_drag" b-window:pointercancel="cancel_drag" b-window:blur="cancel_drag">
 
 <header><div class="brand"><svg width="35" height="36" viewBox="0 0 32 32" fill="#ff8546" aria-hidden="true"><path d="M1 9L16 1L31 9L16 17Z M1 13L16 21L31 13V18L16 26L1 18Z M1 22L16 30L31 22V26L16 34L1 26Z"/></svg>Assem<b>BLOCK</b></div>
 <nav aria-label="Workspace">
@@ -7504,87 +7369,28 @@ hold true { reside; };
 <section class="brief">
 <div class="academyContent" b-show="mode == 0">
 <div class="eyebrow" b-text="academyEyebrow"></div>
-<h1 b-text="academyTitle"></h1>
-<div class="academyOpening" b-show="academyIndex == 0">
-<p class="academyAssignment">Put 6 in <code>r0</code>.</p>
-<p class="academyInstruction">A register holds a number. MOV replaces the number in one register. Leave <code>r1</code> alone.</p>
-</div>
+<h1 class="academyAssignment" b-text="academyTitle"></h1>
+<p class="academyPrompt" b-show="practiceStep == 0 && academyIndex == 0">A register holds a number. Set the number, then tap MOV or drag it onto the track. Step runs one block. Leave r1 unchanged.</p>
 <p class="academyPrompt" b-show="academyIndex > 0" b-text="academyPrompt"></p>
+<p id="practicePrompt" class="academyPrompt" b-show="practiceStep > 0" b-text="practicePrompt"></p>
 <p class="academyHint" b-show="academyIndex > 2" b-text="academyHint"></p>
-<section class="movGuide" b-show="academyIndex == 0" aria-label="MOV workbench">
-<div class="movWorkflow">
-<h2>MOV · Write a number</h2>
-<div class="movControls">
-<code b-show="academyMovEditable" b-text="academyMovInstruction"></code>
-<label>Write to <select id="academyMovDestination" b-bind:value="academyMovDestination">
-<option value="0">r0</option><option value="1">r1</option>
-</select></label>
-<label>Number <input id="academyMovLiteral" type="text" inputmode="numeric" maxlength="6" b-attr="value: academyMovLiteral" b-bind:value="academyMovLiteral" /></label>
-<div class="movStart" b-hide="academyMovEditable">
-<button id="academyMovAdd" type="button" class="movStep" b-on:click="academy_mov_add">Place MOV</button>
-<button id="academyBlockSearch" class="blockSlot" type="button" popovertarget="blockPicker" b-on:click="open_block_picker">Search blocks</button>
-</div>
-<div class="movStart" b-show="academyMovEditable">
-<button id="academyMovApply" type="button" b-on:click="academy_mov_apply">Apply</button>
-<button id="academyMovStep" type="button" class="movStep" b-on:click="academy_mov_step">Run MOV</button>
-<button id="academyMovReset" type="button" b-on:click="academy_mov_reset">Reset</button>
-</div>
-</div>
-</div>
-<div class="mov-registers" aria-label="Live registers">
-<div class="mov-register" b-class="{ 'written': lastWrite == 0 }"><small>r0</small><output id="academyMovR0" b-text="value"></output></div>
-<div class="mov-register" b-class="{ 'written': lastWrite == 1 }"><small>r1</small><output id="academyMovR1" b-text="other"></output></div>
-</div>
-<p class="movOutcome" role="status" b-show="academyMovNotice != ''" b-text="academyMovNotice"></p>
-</section>
-<section class="movGuide" b-show="academyIndex >= 1 && academyIndex <= 2" aria-label="Instruction puzzle">
-<div class="dispatch">
-<div class="jobHead"><b>Inspect a record</b><small b-text="academyFixtureInput"></small></div>
-<div class="fixtureButtons">
-<div b-each:record="academy_fixture_rows" b-key="record.id"><button type="button" class="recordBtn" b-class="{ 'chosen': record.chosen }" b-on:click="select_academy_fixture(record.ordinal)"><b b-text="record.label"></b></button></div>
-</div>
-<output id="recordTarget" b-text="academyFixtureExpected"></output>
-</div>
-<details id="fieldManual" class="academyDisclosure">
-<summary>Field manual · Instructions and flags</summary>
+<div class="academyLinks">
+<details id="fieldManual" class="academyDisclosure" b-show="academyIndex <= 2">
+<summary>Field manual</summary>
 <div class="manualBody">
-<p>Each example starts with r0 holding 8 and r1 holding 3. The first register after the instruction is where the result goes.</p>
-<p><code>MOV r1, 5</code> replaces r1 with the number 5, regardless of its old value.</p>
-<p><code>ADD r1, r1, r0</code> reads 3 and 8 before writing 11 to r1. You can read a register more than once.</p>
-<p><code>SUB r1, r0, r1</code> subtracts the second read from the first. Here r1 becomes 5.</p>
-<p b-show="academyIndex == 2">An 8-bit register keeps eight bits. Unsigned values span 0 to 255. Signed values span −128 to 127. The bits 11111110 mean 254 unsigned or −2 signed.</p>
-<p b-show="academyIndex == 2">Carry signals an extra unsigned bit on addition or a borrow on subtraction. Overflow signals that a signed result fell outside the signed range. MOV does not perform arithmetic.</p>
+<p><code>MOV r1, 5</code> puts 5 in r1. The first register is where the result goes.</p>
+<p class="addChoice"><code>ADD r1, r1, r0</code> reads A and B before writing their sum. With 3 in r1 and 8 in r0, r1 becomes 11.</p>
+<p class="subChoice"><code>SUB r1, r0, r1</code> subtracts B from A. With 8 in r0 and 3 in r1, r1 becomes 5.</p>
+<p b-show="academyIndex == 2">Eight bits hold 0 to 255 unsigned or −128 to 127 signed. The bits 11111110 mean 254 unsigned or −2 signed.</p>
+<p b-show="academyIndex == 2">Carry signals an extra unsigned bit on addition or a borrow on subtraction. Overflow signals that a signed result fell outside the signed range.</p>
+<p>Tap a block on the track to change its values. Use + to insert before it. Reset restores the starting numbers and keeps your blocks.</p>
 </div>
 </details>
-<div class="movWorkflow" b-show="guideReady">
-<div class="opTray" role="group" aria-label="Choose an instruction">
-<button id="tryMov" b-class="{ 'chosen': guideOp == 1 }" b-on:click="choose_guide_op(1)">MOV</button>
-<button id="tryAdd" b-class="{ 'chosen': guideOp == 2 }" b-on:click="choose_guide_op(2)">ADD</button>
-<button id="trySub" b-class="{ 'chosen': guideOp == 3 }" b-on:click="choose_guide_op(3)">SUB</button>
-</div>
-<div class="sumLine">
-<label>Write<select id="guideDst" b-bind:value="guideDst"><option value="2">—</option><option value="0">r0</option><option value="1">r1</option></select></label>
-<label b-show="guideOp == 1">Number<input id="guideNumber" inputmode="numeric" maxlength="6" b-attr="value: guideNumber" b-bind:value="guideNumber" /></label>
-<label b-show="guideOp != 1">Read A<select id="guideA" b-bind:value="guideA"><option value="2">—</option><option value="0">r0</option><option value="1">r1</option></select></label>
-<label b-show="guideOp != 1">Read B<select id="guideB" b-bind:value="guideB"><option value="2">—</option><option value="0">r0</option><option value="1">r1</option></select></label>
-<button id="guideRun" class="movStep" b-on:click="try_guide">Run</button>
-</div>
-<small b-show="count == 1">Run replaces one block. Undo in the full editor.</small>
-</div>
-<p b-hide="guideReady">Your program needs the full editor below. The single block tool accepts one plain MOV, ADD or SUB.</p>
-<div class="mov-registers">
-<div class="mov-register" b-class="{ 'written': lastWrite == 0 }"><small>r0</small><output id="guideR0" b-text="guideR0"></output></div>
-<div class="mov-register" b-class="{ 'written': lastWrite == 1 }"><small>r1</small><output id="guideR1" b-text="guideR1"></output></div>
-</div>
-<div class="guideBits" b-show="academyIndex == 2"><span b-text="calculatorWidth"></span> bits · r0 <code b-text="wideBinary"></code> · 0x<span b-text="wideHex"></span></div>
-<p id="guideEffect" role="status" b-text="guideEffect"></p>
-<details class="academyDisclosure"><summary>Need a clue?</summary><p class="manualBody" b-text="academyHint"></p></details>
-</section>
 <details id="academyJobsDisclosure" class="academyDisclosure academyJobs">
 <summary>Jobs</summary>
 <nav class="academyStages" aria-label="Academy stages">
 <button id="stage0" type="button" b-on:click="choose_assignment(0)" b-class="{ 'chosen': academyIndex == 0 }"><span class="stageNo">01</span><span class="stageCopy"><b>MOV</b><small b-text="academyStars0"></small></span></button>
-<button id="stage1" type="button" b-on:click="choose_assignment(1)" b-class="{ 'chosen': academyIndex == 1, 'locked': academyUnlocked1 == false }"><span class="stageNo">02</span><span class="stageCopy"><b>Packing</b><small b-text="academyStars1"></small></span></button>
+<button id="stage1" type="button" b-on:click="choose_assignment(1)" b-class="{ 'chosen': academyIndex == 1, 'locked': academyUnlocked1 == false }"><span class="stageNo">02</span><span class="stageCopy"><b>Double</b><small b-text="academyStars1"></small></span></button>
 <button id="stage2" type="button" b-on:click="choose_assignment(2)" b-class="{ 'chosen': academyIndex == 2, 'locked': academyUnlocked2 == false }"><span class="stageNo">03</span><span class="stageCopy"><b>Calculator</b><small b-text="academyStars2"></small></span></button>
 <button id="stage3" type="button" b-on:click="choose_assignment(3)" b-class="{ 'chosen': academyIndex == 3, 'locked': academyUnlocked3 == false }"><span class="stageNo">04</span><span class="stageCopy"><b>Guess</b><small b-text="academyStars3"></small></span></button>
 <button id="stage4" type="button" b-on:click="choose_assignment(4)" b-class="{ 'chosen': academyIndex == 4, 'locked': academyUnlocked4 == false }"><span class="stageNo">05</span><span class="stageCopy"><b>Inventory</b><small b-text="academyStars4"></small></span></button>
@@ -7596,204 +7402,11 @@ hold true { reside; };
 <button id="stage10" type="button" b-on:click="choose_assignment(10)" b-class="{ 'chosen': academyIndex == 10, 'locked': academyUnlocked10 == false }"><span class="stageNo">11</span><span class="stageCopy"><b>Saves</b><small b-text="academyStars10"></small></span></button>
 </nav>
 </details>
-<div class="academyJob">
-<div class="inventoryLab" id="inventoryLab" b-show="academyIndex == 4">
-<div class="jobHead"><b>Inventory lab</b><small>10 records · stride 8 B · base 0x1000</small></div>
-<div class="inventoryLayout" aria-label="Inventory layout">
-<span><b>sku</b> u16 @0</span><span><b>quantity</b> u8 @2</span><span><b>padding</b> 1 B</span><span><b>price</b> u32 @4</span>
-</div>
-<div class="inventoryControls">
-<label>Record <input id="inventoryRecord" type="text" inputmode="numeric" maxlength="3" value="7" spellcheck="false" b-bind:value="inventoryRecordInput" /></label>
-<label>Amount <input id="inventoryAmount" type="text" inputmode="numeric" maxlength="4" value="2" spellcheck="false" b-bind:value="inventoryAmountInput" /></label>
-<button id="inventoryInspect" type="button" b-on:click="inventory_inspect">Inspect record</button>
-</div>
-<div class="inventoryOps" role="group" aria-label="Inventory operation">
-<button id="inventoryRestock" type="button" class="inventoryOpBtn" b-class="{ 'chosen': inventoryOpIndex == 0 }" b-on:click="inventory_set_op(0)">Restock</button>
-<button id="inventorySell" type="button" class="inventoryOpBtn" b-class="{ 'chosen': inventoryOpIndex == 1 }" b-on:click="inventory_set_op(1)">Sell</button>
-<button id="inventorySet" type="button" class="inventoryOpBtn" b-class="{ 'chosen': inventoryOpIndex == 2 }" b-on:click="inventory_set_op(2)">Set</button>
-</div>
-<div class="inventoryActions">
-<button id="inventoryUpdate" type="button" b-on:click="inventory_update">Watched update</button>
-<button id="inventoryRewind" type="button" b-on:click="inventory_rewind_update">Rewind update</button>
-</div>
-<div class="inventoryMessage" id="inventoryMessage" role="status" b-class="{ 'fault': inventoryHasFault }" b-show="inventoryMessage != ''" b-text="inventoryMessage"></div>
-<div class="inventoryReadout" id="inventoryReadout" b-show="inventoryStep >= 1">
-<div><small>Record</small><b b-text="inventoryRecordIndex"></b><em>@ <span b-text="inventoryRecordAddress"></span></em></div>
-<div><small>Quantity before</small><b id="inventoryBeforeQuantity" b-text="inventoryBeforeQuantity"></b></div>
-<div b-show="inventoryStep >= 2"><small>After update</small><b id="inventoryAfterQuantity" b-text="inventoryAfterQuantity"></b></div>
-<div b-show="inventoryStep >= 3"><small>Restored</small><b id="inventoryRestoredQuantity" b-text="inventoryRestoredQuantity"></b></div>
-</div>
-<div class="inventoryHex" id="inventoryHex" b-show="inventoryStep >= 1">
-<div><small>Before</small><code id="inventoryBeforeHex" b-text="inventoryBeforeHex"></code></div>
-<div b-show="inventoryStep >= 2"><small>After</small><code id="inventoryAfterHex" b-text="inventoryAfterHex"></code></div>
-<div b-show="inventoryStep >= 3"><small>Restored</small><code id="inventoryRestoredHex" b-text="inventoryRestoredHex"></code></div>
-</div>
-<div class="inventoryWatch" id="inventoryWatch" b-show="inventoryStep >= 2" b-text="inventoryWatchText"></div>
-<div class="inventoryRewindStatus" id="inventoryRewindStatus" b-show="inventoryStep >= 3" b-text="inventoryRewindText"></div>
-<div class="inventoryCompare" id="inventoryCompare" b-show="inventoryStep >= 3" b-text="inventoryCompareText"></div>
-</div>
-<div class="inventoryLab" id="ticketLab" b-show="academyIndex == 5">
-<div class="jobHead"><b>Ticket booth</b><small>Guest 1</small></div>
-<div class="inventoryReadout">
-<div><small>Guest wallet</small><b id="ticketGuest" b-text="ticketGuest"></b></div>
-<div><small>Booth till</small><b id="ticketBooth" b-text="ticketBooth"></b></div>
-</div>
-<div class="inventoryControls">
-<label>Price <input id="ticketPrice" type="text" inputmode="numeric" maxlength="5" spellcheck="false" b-bind:value="ticketPrice" /></label>
-<button id="ticketSell" type="button" b-on:click="ticket_sell(false)">Sell ticket</button>
-</div>
-<div class="inventoryActions">
-<button id="ticketReplay" type="button" b-on:click="ticket_sell(true)">Replay event</button>
-<button id="ticketRewind" type="button" b-on:click="ticket_rewind">Rewind sale</button>
-</div>
-<div id="ticketNotice" role="status" b-text="ticketNotice"></div>
-<div b-show="ticketReceipt != ''"><small>Receipt</small> <code id="ticketReceipt" b-text="ticketReceipt"></code></div>
-<details class="nativeExport">
-<summary>Wallet guard · native fixtures</summary>
-<small>Run the balance check and debit on AArch64 and RV64.</small>
-<div class="ioActions"><button id="ticketPrepare" type="button" b-on:click="ticket_prepare_exports">Prepare exports</button></div>
-<div class="ioActions" b-show="ticketExportExact != '#'">
-<a id="ticketExact" download="ticket-exact.native.json" b-attr="href: ticketExportExact">Download price 42</a>
-<a id="ticketHigh" download="ticket-unaffordable.native.json" b-attr="href: ticketExportHigh">Download price 43</a>
-</div>
-</details>
-</div>
-<div class="inventoryLab" id="academyPixelLab" b-show="academyIndex == 6">
-<div class="jobHead"><b>Runway stencil</b><small>Row 1 · RGBA8888</small></div>
-<div class="inventoryOps" role="group" aria-label="Paint palette">
-<button id="runwayTeal" type="button" class="inventoryOpBtn" b-class="{ 'chosen': academyPixelInk == 0 }" b-on:click="academy_pixel_ink(0)">Teal</button>
-<button id="runwayAmber" type="button" class="inventoryOpBtn" b-class="{ 'chosen': academyPixelInk == 1 }" b-on:click="academy_pixel_ink(1)">Amber</button>
-<button id="runwayBlack" type="button" class="inventoryOpBtn" b-class="{ 'chosen': academyPixelInk == 2 }" b-on:click="academy_pixel_ink(2)">Black</button>
-</div>
-<div class="pixelGrid" aria-label="Runway canvas">
-<img class="pixelImage" id="academyPixelImage" b-attr="src: academyPixelImage" alt="">
-<div class="pixelCell" b-each:tile="pixel_tiles" b-key="tile.id">
-<button type="button" class="pixelTile" b-on:click="academy_pixel_paint(tile.ordinal)" b-on:focus="academy_pixel_inspect(tile.ordinal)">
-<span class="pixelTileLabel" b-text="tile.label"></span>
-</button>
-</div>
-</div>
-<small>Frame checksum <code id="academyPixelHash" b-text="academyPixelHash"></code></small>
-<div id="academyPixelSelected" b-text="academyPixelSelected"></div>
-<div class="inventoryActions">
-<button id="runwayReplay" type="button" b-on:click="academy_pixel_replay">Replay strokes</button>
-<button id="runwayClear" type="button" b-on:click="academy_pixel_clear">Clear canvas</button>
-</div>
-<div id="academyPixelNotice" role="status" b-text="academyPixelNotice"></div>
-</div>
-<div class="inventoryLab" id="arcadeLab" b-show="academyIndex == 7">
-<div class="jobHead"><b>Grid catch</b><small id="arcadeInfo" b-text="arcadeInfo"></small></div>
-<div class="pixelGrid arcadeGrid">
-<img class="pixelImage" id="arcadeFrame" b-attr="src: arcadeFrame" alt="Teal player and amber target on a four-by-four grid">
-</div>
-<div class="inventoryActions" role="group" aria-label="Move one tick">
-<button id="arcadeUp" type="button" b-on:click="arcade_move(1)">Up</button>
-<button type="button" b-on:click="arcade_move(2)">Down</button>
-<button type="button" b-on:click="arcade_move(3)">Left</button>
-<button type="button" b-on:click="arcade_move(4)">Right</button>
-<button type="button" b-on:click="arcade_move(0)">Wait</button>
-</div>
-<div class="inventoryActions">
-<button id="arcadePause" type="button" b-on:click="arcade_pause"><span b-hide="arcadePaused">Pause</span><span b-show="arcadePaused">Resume</span></button>
-<button id="arcadeReplay" type="button" b-on:click="arcade_replay">Compare replay</button>
-<button id="arcadeReset" type="button" b-on:click="arcade_reset">Reset</button>
-</div>
-<div id="arcadeNotice" role="status" b-text="arcadeNotice"></div>
-<div b-show="arcadeSound != ''"><small>Catch sound preview</small>
-<audio id="arcadeSound" controls preload="none" b-attr="src: arcadeSound"></audio>
-</div>
-</div>
-<div class="inventoryLab" id="academyWorldLab" b-show="academyIndex == 8">
-<div class="jobHead"><b>Park site</b><small id="worldBalance" b-text="worldBalance"></small></div>
-<div class="worldViewport"><img id="worldFrame" b-attr="src: worldFrame" alt="Isometric view of the park site"></div>
-<div class="inventoryActions" role="group" aria-label="Move the camera">
-<button id="worldPanLeft" type="button" b-on:click="world_camera(1)">Pan left</button>
-<button type="button" b-on:click="world_camera(2)">Pan right</button>
-<button id="worldZoomIn" type="button" b-on:click="world_camera(3)">Zoom in</button>
-<button type="button" b-on:click="world_camera(4)">Zoom out</button>
-</div>
-<div class="worldTileGrid" aria-label="Terrain tile coordinates">
-<div b-each:tile="world_tiles" b-key="tile.id">
-<button type="button" class="worldTile" b-on:click="world_select(tile.ordinal)" b-text="tile.label"></button>
-</div>
-</div>
-<div id="worldInspect" b-text="worldInspect"></div>
-<div class="inventoryActions">
-<button id="worldPath" type="button" b-on:click="world_build(1)">Path · 2</button>
-<button id="worldRide" type="button" b-on:click="world_build(2)">Ride · 30</button>
-<button id="worldReplay" type="button" b-on:click="world_replay">Replay</button>
-<button type="button" b-on:click="world_reset">Reset</button>
-</div>
-<div id="worldNotice" role="status" b-text="worldNotice"></div>
-</div>
-<div class="inventoryLab" id="crowdLab" b-show="academyIndex == 9">
-<div class="jobHead"><b>Closed corridor</b><small>Ride entrance · tile 3</small></div>
-<div class="crowdGrid" aria-label="Two rows of path tiles">
-<span>0 · Guest 1</span><button id="crowdRepair" type="button" b-on:click="crowd_repair(1)">1 · Open path</button><span>2 · Path</span><span>3 · Ride</span>
-<span>4 · Guest 2</span><button id="crowdAlternate" type="button" b-on:click="crowd_repair(5)">5 · Open path</button><span>6 · Path</span><span>7 · Path</span>
-</div>
-<div class="inventoryActions">
-<button id="crowdInspect" type="button" b-on:click="crowd_inspect">Inspect blocked guest</button>
-<button id="crowdReplay" type="button" b-on:click="crowd_replay">Replay route</button>
-</div>
-<div id="crowdGuestText" b-text="crowdGuestText"></div>
-<div id="crowdNotice" role="status" b-text="crowdNotice"></div>
-</div>
-<div class="inventoryLab" id="recoveryLab" b-show="academyIndex == 10">
-<div class="jobHead"><b>Checkpoint cabinet</b><small>Two generations</small></div>
-<div class="inventoryActions">
-<button id="recoveryBuild" type="button" b-on:click="recovery_build(1)">Build path at 1,0</button>
-<button id="recoveryBuildOther" type="button" b-on:click="recovery_build(2)">Build path at 2,0</button>
-<button id="recoveryPrepare" type="button" b-on:click="recovery_prepare">Prepare export</button>
-<a id="recoveryDownload" download="park-world.json" b-attr="href: recoveryDownload" b-show="recoveryDownload != '#'">Download original checkpoint</a>
-<button id="recoveryDamage" type="button" b-on:click="recovery_damage">Damage newest save</button>
-<button id="recoveryOpen" type="button" b-on:click="recovery_open_latest">Recover earlier save</button>
-</div>
-<div id="recoveryState" b-text="recoveryState"></div>
-<div id="recoveryStatus" role="status" b-text="recoveryStatus"></div>
-</div>
-<div class="assessmentHead"><div class="jobHead"><b>Criteria</b><small b-text="academyNextRequirement"></small></div>
-<ul class="criteria">
-<li id="academyCriterion0" b-class="{ 'met': academyCriterion0Met }"><b b-text="academyCriterion0"></b></li>
-<li id="academyCriterion1" b-class="{ 'met': academyCriterion1Met }"><b b-text="academyCriterion1"></b></li>
-<li id="academyCriterion2" b-class="{ 'met': academyCriterion2Met }"><b b-text="academyCriterion2"></b></li>
-</ul></div>
-<div class="fixtureStrip" b-show="academyHasFixtures">
-<div class="jobHead"><b>Test inputs</b><small id="academyFixtureInput" b-text="academyFixtureInput"></small></div>
-<div class="fixtureButtons">
-<div b-each:fixture="academy_fixture_rows" b-key="fixture.id"><button type="button" class="fixtureBtn" b-class="{ 'chosen': fixture.chosen }" b-on:click="select_academy_fixture(fixture.ordinal)"><b b-text="fixture.label"></b></button></div>
-</div>
-<small id="academyFixtureExpected" b-text="academyFixtureExpected"></small>
-</div>
-<div class="academyResult" role="status">
-<div class="resultHead"><strong id="academyStars" b-text="academyStarsText"></strong><small id="academyBest" b-text="academyBestText"></small></div>
-<p id="academyFailure" b-show="academyFailure != ''" b-text="academyFailure"></p>
-<p id="academyNotice" b-text="academyNotice"></p>
-</div>
-<div class="academyActions">
-<button id="checkAcademy" type="button" b-on:click="check_academy">Check &amp; save attempt</button>
-<button id="nextDouble" b-show="academyIndex == 0 && academyUnlocked1" b-on:click="choose_assignment(1)">Next · Packing</button>
-<button id="nextCalc" b-show="academyIndex == 1 && academyUnlocked2" b-on:click="choose_assignment(2)">Next · Calculator</button>
-<button id="nextGuess" b-show="academyIndex == 2 && academyUnlocked3" b-on:click="choose_assignment(3)">Next · Guess</button>
-<button id="openDeveloper" type="button" b-on:click="open_lab(1)">Open in Developer</button>
-</div>
-<details id="academyAttemptsDisclosure" class="academyDisclosure attempts" b-show="academyHasAttempts">
-<summary>Saved attempts</summary>
-<div class="attemptList">
-<div b-each:attempt="academy_attempts" b-key="attempt.id"><button type="button" class="attemptBtn" b-class="{ 'best': attempt.best }" b-on:click="load_attempt(attempt.slot)"><b b-text="attempt.label"></b><span b-text="attempt.stars"></span><small b-text="attempt.summary"></small></button></div>
-</div>
-</details>
 </div>
 </div>
 </section>
 <div class="compact" b-show="mode == 1"><div><b>r0</b> <span b-text="value"></span><small><span b-show="armVisible" b-text="armReg0"></span><span b-show="armVisible"> </span><span b-show="rvVisible" b-text="rvReg0"></span></small></div>
 <div><b>r1</b> <span b-text="other"></span><small><span b-show="armVisible" b-text="armReg1"></span><span b-show="armVisible"> </span><span b-show="rvVisible" b-text="rvReg1"></span></small></div><small>Step <span b-text="pc"></span> / <span b-text="count"></span></small></div>
-<div class="academyEditorSwitch" b-show="mode == 0">
-<button id="academyFullEditor" type="button" b-on:click="toggle_academy_editor">
-<span b-hide="academyFullEditor">Show full program editor</span>
-<span b-show="academyFullEditor">Hide full program editor</span>
-</button>
-</div>
 <div class="workspaceTools" b-show="mode == 1">
 <div class="workspaceTabs" role="group" aria-label="Workspace panels">
 <button id="workspaceAll" type="button" aria-controls="workspaceGrid" b-on:click="toggle_workspace_panel(0)">Show all</button>
@@ -7816,13 +7429,13 @@ hold true { reside; };
 <label>Write <select id="dst" b-bind:value="destination"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option></select></label>
 <label class="readOperand">Read A <select id="lhs" b-bind:value="left"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option></select></label>
 <label class="readOperand">Read B <select id="rhs" b-bind:value="right"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option></select></label>
-<label>Literal <input type="text" inputmode="numeric" value="6" maxlength="6" id="imm" b-bind:value="literal" /></label>
+<label><span b-show="mode == 1">Literal</span><span b-show="mode == 0">Number</span> <input type="text" inputmode="numeric" value="0" maxlength="6" id="imm" b-attr="value: literalDefault" b-bind:value="literal" /></label>
 
 </div>
 <div class="palette">
-<div b-class="{ 'filteredBlock': showMove == false }"><button id="op11" b-on:pointerdown="pick(11)" b-on:click="edit(11)">MOV<span>Load literal</span></button></div>
+<div b-class="{ 'filteredBlock': showMove == false }"><button id="op11" b-on:pointerdown="pick(11)" b-on:click="edit(11)">MOV<span>Write number</span></button></div>
 <div class="addChoice" b-class="{ 'filteredBlock': showAdd == false }"><button id="op12" b-on:pointerdown="pick(12)" b-on:click="edit(12)">ADD<span>A + B</span></button></div>
-<div class="addChoice" b-class="{ 'filteredBlock': showSub == false }"><button id="op13" b-on:pointerdown="pick(13)" b-on:click="edit(13)">SUB<span>A − B</span></button></div>
+<div class="subChoice" b-class="{ 'filteredBlock': showSub == false }"><button id="op13" b-on:pointerdown="pick(13)" b-on:click="edit(13)">SUB<span>A − B</span></button></div>
 <div b-show="mode == 1 && showAnd"><button id="op14" b-on:pointerdown="pick(14)" b-on:click="edit(14)">AND<span>Mask A with B</span></button></div>
 <div b-show="mode == 1 && showOr"><button id="op15" b-on:pointerdown="pick(15)" b-on:click="edit(15)">OR<span>A or B</span></button></div>
 <div b-show="mode == 1 && showXor"><button id="op16" b-on:pointerdown="pick(16)" b-on:click="edit(16)">XOR<span>Toggle A with B</span></button></div>
@@ -8008,7 +7621,16 @@ hold true { reside; };
 </div>
 <div class="exit" b-show="showListingExit"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5V15H4M9 10L4 15L9 20"/></svg> ret <small>Fixed exit</small></div>
 </section>
+<div class="trackRegisters" b-show="mode == 0 && academyIndex <= 2" aria-label="Live registers" aria-live="polite">
+<div b-class="{ 'written': lastWrite == 0 }">r0 <output id="academyR0" b-text="academyR0"></output></div>
+<div b-class="{ 'written': lastWrite == 1 }">r1 <output id="academyR1" b-text="academyR1"></output></div>
+</div>
 <div class="controls"><button id="back" b-on:click="advance(5)">← Back</button><button id="reset" b-on:click="advance(0)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10A8 8 0 1 1 5 17M4 4V10H10"/></svg> Reset</button><button id="step" b-on:click="advance(1)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5L15 12L5 19ZM19 5V19"/></svg> Step</button><button id="run" b-on:click="advance(4)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4L20 12L6 20Z"/></svg> Run</button></div>
+<div class="practiceActions" b-show="mode == 0 && practiceStep > 0">
+<p role="status" id="practiceMessage" b-text="practiceMessage" b-class="{ 'passed': practicePassed }"></p>
+<button id="checkPractice" type="button" b-on:click="check_practice">Check program</button>
+<button id="continuePractice" type="button" b-show="practicePassed" b-on:click="continue_practice">Continue →</button>
+</div>
 <section class="override" b-show="mode == 1">
 <div class="overrideHint">Target cells toggle ADD-self overrides.</div>
 <div class="debugBar" id="debugBar" aria-label="Debug controls">
@@ -8033,6 +7655,195 @@ hold true { reside; };
 <p class="academyEditNotice" role="status" b-show="mode == 0 && notice != ''" b-text="notice"></p>
 
 </article>
+<div class="academyJob" b-show="mode == 0 && practiceStep == 0">
+<div class="inventoryLab" id="inventoryLab" b-show="academyIndex == 4">
+<div class="jobHead"><b>Inventory lab</b><small>10 records · stride 8 B · base 0x1000</small></div>
+<div class="inventoryLayout" aria-label="Inventory layout">
+<span><b>sku</b> u16 @0</span><span><b>quantity</b> u8 @2</span><span><b>padding</b> 1 B</span><span><b>price</b> u32 @4</span>
+</div>
+<div class="inventoryControls">
+<label>Record <input id="inventoryRecord" type="text" inputmode="numeric" maxlength="3" value="7" spellcheck="false" b-bind:value="inventoryRecordInput" /></label>
+<label>Amount <input id="inventoryAmount" type="text" inputmode="numeric" maxlength="4" value="2" spellcheck="false" b-bind:value="inventoryAmountInput" /></label>
+<button id="inventoryInspect" type="button" b-on:click="inventory_inspect">Inspect record</button>
+</div>
+<div class="inventoryOps" role="group" aria-label="Inventory operation">
+<button id="inventoryRestock" type="button" class="inventoryOpBtn" b-class="{ 'chosen': inventoryOpIndex == 0 }" b-on:click="inventory_set_op(0)">Restock</button>
+<button id="inventorySell" type="button" class="inventoryOpBtn" b-class="{ 'chosen': inventoryOpIndex == 1 }" b-on:click="inventory_set_op(1)">Sell</button>
+<button id="inventorySet" type="button" class="inventoryOpBtn" b-class="{ 'chosen': inventoryOpIndex == 2 }" b-on:click="inventory_set_op(2)">Set</button>
+</div>
+<div class="inventoryActions">
+<button id="inventoryUpdate" type="button" b-on:click="inventory_update">Watched update</button>
+<button id="inventoryRewind" type="button" b-on:click="inventory_rewind_update">Rewind update</button>
+</div>
+<div class="inventoryMessage" id="inventoryMessage" role="status" b-class="{ 'fault': inventoryHasFault }" b-show="inventoryMessage != ''" b-text="inventoryMessage"></div>
+<div class="inventoryReadout" id="inventoryReadout" b-show="inventoryStep >= 1">
+<div><small>Record</small><b b-text="inventoryRecordIndex"></b><em>@ <span b-text="inventoryRecordAddress"></span></em></div>
+<div><small>Quantity before</small><b id="inventoryBeforeQuantity" b-text="inventoryBeforeQuantity"></b></div>
+<div b-show="inventoryStep >= 2"><small>After update</small><b id="inventoryAfterQuantity" b-text="inventoryAfterQuantity"></b></div>
+<div b-show="inventoryStep >= 3"><small>Restored</small><b id="inventoryRestoredQuantity" b-text="inventoryRestoredQuantity"></b></div>
+</div>
+<div class="inventoryHex" id="inventoryHex" b-show="inventoryStep >= 1">
+<div><small>Before</small><code id="inventoryBeforeHex" b-text="inventoryBeforeHex"></code></div>
+<div b-show="inventoryStep >= 2"><small>After</small><code id="inventoryAfterHex" b-text="inventoryAfterHex"></code></div>
+<div b-show="inventoryStep >= 3"><small>Restored</small><code id="inventoryRestoredHex" b-text="inventoryRestoredHex"></code></div>
+</div>
+<div class="inventoryWatch" id="inventoryWatch" b-show="inventoryStep >= 2" b-text="inventoryWatchText"></div>
+<div class="inventoryRewindStatus" id="inventoryRewindStatus" b-show="inventoryStep >= 3" b-text="inventoryRewindText"></div>
+<div class="inventoryCompare" id="inventoryCompare" b-show="inventoryStep >= 3" b-text="inventoryCompareText"></div>
+</div>
+<div class="inventoryLab" id="ticketLab" b-show="academyIndex == 5">
+<div class="jobHead"><b>Ticket booth</b><small>Guest 1</small></div>
+<div class="inventoryReadout">
+<div><small>Guest wallet</small><b id="ticketGuest" b-text="ticketGuest"></b></div>
+<div><small>Booth till</small><b id="ticketBooth" b-text="ticketBooth"></b></div>
+</div>
+<div class="inventoryControls">
+<label>Price <input id="ticketPrice" type="text" inputmode="numeric" maxlength="5" spellcheck="false" b-bind:value="ticketPrice" /></label>
+<button id="ticketSell" type="button" b-on:click="ticket_sell(false)">Sell ticket</button>
+</div>
+<div class="inventoryActions">
+<button id="ticketReplay" type="button" b-on:click="ticket_sell(true)">Replay event</button>
+<button id="ticketRewind" type="button" b-on:click="ticket_rewind">Rewind sale</button>
+</div>
+<div id="ticketNotice" role="status" b-text="ticketNotice"></div>
+<div b-show="ticketReceipt != ''"><small>Receipt</small> <code id="ticketReceipt" b-text="ticketReceipt"></code></div>
+<details class="nativeExport">
+<summary>Wallet guard · native fixtures</summary>
+<small>Run the balance check and debit on AArch64 and RV64.</small>
+<div class="ioActions"><button id="ticketPrepare" type="button" b-on:click="ticket_prepare_exports">Prepare exports</button></div>
+<div class="ioActions" b-show="ticketExportExact != '#'">
+<a id="ticketExact" download="ticket-exact.native.json" b-attr="href: ticketExportExact">Download price 42</a>
+<a id="ticketHigh" download="ticket-unaffordable.native.json" b-attr="href: ticketExportHigh">Download price 43</a>
+</div>
+</details>
+</div>
+<div class="inventoryLab" id="academyPixelLab" b-show="academyIndex == 6">
+<div class="jobHead"><b>Runway stencil</b><small>Row 1 · RGBA8888</small></div>
+<div class="inventoryOps" role="group" aria-label="Paint palette">
+<button id="runwayTeal" type="button" class="inventoryOpBtn" b-class="{ 'chosen': academyPixelInk == 0 }" b-on:click="academy_pixel_ink(0)">Teal</button>
+<button id="runwayAmber" type="button" class="inventoryOpBtn" b-class="{ 'chosen': academyPixelInk == 1 }" b-on:click="academy_pixel_ink(1)">Amber</button>
+<button id="runwayBlack" type="button" class="inventoryOpBtn" b-class="{ 'chosen': academyPixelInk == 2 }" b-on:click="academy_pixel_ink(2)">Black</button>
+</div>
+<div class="pixelGrid" aria-label="Runway canvas">
+<img class="pixelImage" id="academyPixelImage" b-attr="src: academyPixelImage" alt="">
+<div class="pixelCell" b-each:tile="pixel_tiles" b-key="tile.id">
+<button type="button" class="pixelTile" b-on:click="academy_pixel_paint(tile.ordinal)" b-on:focus="academy_pixel_inspect(tile.ordinal)">
+<span class="pixelTileLabel" b-text="tile.label"></span>
+</button>
+</div>
+</div>
+<small>Frame checksum <code id="academyPixelHash" b-text="academyPixelHash"></code></small>
+<div id="academyPixelSelected" b-text="academyPixelSelected"></div>
+<div class="inventoryActions">
+<button id="runwayReplay" type="button" b-on:click="academy_pixel_replay">Replay strokes</button>
+<button id="runwayClear" type="button" b-on:click="academy_pixel_clear">Clear canvas</button>
+</div>
+<div id="academyPixelNotice" role="status" b-text="academyPixelNotice"></div>
+</div>
+<div class="inventoryLab" id="arcadeLab" b-show="academyIndex == 7">
+<div class="jobHead"><b>Grid catch</b><small id="arcadeInfo" b-text="arcadeInfo"></small></div>
+<div class="pixelGrid arcadeGrid">
+<img class="pixelImage" id="arcadeFrame" b-attr="src: arcadeFrame" alt="Teal player and amber target on a four-by-four grid">
+</div>
+<div class="inventoryActions" role="group" aria-label="Move one tick">
+<button id="arcadeUp" type="button" b-on:click="arcade_move(1)">Up</button>
+<button type="button" b-on:click="arcade_move(2)">Down</button>
+<button type="button" b-on:click="arcade_move(3)">Left</button>
+<button type="button" b-on:click="arcade_move(4)">Right</button>
+<button type="button" b-on:click="arcade_move(0)">Wait</button>
+</div>
+<div class="inventoryActions">
+<button id="arcadePause" type="button" b-on:click="arcade_pause"><span b-hide="arcadePaused">Pause</span><span b-show="arcadePaused">Resume</span></button>
+<button id="arcadeReplay" type="button" b-on:click="arcade_replay">Compare replay</button>
+<button id="arcadeReset" type="button" b-on:click="arcade_reset">Reset</button>
+</div>
+<div id="arcadeNotice" role="status" b-text="arcadeNotice"></div>
+<div b-show="arcadeSound != ''"><small>Catch sound preview</small>
+<audio id="arcadeSound" controls preload="none" b-attr="src: arcadeSound"></audio>
+</div>
+</div>
+<div class="inventoryLab" id="academyWorldLab" b-show="academyIndex == 8">
+<div class="jobHead"><b>Park site</b><small id="worldBalance" b-text="worldBalance"></small></div>
+<div class="worldViewport"><img id="worldFrame" b-attr="src: worldFrame" alt="Isometric view of the park site"></div>
+<div class="inventoryActions" role="group" aria-label="Move the camera">
+<button id="worldPanLeft" type="button" b-on:click="world_camera(1)">Pan left</button>
+<button type="button" b-on:click="world_camera(2)">Pan right</button>
+<button id="worldZoomIn" type="button" b-on:click="world_camera(3)">Zoom in</button>
+<button type="button" b-on:click="world_camera(4)">Zoom out</button>
+</div>
+<div class="worldTileGrid" aria-label="Terrain tile coordinates">
+<div b-each:tile="world_tiles" b-key="tile.id">
+<button type="button" class="worldTile" b-on:click="world_select(tile.ordinal)" b-text="tile.label"></button>
+</div>
+</div>
+<div id="worldInspect" b-text="worldInspect"></div>
+<div class="inventoryActions">
+<button id="worldPath" type="button" b-on:click="world_build(1)">Path · 2</button>
+<button id="worldRide" type="button" b-on:click="world_build(2)">Ride · 30</button>
+<button id="worldReplay" type="button" b-on:click="world_replay">Replay</button>
+<button type="button" b-on:click="world_reset">Reset</button>
+</div>
+<div id="worldNotice" role="status" b-text="worldNotice"></div>
+</div>
+<div class="inventoryLab" id="crowdLab" b-show="academyIndex == 9">
+<div class="jobHead"><b>Closed corridor</b><small>Ride entrance · tile 3</small></div>
+<div class="crowdGrid" aria-label="Two rows of path tiles">
+<span>0 · Guest 1</span><button id="crowdRepair" type="button" b-on:click="crowd_repair(1)">1 · Open path</button><span>2 · Path</span><span>3 · Ride</span>
+<span>4 · Guest 2</span><button id="crowdAlternate" type="button" b-on:click="crowd_repair(5)">5 · Open path</button><span>6 · Path</span><span>7 · Path</span>
+</div>
+<div class="inventoryActions">
+<button id="crowdInspect" type="button" b-on:click="crowd_inspect">Inspect blocked guest</button>
+<button id="crowdReplay" type="button" b-on:click="crowd_replay">Replay route</button>
+</div>
+<div id="crowdGuestText" b-text="crowdGuestText"></div>
+<div id="crowdNotice" role="status" b-text="crowdNotice"></div>
+</div>
+<div class="inventoryLab" id="recoveryLab" b-show="academyIndex == 10">
+<div class="jobHead"><b>Checkpoint cabinet</b><small>Two generations</small></div>
+<div class="inventoryActions">
+<button id="recoveryBuild" type="button" b-on:click="recovery_build(1)">Build path at 1,0</button>
+<button id="recoveryBuildOther" type="button" b-on:click="recovery_build(2)">Build path at 2,0</button>
+<button id="recoveryPrepare" type="button" b-on:click="recovery_prepare">Prepare export</button>
+<a id="recoveryDownload" download="park-world.json" b-attr="href: recoveryDownload" b-show="recoveryDownload != '#'">Download original checkpoint</a>
+<button id="recoveryDamage" type="button" b-on:click="recovery_damage">Damage newest save</button>
+<button id="recoveryOpen" type="button" b-on:click="recovery_open_latest">Recover earlier save</button>
+</div>
+<div id="recoveryState" b-text="recoveryState"></div>
+<div id="recoveryStatus" role="status" b-text="recoveryStatus"></div>
+</div>
+<div class="assessmentHead"><div class="jobHead"><b>Criteria</b><small b-text="academyNextRequirement"></small></div>
+<ul class="criteria">
+<li id="academyCriterion0" b-class="{ 'met': academyCriterion0Met }"><b b-text="academyCriterion0"></b></li>
+<li id="academyCriterion1" b-class="{ 'met': academyCriterion1Met }"><b b-text="academyCriterion1"></b></li>
+<li id="academyCriterion2" b-class="{ 'met': academyCriterion2Met }"><b b-text="academyCriterion2"></b></li>
+</ul></div>
+<div class="fixtureStrip" b-show="academyHasFixtures">
+<div class="jobHead"><b>Test inputs</b><small id="academyFixtureInput" b-text="academyFixtureInput"></small></div>
+<div class="fixtureButtons">
+<div b-each:fixture="academy_fixture_rows" b-key="fixture.id"><button type="button" class="fixtureBtn" b-class="{ 'chosen': fixture.chosen }" b-on:click="select_academy_fixture(fixture.ordinal)"><b b-text="fixture.label"></b></button></div>
+</div>
+<small id="academyFixtureExpected" b-text="academyFixtureExpected"></small>
+</div>
+<div class="academyResult" role="status">
+<div class="resultHead"><strong id="academyStars" b-text="academyStarsText"></strong><small id="academyBest" b-text="academyBestText"></small></div>
+<p id="academyFailure" b-show="academyFailure != ''" b-text="academyFailure"></p>
+<p id="academyNotice" b-text="academyNotice"></p>
+</div>
+<div class="academyActions">
+<button id="checkAcademy" type="button" b-on:click="check_academy">Check &amp; save attempt</button>
+<button id="nextPractice" b-show="academyIndex == 0 && academyUnlocked1" b-on:click="open_practice(1)">Next · Two registers</button>
+<button id="nextDouble" b-show="academyIndex == 0 && academyUnlocked1" b-on:click="choose_assignment(1)">Skip to Double</button>
+<button id="nextCalc" b-show="academyIndex == 1 && academyUnlocked2" b-on:click="choose_assignment(2)">Next · Calculator</button>
+<button id="nextGuess" b-show="academyIndex == 2 && academyUnlocked3" b-on:click="choose_assignment(3)">Next · Guess</button>
+<button id="openDeveloper" type="button" b-on:click="open_lab(1)">Open in Developer</button>
+</div>
+<details id="academyAttemptsDisclosure" class="academyDisclosure attempts" b-show="academyHasAttempts">
+<summary>Saved attempts</summary>
+<div class="attemptList">
+<div b-each:attempt="academy_attempts" b-key="attempt.id"><button type="button" class="attemptBtn" b-class="{ 'best': attempt.best }" b-on:click="load_attempt(attempt.slot)"><b b-text="attempt.label"></b><span b-text="attempt.stars"></span><small b-text="attempt.summary"></small></button></div>
+</div>
+</details>
+</div>
 <aside id="inspectPanel">
 <article class="register">
 <div class="label"><h2><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5H19V19H5ZM9 9H15V15H9ZM9 2V5M15 2V5M9 19V22M15 19V22M2 9H5M2 15H5M19 9H22M19 15H22"/></svg> Register</h2><small><i></i>Simulated</small></div>
@@ -9322,12 +9133,6 @@ main .themePicker select,.workbench select,.workbench input{
     color:var(--ink);font:700 clamp(26px,5.3vw,44px)/1.07 var(--editorial);letter-spacing:-.035em;margin:0;
 }
 .workbench .academyContent p{margin:0}
-.workbench .academyOpening{display:grid;gap:3px;padding:2px 0 9px;border-bottom:1px solid var(--rule)}
-.workbench.mov-job .academyContent h1{
-    font:600 14px/1.35 system-ui;letter-spacing:0;color:var(--soft-ink);
-}
-.workbench .academyAssignment code,.workbench .academyInstruction code{font-size:.86em}
-.workbench .academyInstruction{font:italic 20px/1.4 var(--editorial);color:var(--soft-ink)}
 .workbench .academyPrompt{font:17px/1.45 var(--editorial);max-width:70ch}
 .workbench .academyContent .academyHint{font:14px/1.4 var(--editorial)}
 .workbench .academyDisclosure,.workbench .academyJob{
@@ -9369,22 +9174,19 @@ main .themePicker select,.workbench select,.workbench input{
 .workbench .academyStages button.locked{opacity:1;border-style:dashed}
 .workbench .academyStages button.locked .stageCopy b::after{color:var(--soft-ink)}
 .workbench :is(.fixtureBtn,.academyStages button,.inventoryControls button,.inventoryOps button){padding-inline:8px}
-.workbench :is(#checkAcademy,#run,#academyMovAdd,#academyMovStep){
+.workbench :is(#checkAcademy,#run,#continuePractice){
     background:var(--mark);color:var(--marked);border-color:var(--mark);
 }
 .workbench button:not(:disabled):hover{filter:none;box-shadow:inset 0 0 0 1px currentColor}
 main button:disabled{opacity:.55;cursor:default}
 .workbench .grid{grid-template-columns:1fr;gap:12px}
 .workbench.academy-programming .other{display:flex;align-items:center;gap:12px;padding:8px 0;font:14px var(--mono)}
-.workbench.guided-job:not(.full-editor) .grid{display:none}
-.academyEditorSwitch{display:none}
-.workbench.guided-job .academyEditorSwitch{display:block;margin:10px 0}
-.workbench #academyFullEditor{padding:5px 12px;color:var(--ink);border:1px solid var(--rule);border-radius:4px}
 .studio .palette .filteredBlock,
 .workbench:not(.academy-programming) .library,
 .workbench:not(.calculator-job) .calculator,
 .workbench:not(.guess-job) .flowLibrary,
-.workbench.mov-job :is(.readOperand,.addChoice){display:none}
+.workbench.mov-job .subChoice,
+.workbench.mov-job:not(.arithmetic) :is(.readOperand,.addChoice){display:none}
 .workbench .library{padding:10px 12px}
 .workbench .library summary{color:var(--ink)}
 .workbench .library :is(label,.flowLibrary small),.workbench .academyEditNotice{color:var(--soft-ink)}
@@ -9408,7 +9210,7 @@ main button:disabled{opacity:.55;cursor:default}
 .workbench .operandPanel{color:var(--ink);background:var(--wash);border-color:var(--rule)}
 .workbench .operandPanel [role=alert]{color:var(--fault)}
 .workbench .grid article{background:var(--sheet);border:1px solid var(--rule);border-radius:5px}
-.workbench :is(#drop,.movWorkflow){
+.workbench #drop{
     background:linear-gradient(to right,var(--grid-rule) 1px,transparent 1px) 0 0/19px 19px,
         linear-gradient(to bottom,var(--grid-rule) 1px,transparent 1px) 0 0/19px 19px,var(--paper);
     border-color:var(--rule);color:var(--ink);
@@ -9423,31 +9225,6 @@ main button:disabled{opacity:.55;cursor:default}
 .workbench #crowdLab{border-top:3px solid var(--mark)}
 .workbench #crowdGuestText{color:var(--signal);font-weight:650;overflow-wrap:anywhere}
 .workbench #crowdNotice{color:var(--soft-ink);overflow-wrap:anywhere}
-.workbench .movGuide{display:grid;gap:12px}
-.workbench .movWorkflow{border:1px solid var(--rule);border-radius:5px;padding:12px}
-.workbench .movWorkflow h2{color:var(--ink);font:700 22px/1.1 var(--editorial);margin:0 0 10px}
-.workbench :is(.movControls,.mov-registers){display:flex;flex-wrap:wrap;gap:8px}
-.workbench .mov-register{
-    flex:1 1 92px;padding:8px 12px;border:1px solid var(--rule);
-    background:var(--sheet);border-radius:4px;color:var(--ink);font:650 18px/1.25 var(--mono);
-}
-.workbench .mov-register small{margin-right:8px;font-weight:650}
-.workbench .mov-register.written{background:var(--signal-wash);border-color:var(--signal)}
-.workbench .movControls{align-items:end}
-.workbench .movControls code{
-    flex-basis:100%;padding:10px 12px;background:var(--signal-wash);color:var(--signal);
-    border:1px solid var(--signal);border-inline-start-width:4px;border-radius:4px;font:700 19px/1.2 var(--mono);
-}
-.workbench .movControls label{display:grid;gap:4px;font-size:13px;font-weight:650}
-.workbench #academyMovLiteral{width:8ch;font:600 16px var(--mono)}
-.workbench .movControls button:not(.movStep){
-    padding:6px 12px;border:1px solid var(--rule);background:var(--sheet);color:var(--ink);
-}
-.workbench .movOutcome{color:var(--signal);overflow-wrap:anywhere;font-weight:650}
-.workbench .movOutcome:empty{display:none}
-.workbench .movStep,.workbench #academyMovAdd{
-    min-height:44px;padding:7px 18px;border:1px solid var(--mark);border-radius:4px;
-}
 @media(max-width:540px){
     .workbench header{gap:6px}
     .workbench header nav button{padding-inline:7px;font-size:12px}
@@ -9480,7 +9257,6 @@ main button:disabled{opacity:.55;cursor:default}
 .blockPickerResults button span{font-size:13px;font-weight:400}
 .blockPicker button:focus-visible,.blockSlot:focus-visible{outline:2px solid var(--mint);outline-offset:-3px}
 .blockPicker p{margin:0;color:var(--muted)}
-.movStart{display:flex;flex-wrap:wrap;gap:8px}
 #drop .blockSlot{cursor:pointer;justify-content:flex-start;border-style:dashed}
 #drop .blockSlot:hover{border-color:var(--mint);color:var(--mint);filter:none}
 .workbench #drop .blockSlot:hover{background:var(--signal-wash)}
@@ -9578,28 +9354,67 @@ main :is(button,input,select,textarea,summary,a):focus-visible{outline:2px solid
     .studio .workspaceTabs button,.studio .workspaceZoom button{min-height:38px;font-size:12px;padding:4px 7px}
 }
 .assessmentHead{display:contents}
-.workbench.guided-job:not(.full-editor) :is(.assessmentHead,#academyFixtureExpected,#openDeveloper),
-.workbench.guided-job:not(.full-editor) .academyResult:has(#academyNotice:empty){display:none}
-.workbench.guided-job .academyInstruction,.workbench .movWorkflow p{font:16px/1.4 system-ui;color:var(--ink);max-width:60ch}
-.workbench .sumLine{display:flex;align-items:end;flex-wrap:wrap;gap:10px;margin:12px 0;font:650 16px/44px var(--mono)}
-.workbench .sumLine label{display:grid;gap:4px;font:600 14px/1.2 system-ui}
-.workbench :is(.sumLine,.movControls) select,.workbench #academyMovLiteral{min-height:44px;font-size:16px;color:var(--ink);background:var(--sheet);border:1px solid var(--rule)}
-.workbench #guideRun{background:var(--mark);color:var(--marked);font:700 16px system-ui}
-.workbench #guideEffect{font:600 16px/1.45 system-ui;color:var(--signal)}
-.workbench #guideEffect:empty{display:none}
-.workbench .guideBits{font:14px/1.5 var(--mono);overflow-wrap:anywhere}
-.workbench.guided-job:not(.mov-job) .fixtureStrip,
-.workbench.guided-job:not(.mov-job).single-block:not(.tested):not(.full-editor) :is(#checkAcademy,.academyResult){display:none}
-.workbench .dispatch{display:grid;gap:8px;padding:10px;border:1px solid var(--rule);background:var(--sheet)}
-.workbench .dispatch .jobHead{flex-wrap:wrap;gap:4px}
-.workbench .dispatch :is(small,output){font:600 13px/1.45 var(--mono);overflow-wrap:anywhere}
+.workbench .academyLinks{display:flex;flex-wrap:wrap;gap:8px;align-items:start}
+.workbench .academyLinks details[open]{flex:1 0 100%;min-width:0}
 .workbench .manualBody{padding:10px 12px;display:grid;gap:10px;font:16px/1.45 system-ui}
 .workbench .manualBody code{font-weight:bold;color:var(--signal)}
-.workbench .opTray{display:flex;gap:8px}
-.workbench :is(.recordBtn,.opTray button){min-height:44px;background:var(--paper);color:var(--ink);border:1px solid var(--rule);padding:5px 9px;font:650 14px var(--mono)}
-.workbench .opTray button{flex:1}
-.workbench :is(.recordBtn,.opTray button).chosen{background:var(--signal-wash);color:var(--signal);border-color:var(--signal);box-shadow:inset 0 -3px var(--signal)}
-.workbench #guideNumber{min-height:44px;width:9ch;background:var(--sheet);color:var(--ink);border:1px solid var(--rule);font-size:16px}
-.workbench .sumLine{gap:7px}
-.workbench #guideRun{padding-inline:13px}
+.workbench:not(.guided-job) .academyJob{order:-1;grid-column:1/-1}
+.workbench.guided-job .academyContent{gap:6px}
+.workbench.guided-job .academyPrompt{font:16px/1.4 system-ui;color:var(--ink)}
+.workbench.guided-job :is(.academyJob,.editor,.library){padding:10px}
+.workbench.guided-job .academyJob{min-width:0;align-content:start}
+.workbench.guided-job .academyActions{order:-3}
+.workbench.guided-job .academyResult{order:-2}
+.workbench.guided-job .fixtureStrip{order:-1}
+.workbench.guided-job .academyResult:has(#academyNotice:empty){display:none}
+.workbench.guided-job .academyResult :is(#academyFailure,#academyNotice){font:14px/1.4 system-ui}
+.workbench.guided-job .library summary{font:700 17px var(--editorial)}
+.workbench.guided-job .operands label{font:600 13px system-ui}
+.workbench.guided-job .operands :is(input,select){display:block;font:16px var(--mono);min-height:40px;padding:4px 6px;width:100%}
+.workbench.mov-job:not(.arithmetic) .operands{grid-template-columns:repeat(2,minmax(0,1fr))}
+.workbench.guided-job .palette button{min-height:44px;padding:7px 10px}
+.workbench.guided-job .palette>div:has(>button){flex:1}
+.workbench.guided-job .palette button span{font-size:13px}
+.workbench.guided-job #drop{min-height:106px;max-height:300px;flex:auto;margin:6px 0}
+.workbench.guided-job #drop:has(.row){min-height:166px}
+.workbench.guided-job .actions{min-height:30px;color:var(--soft-ink)}
+.workbench.guided-job .tools{flex-wrap:wrap}
+.workbench.guided-job .controls{gap:5px}
+.workbench.guided-job .controls button{min-height:44px;padding-inline:4px}
+.workbench.guided-job:not(.calculator-job) .register,
+.workbench.calculator-job .register>:not(.calculator){display:none}
+.workbench.guided-job .trackRegisters{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:2px 0 8px}
+.trackRegisters>div{padding:9px 10px;display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0;background:var(--paper);border:1px solid var(--rule);border-radius:4px;font:600 14px var(--mono)}
+.trackRegisters output{font:700 19px var(--mono);overflow-wrap:anywhere;min-width:0}
+.trackRegisters .written{color:var(--signal);background:var(--signal-wash);border-color:var(--signal);box-shadow:inset 3px 0 var(--signal)}
+.practiceActions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:8px}
+.practiceActions button{background:var(--sheet);color:var(--ink);border:1px solid var(--rule);min-height:44px;border-radius:4px}
+#practiceMessage{flex-basis:100%;font:600 15px/1.4 system-ui;color:var(--fault)}
+#practiceMessage:empty{display:none}
+#practiceMessage.passed{color:var(--signal)}
+@media(min-width:761px){
+    .workbench.guided-job .grid{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}
+    .workbench.guided-job .grid>.library{grid-column:1;grid-row:1}
+    .workbench.guided-job .editor{grid-column:1;grid-row:2}
+    .workbench.guided-job .academyJob{grid-column:2;grid-row:1/3}
+    .workbench.guided-job #inspectPanel{grid-column:2;grid-row:3}
+    .workbench.guided-job.practice #inspectPanel{grid-row:1/3}
+}
+@media(min-width:1080px){
+    .workbench.guided-job .grid{grid-template-columns:240px minmax(0,1fr) 310px}
+    .workbench.guided-job .editor{grid-column:2;grid-row:1/3}
+    .workbench.guided-job .academyJob{grid-column:3;grid-row:1}
+    .workbench.guided-job .operands{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .workbench.guided-job .palette{flex-direction:column}
+    .workbench.guided-job #inspectPanel{grid-column:3;grid-row:2}
+    .workbench.guided-job.practice #inspectPanel{grid-column:3;grid-row:1/3}
+    .workbench.guided-job #drop{min-height:260px}
+}
+@media(max-width:540px){
+    .workbench.guided-job .library summary{font-size:15px}
+    .workbench.guided-job .grid{gap:8px}
+    .workbench.guided-job .palette button{flex-wrap:wrap;gap:2px 6px;justify-content:center}
+    .workbench.guided-job .controls button svg{display:none}
+    .workbench.guided-job .academyLinks summary{min-height:38px;padding:8px 12px}
+}
 </style>

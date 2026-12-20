@@ -6,9 +6,9 @@ Run `make build` with a current Briev checkout in `../briev-lang` and its releas
 
 ## First delivery
 
-1. In **MOV**, choose the register and number. **Place MOV** adds the instruction. **Run MOV** shows which register changed. Try the overwrite input to see what happens to the old value. **Check & save attempt** checks every input and records progress.
-2. **Next · Packing** opens a missing-rule puzzle. Inspect at least two dispatch records. Choose a block, a destination and its inputs. **Run** starts from the selected record every time. **Check & save attempt** tries the same program on every record.
-3. In **Calculator**, compare the same inputs on counters of different widths. The field manual explains the instruction set and flags using independent examples. The clue is optional.
+1. In **Put 6 in r0**, choose the destination and number in the block library. Tap MOV or drag it to the program track. **Step** runs one block and highlights its destination. **Check & save attempt** tests every starting input.
+2. **Next · Two registers** starts three practice steps on that same track. Add another number, combine the two values, then adapt your program to starting values supplied by the machine. Use **Check program** and **Continue**. The resulting block carries into **Double r0**.
+3. In **Add at different widths**, compare the same inputs on counters of different widths. The field manual explains the instructions and flags with independent examples.
 4. In **Guess**, build a comparison tree for a seeded secret in `r1`: return `0` for a low guess, `1` for exact and `2` for high. Replay the low, exact and high fixtures, then inspect the final branch through Graph or a breakpoint.
 5. In **Inventory**, inspect record 7, apply a watched quantity update through the 8-byte indexed layout, rewind the store with memory history, and check the 79 unrelated bytes. Out-of-range attempts explain the error and leave the saved best untouched.
 6. Saved attempts are separate copies. Reopen one, improve it, and check again: the old copy remains while the best score updates. **Fork copy** creates an independent project namespace without awarding or changing stars.
@@ -25,13 +25,18 @@ to bring the full workspace back. Developer's −, percentage, and + buttons sca
 the workspace and reset it to 100%. Browser pinch and keyboard zoom are also
 available.
 
-In Packing and Calculator, **Run** inserts a block or replaces one plain MOV,
-ADD or SUB. The draft starts blank on each job. Your actual program stays
-intact until you run a complete instruction. **Show full program editor** opens the shared editor for undo, longer
-programs and scoring criteria. Select **Add a block** in an empty program or at its
-end, then type a mnemonic or a phrase such as `load literal` or `subtract`.
-Select a result to insert it, or press Escape to close the picker. In the first
-Academy job, **Search blocks** opens the same picker alongside **Place MOV**.
+The program track opens immediately. Tap a placed block to edit its operands,
+then **Apply**. Selecting a block and choosing another instruction replaces it.
+Use the plus beside a block to insert before it. **Add a block** opens a
+searchable picker at the end of the track. Reset restores the starting values
+without removing blocks. The Academy and Developer tabs share edits and undo.
+
+The three practice steps are optional and unscored. They use the normal
+project autosave, so changing a block changes the working program. Practice
+position lasts for this session. After reload, choose MOV and **Next · Two
+registers** to restart practice, or reopen a saved attempt to recover an earlier
+solution. Existing stage IDs, stars and unlocks still apply.
+
 **Jobs** and **Saved attempts** open on demand.
 See the [workbench design plan](docs/plans/2026-12-20-170836-academy-workbench-themes.md)
 for the theme rationale and usability checks.
@@ -40,9 +45,9 @@ Academy uses the same typed `Document`, editor commands, source emitter and exec
 
 | Stage | Job | Fixtures / goal | Extra stars |
 |---|---|---|---|
-| 01 | MOV · Load the parcel count | `r0 = 6` for varied incoming values, `r1` unchanged | preserve `r1`, at most one instruction |
-| 02 | The packing rule | `r0 = 2 × input` for 6, 9, 0, 17 and 65535; hard-coded 12 fails 9 | preserve `r1`, at most one instruction |
-| 03 | The short counter | 8-bit unsigned wrap (0, carry), 16-bit 256, signed 8-bit −128 (overflow) | preserve `r1`, at most one instruction |
+| 01 | Put 6 in r0 | `r0 = 6` for varied incoming values, `r1` unchanged | preserve `r1`, at most one instruction |
+| 02 | Double r0 | `r0 = 2 × input` for 6, 9, 0, 17 and 65535; hard-coded 12 fails 9 | preserve `r1`, at most one instruction |
+| 03 | Add at different widths | 8-bit unsigned wrap (0, carry), 16-bit 256, signed 8-bit −128 (overflow) | preserve `r1`, at most one instruction |
 | 04 | Guess · Number guessing | seeded secret in `r1`; low → 0, exact → 1, high → 2 for seeds 7 and 23 | every guess exits and preserves `r1`, within 8 executed steps |
 | 05 | Inventory project: record 7 | 10 × 8 B indexed layout; inspect record 7, watched quantity store, rewind and compare 79 unrelated bytes | watched hit, exact rewind and unrelated-record preservation |
 | 06 | Ticket economy: open the booth | Sell a 42-credit ticket and observe both balances | refuse a duplicate, rewind and refuse a price of 43 |
@@ -54,7 +59,7 @@ Academy uses the same typed `Document`, editor commands, source emitter and exec
 
 Every check shows the current stars and best score. The first star requires every correctness fixture to pass; the second and third require correctness plus the job's remaining criteria. The first failing fixture shows its input, expected effect and actual effect. Two stars unlock the next stage, so a perfect score is not required to proceed and older jobs remain worth revisiting.
 
-The selected fixture drives Academy's live Step/Run inputs and flags. At most eight credited attempts per assignment/version are stored under separate `assemblock:v1:academy:<id>:v<version>:attempt:<slot>` keys. Program assignments store canonical project snapshots and re-evaluate them on listing/load; Inventory stores its compact 1–3 star result because its artifact is a lab operation. Imported projects and fake progress keys cannot award stars or unlock stages; only an Academy check/return records a credited attempt. Returning from Developer re-runs the evaluator on the shared program. Developer tools remain unrestricted and zero-initialised for its own word calculator.
+The selected fixture drives Academy's live Step/Run inputs and flags. At most eight credited attempts per assignment/version are stored under separate `assemblock:v1:academy:<id>:v<version>:attempt:<slot>` keys. Program assignments store canonical project snapshots and re-evaluate them on listing/load; Inventory stores its compact 1–3 star result because its artifact is a lab operation. Imported projects and fake progress keys cannot award stars or unlock stages; only an Academy check/return records a credited attempt. For scored jobs, returning from Developer re-runs the evaluator on the shared program. Practice steps require an explicit check. Developer tools remain unrestricted and zero-initialised for its own word calculator.
 
 ### Number guessing (ACA-002)
 

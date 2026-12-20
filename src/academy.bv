@@ -4,7 +4,7 @@
 // recomputed from the program so imported or forged metadata cannot grant them.
 import { unwrap } from "std/result";
 import { to_string } from "std/string";
-import { Diagnostic, Document } from "./program.bv";
+import { Diagnostic, Document, Instruction, findBodyIndex } from "./program.bv";
 import {
     AddressExpression,
     MemoryInstruction,
@@ -151,10 +151,10 @@ defn assignmentAt(index: Int) -> AcademyAssignment {
         term AcademyAssignment {
             id: "mov",
             version: ACADEMY_VERSION,
-            title: "Load the parcel count",
+            title: "Put 6 in r0",
             category: "Register basics",
-            prompt: "Put 6 into r0 and leave r1 unchanged. The incoming registers vary, so MOV must replace only the destination.",
-            hint: "Choose destination r0 and literal 6, then add MOV. Step to see which register changes.",
+            prompt: "Set r0 to 6. Keep whatever number is in r1.",
+            hint: "A register holds one number. Step once to see which register changes.",
             criterion0: "r0 is 6 on every input",
             criterion1: "r1 keeps its incoming value",
             criterion2: "One instruction or fewer",
@@ -165,10 +165,10 @@ defn assignmentAt(index: Int) -> AcademyAssignment {
         term AcademyAssignment {
             id: "double",
             version: ACADEMY_VERSION,
-            title: "The packing rule",
+            title: "Double r0",
             category: "Register basics",
-            prompt: "The packing instructions are missing. Compare dispatch records and rebuild the rule. Keep r1 intact.",
-            hint: "Compare records with different values in r1. Which input predicts the output?",
+            prompt: "Double the starting number in r0. Leave r1 unchanged.",
+            hint: "Try starting with 6, then 9. The results should be 12 and 18.",
             criterion0: "r0 is twice the input on every test case",
             criterion1: "r1 keeps its incoming value",
             criterion2: "One instruction or fewer",
@@ -179,10 +179,10 @@ defn assignmentAt(index: Int) -> AcademyAssignment {
         term AcademyAssignment {
             id: "calculator",
             version: ACADEMY_VERSION,
-            title: "The short counter",
+            title: "Add at different widths",
             category: "Bits and bytes",
-            prompt: "The depot uses two counter sizes. Find one rule that matches every receipt, including the flags. Preserve r1.",
-            hint: "Compare the same inputs at two widths. Which bits survive?",
+            prompt: "Put the sum of r0 and r1 in r0. Keep r1 unchanged. The same program must set the carry and overflow flags correctly at 8 and 16 bits.",
+            hint: "Carry means the unsigned sum did not fit. Overflow means the signed sum did not fit. Try 255 and 1 at both widths.",
             criterion0: "r0 and flags match every width case",
             criterion1: "r1 keeps its incoming value",
             criterion2: "One instruction or fewer",
@@ -350,6 +350,75 @@ defn makeFixture(
         expectedCarry: expectedCarry,
         expectedOverflow: expectedOverflow,
     };
+};
+
+// These exercises extend the first program without changing saved assignment IDs or scores.
+defn practiceGoal(step: Int) -> String {
+    term match step {
+        1 => "Put 9 in r1. Keep the 6 in r0. Use two blocks.",
+        2 => "Keep your first two blocks. In a third block, put the sum of r0 and r1 in r0. Leave r1 at 9.",
+        3 => "Put the sum of any two starting numbers in r0. Leave r1 unchanged.",
+        _ => "",
+    };
+};
+
+defn practiceRegisters(r0: Int, r1: Int) -> String {
+    term "r0=" + to_string(r0) + ", r1=" + to_string(r1);
+};
+
+defn practiceLoads(step: Int, document: Document) -> String {
+    let inputs: Fixture = Fixture { r0: 0, r1: 0, width: 32, signedness: 1 };
+    let start: Session = prepare(document, inputs, starterLimits());
+    when start.error != "" { term start.error; };
+    let entry: Int = findBodyIndex(document.bodies, document.entryBodyId);
+    when entry < 0 { term "The program has no entry point."; };
+    let blocks: List<Instruction> = document.bodies[entry].instructions;
+    when blocks::Length < 2 { term "The track needs two blocks to set both registers."; };
+    when blocks[0].kind != 1 || blocks[1].kind != 1 {
+        term "Start with two MOV blocks, one for each register.";
+    };
+    let loads: RunResult = run(start, 1, 2);
+    when loads.session.error != "" { term loads.session.error; };
+    when loads.session.r0 != 6 || loads.session.r1 != 9 {
+        term "After two blocks you have " + practiceRegisters(loads.session.r0, loads.session.r1)
+            + ". Aim for r0=6, r1=9.";
+    };
+    when step == 1 {
+        when blocks::Length != 2 { term "Both numbers are ready. Stop after the second block."; };
+        term "";
+    };
+    when blocks::Length != 3 { term "You have 6 and 9. Use one more block to find their sum."; };
+    when blocks[2].kind != 2 { term "The third block needs to combine the two registers."; };
+    let total: RunResult = run(loads.session, 1, 1);
+    when total.session.error != "" { term total.session.error; };
+    when total.session.r0 != 15 || total.session.r1 != 9 {
+        term "After the third block you have " + practiceRegisters(total.session.r0, total.session.r1)
+            + ". Aim for r0=15, r1=9.";
+    };
+    term "";
+};
+
+defn practiceFailure(step: Int, document: Document) -> String {
+    when step == 1 || step == 2 { term practiceLoads(step, document); };
+    when step != 3 { term "Unknown practice step."; };
+    let cases: List<Fixture> = [];
+    cases <- Fixture { r0: 4, r1: 7, width: 32, signedness: 1 };
+    cases <- Fixture { r0: 6, r1: 9, width: 32, signedness: 1 };
+    cases <- Fixture { r0: 0, r1: 5, width: 32, signedness: 1 };
+    cases <- Fixture { r0: 8, r1: 0, width: 32, signedness: 1 };
+    foreach inputs in cases {
+        let start: Session = prepare(document, inputs, starterLimits());
+        let result: RunResult = run(start, 1, 0);
+        when result.session.error != "" { term result.session.error; };
+        when result.stop != "halted" { term "The program did not finish. Check for a loop."; };
+        let sum: Int = inputs.r0 + inputs.r1;
+        when result.session.r0 != sum || result.session.r1 != inputs.r1 {
+            term "Starting with " + practiceRegisters(inputs.r0, inputs.r1)
+                + ", you got " + practiceRegisters(result.session.r0, result.session.r1)
+                + ". Aim for " + practiceRegisters(sum, inputs.r1) + ".";
+        };
+    };
+    term "";
 };
 
 defn movFixtures() -> List<AcademyFixture> {

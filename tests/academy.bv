@@ -20,6 +20,8 @@ import {
     guessSecret,
     inventoryFixture,
     inventoryLayout,
+    practiceGoal,
+    practiceFailure,
     unlockStars
 } from "../src/academy.bv";
 import {
@@ -175,6 +177,40 @@ test catalog_has_eleven_versioned_assignments {
     expect highCase.name == "seed 7 · high";
     expect highCase.r0 == 42;
     expect highCase.expectedR0 == 2;
+};
+
+test practice_builds_on_two_loads_in_either_order {
+    let six: Instruction = movIns("2", 0, 6);
+    let nine: Instruction = movIns("3", 1, 9);
+    expect practiceGoal(1) != "";
+    expect practiceFailure(1, one(six)) != "";
+    expect practiceFailure(1, two(six, nine)) == "";
+    expect practiceFailure(1, two(nine, six)) == "";
+    expect contains(practiceFailure(1, two(six, movIns("3", 0, 9))), "r0=9, r1=0");
+    expect practiceFailure(1, three(six, nine, movIns("4", 1, 9))) != "";
+
+    expect practiceGoal(2) != "";
+    expect practiceFailure(2, two(six, nine)) != "";
+    expect practiceFailure(2, three(six, nine, addIns("4", 0, 0, 1))) == "";
+    expect practiceFailure(2, three(nine, six, addIns("4", 0, 1, 0))) == "";
+    expect practiceFailure(2, three(six, nine, movIns("4", 0, 15))) != "";
+    expect practiceFailure(2, three(movIns("2", 0, 15), nine, addIns("4", 0, 0, 1))) != "";
+    expect contains(practiceFailure(2, three(six, nine, addIns("4", 1, 0, 1))), "r0=6, r1=15");
+};
+
+test practice_general_sum_uses_inputs_and_preserves_r1 {
+    let add: Instruction = addIns("4", 0, 0, 1);
+    let fixed: Document = three(movIns("2", 0, 6), movIns("3", 1, 9), add);
+    expect practiceGoal(3) != "";
+    expect contains(practiceFailure(3, fixed), "r0=4, r1=7");
+    expect contains(practiceFailure(3, fixed), "r0=11, r1=7");
+    expect practiceFailure(3, one(add)) == "";
+    expect practiceFailure(3, one(addIns("2", 0, 1, 0))) == "";
+    expect practiceFailure(3, one(movIns("2", 0, 11))) != "";
+    expect practiceFailure(3, two(add, movIns("2", 1, 7))) != "";
+    expect practiceFailure(3, one(addIns("2", 0, 0, 0))) != "";
+    expect practiceFailure(3, one(addIns("2", 3, 0, 1))) != "";
+    expect practiceFailure(4, one(add)) != "";
 };
 
 test mov_assignment_uses_all_three_criteria {
