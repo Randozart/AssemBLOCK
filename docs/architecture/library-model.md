@@ -17,23 +17,32 @@ resolveBlock(packageId, version, profile)
 `profile` uses the existing numeric convention: `0=portable`, `1=aarch64`,
 `2=riscv64`. A resolved block carries the exact package/version, selected target
 source, source kind, implementation label, signature, effects, dependencies,
-fixtures and full target list. The portable target is also a tested fallback
-when a requested profile has no specific target; `usedFallback` records that
-choice.
+fixtures and full target list. Implementation labels are restricted to
+`reference` and `optimized`: profile 0 targets must use `reference`, while
+profiles 1 and 2 must use `optimized`. The portable target is also a tested
+fallback when a requested profile has no specific target; `usedFallback`
+records that choice.
 
 Resolution rejects, before publishing a partial block:
 
 - unknown package id or package version;
 - unsupported profile, missing target or unverified target;
-- malformed package metadata, duplicate package id/version, duplicate target
-  profile, duplicate dependency or duplicate fixture id;
+- malformed package metadata (empty identifiers/titles, invalid signature
+  kind/return shape/parameter types or duplicate parameter names, empty flags,
+  negative stack bytes, negative or duplicate register lanes, empty or
+  duplicate clobbers, unknown implementation labels or profile/implementation
+  mismatches, duplicate target profiles, duplicate dependencies or duplicate
+  fixture ids);
 - missing dependency, dependency version mismatch, dependency depth over 8 or a
   dependency cycle.
 
 Stable diagnostic codes include `unknown-package`, `unknown-version`,
 `unsupported-profile`, `missing-target`, `target-unverified`,
-`duplicate-package`, `duplicate-target-profile`, `dependency-missing`,
-`dependency-version`, `dependency-cycle` and `duplicate-dependency`.
+`duplicate-package`, `duplicate-target-profile`, `invalid-signature`,
+`duplicate-signature-parameter`, `invalid-effect`, `duplicate-effect`,
+`invalid-implementation`, `invalid-implementation-profile`,
+`duplicate-dependency`, `invalid-fixture`, `duplicate-fixture`,
+`dependency-missing`, `dependency-version` and `dependency-cycle`.
 
 `resolveBlockIn(catalog, ...)` runs the same checks against a supplied catalog
 so tests can exercise malformed and cyclic metadata without mutating the
@@ -44,9 +53,11 @@ built-in catalog.
 Each package has `version: "1.0.0"` and targets for all three profiles. Profile
 0 resolves the scalar reference strategy; profiles 1 and 2 resolve an optimized
 semantic strategy with profile/implementation markers in its source. All
-three are checked against the same fixtures. These are semantic Briev
-implementations; actual instruction lowering and measured performance belong to
-SYS-002 and PERF-002.
+three are checked against the same fixtures. The displayed source is an
+inspectable Briev excerpt of the concrete routine that the fixture runner
+executes, including its validation and helper definitions; it is not compiled
+from the displayed string and does not claim instruction lowering or measured
+performance. Those belong to SYS-002 and PERF-002.
 
 | Package | Signature (kind) | Effects | Dependencies |
 |---|---|---|---|
@@ -76,11 +87,17 @@ SYS-002 and PERF-002.
   exceeds 255 saturates. Invalid alpha or color values return `Err("range")`.
 
 Every package ships fixtures with explicit expected state/result/fault values.
-Both the reference and optimized strategy must satisfy every fixture.
+Both the reference and optimized strategy must satisfy every fixture. Fixture
+verification snapshots the input `state` list before invoking the routine and
+requires it to remain unchanged after both `Ok` and `Err` outcomes. Fixture
+dispatch is fail-closed: it never silently falls back to the reference routine
+for an unknown implementation label, and metadata validation rejects such
+labels before resolution.
 
 ## Project-local library bindings
 
-A `LibraryProject` contains project id and ordered `LibraryBinding` records:
+A `LibraryProject` contains project id and ordered `LibraryBinding` records,
+with at most one binding per definition id:
 
 ```text
 LibraryBinding { definitionId, packageId, version, profile }
@@ -121,11 +138,23 @@ assemblock:v1:library:<projectId>
 The catalog is immutable and is never modified by binding or replacement. A
 second `LibraryProject` value or a forked project id has its own bindings, and
 all pure replacement operations return a new value rather than mutating the
-catalog or peer project. Bindings are deliberately not added to `.assemblock`
-v1 in LIB-001; exporting them with a project is a later schema decision.
+catalog or peer project. Binding storage encodes one record per line as
+`definitionId|packageId|version|profile`; decoding ignores malformed lines and
+duplicate definition ids (first valid record wins), and replacement never
+preserves duplicate records for one definition. Bindings are deliberately not
+added to `.assemblock` v1 in LIB-001; exporting them with a project is a later
+schema decision.
 
 The browser panel exposes package rows, profile selection, read-only source and
 metadata, bind/replace of the selected call target, call-to-source tracing and
-fixture verification. It does not run library routines in the legacy core
-simulator; that integration remains future work alongside memory-instruction
-composition and the isolated native runner.
+fixture verification. Profile 0 is always available; AArch64 and RV64 profile
+buttons follow the existing Developer track-visibility rule and appear only
+after their architecture track is added. Invalid binds or replacements report a stable diagnostic
+and leave the source, project and stored binding unchanged. The panel stores
+bindings under the active project id; forks and imported projects use
+independent keys and do not inherit the original project's bindings. The
+displayed target source is an inspectable Briev excerpt of the concrete
+reference or optimized routine (with its validation and helper definitions),
+not compiler output or a native ISA lowering. It does not run library
+routines in the legacy core simulator; that integration remains future work
+alongside memory-instruction composition and the isolated native runner.

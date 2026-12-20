@@ -29,6 +29,7 @@ import {
     LibraryProject,
     LibrarySignature,
     LibraryTarget,
+    Parameter,
     ResolvedBlock,
     libraryDependencyText,
     libraryDiagnostic,
@@ -153,6 +154,99 @@ defn libraryPackageMetadataErrors(package: LibraryPackage) -> List<Diagnostic> {
     when package.signature.returns != "none" && package.signature.returns != "r0" && package.signature.returns != "reg" {
         errors <- libraryDiagnostic("invalid-return-shape", "A library return shape is none, r0 or reg.", package.id);
     };
+    let parameterNames: List<String> = [];
+    foreach i in 0..package.signature.parameters::Length {
+        let parameter: Parameter = package.signature.parameters[i];
+        when parameter.name::Length == 0 {
+            errors <- libraryDiagnostic(
+                "invalid-signature",
+                "Library signature parameters need names.",
+                package.id
+            );
+        };
+        when parameter.typeName != "reg" && parameter.typeName != "imm16" {
+            errors <- libraryDiagnostic(
+                "invalid-signature",
+                "Library parameter types are reg or imm16.",
+                package.id
+            );
+        };
+        when libraryStringListContains(parameterNames, parameter.name) {
+            errors <- libraryDiagnostic(
+                "duplicate-signature-parameter",
+                "Library signature parameter names must be unique.",
+                package.id
+            );
+        };
+        parameterNames <- parameter.name;
+    };
+    when package.effects.flags::Length == 0 {
+        errors <- libraryDiagnostic(
+            "invalid-effect", "Library effects need a flags policy.", package.id
+        );
+    };
+    when package.effects.stackBytes < 0 {
+        errors <- libraryDiagnostic(
+            "invalid-effect", "Library stack bytes cannot be negative.", package.id
+        );
+    };
+    let readLanesSeen: List<Int> = [];
+    foreach i in 0..package.effects.registerReads::Length {
+        let lane: Int = package.effects.registerReads[i];
+        when lane < 0 {
+            errors <- libraryDiagnostic(
+                "invalid-effect",
+                "Library register lanes cannot be negative.",
+                package.id
+            );
+        };
+        when libraryIntListContains(readLanesSeen, lane) {
+            errors <- libraryDiagnostic(
+                "duplicate-effect",
+                "Library register reads must be unique.",
+                package.id
+            );
+        };
+        readLanesSeen <- lane;
+    };
+    let writeLanesSeen: List<Int> = [];
+    foreach i in 0..package.effects.registerWrites::Length {
+        let lane: Int = package.effects.registerWrites[i];
+        when lane < 0 {
+            errors <- libraryDiagnostic(
+                "invalid-effect",
+                "Library register lanes cannot be negative.",
+                package.id
+            );
+        };
+        when libraryIntListContains(writeLanesSeen, lane) {
+            errors <- libraryDiagnostic(
+                "duplicate-effect",
+                "Library register writes must be unique.",
+                package.id
+            );
+        };
+        writeLanesSeen <- lane;
+    };
+    let clobbersSeen: List<String> = [];
+    foreach i in 0..package.effects.clobbers::Length {
+        let clobber: String = package.effects.clobbers[i];
+        when clobber::Length == 0 {
+            errors <- libraryDiagnostic(
+                "invalid-effect",
+                "Library clobber names must be nonempty.",
+                package.id
+            );
+        };
+        when libraryStringListContains(clobbersSeen, clobber) {
+            errors <- libraryDiagnostic(
+                "duplicate-effect",
+                "Library clobber names must be unique.",
+                package.id
+            );
+        };
+        clobbersSeen <- clobber;
+    };
     when package.targets::Length == 0 {
         errors <- libraryDiagnostic("missing-target", "A library package needs at least one target.", package.id);
     };
@@ -171,6 +265,31 @@ defn libraryPackageMetadataErrors(package: LibraryPackage) -> List<Diagnostic> {
         };
         when target.sourceKind == "" || target.implementation == "" {
             errors <- libraryDiagnostic("invalid-target-metadata", "A library target needs source kind and implementation.", package.id);
+        };
+        when target.implementation != "" && target.implementation != "reference"
+            && target.implementation != "optimized" {
+            errors <- libraryDiagnostic(
+                "invalid-implementation",
+                "Library implementations are reference or optimized.",
+                package.id
+            );
+        };
+        when target.implementation != "" && target.profile == 0
+            && target.implementation != "reference" {
+            errors <- libraryDiagnostic(
+                "invalid-implementation-profile",
+                "Portable profile 0 targets must use the reference implementation.",
+                package.id
+            );
+        };
+        when target.implementation != ""
+            && (target.profile == 1 || target.profile == 2)
+            && target.implementation != "optimized" {
+            errors <- libraryDiagnostic(
+                "invalid-implementation-profile",
+                "AArch64 and RV64 targets must use the optimized implementation.",
+                package.id
+            );
         };
     };
     let dependenciesSeen: List<String> = [];
@@ -461,13 +580,15 @@ defn libraryWithBinding(
     foreach i in 0..project.bindings::Length {
         let binding: LibraryBinding = project.bindings[i];
         when binding.definitionId == definitionId {
-            next <- LibraryBinding {
-                definitionId: definitionId,
-                packageId: packageId,
-                version: version,
-                profile: profile,
+            when !replaced {
+                next <- LibraryBinding {
+                    definitionId: definitionId,
+                    packageId: packageId,
+                    version: version,
+                    profile: profile,
+                };
+                replaced = true;
             };
-            replaced = true;
         };
         when binding.definitionId != definitionId { next <- binding; };
     };
@@ -674,25 +795,47 @@ defn libraryIntListsEqual(left: List<Int>, right: List<Int>) -> Bool {
     term true;
 };
 
+defn libraryCopyInts(items: List<Int>) -> List<Int> {
+    let copied: List<Int> = [];
+    foreach i in 0..items::Length { copied <- items[i]; };
+    term copied;
+};
+
 defn libraryMemoryResultMatches(
     result: Result<List<Int>, String>,
-    fixture: LibraryFixture
+    fixture: LibraryFixture,
+    inputUnchanged: Bool
 ) -> Bool {
+    when !inputUnchanged { term false; };
+    when fixture.expectedFault::Length > 0 {
+        term match result {
+            Ok(_) => false,
+            Err(fault) => fixture.expectedFault == fault
+                && libraryIntListsEqual(fixture.expectedState, fixture.state),
+        };
+    };
     term match result {
-        Ok(value) => fixture.expectedFault::Length == 0
-            && libraryIntListsEqual(value, fixture.expectedState),
-        Err(fault) => fixture.expectedFault::Length > 0 && fixture.expectedFault == fault,
+        Ok(value) => libraryIntListsEqual(value, fixture.expectedState),
+        Err(_) => false,
     };
 };
 
 defn libraryValueResultMatches(
     result: Result<Int, String>,
-    fixture: LibraryFixture
+    fixture: LibraryFixture,
+    inputUnchanged: Bool
 ) -> Bool {
+    when !inputUnchanged { term false; };
+    when fixture.expectedFault::Length > 0 {
+        term match result {
+            Ok(_) => false,
+            Err(fault) => fixture.expectedFault == fault
+                && libraryIntListsEqual(fixture.expectedState, fixture.state),
+        };
+    };
     term match result {
-        Ok(value) => fixture.expectedFault::Length == 0
-            && value == fixture.expectedResult,
-        Err(fault) => fixture.expectedFault::Length > 0 && fixture.expectedFault == fault,
+        Ok(value) => value == fixture.expectedResult,
+        Err(_) => false,
     };
 };
 
@@ -710,10 +853,13 @@ defn libraryFillResult(
     let offset: Int = libraryFixtureArgument(fixture, 0);
     let length: Int = libraryFixtureArgument(fixture, 1);
     let value: Int = libraryFixtureArgument(fixture, 2);
+    when implementation == "reference" {
+        term memoryFillReference(fixture.state, offset, length, value);
+    };
     when implementation == "optimized" {
         term memoryFillOptimized(fixture.state, offset, length, value);
     };
-    term memoryFillReference(fixture.state, offset, length, value);
+    term Err("unknown-implementation");
 };
 
 defn libraryMoveResult(
@@ -723,10 +869,13 @@ defn libraryMoveResult(
     let destination: Int = libraryFixtureArgument(fixture, 0);
     let source: Int = libraryFixtureArgument(fixture, 1);
     let length: Int = libraryFixtureArgument(fixture, 2);
+    when implementation == "reference" {
+        term memoryMoveReference(fixture.state, destination, source, length);
+    };
     when implementation == "optimized" {
         term memoryMoveOptimized(fixture.state, destination, source, length);
     };
-    term memoryMoveReference(fixture.state, destination, source, length);
+    term Err("unknown-implementation");
 };
 
 defn librarySearchResult(
@@ -736,10 +885,13 @@ defn librarySearchResult(
     let offset: Int = libraryFixtureArgument(fixture, 0);
     let length: Int = libraryFixtureArgument(fixture, 1);
     let value: Int = libraryFixtureArgument(fixture, 2);
+    when implementation == "reference" {
+        term memorySearchReference(fixture.state, offset, length, value);
+    };
     when implementation == "optimized" {
         term memorySearchOptimized(fixture.state, offset, length, value);
     };
-    term memorySearchReference(fixture.state, offset, length, value);
+    term Err("unknown-implementation");
 };
 
 defn librarySaturatingResult(
@@ -750,15 +902,24 @@ defn librarySaturatingResult(
     let left: Int = libraryFixtureArgument(fixture, 0);
     let right: Int = libraryFixtureArgument(fixture, 1);
     when packageId == "math.saturating-add8" {
+        when implementation == "reference" {
+            term saturatingAdd8Reference(left, right);
+        };
         when implementation == "optimized" {
             term saturatingAdd8Optimized(left, right);
         };
-        term saturatingAdd8Reference(left, right);
+        term Err("unknown-implementation");
     };
-    when implementation == "optimized" {
-        term saturatingSub8Optimized(left, right);
+    when packageId == "math.saturating-sub8" {
+        when implementation == "reference" {
+            term saturatingSub8Reference(left, right);
+        };
+        when implementation == "optimized" {
+            term saturatingSub8Optimized(left, right);
+        };
+        term Err("unknown-implementation");
     };
-    term saturatingSub8Reference(left, right);
+    term Err("unknown-package");
 };
 
 defn libraryPixelResult(
@@ -768,10 +929,13 @@ defn libraryPixelResult(
     let destination: Int = libraryFixtureArgument(fixture, 0);
     let source: Int = libraryFixtureArgument(fixture, 1);
     let alpha: Int = libraryFixtureArgument(fixture, 2);
+    when implementation == "reference" {
+        term blendReference(destination, source, alpha);
+    };
     when implementation == "optimized" {
         term blendOptimized(destination, source, alpha);
     };
-    term blendReference(destination, source, alpha);
+    term Err("unknown-implementation");
 };
 
 defn libraryFixturePasses(
@@ -779,23 +943,45 @@ defn libraryFixturePasses(
     implementation: String,
     fixture: LibraryFixture
 ) -> Bool {
+    when implementation != "reference" && implementation != "optimized" {
+        term false;
+    };
+    let before: List<Int> = libraryCopyInts(fixture.state);
     when packageId == "memory.fill" {
-        term libraryMemoryResultMatches(libraryFillResult(implementation, fixture), fixture);
+        let fillResult: Result<List<Int>, String> = libraryFillResult(
+            implementation, fixture
+        );
+        let fillUnchanged: Bool = libraryIntListsEqual(fixture.state, before);
+        term libraryMemoryResultMatches(fillResult, fixture, fillUnchanged);
     };
     when packageId == "memory.move" {
-        term libraryMemoryResultMatches(libraryMoveResult(implementation, fixture), fixture);
+        let moveResult: Result<List<Int>, String> = libraryMoveResult(
+            implementation, fixture
+        );
+        let moveUnchanged: Bool = libraryIntListsEqual(fixture.state, before);
+        term libraryMemoryResultMatches(moveResult, fixture, moveUnchanged);
     };
     when packageId == "memory.search" {
-        term libraryValueResultMatches(librarySearchResult(implementation, fixture), fixture);
+        let searchResult: Result<Int, String> = librarySearchResult(
+            implementation, fixture
+        );
+        let searchUnchanged: Bool = libraryIntListsEqual(fixture.state, before);
+        term libraryValueResultMatches(searchResult, fixture, searchUnchanged);
     };
     when packageId == "math.saturating-add8"
         || packageId == "math.saturating-sub8" {
-        term libraryValueResultMatches(
-            librarySaturatingResult(packageId, implementation, fixture), fixture
+        let mathResult: Result<Int, String> = librarySaturatingResult(
+            packageId, implementation, fixture
         );
+        let mathUnchanged: Bool = libraryIntListsEqual(fixture.state, before);
+        term libraryValueResultMatches(mathResult, fixture, mathUnchanged);
     };
     when packageId == "pixel.blend" {
-        term libraryValueResultMatches(libraryPixelResult(implementation, fixture), fixture);
+        let pixelResult: Result<Int, String> = libraryPixelResult(
+            implementation, fixture
+        );
+        let pixelUnchanged: Bool = libraryIntListsEqual(fixture.state, before);
+        term libraryValueResultMatches(pixelResult, fixture, pixelUnchanged);
     };
     term false;
 };
@@ -806,11 +992,11 @@ defn libraryRunFixturesFor(resolved: ResolvedBlock) -> LibraryFixtureReport {
     let firstFailure: String = "";
     foreach i in 0..resolved.fixtures::Length {
         let fixture: LibraryFixture = resolved.fixtures[i];
-        when libraryFixturePasses(resolved.packageId, resolved.implementation, fixture) {
-            passed += 1;
-        };
-        when !libraryFixturePasses(resolved.packageId, resolved.implementation, fixture)
-            && firstFailure::Length == 0 {
+        let passes: Bool = libraryFixturePasses(
+            resolved.packageId, resolved.implementation, fixture
+        );
+        when passes { passed += 1; };
+        when !passes && firstFailure::Length == 0 {
             firstFailure = fixture.id + ": " + fixture.name;
         };
     };
@@ -897,6 +1083,7 @@ defn libraryParseBindingProfile(text: String) -> Int {
 
 defn decodeLibraryBindings(text: String) -> List<LibraryBinding> {
     let bindings: List<LibraryBinding> = [];
+    let seenDefinitionIds: List<String> = [];
     when text::Length == 0 { term bindings; };
     let lines: List<String> = split(text, "\n");
     foreach i in 0..lines::Length {
@@ -906,7 +1093,9 @@ defn decodeLibraryBindings(text: String) -> List<LibraryBinding> {
             when fields::Length == 4 && fields[0]::Length > 0
                 && fields[1]::Length > 0 && fields[2]::Length > 0 {
                 let profile: Int = libraryParseBindingProfile(fields[3]);
-                when profile >= 0 {
+                when profile >= 0
+                    && !libraryStringListContains(seenDefinitionIds, fields[0]) {
+                    seenDefinitionIds <- fields[0];
                     bindings <- LibraryBinding {
                         definitionId: fields[0],
                         packageId: fields[1],

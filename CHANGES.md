@@ -116,3 +116,17 @@ isolated range patches that preserve CRLF/comments/site rows, deterministic
 external-change detection with dual-copy conflicts, and layout-free candidate
 rebuilds. Recorded a deferred source-first adoption decision; structured
 `.assemblock` projects remain authoritative.
+
+## 2026-12-20 10:30 CET
+
+Added LIB-001 inspectable library packages: an immutable catalog of six
+versioned semantic Briev packages with reference and optimized strategies,
+explicit signatures, effects, dependencies and fixtures. Resolution validates
+package/version/profile, signatures, effects, target implementation labels,
+dependency versions and cycles before returning a resolved block. The
+Developer panel exposes package source and metadata, binds or replaces a call
+target only when the signature, return shape and required effects are
+compatible, traces calls to source, verifies fixtures (including input-state
+immutability on success and fault paths) and keeps deduplicated bindings in
+per-project local storage. Library routines are not yet lowered to native ISA
+output or run by the isolated native runner.

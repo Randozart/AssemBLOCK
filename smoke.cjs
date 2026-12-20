@@ -820,6 +820,241 @@ async function abiLab(page) {
     console.log('Passed ABI-001 callable extraction, nested browser execution and reload');
 }
 
+async function libraryLab(page) {
+    const click = id => page.click('#' + id);
+    const text = async selector => (await page.textContent(selector)) || '';
+    const waitText = async (selector, value) => page.waitForFunction(
+        ([sel, expected]) => (document.querySelector(sel)?.textContent || '').includes(expected),
+        [selector, value],
+        { timeout: 15000 }
+    );
+    const openProjectIo = async () => {
+        const io = page.locator('details.projectIO');
+        if (!(await io.evaluate(el => el.open))) await io.locator('summary').click();
+    };
+    const selectPackage = async packageId => {
+        const byAttribute = page.locator(`.libraryPackage[data-package="${packageId}"]`);
+        if (await byAttribute.count()) {
+            await byAttribute.first().click();
+            return;
+        }
+        await page.locator('.libraryPackage').filter({ hasText: packageId }).first().click();
+    };
+    const selectEntryCall = async () => {
+        await pieceAt(page, 3).click({ timeout: 15000 });
+        await page.waitForFunction(
+            () => document.querySelector('.row.selectedRow .rowId')?.textContent === '4',
+            undefined,
+            { timeout: 15000 }
+        );
+    };
+    const storage = key => page.evaluate(k => localStorage.getItem(k), key);
+    const bindingKey = 'assemblock:v1:library:main';
+    const assertFixturePassed = (summary, implementation) => {
+        const match = summary.match(new RegExp(`Fixtures (\\d+)\\/(\\d+) passed · ${implementation}`));
+        assert(match, `fixture summary for ${implementation}: ${summary}`);
+        assert.equal(match[1], match[2], `fixture failures in ${summary}`);
+        assert.doesNotMatch(summary, /failure|unavailable/);
+    };
+
+    await freshPage(page);
+    await click('dev');
+    await page.waitForFunction(
+        () => document.querySelectorAll('.libraryPackage').length === 6,
+        undefined,
+        { timeout: 15000 }
+    );
+    assert.equal((await text('#libraryCount')).trim(), '6');
+    const catalogText = await page.locator('.libraryPackage').evaluateAll(
+        elements => elements.map(element => element.textContent || '').join('\n')
+    );
+    for (const packageId of [
+        'memory.fill', 'memory.move', 'memory.search',
+        'math.saturating-add8', 'math.saturating-sub8', 'pixel.blend',
+    ]) {
+        assert(catalogText.includes(packageId + '@1.0.0'), `catalog missing ${packageId}@1.0.0`);
+    }
+    assert.match(catalogText, /memory read\/write/);
+    assert.match(catalogText, /10 fixtures/);
+    assert.match(catalogText, /1 deps/);
+    assert.match(catalogText, /portable ready/);
+    assert.equal(await page.locator('#libProfile1').isVisible(), false);
+    assert.equal(await page.locator('#libProfile2').isVisible(), false);
+    await waitText('#libraryDetail', 'memory.fill@1.0.0');
+    await waitText('#libraryDetail', 'Memory fill');
+    await waitText('#librarySource', 'target=portable');
+    await waitText('#librarySource', 'implementation=reference');
+    assert.match(await text('#libraryDetail'), /Signature: Fill/);
+    assert.match(await text('#libraryDetail'), /Targets: 3 · Fixtures: \d+ · Dependencies: 0/);
+
+    // Architecture targets stay hidden until explicitly added, then the
+    // library profile selector exposes their semantic targets.
+    for (const id of ['armToggle', 'rvToggle']) {
+        await click('targets');
+        await click(id);
+    }
+    await page.locator('#libProfile1').waitFor({ state: 'visible', timeout: 15000 });
+    await page.locator('#libProfile2').waitFor({ state: 'visible', timeout: 15000 });
+
+    // Selecting a package and profile reopens that target's source/metadata.
+    await selectPackage('memory.move');
+    await waitText('#libraryDetail', 'Overlap-safe move');
+    await click('libProfile1');
+    await waitText('#librarySource', 'target=aarch64');
+    await waitText('#librarySource', 'implementation=optimized');
+    assert.match(await text('#libraryDetail'), /memory\.move@1\.0\.0 · aarch64 · optimized/);
+    assert.match(await text('#libraryDetail'), /Signature: Move/);
+
+    // Import a valid multi-routine project and select its entry CALL (id 4),
+    // which targets callable definition 5 with two reg parameters.
+    await openProjectIo();
+    await page.fill('#importProject', ABI_PROJECT_JSON);
+    await page.waitForTimeout(80);
+    await click('importProjectBtn');
+    await waitText('.ioNotice', 'Project validated and imported');
+    await selectEntryCall();
+
+    // Incompatible before any bind: reject and leave source and storage clean.
+    const sourceBeforeReject = await text('#source');
+    await selectPackage('memory.fill');
+    await waitText('#libraryDetail', 'Memory fill');
+    await click('libraryBind');
+    await waitText('#libraryNotice', 'Library bind rejected: signature-kind-mismatch');
+    assert.match(await text('#libraryNotice'), /Library bind rejected/);
+    assert.equal(await text('#source'), sourceBeforeReject);
+    assert.equal(await storage(bindingKey), null);
+
+    // Selecting a package updates detail and source for the current profile.
+    await selectPackage('math.saturating-add8');
+    await waitText('#libraryDetail', 'Saturating add8 · math.saturating-add8@1.0.0');
+    await click('libProfile0');
+    await waitText('#librarySource', 'target=portable');
+    await waitText('#librarySource', 'saturatingAdd8Reference');
+
+    // Bind the selected call's definition to the current project namespace.
+    await click('libraryBind');
+    await waitText('#libraryNotice', 'Bound def #5');
+    assert.equal(await storage(bindingKey), '5|math.saturating-add8|1.0.0|0');
+    await waitText('#libraryBindings', 'def #5 → math.saturating-add8@1.0.0 · portable');
+
+    // Trace the bound call to its source and run the reference fixtures.
+    await click('libraryTrace');
+    await waitText('#libraryNotice', 'Traced Outer → math.saturating-add8@1.0.0 · portable · reference');
+    await waitText('#librarySource', 'target=portable');
+    await waitText('#librarySource', 'implementation=reference');
+    await click('libraryVerify');
+    await waitText('#libraryFixtureResult', 'passed · reference');
+    assertFixturePassed(await text('#libraryFixtureResult'), 'reference');
+
+    // All three profile buttons select their target; replacing the binding
+    // switches the definition to AArch64 and its optimized implementation.
+    await click('libProfile2');
+    await waitText('#librarySource', 'target=riscv64');
+    await waitText('#librarySource', 'implementation=optimized');
+    await click('libProfile1');
+    await waitText('#libraryDetail', 'aarch64');
+    await waitText('#librarySource', 'target=aarch64');
+    await waitText('#librarySource', 'implementation=optimized');
+    await click('libraryBind');
+    await waitText('#libraryNotice', 'Replaced def #5');
+    assert.equal(await storage(bindingKey), '5|math.saturating-add8|1.0.0|1');
+    await waitText('#libraryBindings', 'def #5 → math.saturating-add8@1.0.0 · aarch64');
+    await click('libraryTrace');
+    await waitText('#libraryNotice', 'Traced Outer → math.saturating-add8@1.0.0 · aarch64 · optimized');
+    await click('libraryVerify');
+    await waitText('#libraryFixtureResult', 'passed · optimized');
+    assertFixturePassed(await text('#libraryFixtureResult'), 'optimized');
+
+    // Reload restores the project-local binding and trace works with it.
+    await page.waitForFunction(
+        () => (document.querySelector('.saveStrip')?.textContent || '').includes('Saved'),
+        undefined,
+        { timeout: 15000 }
+    );
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await click('dev');
+    await page.waitForFunction(
+        () => document.querySelectorAll('.libraryPackage').length === 6,
+        undefined,
+        { timeout: 15000 }
+    );
+    await waitText('#libraryBindings', 'def #5 → math.saturating-add8@1.0.0 · aarch64');
+    await selectEntryCall();
+    await click('libraryTrace');
+    await waitText('#libraryNotice', 'Traced Outer → math.saturating-add8@1.0.0 · aarch64 · optimized');
+    await waitText('#librarySource', 'target=aarch64');
+    await waitText('#librarySource', 'implementation=optimized');
+
+    // An incompatible replacement reports a stable diagnostic and changes
+    // neither the program source nor the stored binding.
+    const sourceBefore = await text('#source');
+    const bindingBefore = await storage(bindingKey);
+    await selectPackage('memory.fill');
+    await waitText('#libraryDetail', 'Memory fill');
+    await waitText('#librarySource', 'memoryFillOptimized');
+    await click('libraryBind');
+    await waitText('#libraryNotice', 'signature-kind-mismatch');
+    assert.match(await text('#libraryNotice'), /Library bind rejected/);
+    assert.equal(await text('#source'), sourceBefore);
+    assert.equal(await storage(bindingKey), bindingBefore);
+    await waitText('#libraryBindings', 'def #5 → math.saturating-add8@1.0.0 · aarch64');
+
+    // Forking gets a fresh project namespace with no inherited bindings while
+    // the original project keeps its own binding record.
+    await openProjectIo();
+    await click('forkProject');
+    await page.waitForFunction(
+        () => localStorage.getItem('assemblock:v1:active') === 'copy-1',
+        undefined,
+        { timeout: 15000 }
+    );
+    await waitText('.ioNotice', 'Forked to copy-1');
+    await waitText('#libraryBindings', 'No library bindings in this project.');
+    assert.equal(await storage('assemblock:v1:library:copy-1'), null);
+    assert.equal(await storage(bindingKey), bindingBefore);
+    assert.equal(await text('#source'), sourceBefore);
+    await click('libraryTrace');
+    await waitText('#libraryNotice', 'unbound-call');
+
+    // Portrait geometry: the catalog, controls, detail and source stay inside
+    // the viewport at 320 and 390 px without document-level horizontal scroll.
+    for (const width of [320, 390]) {
+        await page.setViewportSize({ width, height: 800 });
+        await page.waitForTimeout(120);
+        const geometry = await page.evaluate(() => {
+            const rect = selector => {
+                const element = document.querySelector(selector);
+                if (!element) return null;
+                const box = element.getBoundingClientRect();
+                return { left: box.left, right: box.right };
+            };
+            return {
+                overflow: document.documentElement.scrollWidth > innerWidth,
+                packages: [...document.querySelectorAll('.libraryPackage')].map(element => {
+                    const box = element.getBoundingClientRect();
+                    return { left: box.left, right: box.right };
+                }),
+                detail: rect('#libraryDetail'),
+                source: rect('#librarySource'),
+                bind: rect('#libraryBind'),
+                trace: rect('#libraryTrace'),
+                verify: rect('#libraryVerify'),
+            };
+        });
+        assert.equal(geometry.overflow, false, 'document overflow at ' + width);
+        assert.equal(geometry.packages.length, 6, 'library package rows at ' + width);
+        for (const item of geometry.packages) {
+            assert(item.left >= -1 && item.right <= width + 1, 'package row escapes at ' + width);
+        }
+        for (const key of ['detail', 'source', 'bind', 'trace', 'verify']) {
+            const item = geometry[key];
+            assert(item && item.left >= -1 && item.right <= width + 1, key + ' escapes at ' + width);
+        }
+    }
+    await page.setViewportSize({ width: 360, height: 800 });
+    console.log('Passed LIB-001 library packages panel: inspection, binding, trace, fixtures, persistence and isolation');
+}
+
 const PROJ_TWO_FILE_JSON = `{
   "schema": 1,
   "nextId": "30",
@@ -3517,6 +3752,7 @@ async function main() {
         await developer(page);
         await registerBanks(page);
         await definitionsLab(page);
+        await libraryLab(page);
         await abiLab(page);
         await projLab(page);
         await editModel(page);

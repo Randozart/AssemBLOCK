@@ -2,7 +2,7 @@
 schema: "codex-work-plan/v1"
 created_at: "2026-12-20T08:57:35+01:00"
 timezone: "Europe/Amsterdam"
-status: "active"
+status: "completed"
 baseline_commit: "2e61c44333cf32a1be6e6fd54d94495ec2374c71"
 supersedes: []
 superseded_by: []
@@ -81,8 +81,40 @@ Implement LIB-001 as a versioned, inspectable library interface for AssemBLOCK. 
 
 ## Results and evidence
 
-Pending implementation.
+Implemented and verified on the baseline tree. The catalog exposes the six
+versioned packages, each with reference/optimized semantic Briev implementations,
+explicit signatures/effects/dependencies/fixtures and profile targets.
+`resolveBlock`/`resolveBlockIn` reject unknown packages, versions, profiles,
+missing/unverified targets, malformed metadata, invalid implementation labels or
+profile pairings, duplicate target profiles/dependencies/fixtures, missing
+dependencies, version mismatches, depth overflow and cycles. Target source
+strings show the actual executed functions, validation and helpers with profile
+and implementation markers; fixture dispatch is fail-closed and verifies
+non-mutation of input state on Ok and Err paths.
+
+The Developer panel exposes package rows, target-gated profile selection,
+source and metadata, bind/replace, call tracing and fixture verification.
+Bindings are stored per project under `assemblock:v1:library:<projectId>`, with
+one deduplicated record per definition and isolated namespaces for forks and
+imports; invalid replacements leave the program, source and stored binding
+unchanged. The 64-byte fill fixture, malformed metadata negatives, fail-closed
+dispatch, non-mutation assertions and binding deduplication are covered.
+
+Evidence: focused `brievc test tests/library.bv` passed **17/17**; final
+`make test` passed with format 6/6 over 58 files, **27 Briev suites with 214/214
+tests**, Chromium smoke including LIB-001 inspection/binding/trace/fixtures/
+persistence/fork isolation/320–390 px geometry, and 20 legacy fixtures with 38
+QEMU AArch64/RV64 target runs. `node docs/implementation/check.cjs --test`,
+`node --check smoke.cjs`, `praetor validate --warn` and `git diff --check`
+passed. Portable evidence label: `lib-001-inspectable-library-interface`.
+
+Validation and scope remain those in the plan: legacy `.assemblock` v1 JSON is
+unchanged, bindings remain browser-local project metadata, and the library
+layer is semantic Briev rather than native ISA lowering or the isolated runner.
 
 ## Change history
 
 - 2026-12-20T08:57:35+01:00 — Plan created after three concurrent read-only analyses (core model, persistence/UI, verification). Implementation not started.
+- 2026-12-20T09:13:13+01:00 — Core catalog, six semantic package families, fixture runner, trace/binding model and focused tests committed as `c1fb38c`; UI/smoke integration followed in the working tree.
+- 2026-12-20T10:12:00+01:00 — Independent read-only review found source-fidelity, implementation-validation, binding-deduplication and non-mutation coverage gaps; concurrent workers corrected them and expanded tests.
+- 2026-12-20T10:30:00+01:00 — Final `make test` and closing docs/Praetor/whitespace gates passed; LIB-001 marked complete.

@@ -51,6 +51,21 @@ defn memBytes8(
     term state;
 };
 
+defn memSequence72() -> List<Int> {
+    let values: List<Int> = [];
+    foreach i in 0..72 { values <- i % 7; };
+    term values;
+};
+
+defn memFill64Expected() -> List<Int> {
+    let values: List<Int> = [];
+    foreach i in 0..72 {
+        when i >= 4 && i < 68 { values <- 213; };
+        when i < 4 || i >= 68 { values <- i % 7; };
+    };
+    term values;
+};
+
 defn memRangeValid(state: List<Int>, start: Int, length: Int) -> Bool {
     when start < 0 || length < 0 { term false; };
     term start <= state::Length - length;
@@ -202,9 +217,23 @@ defn memorySearchOptimized(
 };
 
 defn memFillReferenceSource() -> String {
-    term "defn fill_reference(state: List<Int>, start: Int, length: Int, value: Int)\n"
-        + "    -> Result<List<Int>, String> {\n"
-        + "    // reject invalid range/value; build a fresh list from immutable slices\n"
+    term "defn memRangeValid(state: List<Int>, start: Int, length: Int) -> Bool {\n"
+        + "    when start < 0 || length < 0 { term false; };\n"
+        + "    term start <= state::Length - length;\n"
+        + "};\n"
+        + "\n"
+        + "defn memByteValid(value: Int) -> Bool {\n"
+        + "    term value >= 0 && value <= 255;\n"
+        + "};\n"
+        + "\n"
+        + "defn memoryFillReference(\n"
+        + "    state: List<Int>,\n"
+        + "    start: Int,\n"
+        + "    length: Int,\n"
+        + "    value: Int\n"
+        + ") -> Result<List<Int>, String> {\n"
+        + "    when !memRangeValid(state, start, length) { term Err(\"bounds\"); };\n"
+        + "    when !memByteValid(value) { term Err(\"range\"); };\n"
         + "    let result: List<Int> = [];\n"
         + "    foreach i in 0..state::Length {\n"
         + "        when i >= start && i < start + length { result <- value; };\n"
@@ -215,70 +244,190 @@ defn memFillReferenceSource() -> String {
 };
 
 defn memFillOptimizedSource() -> String {
-    term "defn fill_optimized(state: List<Int>, start: Int, length: Int, value: Int)\n"
-        + "    -> Result<List<Int>, String> {\n"
-        + "    let result: List<Int> = copy(state);\n"
-        + "    foreach block in 0..(length / 4) {\n"
-        + "        // unrolled four-byte stride\n"
+    term "defn memRangeValid(state: List<Int>, start: Int, length: Int) -> Bool {\n"
+        + "    when start < 0 || length < 0 { term false; };\n"
+        + "    term start <= state::Length - length;\n"
+        + "};\n"
+        + "\n"
+        + "defn memByteValid(value: Int) -> Bool {\n"
+        + "    term value >= 0 && value <= 255;\n"
+        + "};\n"
+        + "\n"
+        + "defn memCopyInts(items: List<Int>) -> List<Int> {\n"
+        + "    let copied: List<Int> = [];\n"
+        + "    foreach i in 0..items::Length { copied <- items[i]; };\n"
+        + "    term copied;\n"
+        + "};\n"
+        + "\n"
+        + "defn memoryFillOptimized(\n"
+        + "    state: List<Int>,\n"
+        + "    start: Int,\n"
+        + "    length: Int,\n"
+        + "    value: Int\n"
+        + ") -> Result<List<Int>, String> {\n"
+        + "    when !memRangeValid(state, start, length) { term Err(\"bounds\"); };\n"
+        + "    when !memByteValid(value) { term Err(\"range\"); };\n"
+        + "    let result: List<Int> = memCopyInts(state);\n"
+        + "    let blocks: Int = length / 4;\n"
+        + "    foreach block in 0..blocks {\n"
+        + "        let base: Int = start + block * 4;\n"
+        + "        result[base] = value;\n"
+        + "        result[base + 1] = value;\n"
+        + "        result[base + 2] = value;\n"
+        + "        result[base + 3] = value;\n"
         + "    };\n"
-        + "    foreach offset in 0..(length % 4) { result[tail + offset] = value; };\n"
+        + "    let tailStart: Int = start + blocks * 4;\n"
+        + "    foreach offset in 0..(length % 4) {\n"
+        + "        result[tailStart + offset] = value;\n"
+        + "    };\n"
         + "    term Ok(result);\n"
         + "};\n";
 };
 
 defn memMoveReferenceSource() -> String {
-    term "defn move_reference(state: List<Int>, dst: Int, src: Int, length: Int)\n"
-        + "    -> Result<List<Int>, String> {\n"
-        + "    // read from the original snapshot so overlap never clobbers input\n"
+    term "defn memRangeValid(state: List<Int>, start: Int, length: Int) -> Bool {\n"
+        + "    when start < 0 || length < 0 { term false; };\n"
+        + "    term start <= state::Length - length;\n"
+        + "};\n"
+        + "\n"
+        + "defn memoryMoveReference(\n"
+        + "    state: List<Int>,\n"
+        + "    destination: Int,\n"
+        + "    source: Int,\n"
+        + "    length: Int\n"
+        + ") -> Result<List<Int>, String> {\n"
+        + "    when !memRangeValid(state, destination, length)\n"
+        + "        || !memRangeValid(state, source, length) {\n"
+        + "        term Err(\"bounds\");\n"
+        + "    };\n"
         + "    let result: List<Int> = [];\n"
         + "    foreach i in 0..state::Length {\n"
-        + "        when in_range(i) { result <- state[src + i - dst]; };\n"
-        + "        when out_of_range(i) { result <- state[i]; };\n"
+        + "        when i >= destination && i < destination + length {\n"
+        + "            result <- state[source + i - destination];\n"
+        + "        };\n"
+        + "        when i < destination || i >= destination + length {\n"
+        + "            result <- state[i];\n"
+        + "        };\n"
         + "    };\n"
         + "    term Ok(result);\n"
         + "};\n";
 };
 
 defn memMoveOptimizedSource() -> String {
-    term "defn move_optimized(state: List<Int>, dst: Int, src: Int, length: Int)\n"
-        + "    -> Result<List<Int>, String> {\n"
-        + "    let result: List<Int> = copy(state);\n"
-        + "    when dst > src && dst < src + length {\n"
-        + "        // copy backwards for upward overlap\n"
+    term "defn memRangeValid(state: List<Int>, start: Int, length: Int) -> Bool {\n"
+        + "    when start < 0 || length < 0 { term false; };\n"
+        + "    term start <= state::Length - length;\n"
+        + "};\n"
+        + "\n"
+        + "defn memCopyInts(items: List<Int>) -> List<Int> {\n"
+        + "    let copied: List<Int> = [];\n"
+        + "    foreach i in 0..items::Length { copied <- items[i]; };\n"
+        + "    term copied;\n"
+        + "};\n"
+        + "\n"
+        + "defn memoryMoveOptimized(\n"
+        + "    state: List<Int>,\n"
+        + "    destination: Int,\n"
+        + "    source: Int,\n"
+        + "    length: Int\n"
+        + ") -> Result<List<Int>, String> {\n"
+        + "    when !memRangeValid(state, destination, length)\n"
+        + "        || !memRangeValid(state, source, length) {\n"
+        + "        term Err(\"bounds\");\n"
+        + "    };\n"
+        + "    let result: List<Int> = memCopyInts(state);\n"
+        + "    when length == 0 || destination == source { term Ok(result); };\n"
+        + "    when destination > source && destination < source + length {\n"
         + "        foreach step in 0..length {\n"
-        + "            let offset = length - 1 - step;\n"
-        + "            result[dst + offset] = result[src + offset];\n"
+        + "            let offset: Int = length - 1 - step;\n"
+        + "            result[destination + offset] = result[source + offset];\n"
         + "        };\n"
         + "    };\n"
-        + "    // otherwise copy forwards\n"
+        + "    when !(destination > source && destination < source + length) {\n"
+        + "        foreach offset in 0..length {\n"
+        + "            result[destination + offset] = result[source + offset];\n"
+        + "        };\n"
+        + "    };\n"
         + "    term Ok(result);\n"
         + "};\n";
 };
 
 defn memSearchReferenceSource() -> String {
-    term "defn search_reference(state: List<Int>, start: Int, length: Int, value: Int)\n"
-        + "    -> Result<Int, String> {\n"
+    term "defn memRangeValid(state: List<Int>, start: Int, length: Int) -> Bool {\n"
+        + "    when start < 0 || length < 0 { term false; };\n"
+        + "    term start <= state::Length - length;\n"
+        + "};\n"
+        + "\n"
+        + "defn memByteValid(value: Int) -> Bool {\n"
+        + "    term value >= 0 && value <= 255;\n"
+        + "};\n"
+        + "\n"
+        + "defn memorySearchReference(\n"
+        + "    state: List<Int>,\n"
+        + "    start: Int,\n"
+        + "    length: Int,\n"
+        + "    value: Int\n"
+        + ") -> Result<Int, String> {\n"
+        + "    when !memRangeValid(state, start, length) { term Err(\"bounds\"); };\n"
+        + "    when !memByteValid(value) { term Err(\"range\"); };\n"
+        + "    let found: Int = 0 - 1;\n"
         + "    foreach offset in 0..length {\n"
-        + "        // return the first absolute index whose byte equals value\n"
+        + "        when found < 0 && state[start + offset] == value {\n"
+        + "            found = start + offset;\n"
+        + "        };\n"
         + "    };\n"
-        + "    term Ok(-1);\n"
+        + "    term Ok(found);\n"
         + "};\n";
 };
 
 defn memSearchOptimizedSource() -> String {
-    term "defn search_optimized(state: List<Int>, start: Int, length: Int, value: Int)\n"
-        + "    -> Result<Int, String> {\n"
-        + "    // scan four bytes per block, preserving first-match order, then tail\n"
-        + "    foreach block in 0..(length / 4) {\n"
-        + "        // unrolled comparisons at base, base+1, base+2, base+3\n"
+    term "defn memRangeValid(state: List<Int>, start: Int, length: Int) -> Bool {\n"
+        + "    when start < 0 || length < 0 { term false; };\n"
+        + "    term start <= state::Length - length;\n"
+        + "};\n"
+        + "\n"
+        + "defn memByteValid(value: Int) -> Bool {\n"
+        + "    term value >= 0 && value <= 255;\n"
+        + "};\n"
+        + "\n"
+        + "defn memorySearchOptimized(\n"
+        + "    state: List<Int>,\n"
+        + "    start: Int,\n"
+        + "    length: Int,\n"
+        + "    value: Int\n"
+        + ") -> Result<Int, String> {\n"
+        + "    when !memRangeValid(state, start, length) { term Err(\"bounds\"); };\n"
+        + "    when !memByteValid(value) { term Err(\"range\"); };\n"
+        + "    let found: Int = 0 - 1;\n"
+        + "    let blocks: Int = length / 4;\n"
+        + "    foreach block in 0..blocks {\n"
+        + "        when found < 0 {\n"
+        + "            let base: Int = start + block * 4;\n"
+        + "            when state[base] == value { found = base; };\n"
+        + "            when found < 0 && state[base + 1] == value { found = base + 1; };\n"
+        + "            when found < 0 && state[base + 2] == value { found = base + 2; };\n"
+        + "            when found < 0 && state[base + 3] == value { found = base + 3; };\n"
+        + "        };\n"
         + "    };\n"
-        + "    foreach offset in 0..(length % 4) { /* tail */ };\n"
-        + "    term Ok(first_index);\n"
+        + "    when found < 0 {\n"
+        + "        let tailStart: Int = start + blocks * 4;\n"
+        + "        foreach offset in 0..(length % 4) {\n"
+        + "            when found < 0 && state[tailStart + offset] == value {\n"
+        + "                found = tailStart + offset;\n"
+        + "            };\n"
+        + "        };\n"
+        + "    };\n"
+        + "    term Ok(found);\n"
         + "};\n";
 };
 
 defn memFillFixtures() -> List<LibraryFixture> {
     let fixtures: List<LibraryFixture> = [];
+    fixtures <- libraryFixture(
+        "fill-length-64", "64-byte unrolled fill preserves four-byte sentinels on each side",
+        memArgs3(4, 64, 213),
+        memSequence72(), memFill64Expected(), 0, ""
+    );
     fixtures <- libraryFixture(
         "fill-zero-length", "zero length leaves every sentinel unchanged",
         memArgs3(2, 0, 99),

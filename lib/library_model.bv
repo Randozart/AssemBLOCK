@@ -282,10 +282,10 @@ defn librarySignatureText(signature: LibrarySignature) -> String {
 
 defn libraryEffectsText(effects: LibraryEffects) -> String {
     let text: String = "memory ";
-    when effects.memoryReads && effects.memoryWrites { text = "read/write"; };
-    when effects.memoryReads && !effects.memoryWrites { text = "read"; };
-    when !effects.memoryReads && effects.memoryWrites { text = "write"; };
-    when !effects.memoryReads && !effects.memoryWrites { text = "none"; };
+    when effects.memoryReads && effects.memoryWrites { text = text + "read/write"; };
+    when effects.memoryReads && !effects.memoryWrites { text = text + "read"; };
+    when !effects.memoryReads && effects.memoryWrites { text = text + "write"; };
+    when !effects.memoryReads && !effects.memoryWrites { text = text + "none"; };
     text = text + " · flags " + effects.flags
         + " · stack " + to_string(effects.stackBytes) + " B";
     when effects.canFault { text = text + " · can fault"; };

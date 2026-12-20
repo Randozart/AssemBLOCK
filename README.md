@@ -218,6 +218,42 @@ defers source-first storage: structured v1 projects remain authoritative until
 a complete semantic rebuild, cryptographic digest and conflict-merge workflow
 exist.
 
+## Inspectable library packages (LIB-001)
+
+Developer includes a **Library packages** workbench. It lists six immutable,
+versioned semantic packages: `memory.fill`, `memory.move`, `memory.search`,
+`math.saturating-add8`, `math.saturating-sub8` and `pixel.blend`. Each row
+shows the package/version, signature, effects, dependency and fixture counts
+and whether a target is available for the selected profile.
+
+Select a package to inspect its metadata and source. The profile buttons use
+the existing target convention and track visibility: **Portable** (profile 0)
+is available by default and resolves the scalar reference strategy, while
+**AArch64** (profile 1) and **RV64** (profile 2) appear after their architecture
+tracks are added and resolve optimized semantic strategies. The source panel shows a Briev excerpt
+of the concrete reference or optimized routine, including its validation and
+helper definitions, under a package/version/target/implementation header. It
+is inspectable Briev source, not compiled ISA output; actual native lowering
+and measured performance remain later work.
+
+To bind a package, select a call instruction in Developer and press **Bind**
+(or **Replace** when that call target already has a binding). The target
+definition's kind, arity, parameter types, return shape and required effects
+must match the candidate; an incompatible package is rejected with a visible
+diagnostic and leaves the program, source and stored binding unchanged.
+**Trace** follows the selected call through its definition and project-local
+binding to the resolved package source. **Verify** reruns the package fixtures
+and reports pass/fail counts, checking expected outputs and that routines do
+not mutate their input state (including fault paths).
+
+Bindings are browser-local project metadata stored under
+`assemblock:v1:library:<projectId>`, with at most one binding per definition.
+They survive reload, are kept out of `.assemblock` v1 exports for now, and
+are isolated per project: forks and imported projects do not inherit the
+original project's bindings. This package adds the library model and panel;
+the legacy core simulator does not yet execute library routines, and the
+isolated native runner remains future work.
+
 ## Verification
 
 The [RBV app](index.rbv) simulates portable operations and previews assembler text with local formatting rules for the two tested profiles. It does not invoke a compiler or emulator in the browser.

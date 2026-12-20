@@ -23,6 +23,7 @@ import {
     ResolvedBlock,
     libraryDependency,
     libraryEffects,
+    libraryEffectsText,
     libraryFixture,
     libraryPackage,
     libraryParameter,
@@ -56,10 +57,12 @@ import {
     libraryActionError,
     libraryActionMessage,
     libraryCatalog,
+    libraryFixturePasses,
     libraryPackageIndex,
     libraryProjectFromBindings,
     libraryProjectSummary,
     libraryStorageKey,
+    libraryWithBinding,
     replaceDefinition,
     rerunDefinitionFixtures,
     resolveBlock,
@@ -178,6 +181,13 @@ defn intsEqual(left: List<Int>, right: List<Int>) -> Bool {
     term true;
 };
 
+defn fixtureIdPresent(fixtures: List<LibraryFixture>, id: String) -> Bool {
+    foreach i in 0..fixtures::Length {
+        when fixtures[i].id == id { term true; };
+    };
+    term false;
+};
+
 defn inlineDocument(kind: String, types: List<String>) -> Document {
     let parameters: List<Parameter> = [];
     foreach i in 0..types::Length {
@@ -259,6 +269,126 @@ defn profilesOne(values: List<Int>) -> List<Int> {
     let result: List<Int> = [];
     foreach i in 0..values::Length { result <- values[i]; };
     term result;
+};
+
+defn copyInts(items: List<Int>) -> List<Int> {
+    let copied: List<Int> = [];
+    foreach i in 0..items::Length { copied <- items[i]; };
+    term copied;
+};
+
+defn singleCatalog(package: LibraryPackage) -> List<LibraryPackage> {
+    let catalog: List<LibraryPackage> = [];
+    catalog <- package;
+    term catalog;
+};
+
+defn testParamList1(name: String, typeName: String) -> List<Parameter> {
+    let parameters: List<Parameter> = [];
+    parameters <- libraryParameter(name, typeName);
+    term parameters;
+};
+
+defn testParamList2(
+    firstName: String,
+    firstType: String,
+    secondName: String,
+    secondType: String
+) -> List<Parameter> {
+    let parameters: List<Parameter> = [];
+    parameters <- libraryParameter(firstName, firstType);
+    parameters <- libraryParameter(secondName, secondType);
+    term parameters;
+};
+
+defn testSignatureWith(parameters: List<Parameter>) -> LibrarySignature {
+    term librarySignature("TestSignature", "inline", "none", parameters);
+};
+
+defn testIntList1(value: Int) -> List<Int> {
+    let items: List<Int> = [];
+    items <- value;
+    term items;
+};
+
+defn testIntList2(first: Int, second: Int) -> List<Int> {
+    let items: List<Int> = [];
+    items <- first;
+    items <- second;
+    term items;
+};
+
+defn testStringList1(value: String) -> List<String> {
+    let items: List<String> = [];
+    items <- value;
+    term items;
+};
+
+defn testStringList2(first: String, second: String) -> List<String> {
+    let items: List<String> = [];
+    items <- first;
+    items <- second;
+    term items;
+};
+
+defn testDependencyList2(
+    first: LibraryDependency,
+    second: LibraryDependency
+) -> List<LibraryDependency> {
+    let items: List<LibraryDependency> = [];
+    items <- first;
+    items <- second;
+    term items;
+};
+
+defn testFixtureList2(
+    first: LibraryFixture,
+    second: LibraryFixture
+) -> List<LibraryFixture> {
+    let items: List<LibraryFixture> = [];
+    items <- first;
+    items <- second;
+    term items;
+};
+
+defn testPortableTarget(packageId: String, implementation: String) -> LibraryTarget {
+    term libraryTarget(
+        0,
+        implementation,
+        librarySource(
+            packageId, "1.0.0", "portable", implementation,
+            "defn testTarget() -> Int { term 0; };"
+        ),
+        true
+    );
+};
+
+defn targetPackage(packageId: String, targets: List<LibraryTarget>) -> LibraryPackage {
+    term libraryPackage(
+        packageId, packageId, "1.0.0", packageId, "synthetic target package",
+        testSignatureWith([]), testEffects(), [], [], targets
+    );
+};
+
+defn metadataPackage(
+    packageId: String,
+    signature: LibrarySignature,
+    effects: LibraryEffects,
+    dependencies: List<LibraryDependency>,
+    fixtures: List<LibraryFixture>
+) -> LibraryPackage {
+    let targets: List<LibraryTarget> = [];
+    targets <- testPortableTarget(packageId, "reference");
+    term libraryPackage(
+        packageId, packageId, "1.0.0", packageId, "synthetic metadata package",
+        signature, effects, dependencies, fixtures, targets
+    );
+};
+
+defn metadataError(packageId: String, package: LibraryPackage) -> String {
+    term resolvedErrorCode(
+        resolveBlockIn(singleCatalog(package), packageId, "1.0.0", 0)
+    );
 };
 
 // ── catalog and resolution ────────────────────────────────────────────────
@@ -392,6 +522,284 @@ test resolution_rejects_unknown_version_profile_and_dependencies {
     expect resolvedErrorCode(resolveBlockIn(unverifiedCatalog, "unverified", "1.0.0", 0)) == "target-unverified";
 };
 
+test resolved_sources_match_real_routines_and_helpers {
+    let ids: List<String> = [];
+    ids <- "memory.fill";
+    ids <- "memory.move";
+    ids <- "memory.search";
+    ids <- "math.saturating-add8";
+    ids <- "math.saturating-sub8";
+    ids <- "pixel.blend";
+
+    let forbidden: List<String> = [];
+    forbidden <- "fill_reference";
+    forbidden <- "fill_optimized";
+    forbidden <- "move_reference";
+    forbidden <- "move_optimized";
+    forbidden <- "search_reference";
+    forbidden <- "search_optimized";
+    forbidden <- "saturating_add8_reference";
+    forbidden <- "saturating_add8_optimized";
+    forbidden <- "saturating_sub8_reference";
+    forbidden <- "saturating_sub8_optimized";
+    forbidden <- "blend_reference";
+    forbidden <- "blend_optimized";
+    forbidden <- "first_index";
+    forbidden <- "in_range";
+    forbidden <- "out_of_range";
+    forbidden <- "copy(state)";
+    forbidden <- "channel(dst";
+    forbidden <- "pack(red";
+
+    foreach i in 0..ids::Length {
+        let packageId: String = ids[i];
+        foreach profile in 0..3 {
+            let result: Result<ResolvedBlock, List<Diagnostic>> = resolveBlock(
+                packageId, "1.0.0", profile
+            );
+            let source: String = resolvedSource(result);
+            expect resolvedErrorCode(result) == "";
+            expect contains(source, "defn ");
+            foreach j in 0..forbidden::Length {
+                expect !contains(source, forbidden[j]);
+            };
+
+            when packageId == "memory.fill" && profile == 0 {
+                expect contains(source, "defn memoryFillReference(");
+                expect contains(source, "memRangeValid");
+                expect contains(source, "memByteValid");
+            };
+            when packageId == "memory.fill" && profile > 0 {
+                expect contains(source, "defn memoryFillOptimized(");
+                expect contains(source, "memRangeValid");
+                expect contains(source, "memByteValid");
+                expect contains(source, "memCopyInts");
+            };
+            when packageId == "memory.move" && profile == 0 {
+                expect contains(source, "defn memoryMoveReference(");
+                expect contains(source, "memRangeValid");
+            };
+            when packageId == "memory.move" && profile > 0 {
+                expect contains(source, "defn memoryMoveOptimized(");
+                expect contains(source, "memRangeValid");
+                expect contains(source, "memCopyInts");
+            };
+            when packageId == "memory.search" && profile == 0 {
+                expect contains(source, "defn memorySearchReference(");
+                expect contains(source, "memRangeValid");
+                expect contains(source, "memByteValid");
+            };
+            when packageId == "memory.search" && profile > 0 {
+                expect contains(source, "defn memorySearchOptimized(");
+                expect contains(source, "memRangeValid");
+                expect contains(source, "memByteValid");
+            };
+            when packageId == "math.saturating-add8" && profile == 0 {
+                expect contains(source, "defn saturatingAdd8Reference(");
+                expect contains(source, "mathByteValid");
+            };
+            when packageId == "math.saturating-add8" && profile > 0 {
+                expect contains(source, "defn saturatingAdd8Optimized(");
+                expect contains(source, "mathByteValid");
+            };
+            when packageId == "math.saturating-sub8" && profile == 0 {
+                expect contains(source, "defn saturatingSub8Reference(");
+                expect contains(source, "mathByteValid");
+            };
+            when packageId == "math.saturating-sub8" && profile > 0 {
+                expect contains(source, "defn saturatingSub8Optimized(");
+                expect contains(source, "mathByteValid");
+            };
+            when packageId == "pixel.blend" && profile == 0 {
+                expect contains(source, "defn blendReference(");
+                expect contains(source, "pixChannel");
+                expect contains(source, "pixPack");
+                expect contains(source, "pixValidPixel");
+                expect contains(source, "pixValidAlpha");
+                expect contains(source, "saturatingAdd8Reference");
+            };
+            when packageId == "pixel.blend" && profile > 0 {
+                expect contains(source, "defn blendOptimized(");
+                expect contains(source, "pixChannel");
+                expect contains(source, "pixPack");
+                expect contains(source, "pixValidPixel");
+                expect contains(source, "pixValidAlpha");
+                expect contains(source, "saturatingAdd8Optimized");
+            };
+        };
+    };
+};
+
+test resolution_rejects_malformed_metadata_and_implementation_labels {
+    let duplicateProfiles: List<Int> = profilesOne(testIntList2(0, 0));
+    let duplicateTarget: LibraryPackage = testPackage(
+        "dup-target-profile", "1.0.0", duplicateProfiles, [], true
+    );
+    expect metadataError("dup-target-profile", duplicateTarget) == "duplicate-target-profile";
+
+    let badImplTargets: List<LibraryTarget> = [];
+    badImplTargets <- testPortableTarget("bad-impl", "nektor");
+    expect metadataError(
+        "bad-impl", targetPackage("bad-impl", badImplTargets)
+    ) == "invalid-implementation";
+
+    let profileZeroOptimized: List<LibraryTarget> = [];
+    profileZeroOptimized <- testPortableTarget("profile-zero-optimized", "optimized");
+    expect metadataError(
+        "profile-zero-optimized",
+        targetPackage("profile-zero-optimized", profileZeroOptimized)
+    ) == "invalid-implementation-profile";
+
+    let profileOneReference: List<LibraryTarget> = [];
+    profileOneReference <- libraryTarget(
+        1,
+        "reference",
+        librarySource(
+            "profile-one-reference", "1.0.0", "aarch64", "reference",
+            "defn testTarget() -> Int { term 0; };"
+        ),
+        true
+    );
+    expect metadataError(
+        "profile-one-reference",
+        targetPackage("profile-one-reference", profileOneReference)
+    ) == "invalid-implementation-profile";
+
+    let emptySourceTargets: List<LibraryTarget> = [];
+    emptySourceTargets <- libraryTarget(0, "reference", "", true);
+    expect metadataError(
+        "empty-target-source", targetPackage("empty-target-source", emptySourceTargets)
+    ) == "missing-target-source";
+
+    expect metadataError(
+        "empty-signature-name",
+        metadataPackage(
+            "empty-signature-name",
+            testSignatureWith(testParamList1("", "reg")),
+            testEffects(), [], []
+        )
+    ) == "invalid-signature";
+    expect metadataError(
+        "invalid-signature-type",
+        metadataPackage(
+            "invalid-signature-type",
+            testSignatureWith(testParamList1("x", "i32")),
+            testEffects(), [], []
+        )
+    ) == "invalid-signature";
+    expect metadataError(
+        "duplicate-signature-parameter",
+        metadataPackage(
+            "duplicate-signature-parameter",
+            testSignatureWith(testParamList2("x", "reg", "x", "imm16")),
+            testEffects(), [], []
+        )
+    ) == "duplicate-signature-parameter";
+
+    let emptyFlags: LibraryEffects = libraryEffects(
+        false, false, [], [], [], "", 0, false
+    );
+    expect metadataError(
+        "empty-effect-flags",
+        metadataPackage(
+            "empty-effect-flags", testSignatureWith([]), emptyFlags, [], []
+        )
+    ) == "invalid-effect";
+
+    let negativeStack: LibraryEffects = libraryEffects(
+        false, false, [], [], [], "none", 0 - 1, false
+    );
+    expect metadataError(
+        "negative-stack-bytes",
+        metadataPackage(
+            "negative-stack-bytes", testSignatureWith([]), negativeStack, [], []
+        )
+    ) == "invalid-effect";
+
+    let negativeRead: LibraryEffects = libraryEffects(
+        false, false, testIntList1(0 - 1), [], [], "none", 0, false
+    );
+    expect metadataError(
+        "negative-read-lane",
+        metadataPackage(
+            "negative-read-lane", testSignatureWith([]), negativeRead, [], []
+        )
+    ) == "invalid-effect";
+
+    let duplicateRead: LibraryEffects = libraryEffects(
+        false, false, testIntList2(0, 0), [], [], "none", 0, false
+    );
+    expect metadataError(
+        "duplicate-read-lane",
+        metadataPackage(
+            "duplicate-read-lane", testSignatureWith([]), duplicateRead, [], []
+        )
+    ) == "duplicate-effect";
+
+    let negativeWrite: LibraryEffects = libraryEffects(
+        false, false, [], testIntList1(0 - 1), [], "none", 0, false
+    );
+    expect metadataError(
+        "negative-write-lane",
+        metadataPackage(
+            "negative-write-lane", testSignatureWith([]), negativeWrite, [], []
+        )
+    ) == "invalid-effect";
+
+    let duplicateWrite: LibraryEffects = libraryEffects(
+        false, false, [], testIntList2(0, 0), [], "none", 0, false
+    );
+    expect metadataError(
+        "duplicate-write-lane",
+        metadataPackage(
+            "duplicate-write-lane", testSignatureWith([]), duplicateWrite, [], []
+        )
+    ) == "duplicate-effect";
+
+    let emptyClobber: LibraryEffects = libraryEffects(
+        false, false, [], [], testStringList1(""), "none", 0, false
+    );
+    expect metadataError(
+        "empty-clobber",
+        metadataPackage(
+            "empty-clobber", testSignatureWith([]), emptyClobber, [], []
+        )
+    ) == "invalid-effect";
+
+    let duplicateClobber: LibraryEffects = libraryEffects(
+        false, false, [], [], testStringList2("r1", "r1"), "none", 0, false
+    );
+    expect metadataError(
+        "duplicate-clobber",
+        metadataPackage(
+            "duplicate-clobber", testSignatureWith([]), duplicateClobber, [], []
+        )
+    ) == "duplicate-effect";
+
+    let duplicateDeps: List<LibraryDependency> = testDependencyList2(
+        libraryDependency("base", "1.0.0"),
+        libraryDependency("base", "1.0.0")
+    );
+    expect metadataError(
+        "duplicate-dependency",
+        metadataPackage(
+            "duplicate-dependency", testSignatureWith([]), testEffects(),
+            duplicateDeps, []
+        )
+    ) == "duplicate-dependency";
+
+    let duplicateFixture: LibraryFixture = libraryFixture(
+        "same-fixture", "duplicate fixture probe", [], [], [], 0, ""
+    );
+    expect metadataError(
+        "duplicate-fixture",
+        metadataPackage(
+            "duplicate-fixture", testSignatureWith([]), testEffects(), [],
+            testFixtureList2(duplicateFixture, duplicateFixture)
+        )
+    ) == "duplicate-fixture";
+};
+
 // ── reference versus optimized implementations ─────────────────────────────
 
 test fill_reference_and_optimized_preserve_sentinels_and_bounds {
@@ -405,9 +813,37 @@ test fill_reference_and_optimized_preserve_sentinels_and_bounds {
     expect intsEqual(optimized, expected);
     expect intsEqual(reference, optimized);
     expect intsEqual(intListValue(memoryFillReference(initial, 2, 0, 255)), initial);
+    let before: List<Int> = copyInts(initial);
     expect intListError(memoryFillReference(initial, 4, 2, 1)) == "bounds";
     expect intListError(memoryFillOptimized(initial, 4, 2, 1)) == "bounds";
     expect intListError(memoryFillOptimized(initial, 0, 1, 256)) == "range";
+    expect intsEqual(initial, before);
+};
+
+test fill_supports_a_64_byte_range_without_mutating_input {
+    let resolved: Result<ResolvedBlock, List<Diagnostic>> = resolveBlock(
+        "memory.fill", "1.0.0", 0
+    );
+    expect match resolved {
+        Ok(block) => fixtureIdPresent(block.fixtures, "fill-length-64"),
+        Err(_) => false,
+    };
+    expect reportPassed(runLibraryFixtures("memory.fill", "1.0.0", 0));
+    expect reportPassed(runLibraryFixtures("memory.fill", "1.0.0", 1));
+
+    let initial: List<Int> = [];
+    foreach i in 0..72 { initial <- i % 13; };
+    let before: List<Int> = copyInts(initial);
+    let expected: List<Int> = [];
+    foreach i in 0..72 {
+        when i >= 4 && i < 68 { expected <- 213; };
+        when i < 4 || i >= 68 { expected <- initial[i]; };
+    };
+    let reference: List<Int> = intListValue(memoryFillReference(initial, 4, 64, 213));
+    let optimized: List<Int> = intListValue(memoryFillOptimized(initial, 4, 64, 213));
+    expect intsEqual(reference, expected);
+    expect intsEqual(optimized, expected);
+    expect intsEqual(initial, before);
 };
 
 test move_reference_and_optimized_match_overlapping_directions {
@@ -426,14 +862,17 @@ test move_reference_and_optimized_match_overlapping_directions {
     expect intsEqual(intListValue(memoryMoveReference(initial, 2, 0, 4)), backwardExpected);
     expect intsEqual(intListValue(memoryMoveOptimized(initial, 2, 0, 4)), backwardExpected);
 
+    let before: List<Int> = copyInts(initial);
     expect intsEqual(intListValue(memoryMoveOptimized(initial, 2, 2, 4)), initial);
     expect intListError(memoryMoveOptimized(initial, 4, 0, 3)) == "bounds";
     expect intListError(memoryMoveReference(initial, 0, 4, 3)) == "bounds";
+    expect intsEqual(initial, before);
 };
 
 test search_reference_and_optimized_match_bytes_without_writes {
     let state: List<Int> = [];
     state <- 7; state <- 8; state <- 7; state <- 8; state <- 9;
+    let before: List<Int> = copyInts(state);
     expect intValue(memorySearchReference(state, 0, 5, 8)) == 1;
     expect intValue(memorySearchOptimized(state, 0, 5, 8)) == 1;
     expect intValue(memorySearchReference(state, 0, 5, 7)) == 0;
@@ -442,8 +881,9 @@ test search_reference_and_optimized_match_bytes_without_writes {
     expect intValue(memorySearchOptimized(state, 1, 4, 9)) == 4;
     expect intValue(memorySearchOptimized(state, 0, 5, 99)) == 0 - 1;
     expect intValue(memorySearchOptimized(state, 2, 0, 7)) == 0 - 1;
+    expect intError(memorySearchReference(state, 4, 2, 7)) == "bounds";
     expect intError(memorySearchOptimized(state, 4, 2, 7)) == "bounds";
-    expect intsEqual(state, state);
+    expect intsEqual(state, before);
 };
 
 test saturating_byte_arithmetic_matches_reference_and_bounds {
@@ -474,6 +914,28 @@ test pixel_blend_matches_reference_formula_and_bounds {
     expect intValue(blendOptimized(16777215, 16777215, 128)) == 16777215;
     expect intError(blendOptimized(0, 0, 256)) == "range";
     expect intError(blendReference(-1, 0, 128)) == "range";
+};
+
+test fixture_dispatch_fails_closed_for_unknown_implementation {
+    let state: List<Int> = [];
+    state <- 1; state <- 2;
+    let before: List<Int> = copyInts(state);
+    let expected: List<Int> = [];
+    expected <- 7; expected <- 2;
+    let args: List<Int> = [];
+    args <- 0; args <- 1; args <- 7;
+    let fixture: LibraryFixture = libraryFixture(
+        "dispatch-probe", "unit fill probe", args, state, expected, 0, ""
+    );
+    expect libraryFixturePasses("memory.fill", "reference", fixture);
+    expect libraryFixturePasses("memory.fill", "optimized", fixture);
+    expect !libraryFixturePasses("memory.fill", "nektor", fixture);
+    expect !libraryFixturePasses("unknown.package", "reference", fixture);
+    let wrong: LibraryFixture = libraryFixture(
+        "wrong-expectation", "wrong output probe", args, state, state, 0, ""
+    );
+    expect !libraryFixturePasses("memory.fill", "reference", wrong);
+    expect intsEqual(state, before);
 };
 
 // ── binding, call tracing, replacement and project isolation ──────────────
@@ -605,10 +1067,57 @@ test binding_storage_encoding_round_trips_and_ignores_malformed_entries {
     expect recovered::Length == 1;
     expect recovered[0].definitionId == "7";
     expect recovered[0].packageId == "memory.move";
+
+    let repeated: String = "5|memory.fill|1.0.0|0\n5|pixel.blend|1.0.0|1\n6|memory.move|1.0.0|0";
+    let deduped: List<LibraryBinding> = decodeLibraryBindings(repeated);
+    expect deduped::Length == 2;
+    expect deduped[0].definitionId == "5";
+    expect deduped[0].packageId == "memory.fill";
+    expect deduped[0].profile == 0;
+    expect deduped[1].definitionId == "6";
+
+    let duplicateBindings: List<LibraryBinding> = [];
+    duplicateBindings <- LibraryBinding {
+        definitionId: "5", packageId: "memory.fill", version: "1.0.0", profile: 0,
+    };
+    duplicateBindings <- LibraryBinding {
+        definitionId: "5", packageId: "pixel.blend", version: "1.0.0", profile: 1,
+    };
+    duplicateBindings <- LibraryBinding {
+        definitionId: "6", packageId: "memory.move", version: "1.0.0", profile: 0,
+    };
+    let duplicateProject: LibraryProject = libraryProjectFromBindings(
+        "duplicate-project", duplicateBindings
+    );
+    let replaced: LibraryProject = libraryWithBinding(
+        duplicateProject, "5", "memory.move", "1.0.0", 1
+    );
+    expect duplicateProject.bindings::Length == 3;
+    expect replaced.bindings::Length == 2;
+    expect replaced.bindings[0].definitionId == "5";
+    expect replaced.bindings[0].packageId == "memory.move";
+    expect replaced.bindings[0].profile == 1;
+    expect replaced.bindings[1].definitionId == "6";
     expect libraryStorageKey("main") == "assemblock:v1:library:main";
     expect contains(libraryProjectSummary(projectOrEmpty(bindDefinition(
         inlineImm16Document(),
         libraryProjectFromBindings("A", []),
         "5", "memory.fill", "1.0.0", 0
     ))), "memory.fill@1.0.0");
+};
+
+test effect_summaries_include_memory_access {
+    expect contains(libraryEffectsText(testEffects()), "memory none");
+    let readOnly: LibraryEffects = libraryEffects(
+        true, false, [], [], [], "none", 0, false
+    );
+    expect contains(libraryEffectsText(readOnly), "memory read");
+    let readWrite: LibraryEffects = libraryEffects(
+        true, true, [], [], [], "none", 0, false
+    );
+    expect contains(libraryEffectsText(readWrite), "memory read/write");
+    let writeOnly: LibraryEffects = libraryEffects(
+        false, true, [], [], [], "none", 0, false
+    );
+    expect contains(libraryEffectsText(writeOnly), "memory write");
 };

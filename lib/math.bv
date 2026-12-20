@@ -79,34 +79,57 @@ defn saturatingSub8Optimized(left: Int, right: Int) -> Result<Int, String> {
 };
 
 defn mathAddReferenceSource() -> String {
-    term "defn saturating_add8_reference(a: Int, b: Int) -> Result<Int, String> {\n"
-        + "    // reject values outside 0..255\n"
-        + "    let result: Int = a;\n"
-        + "    foreach step in 0..b { when result < 255 { result += 1; }; };\n"
+    term "defn mathByteValid(value: Int) -> Bool {\n"
+        + "    term value >= 0 && value <= 255;\n"
+        + "};\n"
+        + "\n"
+        + "defn saturatingAdd8Reference(left: Int, right: Int) -> Result<Int, String> {\n"
+        + "    when !mathByteValid(left) || !mathByteValid(right) { term Err(\"range\"); };\n"
+        + "    let result: Int = left;\n"
+        + "    foreach step in 0..right {\n"
+        + "        when result < 255 { result += 1; };\n"
+        + "    };\n"
         + "    term Ok(result);\n"
         + "};\n";
 };
 
 defn mathAddOptimizedSource() -> String {
-    term "defn saturating_add8_optimized(a: Int, b: Int) -> Result<Int, String> {\n"
-        + "    let sum: Int = a + b;\n"
+    term "defn mathByteValid(value: Int) -> Bool {\n"
+        + "    term value >= 0 && value <= 255;\n"
+        + "};\n"
+        + "\n"
+        + "defn saturatingAdd8Optimized(left: Int, right: Int) -> Result<Int, String> {\n"
+        + "    when !mathByteValid(left) || !mathByteValid(right) { term Err(\"range\"); };\n"
+        + "    let sum: Int = left + right;\n"
         + "    when sum > 255 { term Ok(255); };\n"
         + "    term Ok(sum);\n"
         + "};\n";
 };
 
 defn mathSubReferenceSource() -> String {
-    term "defn saturating_sub8_reference(a: Int, b: Int) -> Result<Int, String> {\n"
-        + "    let result: Int = a;\n"
-        + "    foreach step in 0..b { when result > 0 { result -= 1; }; };\n"
+    term "defn mathByteValid(value: Int) -> Bool {\n"
+        + "    term value >= 0 && value <= 255;\n"
+        + "};\n"
+        + "\n"
+        + "defn saturatingSub8Reference(left: Int, right: Int) -> Result<Int, String> {\n"
+        + "    when !mathByteValid(left) || !mathByteValid(right) { term Err(\"range\"); };\n"
+        + "    let result: Int = left;\n"
+        + "    foreach step in 0..right {\n"
+        + "        when result > 0 { result -= 1; };\n"
+        + "    };\n"
         + "    term Ok(result);\n"
         + "};\n";
 };
 
 defn mathSubOptimizedSource() -> String {
-    term "defn saturating_sub8_optimized(a: Int, b: Int) -> Result<Int, String> {\n"
-        + "    when a <= b { term Ok(0); };\n"
-        + "    term Ok(a - b);\n"
+    term "defn mathByteValid(value: Int) -> Bool {\n"
+        + "    term value >= 0 && value <= 255;\n"
+        + "};\n"
+        + "\n"
+        + "defn saturatingSub8Optimized(left: Int, right: Int) -> Result<Int, String> {\n"
+        + "    when !mathByteValid(left) || !mathByteValid(right) { term Err(\"range\"); };\n"
+        + "    when left <= right { term Ok(0); };\n"
+        + "    term Ok(left - right);\n"
         + "};\n";
 };
 

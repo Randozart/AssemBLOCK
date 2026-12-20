@@ -242,6 +242,34 @@ import {
     storageGet,
     storageSet
 } from "./src/storage.bv";
+import {
+    LibraryBinding,
+    LibraryPackage,
+    LibraryProject,
+    LibraryTarget,
+    libraryEffectsText,
+    libraryProfileName,
+    librarySignatureText
+} from "./lib/library_model.bv";
+import {
+    decodeLibraryBindings,
+    encodeLibraryBindings,
+    libraryActionError,
+    libraryActionMessage,
+    libraryBindingIndex,
+    libraryBlockDetail,
+    libraryBlockFixtureSummary,
+    libraryBlockSource,
+    libraryCallDefinitionId,
+    libraryCatalog,
+    libraryExactTarget,
+    libraryProjectFromBindings,
+    libraryProjectSummary,
+    libraryStorageKey,
+    libraryTraceText,
+    libraryWithBinding,
+    traceCall
+} from "./src/library.bv";
 
 // UI-001: the typed Document is authoritative. The visible rows are a bounded
 // window over stable instruction IDs; no fixed-slot adapter remains.
@@ -611,6 +639,19 @@ let activeModuleSummary: String = "";
 let projectProfiles: List<String> = [];
 let projectFixtures: List<ProjectFixture> = [];
 let projectAssets: List<ProjectAsset> = [];
+// LIB-001: inspectable library packages in Developer. Bindings are project-local
+// browser metadata keyed by activeProjectId, not part of .assemblock v1 JSON.
+let library_rows: List<LibraryPackageRow> = [];
+let libraryCount: Int = 0;
+let librarySelectedId: String = "memory.fill";
+let librarySelectedVersion: String = "1.0.0";
+let libraryProfile: Int = 0;
+let librarySelectedProfileText: String = "portable";
+let libraryDetail: String = "";
+let librarySource: String = "";
+let libraryBindings: String = "No library bindings in this project.";
+let libraryFixtureResult: String = "";
+let libraryNotice: String = "";
 // MEM-005: structure layout definitions and dependent uses are project data.
 // Draft edits and previews stay in memory until Apply passes validation.
 let layoutTypes: List<LayoutType> = defaultLayoutTypes();
@@ -1509,6 +1550,210 @@ defn deriveView(document: Document) -> DerivedView {
 // Read a Document field outside the txn list-index lowering path.
 defn documentRevision() -> Int {
     term documents[0].revision;
+};
+
+// ── LIB-001: inspectable library packages ─────────────────────────────────
+
+struct LibraryPackageRow {
+    id: String;
+    ordinal: Int;
+    version: String;
+    title: String;
+    summary: String;
+    meta: String;
+    selected: Bool;
+    available: Bool;
+};
+
+defn buildLibraryPackageRows(
+    catalog: List<LibraryPackage>,
+    selectedId: String,
+    profile: Int
+) -> List<LibraryPackageRow> {
+    let rows: List<LibraryPackageRow> = [];
+    foreach i in 0..catalog::Length {
+        let package: LibraryPackage = catalog[i];
+        let target: LibraryTarget = libraryExactTarget(package, profile);
+        let portable: LibraryTarget = libraryExactTarget(package, 0);
+        let exactReady: Bool = target.sourceKind::Length > 0 && target.verified;
+        let fallbackReady: Bool = profile != 0
+            && portable.sourceKind::Length > 0 && portable.verified;
+        let available: Bool = exactReady || fallbackReady;
+        let availability: String = "unavailable";
+        when exactReady { availability = libraryProfileName(profile) + " ready"; };
+        when !exactReady && fallbackReady { availability = "portable fallback"; };
+        rows <- LibraryPackageRow {
+            id: package.id,
+            ordinal: i,
+            version: package.version,
+            title: package.title,
+            summary: package.summary,
+            meta: librarySignatureText(package.signature) + " · "
+                + libraryEffectsText(package.effects) + " · "
+                + to_string(package.targets::Length) + " targets · "
+                + to_string(package.fixtures::Length) + " fixtures · "
+                + to_string(package.dependencies::Length) + " deps · "
+                + availability,
+            selected: package.id == selectedId,
+            available: available,
+        };
+    };
+    term rows;
+};
+
+defn libraryActiveProjectModel() -> LibraryProject {
+    let raw: String = local_get(libraryStorageKey(activeProjectId), "");
+    term libraryProjectFromBindings(activeProjectId, decodeLibraryBindings(raw));
+};
+
+defn libraryActiveBindingsText() -> String {
+    term libraryProjectSummary(libraryActiveProjectModel());
+};
+
+defn libraryBindingPackageAt(project: LibraryProject, index: Int) -> String {
+    when index >= 0 && index < project.bindings::Length {
+        term project.bindings[index].packageId;
+    };
+    term "";
+};
+
+defn libraryBindingVersionAt(project: LibraryProject, index: Int) -> String {
+    when index >= 0 && index < project.bindings::Length {
+        term project.bindings[index].version;
+    };
+    term "";
+};
+
+defn libraryBindingProfileAt(project: LibraryProject, index: Int) -> Int {
+    when index >= 0 && index < project.bindings::Length {
+        term project.bindings[index].profile;
+    };
+    term 0;
+};
+
+defn libraryTraceSucceeded(
+    document: Document,
+    project: LibraryProject,
+    instructionId: String
+) -> Bool {
+    term is_ok(traceCall(document, project, instructionId));
+};
+
+txn library_refresh_view [true][libraryProfile >= 0] {
+    let catalog: List<LibraryPackage> = libraryCatalog();
+    library_rows = buildLibraryPackageRows(catalog, librarySelectedId, libraryProfile);
+    libraryCount = library_rows::Length;
+    librarySelectedProfileText = libraryProfileName(libraryProfile);
+    libraryDetail = libraryBlockDetail(librarySelectedId, librarySelectedVersion, libraryProfile);
+    librarySource = libraryBlockSource(librarySelectedId, librarySelectedVersion, libraryProfile);
+    term;
+};
+
+txn library_refresh_bindings [true][libraryProfile >= 0] {
+    libraryBindings = libraryActiveBindingsText();
+    term;
+};
+
+txn library_sync_panel [true][libraryProfile >= 0] {
+    library_refresh_view();
+    library_refresh_bindings();
+    term;
+};
+
+txn library_select_package(ordinal: Int) [true][libraryProfile >= 0] {
+    let catalog: List<LibraryPackage> = libraryCatalog();
+    when ordinal >= 0 && ordinal < catalog::Length {
+        let chosen: LibraryPackage = catalog[ordinal];
+        librarySelectedId = chosen.id;
+        librarySelectedVersion = chosen.version;
+        libraryFixtureResult = "";
+        library_refresh_view();
+        libraryNotice = "Selected " + chosen.id + "@" + chosen.version + ".";
+    };
+    term;
+};
+
+txn library_select_profile(profile: Int) [true][libraryProfile >= 0] {
+    when profile >= 0 && profile <= 2
+        && (profile == 0 || (profile == 1 && armVisible)
+            || (profile == 2 && rvVisible)) {
+        libraryProfile = profile;
+        libraryFixtureResult = "";
+        library_refresh_view();
+        libraryNotice = "Profile " + libraryProfileName(profile) + " · "
+            + librarySelectedId + "@" + librarySelectedVersion + ".";
+    };
+    term;
+};
+
+txn library_bind_selected [true][libraryProfile >= 0] {
+    let definitionId: String = libraryCallDefinitionId(documents[0], selectedId);
+    when definitionId::Length == 0 {
+        libraryNotice = "Library bind rejected: not-a-call — Select a call instruction that targets a definition first.";
+    };
+    when definitionId::Length > 0 {
+        let project: LibraryProject = libraryActiveProjectModel();
+        let existing: Int = libraryBindingIndex(project, definitionId);
+        let replacing: Bool = existing >= 0;
+        let code: String = libraryActionError(
+            documents[0], project, definitionId,
+            librarySelectedId, librarySelectedVersion,
+            libraryProfile, replacing
+        );
+        when code::Length > 0 {
+            libraryNotice = "Library bind rejected: " + code + " — "
+                + libraryActionMessage(code);
+        };
+        when code::Length == 0 {
+            let updated: LibraryProject = libraryWithBinding(
+                project, definitionId, librarySelectedId,
+                librarySelectedVersion, libraryProfile
+            );
+            let encoded: String = encodeLibraryBindings(updated.bindings);
+            let stored: Bool = local_set(
+                libraryStorageKey(activeProjectId), encoded
+            );
+            when stored {
+                libraryBindings = libraryActiveBindingsText();
+                let verb: String = "Bound";
+                when replacing { verb = "Replaced"; };
+                libraryNotice = verb + " def #" + definitionId + " → "
+                    + librarySelectedId + "@" + librarySelectedVersion
+                    + " · " + libraryProfileName(libraryProfile) + ".";
+            };
+            when !stored {
+                libraryNotice = "Library bind rejected: external-storage — "
+                    + libraryActionMessage("external-storage");
+            };
+        };
+    };
+    term;
+};
+
+txn library_trace_selected [true][libraryProfile >= 0] {
+    let instructionId: String = selectedId;
+    let project: LibraryProject = libraryActiveProjectModel();
+    let definitionId: String = libraryCallDefinitionId(documents[0], instructionId);
+    let existing: Int = libraryBindingIndex(project, definitionId);
+    let traced: Bool = libraryTraceSucceeded(documents[0], project, instructionId);
+    libraryNotice = libraryTraceText(documents[0], project, instructionId);
+    when traced && existing >= 0 {
+        librarySelectedId = libraryBindingPackageAt(project, existing);
+        librarySelectedVersion = libraryBindingVersionAt(project, existing);
+        libraryProfile = libraryBindingProfileAt(project, existing);
+        libraryFixtureResult = "";
+        library_refresh_view();
+    };
+    term;
+};
+
+txn library_verify_selected [true][libraryProfile >= 0] {
+    libraryFixtureResult = libraryBlockFixtureSummary(
+        librarySelectedId, librarySelectedVersion, libraryProfile
+    );
+    libraryNotice = "Fixture run for " + librarySelectedId + "@"
+        + librarySelectedVersion + " · " + libraryProfileName(libraryProfile) + ".";
+    term;
 };
 
 // Recompute the document-facing view and/or the bounded visible ID window.
@@ -3071,10 +3316,20 @@ txn track(n: Int) [true][targetMenu == false] {
     when n == 1 {
         armVisible = !armVisible;
         when !armVisible && stackProfileIndex == 1 { stack_install_profile(0); };
+        when !armVisible && libraryProfile == 1 {
+            libraryProfile = 0;
+            libraryFixtureResult = "";
+            library_refresh_view();
+        };
     };
     when n == 2 {
         rvVisible = !rvVisible;
         when !rvVisible && stackProfileIndex == 2 { stack_install_profile(0); };
+        when !rvVisible && libraryProfile == 2 {
+            libraryProfile = 0;
+            libraryFixtureResult = "";
+            library_refresh_view();
+        };
     };
     targetMenu = false;
     noResults = !(showMove || showAdd || showSub || showAnd || showOr
@@ -3249,7 +3504,7 @@ txn open_lab(n: Int) [true][mode == n] {
         sync_view(1);
     };
     when !restoredEntry { sync_view(0); };
-    when n == 1 { inspect_sync_workspace(); stack_sync_lab(); };
+    when n == 1 { inspect_sync_workspace(); stack_sync_lab(); library_sync_panel(); };
     term;
 }
 // UI-001 command bridge. The legacy numeric entry points remain only for the
@@ -3724,6 +3979,7 @@ txn recover_project(showFailure: Int) [true][count >= 0] {
         };
         web_set_unload_warning(false);
     };
+    when mode == 1 { library_sync_panel(); };
     term;
 };
 
@@ -4674,6 +4930,7 @@ txn import_project [true][count >= 0] {
         sync_view(1);
         layout_sync_workspace();
         autosave_now();
+        library_sync_panel();
         projectIoNotice = "Project validated and imported. " + autosaveLabel + ".";
         when mode == 0 {
             refresh_academy_result();
@@ -4774,6 +5031,8 @@ txn fork_current [true][count >= 0] {
             activeProjectId = targetId;
             projectGeneration = attempt.generation;
             local_set(activeProjectKey(), targetId);
+            // A fresh fork namespace inherits no project-local library bindings.
+            local_remove(libraryStorageKey(targetId));
             recoveryNotice = "";
             autosaveShort = "Saved";
             autosaveLabel = "Forked · " + targetId;
@@ -4782,6 +5041,8 @@ txn fork_current [true][count >= 0] {
             projectIoNotice = "Forked to " + targetId + ". The original " + sourceId + " remains in its own namespace.";
             web_set_unload_warning(false);
             projectFileUrl = projectExportUrl(currentProjectText());
+            libraryNotice = "";
+            library_sync_panel();
         };
         when !attempt.ok {
             projectIoNotice = "Fork failed (" + attempt.message + "). The original remains active and unchanged.";
@@ -5974,6 +6235,36 @@ hold true { reside; };
 <button id="defineCallable" b-on:click="edit(47)">Make callable routine</button>
 <small>Blank signature creates a reusable block. Parameters bind distinct operand values in first-seen order; call inputs are positional (r0/r1 for reg, 0–65535 for imm16). Callable routines take up to two reg parameters and run with a 16-byte ABI frame.</small>
 </div>
+</details>
+<details open class="libraryPackages">
+<summary>Library packages · <span id="libraryCount" b-text="libraryCount"></span></summary>
+<small class="libHint">Inspect versioned semantic blocks, bind the selected call's definition to a package, trace a bound call to its source, or rerun that block's fixtures.</small>
+<div class="libCatalog" aria-label="Library packages">
+<div b-each:pkg="library_rows" b-key="pkg.id">
+<button type="button" class="libraryPackage" b-class="{ 'chosen': pkg.selected }" b-attr="data-package: pkg.id" b-on:click="library_select_package(pkg.ordinal)">
+<span class="libPkgHead"><b><span b-text="pkg.id"></span>@<span b-text="pkg.version"></span></b></span>
+<span class="libPkgTitle" b-text="pkg.title"></span>
+<small class="libPkgMeta" b-text="pkg.meta"></small>
+</button>
+</div>
+</div>
+<div class="libProfileRow" role="group" aria-label="Library target profile">
+<button id="libProfile0" type="button" class="libProfileBtn" b-class="{ 'chosen': libraryProfile == 0 }" b-on:click="library_select_profile(0)">Portable</button>
+<button id="libProfile1" type="button" class="libProfileBtn" b-show="armVisible" b-class="{ 'chosen': libraryProfile == 1 }" b-on:click="library_select_profile(1)">AArch64</button>
+<button id="libProfile2" type="button" class="libProfileBtn" b-show="rvVisible" b-class="{ 'chosen': libraryProfile == 2 }" b-on:click="library_select_profile(2)">RV64</button>
+</div>
+<div class="libProfileTag">Library target · <span b-text="librarySelectedProfileText"></span></div>
+<div class="libraryDetail" id="libraryDetail" b-text="libraryDetail"></div>
+<div class="libActions">
+<button id="libraryBind" type="button" b-on:click="library_bind_selected">Bind selected call</button>
+<button id="libraryTrace" type="button" b-on:click="library_trace_selected">Trace bound call</button>
+<button id="libraryVerify" type="button" b-on:click="library_verify_selected">Run package fixtures</button>
+</div>
+<div class="libraryNotice" id="libraryNotice" role="status" b-text="libraryNotice"></div>
+<pre class="librarySource" id="librarySource" b-text="librarySource"></pre>
+<div class="libraryFixtureResult" id="libraryFixtureResult" b-text="libraryFixtureResult"></div>
+<div class="libBindingsHead"><b>Project bindings</b><small b-text="activeProjectId"></small></div>
+<pre class="libraryBindings" id="libraryBindings" b-text="libraryBindings"></pre>
 </details>
 <details open class="flowLibrary">
 <summary>Control flow · labels &amp; branches</summary>
@@ -7246,5 +7537,40 @@ summary{font-size:17px;font-weight:650;cursor:pointer}
 .stackRow{grid-template-columns:minmax(52px,auto) minmax(0,1fr)}
 .stackRowTags{grid-column:1 / -1;justify-content:flex-start}
 .stackList{max-height:220px}
+}
+/* LIB-001: inspectable library packages */
+.libraryPackages{border-top:1px solid var(--line);margin-top:14px;padding-top:12px;min-width:0}
+.libraryPackages summary{font:650 14px system-ui;color:#dce8f1;cursor:pointer}
+.libraryPackages summary span{font:700 12px var(--mono);color:var(--mint)}
+.libHint{display:block;margin:6px 0 8px;font:10px/1.4 var(--mono);color:#9da8b5;overflow-wrap:anywhere}
+.libCatalog{display:grid;gap:5px;min-width:0}
+.libraryPackage{display:grid;gap:3px;width:100%;min-width:0;text-align:left;justify-content:start;align-items:stretch;background:#1b2028;border:1px solid #343c48;border-radius:8px;padding:7px 8px;color:#e7edf5;cursor:pointer;min-height:0}
+.libraryPackage.chosen{border-color:var(--mint);background:#15332d;box-shadow:inset 3px 0 var(--mint)}
+.libPkgHead{display:flex;align-items:baseline;justify-content:space-between;gap:6px;min-width:0;flex-wrap:wrap}
+.libPkgHead b{font:700 12px var(--mono);color:#d9fff5;overflow-wrap:anywhere}
+.libPkgHead small{font:10px var(--mono);color:#9fb3c4}
+.libraryPackage .libPkgTitle{display:block;font:600 11px system-ui;color:#e8eef7;overflow-wrap:anywhere}
+.libraryPackage .libPkgMeta{display:block;font:10px/1.35 var(--mono);color:#aab9c8;overflow-wrap:anywhere;white-space:normal}
+.libProfileRow{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;margin:8px 0 4px}
+.libProfileBtn{min-height:32px;padding:5px 4px;font-size:11px;background:#232833;border:1px solid #3a4350;color:#d4deea;border-radius:6px}
+.libProfileBtn.chosen{background:#15332d;border-color:var(--mint);color:#f4fffc}
+.libProfileTag{font:10px var(--mono);color:#9fb3c4;margin-bottom:6px;overflow-wrap:anywhere}
+.libraryDetail{font:11px/1.45 var(--mono);color:#c7d4e2;background:#10151b;border:1px solid #2d3743;border-radius:7px;padding:7px 8px;white-space:pre-wrap;overflow-wrap:anywhere;min-width:0}
+.libActions{display:grid;grid-template-columns:1fr;gap:4px;margin:7px 0}
+.libActions button{min-height:32px;font-size:11px;padding:5px 8px;background:#252b35;border:1px solid #3a4452;color:#e8eef7;border-radius:6px}
+.libActions button:hover{background:#303845}
+#libraryBind{background:#163a31;border-color:#478d78;color:#c2ffec}
+.libraryNotice,.libraryFixtureResult{font:11px/1.4 var(--mono);overflow-wrap:anywhere;white-space:pre-wrap;min-width:0}
+.libraryNotice:not(:empty){padding:5px 7px;border:1px solid #4a3a2d;border-radius:6px;background:#211811;color:#ffd0a3;margin:5px 0}
+.libraryFixtureResult:not(:empty){padding:5px 7px;border:1px solid #2f5b4c;border-radius:6px;background:#13251f;color:#bff7e9;margin:5px 0}
+.librarySource,.libraryBindings{font:10px/1.45 var(--mono);color:#c8f5e9;background:#0e141a;border:1px solid #2c3945;border-radius:7px;padding:7px 8px;margin:6px 0 0;max-width:100%;min-width:0;max-height:220px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;scrollbar-width:thin}
+.libraryBindings{color:#e6d6bb;background:#161411;border-color:#40382c;max-height:120px}
+.libBindingsHead{display:flex;align-items:baseline;justify-content:space-between;gap:6px;margin-top:8px;min-width:0}
+.libBindingsHead b{font:700 11px var(--mono);color:#e9f2fa}
+.libBindingsHead small{font:10px var(--mono);color:#94a6b8;overflow-wrap:anywhere;text-align:right;min-width:0}
+@media(max-width:480px){
+.libraryPackage{padding:6px}
+.libProfileBtn{font-size:10px}
+.libActions button{min-height:36px}
 }
 </style>

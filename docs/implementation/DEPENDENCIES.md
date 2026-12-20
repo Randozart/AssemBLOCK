@@ -37,7 +37,7 @@ Allowed states are queued, active, review, blocked and done. Transition from que
 | ABI-001 | IV | DEF-001 MEM-008 | done | [Callable functions and contracts](packages/projects.md#abi-001) |
 | PROJ-001 | IV | DEF-001 SAVE-002 | done | [Multi-file projects](packages/projects.md#proj-001) |
 | SRC-002 | IV | PROJ-001 | done | [Lossless import experiment](packages/projects.md#src-002) |
-| LIB-001 | IV | PROJ-001 ABI-001 | queued | [Inspectable library interface](packages/projects.md#lib-001) |
+| LIB-001 | IV | PROJ-001 ABI-001 | done | [Inspectable library interface](packages/projects.md#lib-001) |
 | SYS-001 | IV | PROJ-001 | queued | [Local isolated worker boundary](packages/projects.md#sys-001) |
 | SYS-002 | IV | SYS-001 ABI-001 | queued | [Compile and compare two targets](packages/projects.md#sys-002) |
 | ACA-004 | IV | ACA-003 LIB-001 SYS-002 | queued | [Ticket economy project](packages/projects.md#aca-004) |
