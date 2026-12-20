@@ -48,9 +48,9 @@ Allowed states are queued, active, review, blocked and done. Transition from que
 | TIME-001 | VI | VM-001 | done | [Fixed-tick scheduler](packages/machine.md#time-001) |
 | AUDIO-001 | VI | TIME-001 | done | [Audio mixer](packages/machine.md#audio-001) |
 | ACA-006 | VI | ACA-005 AUDIO-001 | done | [Arcade project](packages/machine.md#aca-006) |
-| MATH-001 | VII | ISA-002 LIB-001 | queued | [Numerical library](packages/world.md#math-001) |
-| WORLD-001 | VII | MATH-001 GFX-001 INPUT-001 | queued | [Isometric scene](packages/world.md#world-001) |
-| ACA-007 | VII | ACA-006 WORLD-001 | queued | [World editor project](packages/world.md#aca-007) |
+| MATH-001 | VII | ISA-002 LIB-001 | done | [Numerical library](packages/world.md#math-001) |
+| WORLD-001 | VII | MATH-001 GFX-001 INPUT-001 | done | [Isometric scene](packages/world.md#world-001) |
+| ACA-007 | VII | ACA-006 WORLD-001 | done | [World editor project](packages/world.md#aca-007) |
 | POOL-001 | VIII | MEM-010 LIB-001 | queued | [Simulation collections](packages/world.md#pool-001) |
 | CROWD-001 | VIII | WORLD-001 TIME-001 POOL-001 | queued | [Crowd routing and simulation](packages/world.md#crowd-001) |
 | ACA-008 | VIII | ACA-007 CROWD-001 | queued | [Autonomous crowd project](packages/world.md#aca-008) |

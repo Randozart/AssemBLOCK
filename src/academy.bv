@@ -55,7 +55,7 @@ import { StackMachine, newStackMachine } from "./stack.bv";
 import { AccessProfile, accessProfile } from "./profiles.bv";
 
 const ACADEMY_VERSION: Int = 1;
-const ACADEMY_ASSIGNMENT_COUNT: Int = 8;
+const ACADEMY_ASSIGNMENT_COUNT: Int = 9;
 const UNLOCK_STARS: Int = 2;
 const MAX_ATTEMPTS: Int = 8;
 
@@ -253,6 +253,18 @@ defn assignmentAt(index: Int) -> AcademyAssignment {
             compactSteps: 4,
         };
     };
+    when index == 8 {
+        term AcademyAssignment {
+            id: "world", version: ACADEMY_VERSION, title: "World editor: first ride",
+            category: "Park project",
+            prompt: "Build a path next to a flat 2 × 2 ride footprint. You have 42 credits.",
+            hint: "Try a path at tile 1,0 and a ride starting at 1,1. Pan or zoom and inspect the resulting ride.",
+            criterion0: "Build a path",
+            criterion1: "Build a connected ride without overlapping",
+            criterion2: "Replay the construction ledger",
+            compactSteps: 3,
+        };
+    };
     term emptyAssignment();
 };
 
@@ -266,6 +278,7 @@ defn assignmentById(id: String) -> AcademyAssignment {
         "tickets" => assignmentAt(5),
         "pixels" => assignmentAt(6),
         "arcade" => assignmentAt(7),
+        "world" => assignmentAt(8),
         _ => emptyAssignment(),
     };
 };
@@ -280,6 +293,7 @@ defn assignmentIndexById(id: String) -> Int {
         "tickets" => 5,
         "pixels" => 6,
         "arcade" => 7,
+        "world" => 8,
         _ => 0 - 1,
     };
 };

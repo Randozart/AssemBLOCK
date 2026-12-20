@@ -1218,3 +1218,39 @@ Checks — full build, 245 Briev tests and 16 isolation tests passed. A first sm
 Evidence — private Arcade logs and source-bound checks; three OpenCode Go DeepSeek design briefs, verified independently.
 Blockers — none.
 Next — MATH-001, Numerical library.
+
+## MATH-001 · active · 2026-12-20T15:17:19+01:00 · codex
+
+Baseline and plan — `73b2f44`; [fixed point, isometric scene and world editor plan](../plans/2026-12-20-151719-fixed-point-isometric-world-editor.md).
+Scope — fixed-point arithmetic and the dependent world packages.
+Checks — pending.
+Evidence — repository suites and private execution logs.
+Blockers — none.
+Next — implement independent component contracts, then integrate them in dependency order.
+
+## MATH-001 · done · 2026-12-20T15:36:15+01:00 · codex
+
+Baseline and plan — `73b2f44`; [fixed point, isometric scene and world editor plan](../plans/2026-12-20-151719-fixed-point-isometric-world-editor.md).
+Behavior — bounded signed fixed-point contract, integer isometric projection/picking, and Academy path/ride construction with credits, stable IDs, camera and saved replay.
+Checks — full `make test` passed 248 Briev tests across 35 suites, 16 isolation tests and Chromium/QEMU smoke including the World Editor.
+Evidence — private world-editor logs and source-bound checks. Isometric and construction DeepSeek briefs returned. Numerical brief timed out and was resolved using local verification.
+Blockers — none.
+Next — POOL-001, Simulation collections.
+
+## WORLD-001 · done · 2026-12-20T15:36:15+01:00 · codex
+
+Baseline and plan — `73b2f44`; [fixed point, isometric scene and world editor plan](../plans/2026-12-20-151719-fixed-point-isometric-world-editor.md).
+Behavior — bounded signed fixed-point contract, integer isometric projection/picking, and Academy path/ride construction with credits, stable IDs, camera and saved replay.
+Checks — full `make test` passed 248 Briev tests across 35 suites, 16 isolation tests and Chromium/QEMU smoke including the World Editor.
+Evidence — private world-editor logs and source-bound checks. Isometric and construction DeepSeek briefs returned. Numerical brief timed out and was resolved using local verification.
+Blockers — none.
+Next — POOL-001, Simulation collections.
+
+## ACA-007 · done · 2026-12-20T15:36:15+01:00 · codex
+
+Baseline and plan — `73b2f44`; [fixed point, isometric scene and world editor plan](../plans/2026-12-20-151719-fixed-point-isometric-world-editor.md).
+Behavior — bounded signed fixed-point contract, integer isometric projection/picking, and Academy path/ride construction with credits, stable IDs, camera and saved replay.
+Checks — full `make test` passed 248 Briev tests across 35 suites, 16 isolation tests and Chromium/QEMU smoke including the World Editor.
+Evidence — private world-editor logs and source-bound checks. Isometric and construction DeepSeek briefs returned. Numerical brief timed out and was resolved using local verification.
+Blockers — none.
+Next — POOL-001, Simulation collections.

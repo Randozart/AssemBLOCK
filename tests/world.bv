@@ -1,0 +1,69 @@
+import { unwrap, unwrap_err } from "std/result";
+import { FixedFormat, FixedResult, fixedInterpolate, fixedMultiply, fixedRoot } from "../lib/math/fixed.bv";
+import { IsoBounds, IsoCamera, IsoPick, IsoPoint, IsoTile, pick, project } from "../lib/geometry/isometric.bv";
+import {
+    Construction, RideFootprint, TerrainWorld, initialWorld, placeRide
+} from "../lib/world/construction.bv";
+import { worldBuild, worldRecord, worldRestore, worldScore } from "../lessons/world/lesson.bv";
+
+test fixed_point_rounds_signed_half_ties_and_rejects_bad_formats {
+    let q: FixedFormat = FixedFormat { fractionBits: 4 };
+    expect fixedMultiply(3, 8, q, "nearest-even").bits == 2;
+    expect fixedMultiply(5, 8, q, "nearest-even").bits == 2;
+    expect fixedMultiply(-3, 8, q, "nearest-even").bits == -2;
+    expect fixedMultiply(-5, 8, q, "nearest-even").bits == -2;
+    expect fixedMultiply(-3, 8, q, "toward-zero").bits == -1;
+    let saturated: FixedResult = fixedMultiply(-32768, 32767, q, "nearest-even");
+    expect saturated.overflow && saturated.bits == -32768;
+    expect fixedMultiply(3, 8, q, "ceil").fault == "unsupported-rounding";
+    expect fixedMultiply(3, 8, FixedFormat { fractionBits: 15 }, "nearest-even").fault == "unsupported-precision";
+
+    expect fixedInterpolate(-3, 0, 8, q, "nearest-even").bits == -2;
+    expect fixedInterpolate(1, 2, 8, q, "nearest-even").bits == 2;
+    expect fixedInterpolate(1, 2, 17, q, "nearest-even").fault == "invalid-interpolation-factor";
+    expect fixedRoot(64, q, "nearest-even").bits == 32;
+    expect fixedRoot(5, q, "nearest-even").bits == 9;
+    expect fixedRoot(5, q, "toward-zero").bits == 8;
+    expect fixedRoot(-1, q, "nearest-even").fault == "negative-root";
+};
+
+test projection_picks_elevated_tiles_and_shared_edges_at_multiple_zooms {
+    let tiles: List<IsoTile> = [
+        IsoTile { x: 0, y: 0, height: 0 }, IsoTile { x: 1, y: 0, height: 0 },
+        IsoTile { x: 2, y: 0, height: 1 }
+    ];
+    foreach zoom in 1..4 {
+        let camera: IsoCamera = IsoCamera { x: 60, y: 10, zoom: zoom };
+        let elevated: IsoBounds = unwrap(project(tiles[2], camera));
+        expect elevated.x == 60 + 32 * zoom && elevated.y == 10 + 8 * zoom;
+        let edge: IsoPick = pick(IsoPoint { x: 60 + 8 * zoom, y: 10 + 4 * zoom }, camera, tiles);
+        expect edge.hit && edge.ordinal == 1;
+        let top: IsoPick = pick(IsoPoint { x: elevated.x, y: elevated.y }, camera, tiles);
+        expect top.hit && top.ordinal == 2;
+        expect !pick(IsoPoint { x: -300, y: -300 }, camera, tiles).hit;
+    };
+    expect unwrap_err(project(tiles[0], IsoCamera { x: 0, y: 0, zoom: 0 })) == "invalid-isometric-projection";
+};
+
+test construction_publishes_all_tiles_and_credits_together_and_replays_ids {
+    let initial: TerrainWorld = initialWorld();
+    let noPath: Construction = worldBuild(initial, 7, 2);
+    expect noPath.fault == "path-required" && noPath.world.balance == 42;
+    let path: Construction = worldBuild(initial, 1, 1);
+    expect path.fault == "" && path.objectId == 1 && path.world.balance == 40;
+    let built: Construction = worldBuild(path.world, 7, 2);
+    expect built.fault == "" && built.objectId == 2 && built.tiles == 4;
+    expect built.world.balance == 10;
+    expect built.world.cells[7].objectId == 2 && built.world.cells[14].objectId == 2;
+    let blocked: Construction = worldBuild(built.world, 7, 2);
+    expect blocked.fault == "footprint-conflict" && blocked.world.balance == 10;
+    expect blocked.world.cells[7].objectId == 2 && blocked.world.recording::Length == 2;
+    let outside: Construction = worldBuild(built.world, 23, 2);
+    expect outside.fault == "outside-map" && outside.world.balance == 10;
+    let poor: Construction = placeRide(path.world, RideFootprint { x: 1, y: 1, width: 2, height: 2 }, 41);
+    expect poor.fault == "insufficient-funds" && poor.world.cells[7].kind == 0;
+    let restored: TerrainWorld = worldRestore(worldRecord(built.world, true));
+    expect restored.balance == 10 && restored.cells[7].objectId == 2;
+    expect worldScore(restored, true) == 3;
+    expect worldScore(worldRestore("!17?"), true) == 0;
+};

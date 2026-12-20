@@ -1,0 +1,140 @@
+import { Result } from "std/result";
+import { byte_at, to_string } from "std/string";
+import { IsoBounds, IsoCamera, IsoPoint, IsoTile, project, pick } from "../../lib/geometry/isometric.bv";
+import {
+    Construction, RideFootprint, TerrainWorld, WorldCell, constructionFault, initialWorld, placePath, placeRide
+} from "../../lib/world/construction.bv";
+
+const WORLD_TOKENS: String = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijkl";
+
+struct WorldTileButton {
+    id: String;
+    ordinal: Int;
+    label: String;
+};
+
+defn worldButtonRows() -> List<WorldTileButton> {
+    let buttons: List<WorldTileButton> = [];
+    foreach ordinal in 0..24 {
+        buttons <- WorldTileButton {
+            id: "terrain-" + to_string(ordinal), ordinal: ordinal,
+            label: to_string(ordinal % 6) + "," + to_string(ordinal / 6),
+        };
+    };
+    term buttons;
+};
+
+defn worldCamera(offset: Int, zoom: Int) -> IsoCamera {
+    term IsoCamera { x: 90 + offset, y: 22, zoom: zoom };
+};
+
+defn worldBuild(world: TerrainWorld, ordinal: Int, kind: Int) -> Construction {
+    when ordinal < 0 || ordinal >= 24 { term constructionFault(world, "outside-map"); };
+    let x: Int = ordinal % 6;
+    let y: Int = ordinal / 6;
+    when kind == 1 { term placePath(world, x, y); };
+    when kind == 2 {
+        term placeRide(world, RideFootprint { x: x, y: y, width: 2, height: 2 }, 30);
+    };
+    term constructionFault(world, "unknown-construction");
+};
+
+defn worldExists(world: TerrainWorld, kind: Int) -> Bool {
+    let cells: List<WorldCell> = world.cells;
+    foreach cell in cells { when cell.kind == kind { term true; }; };
+    term false;
+};
+
+defn worldDescription(world: TerrainWorld, ordinal: Int, offset: Int, zoom: Int) -> String {
+    when ordinal < 0 || ordinal >= 24 { term "Select a terrain tile."; };
+    let cells: List<WorldCell> = world.cells;
+    let cell: WorldCell = cells[ordinal];
+    let label: String = match cell.kind {
+        1 => "Path #" + to_string(cell.objectId),
+        2 => "Ride #" + to_string(cell.objectId),
+        _ => "Terrain",
+    };
+    let prefix: String = label + " · tile " + to_string(cell.tile.x) + "," + to_string(cell.tile.y)
+        + " · height " + to_string(cell.tile.height);
+    let bounds: Result<IsoBounds, String> = project(cell.tile, worldCamera(offset, zoom));
+    term match bounds {
+        Ok(box) => prefix + " · screen " + to_string(box.x) + "," + to_string(box.y),
+        Err(_) => prefix,
+    };
+};
+
+defn worldToken(code: Int) -> Int {
+    foreach i in 0..WORLD_TOKENS::Length { when byte_at(WORLD_TOKENS, i) == code { term i; }; };
+    term -1;
+};
+
+defn worldRecord(world: TerrainWorld, replayed: Bool) -> String {
+    let text: String = "";
+    when replayed { text = "!"; };
+    let commands: List<Int> = world.recording;
+    foreach token in commands { text = text + WORLD_TOKENS[token:(token + 1)]; };
+    term text;
+};
+
+defn worldReplayed(text: String) -> Bool {
+    term text::Length > 0 && byte_at(text, 0) == 33;
+};
+
+defn worldRestore(text: String) -> TerrainWorld {
+    let world: TerrainWorld = initialWorld();
+    let start: Int = 0;
+    when worldReplayed(text) { start = 1; };
+    when text::Length > start + 24 { term world; };
+    foreach i in start..text::Length {
+        let token: Int = worldToken(byte_at(text, i));
+        when token < 0 { term initialWorld(); };
+        let build: Construction = worldBuild(world, token % 24, token / 24 + 1);
+        when build.fault != "" { term initialWorld(); };
+        world = build.world;
+    };
+    term world;
+};
+
+defn worldScore(world: TerrainWorld, replayed: Bool) -> Int {
+    when !worldExists(world, 1) { term 0; };
+    when !worldExists(world, 2) { term 1; };
+    when !replayed { term 2; };
+    term 3;
+};
+
+defn svgPoint(x: Int, y: Int) -> String { term to_string(x) + "," + to_string(y); };
+
+defn worldDiamond(cell: WorldCell, camera: IsoCamera, selected: Bool) -> String {
+    let bounds: Result<IsoBounds, String> = project(cell.tile, camera);
+    let box: IsoBounds = match bounds {
+        Ok(value) => value,
+        Err(_) => { term ""; },
+    };
+    when box.x + box.halfWidth < 0 || box.x - box.halfWidth > 200
+        || box.y + box.halfHeight < 0 || box.y - box.halfHeight > 160 { term ""; };
+    let color: String = match cell.kind {
+        1 => "dfb36c", 2 => "ef7955", _ => "537f71",
+    };
+    when cell.kind == 0 && cell.tile.height > 0 { color = "73a68b"; };
+    let stroke: String = match selected { true => "fff2c6", false => "253b39" };
+    term "%3Cpolygon points='" + svgPoint(box.x - box.halfWidth, box.y) + " "
+        + svgPoint(box.x, box.y - box.halfHeight) + " " + svgPoint(box.x + box.halfWidth, box.y)
+        + " " + svgPoint(box.x, box.y + box.halfHeight) + "' fill='%23" + color
+        + "' stroke='%23" + stroke + "' stroke-width='2'/%3E";
+};
+
+defn worldImage(world: TerrainWorld, selected: Int, offset: Int, zoom: Int) -> String {
+    let cells: List<WorldCell> = world.cells;
+    let camera: IsoCamera = worldCamera(offset, zoom);
+    let text: String = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 200 160'%3E";
+    foreach depth in 0..9 {
+        foreach y in 0..4 {
+            let x: Int = depth - y;
+            when x >= 0 && x < 6 {
+                let i: Int = y * 6 + x;
+                text = text + worldDiamond(cells[i], camera, i == selected);
+            };
+        };
+    };
+    term text + "%3C/svg%3E";
+};

@@ -3347,6 +3347,49 @@ async function academyCampaign(page) {
     assert.match(await text('#arcadeInfo'), /Tick 3 \/ 24 · Score 1/);
     console.log('Passed ACA-006 pause, collision, optional PCM cue, replay parity and saved match');
 
+    await click('stage8');
+    await waitTitle('World editor: first ride');
+    const terrain = page.locator('#academyWorldLab .worldTile');
+    await terrain.nth(23).waitFor();
+    assert.equal(await text('#worldBalance'), '42 credits');
+    await terrain.nth(7).click();
+    await click('worldRide');
+    assert.match(await text('#worldNotice'), /adjacent path/);
+    await terrain.nth(1).click();
+    await click('worldPath');
+    assert.equal(await text('#worldBalance'), '40 credits');
+    await terrain.nth(7).click();
+    await click('worldRide');
+    assert.equal(await text('#worldBalance'), '10 credits');
+    assert.match(await text('#worldInspect'), /Ride #2/);
+    await click('worldRide');
+    assert.match(await text('#worldNotice'), /occupied/);
+    assert.equal(await text('#worldBalance'), '10 credits');
+    const beforePan = await text('#worldInspect');
+    await click('worldPanLeft');
+    await click('worldZoomIn');
+    assert.match(await text('#worldInspect'), /Ride #2/);
+    assert.notEqual(await text('#worldInspect'), beforePan);
+    const scene = await page.locator('#worldFrame').evaluate(async image => {
+        await image.decode();
+        return image.getAttribute('src');
+    });
+    assert.match(scene, /polygon/);
+    await click('worldReplay');
+    assert.match(await text('#worldNotice'), /replay matched/i);
+    await click('checkAcademy');
+    await waitStars('★★★');
+    await waitBest('Best: ★★★');
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await waitTitle('World editor: first ride');
+    await page.locator('.attemptBtn').first().click();
+    await waitStars('★★★');
+    assert.equal(await text('#worldBalance'), '10 credits');
+    await terrain.nth(14).click();
+    assert.match(await text('#worldInspect'), /Ride #2/);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    console.log('Passed ACA-007 path, ride, atomic refusal, camera, inspection and saved construction replay');
+
     // A fresh browser import of a correct project shows the provisional result but
     // cannot award best stars or unlock a stage without an Academy check/attempt.
     await freshPage(page);

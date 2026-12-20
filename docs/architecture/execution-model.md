@@ -210,6 +210,30 @@ model with explicit player actions that advance one tick. The deterministic
 match runner consumes those same recorded moves using the fixed clock at
 30 and 60 presentation FPS and compares every checkpoint.
 
+## Fixed point and isometric construction (MATH-001, WORLD-001, ACA-007)
+
+[Fixed point](../../lib/math/fixed.bv) uses signed 16-bit raw values and
+0–14 fractional bits. Multiply, interpolation and square root select
+toward-zero or nearest-even rounding explicitly. Multiply and interpolation
+round the complete numerator once. Out-of-range results saturate with an
+overflow flag. Negative square roots and unsupported format/rounding return
+a fault. The oracle operates on integer bit patterns in all targets. The
+AArch64/RV64 assembly previews expose no portable floating-point equivalence
+claim for these routines.
+
+[Isometric geometry](../../lib/geometry/isometric.bv) projects a tile centre
+using the camera translation, whole-number zoom and elevation. Diamond edges
+are inclusive. When more than one contains a point, the frontmost
+ground-coordinate depth wins, then row and column order. The browser scene
+uses that same paint order and clips to the view. Coordinate controls provide
+an accessible selection path.
+
+[World Editor](../../lessons/world/README.md) applies each path or ride as
+one construction delta with stable IDs, bounded footprint, credit validation
+and a replayable teaching log. Native tests exercise the geometry and
+construction contracts, while Chromium checks the live pan, selection and
+saved world.
+
 ## Replay and profiling
 
 Keep simple prefix replay until a bounded snapshot and event log passes equivalent forward, reverse and branch-after-edit tests. Invalidate the future on edits. Do not reissue external I/O when replaying. State outside the captured boundary disables reverse step with a reason. Show inline expansion steps separately from a call-level step.

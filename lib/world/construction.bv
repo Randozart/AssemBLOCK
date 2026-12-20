@@ -1,0 +1,113 @@
+import { IsoTile } from "../geometry/isometric.bv";
+
+struct WorldCell {
+    tile: IsoTile;
+    kind: Int;
+    objectId: Int;
+};
+
+struct TerrainWorld {
+    balance: Int;
+    nextObject: Int;
+    cells: List<WorldCell>;
+    recording: List<Int>;
+};
+
+struct RideFootprint {
+    x: Int;
+    y: Int;
+    width: Int;
+    height: Int;
+};
+
+struct Construction {
+    world: TerrainWorld;
+    fault: String;
+    objectId: Int;
+    tiles: Int;
+};
+
+defn initialWorld() -> TerrainWorld {
+    let cells: List<WorldCell> = [];
+    let recording: List<Int> = [];
+    foreach i in 0..24 {
+        let elevation: Int = 0;
+        when i == 16 || i == 17 || i == 22 || i == 23 { elevation = 1; };
+        cells <- WorldCell {
+            tile: IsoTile { x: i % 6, y: i / 6, height: elevation }, kind: 0, objectId: 0,
+        };
+    };
+    term TerrainWorld { balance: 42, nextObject: 1, cells: cells, recording: recording };
+};
+
+defn constructionFault(world: TerrainWorld, fault: String) -> Construction {
+    term Construction { world: world, fault: fault, objectId: 0, tiles: 0 };
+};
+
+defn footprintValid(footprint: RideFootprint) -> Bool {
+    term footprint.x >= 0 && footprint.y >= 0 && footprint.width > 0 && footprint.height > 0
+        && footprint.width <= 6 && footprint.height <= 4
+        && footprint.x <= 6 - footprint.width && footprint.y <= 4 - footprint.height;
+};
+
+defn withinFootprint(tile: IsoTile, footprint: RideFootprint) -> Bool {
+    term tile.x >= footprint.x && tile.x < footprint.x + footprint.width
+        && tile.y >= footprint.y && tile.y < footprint.y + footprint.height;
+};
+
+defn pathTouches(tile: IsoTile, footprint: RideFootprint) -> Bool {
+    let xInside: Bool = tile.x >= footprint.x && tile.x < footprint.x + footprint.width;
+    let yInside: Bool = tile.y >= footprint.y && tile.y < footprint.y + footprint.height;
+    term (xInside && (tile.y == footprint.y - 1 || tile.y == footprint.y + footprint.height))
+        || (yInside && (tile.x == footprint.x - 1 || tile.x == footprint.x + footprint.width));
+};
+
+defn commitConstruction(world: TerrainWorld, footprint: RideFootprint, cost: Int, kind: Int) -> Construction {
+    let prior: List<WorldCell> = world.cells;
+    let cells: List<WorldCell> = [];
+    foreach cell in prior {
+        when withinFootprint(cell.tile, footprint) {
+            cells <- WorldCell { tile: cell.tile, kind: kind, objectId: world.nextObject };
+        };
+        when !withinFootprint(cell.tile, footprint) { cells <- cell; };
+    };
+    let recording: List<Int> = [];
+    let commands: List<Int> = world.recording;
+    foreach item in commands { recording <- item; };
+    recording <- (kind - 1) * 24 + footprint.y * 6 + footprint.x;
+    let next: TerrainWorld = TerrainWorld {
+        balance: world.balance - cost, nextObject: world.nextObject + 1, cells: cells, recording: recording,
+    };
+    term Construction {
+        world: next, fault: "", objectId: world.nextObject, tiles: footprint.width * footprint.height,
+    };
+};
+
+defn placePath(world: TerrainWorld, x: Int, y: Int) -> Construction {
+    let footprint: RideFootprint = RideFootprint { x: x, y: y, width: 1, height: 1 };
+    when !footprintValid(footprint) { term constructionFault(world, "outside-map"); };
+    let cells: List<WorldCell> = world.cells;
+    when cells[y * 6 + x].kind != 0 { term constructionFault(world, "footprint-conflict"); };
+    when world.balance < 2 { term constructionFault(world, "insufficient-funds"); };
+    term commitConstruction(world, footprint, 2, 1);
+};
+
+defn placeRide(world: TerrainWorld, footprint: RideFootprint, cost: Int) -> Construction {
+    when !footprintValid(footprint) { term constructionFault(world, "outside-map"); };
+    when cost <= 0 { term constructionFault(world, "invalid-cost"); };
+    let cells: List<WorldCell> = world.cells;
+    let entrance: Bool = false;
+    let base: Int = cells[footprint.y * 6 + footprint.x].tile.height;
+    foreach cell in cells {
+        when withinFootprint(cell.tile, footprint) {
+            when cell.kind != 0 { term constructionFault(world, "footprint-conflict"); };
+            when cell.tile.height != base { term constructionFault(world, "uneven-footprint"); };
+        };
+        when cell.kind == 1 && cell.tile.height == base && pathTouches(cell.tile, footprint) {
+            entrance = true;
+        };
+    };
+    when !entrance { term constructionFault(world, "path-required"); };
+    when world.balance < cost { term constructionFault(world, "insufficient-funds"); };
+    term commitConstruction(world, footprint, cost, 2);
+};

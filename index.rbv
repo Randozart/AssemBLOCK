@@ -196,6 +196,11 @@ import {
     ArcadeState, arcadeAttempt, arcadeAttemptReplayed, arcadeCue, arcadeImage, arcadePause, arcadeReplayMatches,
     arcadeSavedScore, arcadeScore, arcadeStart, arcadeStep, restoreArcadeAttempt
 } from "./lessons/arcade/match.bv";
+import { Construction, TerrainWorld, initialWorld } from "./lib/world/construction.bv";
+import {
+    WorldTileButton, worldBuild, worldButtonRows, worldDescription, worldExists, worldImage,
+    worldRecord, worldReplayed, worldRestore, worldScore
+} from "./lessons/world/lesson.bv";
 import { TicketLedger, TicketSale } from "./lib/economy/ledger.bv";
 import {
     TicketLab,
@@ -809,6 +814,7 @@ let academyBest4: Int = 0;
 let academyBest5: Int = 0;
 let academyBest6: Int = 0;
 let academyBest7: Int = 0;
+let academyBest8: Int = 0;
 let academyUnlocked1: Bool = false;
 let academyUnlocked2: Bool = false;
 let academyUnlocked3: Bool = false;
@@ -816,6 +822,7 @@ let academyUnlocked4: Bool = false;
 let academyUnlocked5: Bool = false;
 let academyUnlocked6: Bool = false;
 let academyUnlocked7: Bool = false;
+let academyUnlocked8: Bool = false;
 let academyStars0: String = "☆☆☆";
 let academyStars1: String = "☆☆☆";
 let academyStars2: String = "☆☆☆";
@@ -824,6 +831,7 @@ let academyStars4: String = "☆☆☆";
 let academyStars5: String = "☆☆☆";
 let academyStars6: String = "☆☆☆";
 let academyStars7: String = "☆☆☆";
+let academyStars8: String = "☆☆☆";
 
 // ACA-003: Inventory lab root state stays primitive for the reactive view.
 let inventoryRecordInput: String = "7";
@@ -884,6 +892,17 @@ let arcadeInfo: String = "";
 let arcadeNotice: String = "";
 let arcadeReplayed: Bool = false;
 let arcadePaused: Bool = false;
+
+let academyWorld: TerrainWorld = initialWorld();
+let worldFrame: String = "";
+let worldTile: Int = -1;
+let worldPan: Int = 0;
+let worldZoom: Int = 1;
+let worldBalance: String = "";
+let worldInspect: String = "Select a terrain tile.";
+let worldNotice: String = "";
+let worldReplayOk: Bool = false;
+let world_tiles: List<WorldTileButton> = worldButtonRows();
 
 // Source comes from fixed templates, decimal operands and alphanumeric names.
 // Encode every line break and assembler # before binding the download URL.
@@ -4573,8 +4592,105 @@ txn arcade_save [academyIndex == 7][academyCurrentStars <= 3] {
     term;
 };
 
+txn world_refresh [academyIndex == 8][academyCurrentStars >= 0 && academyCurrentStars <= 3] {
+    let assignment: AcademyAssignment = assignmentAt(8);
+    let world: TerrainWorld = academyWorld;
+    worldFrame = worldImage(world, worldTile, worldPan, worldZoom);
+    worldBalance = to_string(world.balance) + " credits";
+    worldInspect = worldDescription(world, worldTile, worldPan, worldZoom);
+    academyCriterion0 = assignment.criterion0;
+    academyCriterion1 = assignment.criterion1;
+    academyCriterion2 = assignment.criterion2;
+    academyCriterion0Met = worldExists(world, 1);
+    academyCriterion1Met = worldExists(world, 2);
+    academyCriterion2Met = worldReplayOk;
+    academyCurrentStars = worldScore(world, worldReplayOk);
+    academyStarsText = starText(academyCurrentStars);
+    academyFailure = "";
+    term;
+};
+
+txn world_reset [academyIndex == 8][worldReplayOk == false] {
+    academyWorld = initialWorld();
+    worldTile = -1;
+    worldPan = 0;
+    worldZoom = 1;
+    worldNotice = "";
+    worldReplayOk = false;
+    world_refresh();
+    term;
+};
+
+txn world_select(n: Int) [academyIndex == 8][count >= 0] {
+    when n >= 0 && n < 24 { worldTile = n; };
+    world_refresh();
+    term;
+};
+
+txn world_camera(change: Int) [academyIndex == 8][worldZoom >= 1 && worldZoom <= 3] {
+    when change == 1 && worldPan > -60 { worldPan -= 20; };
+    when change == 2 && worldPan < 60 { worldPan += 20; };
+    when change == 3 && worldZoom < 3 { worldZoom += 1; };
+    when change == 4 && worldZoom > 1 { worldZoom -= 1; };
+    world_refresh();
+    term;
+};
+
+txn world_build(kind: Int) [academyIndex == 8][academyCurrentStars <= 3] {
+    let result: Construction = worldBuild(academyWorld, worldTile, kind);
+    when result.fault == "" {
+        academyWorld = result.world;
+        worldReplayOk = false;
+        worldNotice = "Built object #" + to_string(result.objectId) + " · " + to_string(result.tiles) + " tile(s).";
+    };
+    when result.fault != "" {
+        worldNotice = match result.fault {
+            "outside-map" => "Select a footprint inside the map.",
+            "footprint-conflict" => "Footprint is occupied. No credits spent.",
+            "path-required" => "Build an adjacent path at the same height.",
+            "uneven-footprint" => "Choose a level footprint.",
+            "insufficient-funds" => "Insufficient credits.",
+            _ => "Construction refused.",
+        };
+    };
+    world_refresh();
+    term;
+};
+
+txn world_replay [academyIndex == 8][academyCurrentStars <= 3] {
+    let world: TerrainWorld = academyWorld;
+    let record: String = worldRecord(world, false);
+    let replay: TerrainWorld = worldRestore(record);
+    worldReplayOk = worldExists(world, 2) && replay.balance == world.balance
+        && worldRecord(replay, false) == record;
+    worldNotice = match worldReplayOk {
+        true => "Construction replay matched.",
+        false => "Build a ride before checking replay.",
+    };
+    world_refresh();
+    term;
+};
+
+txn world_save [academyIndex == 8][academyCurrentStars <= 3] {
+    let target: Int = 0;
+    let version: Int = academyVersion();
+    let record: String = worldRecord(academyWorld, worldReplayOk);
+    when record::Length > 0 && academyCurrentStars > 0 {
+        target = savedAttemptSlot("world", version, record);
+        when target == 0 {
+            let slot: Int = nextAttemptSlot("world", version);
+            when slot > 0 && local_set(academyAttemptKey("world", version, slot), record) { target = slot; };
+        };
+    };
+    sync_attempt_view();
+    academyNotice = "Not saved · build a path first.";
+    when academyCurrentStars > 0 && target == 0 { academyNotice = "Attempt could not be saved."; };
+    when target > 0 { academyNotice = "Saved attempt #" + to_string(target) + " · " + academyStarsText + "."; };
+    term;
+};
+
 defn labAssignment(id: String) -> Bool {
-    term id == "inventory" || id == "tickets" || id == "pixels" || id == "arcade";
+    term id == "inventory" || id == "tickets" || id == "pixels" || id == "arcade" || id == "world";
 };
 
 txn academy_pixel_refresh [academyIndex == 6][academyCurrentStars >= 0 && academyCurrentStars <= 3] {
@@ -4673,7 +4789,8 @@ defn academyLabScore(assignmentId: String, text: String) -> Int {
     when assignmentId == "inventory" { term inventorySavedScore(text); };
     when assignmentId == "tickets" { term ticketLabScore(restoreTicketLab(text)); };
     when assignmentId == "pixels" { term pixelLessonScore(restorePixelAttempt(text), replayedAttempt(text)); };
-    term arcadeSavedScore(text);
+    when assignmentId == "arcade" { term arcadeSavedScore(text); };
+    term worldScore(worldRestore(text), worldReplayed(text));
 };
 
 txn ticket_refresh_result [true][academyCurrentStars >= 0 && academyCurrentStars <= 3] {
@@ -4889,6 +5006,7 @@ txn sync_stage_map [true][count >= 0] {
     academyStars5 = starText(academyBest5);
     academyStars6 = starText(academyBest6);
     academyStars7 = starText(academyBest7);
+    academyStars8 = starText(academyBest8);
     academyUnlocked1 = academyBest0 >= unlockStars();
     academyUnlocked2 = academyBest1 >= unlockStars();
     academyUnlocked3 = academyBest2 >= unlockStars();
@@ -4896,6 +5014,7 @@ txn sync_stage_map [true][count >= 0] {
     academyUnlocked5 = academyBest4 >= unlockStars();
     academyUnlocked6 = academyBest5 >= unlockStars();
     academyUnlocked7 = academyBest6 >= unlockStars();
+    academyUnlocked8 = academyBest7 >= unlockStars();
     term;
 };
 
@@ -4907,6 +5026,7 @@ txn refresh_academy_result [true][count >= 0] {
     when current.id == "tickets" { ticket_refresh_result(); };
     when current.id == "pixels" { academy_pixel_refresh(); };
     when current.id == "arcade" { arcade_refresh(); };
+    when current.id == "world" { world_refresh(); };
     when !labAssignment(current.id) {
         let result: AcademyResult = evaluateAttempt(current.id, current.version, documents[0]);
         academyCurrentStars = result.stars;
@@ -4936,6 +5056,7 @@ txn sync_attempt_view [true][count >= 0] {
     when academyIndex == 5 { academyBest5 = stats.bestStars; };
     when academyIndex == 6 { academyBest6 = stats.bestStars; };
     when academyIndex == 7 { academyBest7 = stats.bestStars; };
+    when academyIndex == 8 { academyBest8 = stats.bestStars; };
     let rows: List<AcademyAttemptRow> = buildAcademyAttemptRows(
         current.id, current.version, stats.bestSlot
     );
@@ -4995,6 +5116,8 @@ txn sync_academy_progress [true][count >= 0] {
     academyBest6 = pixelStats.bestStars;
     let arcadeStats: AttemptStats = attemptStats("arcade", version);
     academyBest7 = arcadeStats.bestStars;
+    let worldStats: AttemptStats = attemptStats("world", version);
+    academyBest8 = worldStats.bestStars;
     sync_stage_map();
     let preferred: String = local_get(academySelectedKey(), "");
     let chosen: Int = assignmentIndexById(preferred);
@@ -5006,6 +5129,7 @@ txn sync_academy_progress [true][count >= 0] {
     when chosen == 5 && !academyUnlocked5 { chosen = 0; };
     when chosen == 6 && !academyUnlocked6 { chosen = 0; };
     when chosen == 7 && !academyUnlocked7 { chosen = 0; };
+    when chosen == 8 && !academyUnlocked8 { chosen = 0; };
     academyIndex = chosen;
     academyFixtureIndex = 0;
     sync_academy_stage();
@@ -5023,6 +5147,7 @@ txn choose_assignment(n: Int) [true][count >= 0] {
         when n == 5 { unlocked = academyUnlocked5; };
         when n == 6 { unlocked = academyUnlocked6; };
         when n == 7 { unlocked = academyUnlocked7; };
+        when n == 8 { unlocked = academyUnlocked8; };
         when unlocked {
             academyIndex = n;
             academyFixtureIndex = 0;
@@ -5033,6 +5158,7 @@ txn choose_assignment(n: Int) [true][count >= 0] {
             };
             when n == 6 { academy_pixel_clear(); };
             when n == 7 { arcade_reset(); };
+            when n == 8 { world_reset(); };
             let current: AcademyAssignment = assignmentAt(n);
             local_set(academySelectedKey(), current.id);
             sync_academy_stage();
@@ -5073,6 +5199,7 @@ txn check_academy [true][count >= 0] {
     when current.id == "tickets" { ticket_check_attempt(); };
     when current.id == "pixels" { academy_pixel_save(); };
     when current.id == "arcade" { arcade_save(); };
+    when current.id == "world" { world_save(); };
     when !labAssignment(current.id) {
         check_program_academy();
     };
@@ -5169,6 +5296,19 @@ txn load_attempt(seat: Int) [true][count >= 0] {
             arcadeReplayed = arcadeAttemptReplayed(saved) && arcadeReplayMatches(restored);
             arcadeNotice = "Match restored.";
             arcade_refresh();
+            academyNotice = "Reopened attempt #" + to_string(seat) + ".";
+        };
+    };
+    when current.id == "world" {
+        let saved: String = local_get(academyAttemptKey(current.id, current.version, seat), "");
+        let restored: TerrainWorld = worldRestore(saved);
+        let replayed: Bool = worldReplayed(saved);
+        academyNotice = "That saved attempt is no longer available.";
+        when worldScore(restored, replayed) > 0 {
+            academyWorld = restored;
+            worldReplayOk = replayed;
+            worldNotice = "Terrain restored.";
+            world_refresh();
             academyNotice = "Reopened attempt #" + to_string(seat) + ".";
         };
     };
@@ -6544,6 +6684,7 @@ hold true { reside; };
 <button id="stage5" type="button" b-on:click="choose_assignment(5)" b-class="{ 'chosen': academyIndex == 5, 'locked': academyUnlocked5 == false }"><span class="stageNo">06</span><span class="stageCopy"><b>Tickets</b><small b-text="academyStars5"></small></span></button>
 <button id="stage6" type="button" b-on:click="choose_assignment(6)" b-class="{ 'chosen': academyIndex == 6, 'locked': academyUnlocked6 == false }"><span class="stageNo">07</span><span class="stageCopy"><b>Pixels</b><small b-text="academyStars6"></small></span></button>
 <button id="stage7" type="button" b-on:click="choose_assignment(7)" b-class="{ 'chosen': academyIndex == 7, 'locked': academyUnlocked7 == false }"><span class="stageNo">08</span><span class="stageCopy"><b>Arcade</b><small b-text="academyStars7"></small></span></button>
+<button id="stage8" type="button" b-on:click="choose_assignment(8)" b-class="{ 'chosen': academyIndex == 8, 'locked': academyUnlocked8 == false }"><span class="stageNo">09</span><span class="stageCopy"><b>World</b><small b-text="academyStars8"></small></span></button>
 </nav>
 <div class="academyJob">
 <div class="jobHead"><b>Criteria</b><small b-text="academyNextRequirement"></small></div>
@@ -6664,6 +6805,29 @@ hold true { reside; };
 <div b-show="arcadeSound != ''"><small>Catch sound preview</small>
 <audio id="arcadeSound" controls preload="none" b-attr="src: arcadeSound"></audio>
 </div>
+</div>
+<div class="inventoryLab" id="academyWorldLab" b-show="academyIndex == 8">
+<div class="jobHead"><b>Park site</b><small id="worldBalance" b-text="worldBalance"></small></div>
+<div class="worldViewport"><img id="worldFrame" b-attr="src: worldFrame" alt="Isometric view of the park site"></div>
+<div class="inventoryActions" role="group" aria-label="Move the camera">
+<button id="worldPanLeft" type="button" b-on:click="world_camera(1)">Pan left</button>
+<button type="button" b-on:click="world_camera(2)">Pan right</button>
+<button id="worldZoomIn" type="button" b-on:click="world_camera(3)">Zoom in</button>
+<button type="button" b-on:click="world_camera(4)">Zoom out</button>
+</div>
+<div class="worldTileGrid" aria-label="Terrain tile coordinates">
+<div b-each:tile="world_tiles" b-key="tile.id">
+<button type="button" class="worldTile" b-on:click="world_select(tile.ordinal)" b-text="tile.label"></button>
+</div>
+</div>
+<div id="worldInspect" b-text="worldInspect"></div>
+<div class="inventoryActions">
+<button id="worldPath" type="button" b-on:click="world_build(1)">Path · 2</button>
+<button id="worldRide" type="button" b-on:click="world_build(2)">Ride · 30</button>
+<button id="worldReplay" type="button" b-on:click="world_replay">Replay</button>
+<button type="button" b-on:click="world_reset">Reset</button>
+</div>
+<div id="worldNotice" role="status" b-text="worldNotice"></div>
 </div>
 <div class="academyResult" role="status">
 <div class="resultHead"><strong id="academyStars" b-text="academyStarsText"></strong><small id="academyBest" b-text="academyBestText"></small></div>
@@ -7480,6 +7644,11 @@ width:min(100%,240px);margin:8px 0;
 background:repeating-conic-gradient(#2c3640 0% 25%,#202831 0% 50%) 0 0/14px 14px}
 .pixelImage{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated;pointer-events:none}
 .arcadeGrid{aspect-ratio:1}
+.worldViewport{width:100%;overflow:auto;background:#243938;border-radius:6px}
+.worldViewport img{display:block;width:100%;max-width:480px;aspect-ratio:5/4}
+.worldTileGrid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px}
+.worldTile{width:100%;padding:4px 1px;min-height:36px;font-size:12px}
+#worldInspect,#worldNotice{overflow-wrap:anywhere}
 .pixelCell{position:relative;min-width:0}
 .pixelTile{display:block;width:100%;aspect-ratio:1;padding:0;min-height:0;border:1px solid #536169;
 border-radius:0;background:transparent;overflow:hidden}

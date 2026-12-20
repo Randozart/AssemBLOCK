@@ -179,3 +179,9 @@ in the implementation issue log.
 Added the fixed-tick scheduler, deterministic mono PCM mixing, and Academy
 Grid Catch with pause, replay checkpoints and a user-controlled catch sound.
 Linked the three Briev compiler findings to their GitHub issues.
+
+## 2026-12-20
+
+Added signed fixed-point arithmetic, an integer isometric scene and the
+Academy World Editor with atomic path and ride construction, pan and zoom,
+stable object IDs, and saved construction replay.

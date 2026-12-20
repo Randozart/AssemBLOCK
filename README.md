@@ -16,7 +16,7 @@ Run `make build` with a current Briev checkout in `../briev-lang` and its releas
 
 ## Academy campaign (ACA-001)
 
-Academy uses the same typed `Document`, editor commands, source emitter and execution module as Developer for its first four jobs, plus dedicated Inventory, Ticket Economy, Pixel Editor and Arcade labs. Its campaign contains eight versioned assignments in `src/academy.bv`:
+Academy uses the same typed `Document`, editor commands, source emitter and execution module as Developer for its first four jobs, plus dedicated Inventory through World Editor labs. Its campaign contains nine versioned assignments in `src/academy.bv`:
 
 | Stage | Job | Fixtures / goal | Extra stars |
 |---|---|---|---|
@@ -28,6 +28,7 @@ Academy uses the same typed `Document`, editor commands, source emitter and exec
 | 06 | Ticket economy: open the booth | Sell a 42-credit ticket and observe both balances | refuse a duplicate, rewind and refuse a price of 43 |
 | 07 | Pixel editor: light the runway | Paint the second row in teal | preserve transparent pixels and replay the image |
 | 08 | Arcade project: grid catch | Catch the moving target | catch within four ticks and replay at 30 and 60 FPS |
+| 09 | World editor: first ride | Build a path and a connected ride | preserve footprint and credits, replay construction |
 
 Every check shows the current stars and best score. The first star requires every correctness fixture to pass; the second and third require correctness plus the job's remaining criteria. The first failing fixture shows its input, expected effect and actual effect. Two stars unlock the next stage, so a perfect score is not required to proceed and older jobs remain worth revisiting.
 

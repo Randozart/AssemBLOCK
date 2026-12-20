@@ -38,6 +38,7 @@ test: build format-check
 	$(BRIEVC) test $(CURDIR)/tests/input.bv
 	$(BRIEVC) test $(CURDIR)/tests/pixel-lesson.bv
 	$(BRIEVC) test $(CURDIR)/tests/arcade.bv
+	$(BRIEVC) test $(CURDIR)/tests/world.bv
 	$(BRIEVC) test $(CURDIR)/tests/inspect.bv
 	$(BRIEVC) test $(CURDIR)/tests/stack.bv
 	$(BRIEVC) test $(CURDIR)/tests/abi.bv

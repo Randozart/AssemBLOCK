@@ -1,0 +1,90 @@
+import { Result } from "std/result";
+import { FixedFormat, FixedResult, fixedMultiply } from "../math/fixed.bv";
+
+struct IsoCamera {
+    x: Int;
+    y: Int;
+    zoom: Int;
+};
+
+struct IsoPoint {
+    x: Int;
+    y: Int;
+};
+
+struct IsoTile {
+    x: Int;
+    y: Int;
+    height: Int;
+};
+
+struct IsoBounds {
+    x: Int;
+    y: Int;
+    halfWidth: Int;
+    halfHeight: Int;
+};
+
+struct IsoPick {
+    hit: Bool;
+    ordinal: Int;
+};
+
+defn isoCameraValid(camera: IsoCamera) -> Bool {
+    term camera.zoom >= 1 && camera.zoom <= 3
+        && camera.x >= -4096 && camera.x <= 4096 && camera.y >= -4096 && camera.y <= 4096;
+};
+
+defn isoTileValid(tile: IsoTile) -> Bool {
+    term tile.x >= 0 && tile.x < 32 && tile.y >= 0 && tile.y < 32 && tile.height >= 0 && tile.height <= 8;
+};
+
+defn isoScale(value: Int, zoom: Int) -> Int {
+    let scaled: FixedResult = fixedMultiply(value, zoom, FixedFormat { fractionBits: 0 }, "toward-zero");
+    term scaled.bits;
+};
+
+defn project(tile: IsoTile, camera: IsoCamera) -> Result<IsoBounds, String> {
+    when !isoTileValid(tile) || !isoCameraValid(camera) { term Err("invalid-isometric-projection"); };
+    term Ok(IsoBounds {
+        x: camera.x + isoScale((tile.x - tile.y) * 16, camera.zoom),
+        y: camera.y + isoScale((tile.x + tile.y - tile.height) * 8, camera.zoom),
+        halfWidth: 16 * camera.zoom, halfHeight: 8 * camera.zoom,
+    });
+};
+
+defn isoContains(bounds: IsoBounds, point: IsoPoint) -> Bool {
+    let dx: Int = point.x - bounds.x;
+    let dy: Int = point.y - bounds.y;
+    when dx < 0 { dx = 0 - dx; };
+    when dy < 0 { dy = 0 - dy; };
+    term dx * bounds.halfHeight + dy * bounds.halfWidth <= bounds.halfHeight * bounds.halfWidth;
+};
+
+// Depth follows ground diagonals. Equal diagonals use y then x; picking
+// chooses the frontmost painted tile whenever closed edges coincide.
+defn isoDepth(tile: IsoTile) -> Int {
+    term (tile.x + tile.y) * 1024 + tile.y * 32 + tile.x;
+};
+
+defn pick(point: IsoPoint, camera: IsoCamera, tiles: List<IsoTile>) -> IsoPick {
+    let ordinal: Int = -1;
+    let depth: Int = -1;
+    when point.x < -8192 || point.x > 8192 || point.y < -8192 || point.y > 8192 || tiles::Length > 1024 {
+        term IsoPick { hit: false, ordinal: -1 };
+    };
+    foreach i in 0..tiles::Length {
+        let tile: IsoTile = tiles[i];
+        match project(tile, camera) {
+            Ok(bounds) => {
+                let candidate: Int = isoDepth(tile);
+                when candidate >= depth && isoContains(bounds, point) {
+                    ordinal = i;
+                    depth = candidate;
+                };
+            },
+            Err(_) => {},
+        };
+    };
+    term IsoPick { hit: ordinal >= 0, ordinal: ordinal };
+};

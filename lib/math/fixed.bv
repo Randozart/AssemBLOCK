@@ -1,0 +1,85 @@
+// Fixed-width signed raw words. All intermediates fit signed Wasm i32
+// even at the widest supported scale.
+struct FixedFormat {
+    fractionBits: Int;
+};
+
+struct FixedResult {
+    bits: Int;
+    overflow: Bool;
+    fault: String;
+};
+
+defn fixedScale(format: FixedFormat) -> Int {
+    when format.fractionBits < 0 || format.fractionBits > 14 { term 0; };
+    let scale: Int = 1;
+    foreach bit in 0..format.fractionBits { scale *= 2; };
+    term scale;
+};
+
+defn fixedRawFits(value: Int) -> Bool { term value >= -32768 && value <= 32767; };
+
+defn fixedFault(code: String) -> FixedResult {
+    term FixedResult { bits: 0, overflow: false, fault: code };
+};
+
+defn fixedRoundingValid(rounding: String) -> Bool {
+    term rounding == "toward-zero" || rounding == "nearest-even";
+};
+
+defn fixedRound(raw: Int, divisor: Int, rounding: String) -> Int {
+    let magnitude: Int = raw;
+    when raw < 0 { magnitude = 0 - raw; };
+    let quotient: Int = magnitude / divisor;
+    let remainder: Int = magnitude % divisor;
+    when rounding == "nearest-even"
+        && (remainder * 2 > divisor || (remainder * 2 == divisor && quotient % 2 == 1)) {
+        quotient += 1;
+    };
+    when raw < 0 { term 0 - quotient; };
+    term quotient;
+};
+
+defn fixedSaturate(raw: Int) -> FixedResult {
+    when raw > 32767 { term FixedResult { bits: 32767, overflow: true, fault: "" }; };
+    when raw < -32768 { term FixedResult { bits: -32768, overflow: true, fault: "" }; };
+    term FixedResult { bits: raw, overflow: false, fault: "" };
+};
+
+defn fixedMultiply(a: Int, b: Int, format: FixedFormat, rounding: String) -> FixedResult {
+    let scale: Int = fixedScale(format);
+    when scale == 0 { term fixedFault("unsupported-precision"); };
+    when !fixedRoundingValid(rounding) { term fixedFault("unsupported-rounding"); };
+    when !fixedRawFits(a) || !fixedRawFits(b) { term fixedFault("invalid-operand"); };
+    term fixedSaturate(fixedRound(a * b, scale, rounding));
+};
+
+defn fixedInterpolate(a: Int, b: Int, factor: Int, format: FixedFormat, rounding: String) -> FixedResult {
+    let scale: Int = fixedScale(format);
+    when scale == 0 { term fixedFault("unsupported-precision"); };
+    when !fixedRoundingValid(rounding) { term fixedFault("unsupported-rounding"); };
+    when !fixedRawFits(a) || !fixedRawFits(b) { term fixedFault("invalid-operand"); };
+    when factor < 0 || factor > scale { term fixedFault("invalid-interpolation-factor"); };
+    // Round the full weighted sum once, including the integer offset.
+    term fixedSaturate(fixedRound(a * (scale - factor) + b * factor, scale, rounding));
+};
+
+defn fixedRoot(value: Int, format: FixedFormat, rounding: String) -> FixedResult {
+    let scale: Int = fixedScale(format);
+    when scale == 0 { term fixedFault("unsupported-precision"); };
+    when !fixedRoundingValid(rounding) { term fixedFault("unsupported-rounding"); };
+    when !fixedRawFits(value) { term fixedFault("invalid-operand"); };
+    when value < 0 { term fixedFault("negative-root"); };
+    let square: Int = value * scale;
+    let low: Int = 0;
+    let high: Int = 32768;
+    foreach i in 0..15 {
+        let middle: Int = (low + high) / 2;
+        when middle * middle <= square { low = middle; };
+        when middle * middle > square { high = middle; };
+    };
+    // The true midpoint square is low² + low + 0.25, so integral
+    // radicands round up iff they exceed low² + low.
+    when rounding == "nearest-even" && square - low * low > low { low += 1; };
+    term fixedSaturate(low);
+};
