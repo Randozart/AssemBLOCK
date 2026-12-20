@@ -8131,7 +8131,7 @@ hold true { reside; };
 <h2 id="blockPickerTitle">Add a block</h2>
 <button id="closeBlockPicker" type="button" popovertarget="blockPicker" popovertargetaction="hide">Close</button>
 </div>
-<input id="blockPickerQuery" type="search" aria-label="Find a block" placeholder="Find a block · e.g. ADD" autofocus b-bind:value="blockQuery" />
+<input id="blockPickerQuery" type="text" inputmode="search" aria-label="Find a block" placeholder="Find a block · e.g. ADD" autofocus b-bind:value="blockQuery" />
 <p role="status" b-show="blockQueryEmpty">No matching blocks.</p>
 <div class="blockPickerResults" aria-label="Matching blocks">
 <div b-each:choice="block_choices" b-key="choice.id">

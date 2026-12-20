@@ -56,3 +56,7 @@ up a supported block.
 - 2026-12-20T18:35:52+01:00 — Added browser cases to the normal smoke suite. Verify the bundled
   build before completion. The native suite was interrupted by a host
   termination and its partial results are kept in the verification log.
+
+- 2026-12-20T18:42:51+01:00 — Full-app Chromium found that a nonempty native search input
+  consumes the first Escape key to clear itself. Use a text input with
+  the search keyboard hint so one Escape dismisses the popover.
