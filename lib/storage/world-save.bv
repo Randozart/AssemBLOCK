@@ -1,10 +1,16 @@
 import { Result } from "std/result";
 import { json_parse, json_stringify, JsonValue } from "std/json.bv";
-import { ProjectAsset } from "../../src/project.bv";
+import { ProjectAsset, hasString, isLowerHex64, isNonNegativeDecimal, safeAssetPath } from "../../src/project.bv";
 import { TerrainWorld } from "../world/construction.bv";
 import { CrowdMap } from "../guests/routes.bv";
 import { CrowdDelta, CrowdWorld, advanceCrowd, crowdFixture } from "../rides/crowd.bv";
 import { worldRecord, worldRestore } from "../../lessons/world/lesson.bv";
+
+const WORLD_SAVE_BYTE_LIMIT: Int = 8192;
+const WORLD_ASSET_LIMIT: Int = 32;
+const WORLD_ASSET_PATH_LIMIT: Int = 4096;
+const WORLD_ASSET_SIZE_DIGITS: Int = 18;
+const WORLD_MISSING_ASSET_PREFIX: String = "missing-world-asset: ";
 
 struct WorldArchive {
     generation: Int;
@@ -28,6 +34,22 @@ defn worldAssetFound(asset: ProjectAsset, available: List<ProjectAsset>) -> Bool
     term false;
 };
 
+// The archive uses the project manifest's canonical path and identity rules.
+defn worldAssetListFault(assets: List<ProjectAsset>) -> String {
+    when assets::Length > WORLD_ASSET_LIMIT { term "world-asset-limit"; };
+    let paths: List<String> = [];
+    let identityBytes: Int = 0;
+    foreach asset in assets {
+        when !safeAssetPath(asset.path, WORLD_ASSET_PATH_LIMIT) || !isLowerHex64(asset.sha256)
+            || !isNonNegativeDecimal(asset.size, WORLD_ASSET_SIZE_DIGITS) { term "invalid-world-asset"; };
+        when hasString(paths, asset.path) { term "duplicate-world-asset-path"; };
+        paths <- asset.path;
+        identityBytes += asset.path::Length + asset.sha256::Length + asset.size::Length;
+        when identityBytes > WORLD_SAVE_BYTE_LIMIT { term "world-save-limit"; };
+    };
+    term "";
+};
+
 defn worldSignedInt(value: JsonValue) -> Result<Int, String> {
     term match value { IntVal(number) => Ok(number), _ => Err("invalid-world-integer") };
 };
@@ -47,17 +69,18 @@ defn worldValues(value: JsonValue) -> Result<List<JsonValue>, String> {
 defn worldArchiveValid(archive: WorldArchive) -> Bool {
     let terrain: TerrainWorld = worldRestore(archive.construction);
     let paths: List<Bool> = archive.paths;
-    let assets: List<ProjectAsset> = archive.assets;
     term archive.generation >= 1 && archive.generation <= 1000000 && archive.tick >= 0 && archive.tick <= 24
         && archive.seed >= 0 && archive.seed <= 65535 && archive.construction::Length <= 24
-        && worldRecord(terrain, false) == archive.construction && paths::Length == 8 && assets::Length <= 32;
+        && worldRecord(terrain, false) == archive.construction && paths::Length == 8;
 };
 
 defn saveWorld(archive: WorldArchive, version: Int) -> Result<String, String> {
     when version != 1 { term Err("unsupported-world-version"); };
     when !worldArchiveValid(archive) { term Err("invalid-world-state"); };
-    let assets: List<JsonValue> = [];
     let prior: List<ProjectAsset> = archive.assets;
+    let fault: String = worldAssetListFault(prior);
+    when fault != "" { term Err(fault); };
+    let assets: List<JsonValue> = [];
     foreach item in prior {
         assets <- Array([StrVal(item.path), StrVal(item.sha256), StrVal(item.size)]);
     };
@@ -68,7 +91,11 @@ defn saveWorld(archive: WorldArchive, version: Int) -> Result<String, String> {
         IntVal(version), IntVal(archive.generation), StrVal(archive.construction),
         IntVal(archive.tick), IntVal(archive.seed), Array(paths), Array(assets)
     ]);
-    term json_stringify(payload);
+    let bytes: String = match json_stringify(payload) {
+        Ok(value) => value, Err(error) => { term Err(error); },
+    };
+    when bytes::Length > WORLD_SAVE_BYTE_LIMIT { term Err("world-save-limit"); };
+    term Ok(bytes);
 };
 
 defn worldDecodeAsset(value: JsonValue) -> Result<ProjectAsset, String> {
@@ -95,18 +122,22 @@ defn worldDecodePaths(value: JsonValue) -> Result<List<Bool>, String> {
 
 defn worldDecodeAssets(value: JsonValue, available: List<ProjectAsset>) -> Result<List<ProjectAsset>, String> {
     let raw: List<JsonValue> = match worldValues(value) { Ok(v) => v, Err(e) => { term Err(e); } };
-    when raw::Length > 32 { term Err("world-asset-limit"); };
+    when raw::Length > WORLD_ASSET_LIMIT { term Err("world-asset-limit"); };
     let assets: List<ProjectAsset> = [];
     foreach item in raw {
         let asset: ProjectAsset = match worldDecodeAsset(item) { Ok(v) => v, Err(e) => { term Err(e); } };
-        when !worldAssetFound(asset, available) { term Err("missing-world-asset: " + asset.path); };
         assets <- asset;
+    };
+    let fault: String = worldAssetListFault(assets);
+    when fault != "" { term Err(fault); };
+    foreach asset in assets {
+        when !worldAssetFound(asset, available) { term Err(WORLD_MISSING_ASSET_PREFIX + asset.path); };
     };
     term Ok(assets);
 };
 
 defn loadWorld(bytes: String, available: List<ProjectAsset>) -> Result<LoadedWorld, String> {
-    when bytes::Length > 8192 { term Err("world-save-limit"); };
+    when bytes::Length > WORLD_SAVE_BYTE_LIMIT { term Err("world-save-limit"); };
     let root: JsonValue = match json_parse(bytes) { Ok(v) => v, Err(_) => { term Err("invalid-world-json"); } };
     let fields: List<JsonValue> = match worldValues(root) { Ok(v) => v, Err(e) => { term Err(e); } };
     when fields::Length != 7 { term Err("invalid-world-shape"); };
@@ -135,6 +166,17 @@ defn loadWorld(bytes: String, available: List<ProjectAsset>) -> Result<LoadedWor
 };
 
 defn recoverWorld(current: String, previous: String, assets: List<ProjectAsset>) -> Result<LoadedWorld, String> {
-    let latest: Result<LoadedWorld, String> = loadWorld(current, assets);
-    term match latest { Ok(value) => Ok(value), Err(_) => loadWorld(previous, assets) };
+    let fault: String = match loadWorld(current, assets) {
+        Ok(value) => { term Ok(value); }, Err(error) => error,
+    };
+    when previous == "" { term Err(fault); };
+    term match loadWorld(previous, assets) {
+        Ok(value) => Ok(value),
+        Err(earlier) => {
+            let length: Int = WORLD_MISSING_ASSET_PREFIX::Length;
+            when fault::Length >= length && fault[0:length] == WORLD_MISSING_ASSET_PREFIX { term Err(fault); };
+            when earlier::Length >= length && earlier[0:length] == WORLD_MISSING_ASSET_PREFIX { term Err(earlier); };
+            term Err(fault);
+        },
+    };
 };

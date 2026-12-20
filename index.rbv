@@ -4897,7 +4897,7 @@ txn recovery_damage [academyIndex == 10][count >= 0] {
     when recoveryLatest != "" {
         recoveryLatest = "damaged";
         recoveryVerified = false;
-        recoveryStatus = "Generation 2 is damaged. Recover generation 1.";
+        recoveryStatus = "The working copy of generation 2 is damaged. Recover generation 1.";
         recoveryState = "";
     };
     recovery_refresh();
@@ -4925,7 +4925,10 @@ txn recovery_check [academyIndex == 10][count >= 0] {
 };
 
 txn recovery_open_latest [academyIndex == 10][count >= 0] {
-    recoveryStatus = "Damage generation 2 to test recovery.";
+    recoveryStatus = match recoveryLatest {
+        "" => "Prepare generation 2 first.",
+        _ => "Damage generation 2 to test recovery.",
+    };
     when recoveryLatest == "damaged" { recovery_check(); };
     term;
 };
@@ -7163,7 +7166,7 @@ hold true { reside; };
 <button id="recoveryBuild" type="button" b-on:click="recovery_build(1)">Build path at 1,0</button>
 <button id="recoveryBuildOther" type="button" b-on:click="recovery_build(2)">Build path at 2,0</button>
 <button id="recoveryPrepare" type="button" b-on:click="recovery_prepare">Prepare export</button>
-<a id="recoveryDownload" download="park-world.json" b-attr="href: recoveryDownload" b-show="recoveryDownload != '#'">Download checkpoint</a>
+<a id="recoveryDownload" download="park-world.json" b-attr="href: recoveryDownload" b-show="recoveryDownload != '#'">Download original checkpoint</a>
 <button id="recoveryDamage" type="button" b-on:click="recovery_damage">Damage newest save</button>
 <button id="recoveryOpen" type="button" b-on:click="recovery_open_latest">Recover earlier save</button>
 </div>

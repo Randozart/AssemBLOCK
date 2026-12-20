@@ -9,7 +9,9 @@ construction and the bounded crowd clock.
 The v1 fixture has a 24-tick replay window, an eight-cell crowd map, an
 8 KiB save limit and up to 32 assets. It rejects malformed and future
 generations. Recovery first checks the latest generation and then its
-previous copy. A missing asset is named by relative path. The current
+previous copy. Both save and load check canonical asset identities and the
+same byte ceiling. If neither copy loads, recovery preserves an actionable
+missing-asset diagnostic by relative path. The current
 world is a value supplied by the caller, so a failed load cannot replace
 it.
 
@@ -20,5 +22,6 @@ machine seeded with the saved RNG state. This makes the exercise reproducible
 in a fresh session.
 
 The browser exercise builds a path and a ride, exports two generations and
-lets the learner damage the latest one. Recovery compares the previous
+lets the learner damage the latest working copy while the original export
+remains downloadable. Recovery compares the previous
 generation’s credits, guest IDs and next random draw with the original export.

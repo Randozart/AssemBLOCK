@@ -3412,7 +3412,7 @@ async function academyCampaign(page) {
     await click('stage10');
     await waitTitle('Save project: recover the park');
     await click('recoveryOpen');
-    assert.match(await text('#recoveryStatus'), /Damage generation 2/);
+    assert.match(await text('#recoveryStatus'), /Prepare generation 2 first/);
     await click('recoveryBuildOther');
     await waitStars('★☆☆');
     await click('recoveryPrepare');
@@ -3423,6 +3423,8 @@ async function academyCampaign(page) {
     const checkpoint = JSON.parse(readFileSync(await download.path(), 'utf8'));
     assert.equal(checkpoint[1], 2);
     await click('recoveryDamage');
+    assert.match(await text('#recoveryStatus'), /working copy of generation 2 is damaged/);
+    assert.equal(await text('#recoveryDownload'), 'Download original checkpoint');
     await click('recoveryOpen');
     await waitStars('★★★');
     const recoveryReadout = await text('#recoveryState');

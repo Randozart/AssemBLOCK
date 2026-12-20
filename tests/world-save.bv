@@ -45,3 +45,51 @@ test corrupt_or_future_generation_recovers_last_good_and_missing_asset_is_named 
     expect unwrap(recoverWorld(future, earlier, [fixtureAsset()])).archive.generation == 1;
     expect unwrap_err(loadWorld(earlier, [])) == "missing-world-asset: sprites/car.rgba";
 };
+
+defn archiveAssets(assets: List<ProjectAsset>) -> WorldArchive {
+    let fixture: WorldArchive = fixtureArchive(1);
+    term WorldArchive {
+        generation: fixture.generation, construction: fixture.construction, tick: fixture.tick,
+        seed: fixture.seed, paths: fixture.paths, assets: assets,
+    };
+};
+
+test world_manifest_rules_match_on_read_and_write {
+    let valid: ProjectAsset = fixtureAsset();
+    let prefix: String = "[1,1,\"\",0,1,[true,true,true,true,true,true,true,true],[";
+    let invalid: ProjectAsset = ProjectAsset { path: "../car.rgba", sha256: valid.sha256, size: valid.size };
+    let malformed: String = "[\"" + invalid.path + "\",\"" + invalid.sha256 + "\",\"4\"]";
+    expect unwrap_err(saveWorld(archiveAssets([invalid]), 1)) == "invalid-world-asset";
+    expect unwrap_err(loadWorld(prefix + malformed + "]]", [invalid])) == "invalid-world-asset";
+    let identity: String = "[\"" + valid.path + "\",\"" + valid.sha256 + "\",\"4\"]";
+    expect unwrap_err(saveWorld(archiveAssets([valid, valid]), 1)) == "duplicate-world-asset-path";
+    expect unwrap_err(loadWorld(prefix + identity + "," + identity + "]]", [valid])) == "duplicate-world-asset-path";
+    let badSize: ProjectAsset = ProjectAsset { path: valid.path, sha256: valid.sha256, size: "04" };
+    let badDigest: ProjectAsset = ProjectAsset { path: valid.path, sha256: "xyz", size: valid.size };
+    expect unwrap_err(saveWorld(archiveAssets([badSize]), 1)) == "invalid-world-asset";
+    expect unwrap_err(saveWorld(archiveAssets([badDigest]), 1)) == "invalid-world-asset";
+};
+
+test encoded_archive_cannot_exceed_its_reader_budget {
+    let valid: ProjectAsset = fixtureAsset();
+    let path: String = "sprites/";
+    foreach i in 0..1020 { path = path + "\"\"\"\""; };
+    let files: List<ProjectAsset> = [
+        ProjectAsset { path: path + "a", sha256: valid.sha256, size: valid.size },
+        ProjectAsset { path: path + "b", sha256: valid.sha256, size: valid.size }
+    ];
+    expect unwrap_err(saveWorld(archiveAssets(files), 1)) == "world-save-limit";
+    // Raw identity fields fit the limit. JSON escaping takes the final bytes over it.
+    let one: List<ProjectAsset> = [files[0]];
+    expect unwrap_err(saveWorld(archiveAssets(one), 1)) == "world-save-limit";
+};
+
+test recovery_preserves_the_specific_failure_when_neither_generation_loads {
+    let good: String = unwrap(saveWorld(fixtureArchive(1), 1));
+    let missing: String = "missing-world-asset: sprites/car.rgba";
+    expect unwrap_err(recoverWorld(good, "", [])) == missing;
+    expect unwrap_err(recoverWorld(good, "broken", [])) == missing;
+    expect unwrap_err(recoverWorld("broken", good, [])) == missing;
+    let future: String = "[2,2,\"\",0,1,[true,true,true,true,true,true,true,true],[]]";
+    expect unwrap_err(recoverWorld(future, "broken", [])) == "unsupported-world-version";
+};
