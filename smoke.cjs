@@ -2642,7 +2642,8 @@ async function debugBreakpoints(page) {
         undefined,
         { timeout: 5000 }
     );
-    assert(await terminator.locator('.breakGutter').isVisible());
+    assert(await terminator.locator('.piece .breakGutter').isVisible());
+    assert.equal(await terminator.locator('.breakGutter:visible').count(), 1);
 
     // The graph projection marks the block that owns the breakpoint.
     await click('viewGraph');
@@ -2826,11 +2827,23 @@ async function workspacePanels(page) {
     console.log('Passed themed Developer panels, program retention, workspace and native zoom');
 }
 
+async function compose(page, name, fields = {}) {
+    const trigger = await page.isVisible('#pickEmptyBlock') ? '#pickEmptyBlock' : '#pickAppendBlock';
+    await page.tap(trigger);
+    await page.locator('.blockPickerResults').getByText(name, { exact: true }).tap();
+    for (const [field, value] of Object.entries(fields)) {
+        const input = page.locator('#compose' + field);
+        if (field === 'Number') await input.fill(String(value));
+        else await input.selectOption(String(value));
+    }
+    await page.tap('#placeBlock');
+}
+
 async function componentThemes(page) {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.setViewportSize({ width: 390, height: 844 });
     await freshPage(page);
-    await page.locator('#op11').tap();
+    await compose(page, 'MOV');
 
     const academy = page.locator('main.workbench');
     assert.equal((await academy.boundingBox()).width, 390);
@@ -2870,26 +2883,26 @@ async function componentThemes(page) {
     for (const [value, selector] of palettes) {
         await theme.selectOption(value);
         await page.locator(selector).waitFor();
-        await checkContrast(['.academyAssignment', '#step', '#academyR0', '#op11', '.row .moveBlock', '#download']);
-        assert.deepEqual(await colors('#op11'), await colors('.row .moveBlock'));
+        await checkContrast(['.academyAssignment', '#step', '#academyR0', '#pickAppendBlock', '#placeBlock', '.row .guideEdit.moveBlock', '#download']);
+        assert.deepEqual(await colors('#op11'), await colors('.row .guideEdit.moveBlock'));
     }
 
     await page.setViewportSize({ width: 1280, height: 900 });
     assert.equal((await academy.boundingBox()).width, 1180);
     await page.locator('#dev').click();
     await page.locator('#add').click();
-    await page.locator('.row .mathBlock').waitFor();
+    await page.locator('.row .piece.mathBlock').waitFor();
     const surfaces = new Set();
     for (const [value, selector] of palettes) {
         await theme.selectOption(value);
         await page.locator(selector).waitFor();
         await checkContrast([
-            '#op11', '#op12', '#op64 b', '#mov span', '.row .mathBlock', '#workspaceAll',
+            '#op11', '#op12', '#op64 b', '#mov span', '.row .piece.mathBlock', '#workspaceAll',
             '.debugBarHead strong', '#wideBits', '#carryFlag', '.inspectGuestBtn b',
             '.inspectByteCell b', '.stackRowMain b', '.layoutTypeBtn b', '.libPkgTitle',
             '.projectIO summary', '#source',
         ]);
-        assert.deepEqual(await colors('#op12'), await colors('.row .mathBlock'));
+        assert.deepEqual(await colors('#op12'), await colors('.row .piece.mathBlock'));
         assert.notDeepEqual(await colors('#op11'), await colors('#op12'));
         surfaces.add((await colors('.debugBar'))[1]);
     }
@@ -2904,7 +2917,7 @@ async function blockPicker(page) {
     const panel = page.locator('#blockPicker');
     const query = page.locator('#blockPickerQuery');
     const result = name => panel.getByRole('button', { name });
-    await page.fill('#imm', '6');
+    assert(!(await page.isVisible('#blocksPanel')));
     await page.locator('#pickEmptyBlock').tap();
     await panel.waitFor();
     assert(await query.evaluate(el => document.activeElement === el));
@@ -2913,15 +2926,42 @@ async function blockPicker(page) {
     await panel.getByText('No matching blocks.').waitFor();
     await query.fill('  load literal  ');
     await result(/^MOV/).tap();
+    assert(!(await page.isVisible('#composeA')));
+    for (const width of [320, 390]) {
+        await page.setViewportSize({ width, height: 844 });
+        assert(await panel.evaluate(el => el.scrollWidth <= el.clientWidth));
+        const box = await page.locator('#placeBlock').boundingBox();
+        assert(box && box.y + box.height <= 844 && box.x + box.width <= width);
+    }
+    await page.fill('#composeNumber', '6');
+    assert.equal(await page.innerText('#composePreview'), 'mov r0, 6');
+    assert.equal(await page.locator('.row:visible').count(), 0);
+    await page.keyboard.press('Escape');
+    await compose(page, 'MOV', { Number: 6 });
+    await page.tap('.guideInsert');
+    assert.equal(await query.inputValue(), '');
+    await result(/^MOV/).tap();
+    assert.equal(await page.inputValue('#composeNumber'), '0');
+    await page.fill('#composeNumber', '7');
+    await page.tap('#placeBlock');
+    assert.deepEqual(await page.locator('.row:visible .guideEdit code').allTextContents(), ['mov r0, 7', 'mov r0, 6']);
+    await page.tap('#undo');
+    assert(!(await page.isVisible('.row .piece')));
+    await page.locator('.guideEdit').press('Enter');
+    assert.equal(await page.inputValue('#composeNumber'), '6');
+    await page.fill('#composeNumber', '33');
+    await page.tap('#closeBlockPicker');
     await panel.waitFor({ state: 'hidden' });
     await page.waitForFunction(() => document.querySelector('#source')?.textContent.includes('mov r0, 6'));
 
     await page.locator('#dev').click();
+    assert(!(await page.isVisible('.guideEdit')));
     await page.locator('.row .piece').first().click();
     await page.locator('#pickAppendBlock').tap();
     await query.fill('subtract');
     await result(/^SUB/).focus();
     await page.keyboard.press('Enter');
+    await page.click('#placeBlock');
     await panel.waitFor({ state: 'hidden' });
     assert.match(await page.locator('#source').textContent(), /mov r0, 6\s+sub r0, r0, r0/);
 
@@ -2936,6 +2976,7 @@ async function blockPicker(page) {
     await page.locator('#pickEmptyBlock').click();
     await query.fill('bitwise');
     await result(/^XOR/).click();
+    await page.click('#placeBlock');
     await page.waitForFunction(() => document.querySelector('#source')?.textContent.includes('xor r0, r0, r0'));
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     console.log('Passed portrait and desktop block picker filtering, append, focus, and Escape');
@@ -2945,7 +2986,7 @@ async function academyFirstActions(page) {
     await page.setViewportSize({ width: 390, height: 844 });
     await freshPage(page);
     const tap = id => page.locator('#' + id).tap();
-    const lines = () => page.locator('.row:visible .piece code').allTextContents();
+    const lines = () => page.locator('.row:visible .guideEdit code').allTextContents();
     const ids = () => page.locator('.row:visible .rowId').allTextContents();
     const registers = async (r0, r1) => {
         assert.equal(await page.innerText('#academyR0'), String(r0));
@@ -2963,14 +3004,14 @@ async function academyFirstActions(page) {
     await page.locator('#fieldManual summary').tap();
     assert.match(await page.innerText('#fieldManual'), /MOV/);
     await page.locator('#fieldManual summary').tap();
-    await tap('op11');
+    await compose(page, 'MOV');
     assert.deepEqual(await lines(), ['mov r0, 0']);
     await tap('checkAcademy');
     assert.equal(await page.innerText('#academyStars'), '☆☆☆');
     assert(!(await page.isVisible('#nextPractice')));
-    await pieceAt(page, 1).tap();
-    await page.fill('#editNumber', '6');
-    await tap('applyEdit');
+    await page.locator('.guideEdit').first().tap();
+    await page.fill('#composeNumber', '6');
+    await tap('placeBlock');
     await tap('step');
     await registers(6, 0);
     assert(await page.locator('#academyR0').locator('..').evaluate(el => el.classList.contains('written')));
@@ -2983,9 +3024,7 @@ async function academyFirstActions(page) {
     await tap('checkPractice');
     assert.match(await page.innerText('#practiceMessage'), /needs two blocks/);
     assert(!(await page.isVisible('#continuePractice')));
-    await page.selectOption('#dst', '1');
-    await page.fill('#imm', '9');
-    await tap('op11');
+    await compose(page, 'MOV', { Dst: 1, Number: 9 });
     const loads = ['mov r0, 6', 'mov r1, 9'];
     assert.deepEqual(await lines(), loads);
     await tap('step');
@@ -2996,12 +3035,10 @@ async function academyFirstActions(page) {
 
     assert.match(await page.innerText('#practicePrompt'), /sum of r0 and r1/);
     assert.deepEqual(await lines(), loads);
-    assert(await page.isVisible('#op11'));
-    assert(await page.isVisible('#op12'));
-    await page.selectOption('#dst', '0');
-    await page.selectOption('#lhs', '0');
-    await page.selectOption('#rhs', '1');
-    await tap('op12');
+    await tap('pickAppendBlock');
+    assert.deepEqual(await page.locator('.blockPickerResults strong').allTextContents(), ['MOV', 'ADD']);
+    await tap('closeBlockPicker');
+    await compose(page, 'ADD', { B: 1 });
     const add = 'add r0, r0, r1';
     assert.deepEqual(await lines(), [...loads, add]);
     const originalIds = await ids();
@@ -3018,7 +3055,8 @@ async function academyFirstActions(page) {
     await tap('checkPractice');
     assert.match(await page.innerText('#practiceMessage'), /r0=15, r1=9.*r0=11, r1=7/);
     assert(!(await page.isVisible('#continuePractice')));
-    await pieceAt(page, 1).tap();
+    await page.locator('.guideEdit').first().tap();
+    await tap('closeBlockPicker');
     await tap('delete');
     await tap('dev');
     assert.deepEqual(await ids(), originalIds.slice(1));
@@ -3029,7 +3067,8 @@ async function academyFirstActions(page) {
     assert.match(await page.innerText('#practicePrompt'), /any two starting numbers/);
     await registers(4, 7);
     for (let i = 0; i < 2; i++) {
-        await pieceAt(page, 1).tap();
+        await page.locator('.guideEdit').first().tap();
+        await tap('closeBlockPicker');
         await tap('delete');
     }
     assert.deepEqual(await ids(), originalIds.slice(2));
@@ -3050,9 +3089,18 @@ async function academyFirstActions(page) {
     await page.locator('#fieldManual summary').tap();
     await tap('run');
     await registers(10, 4);
-    await pieceAt(page, 1).tap();
-    await tap('editB');
-    await tap('applyEdit');
+    await page.locator('.guideEdit').first().tap();
+    assert.equal(await page.inputValue('#composeB'), '1');
+    await page.getByRole('button', { name: 'Change instruction' }).click();
+    await page.locator('.blockPickerResults').getByText('SUB', { exact: true }).click();
+    await tap('placeBlock');
+    assert.deepEqual(await lines(), ['sub r0, r0, r1']);
+    assert.deepEqual(await ids(), originalIds.slice(2));
+    await tap('undo');
+    assert.deepEqual(await lines(), [add]);
+    await page.locator('.guideEdit').first().tap();
+    await page.selectOption('#composeB', '0');
+    await tap('placeBlock');
     await tap('run');
     await registers(12, 4);
     await page.locator('.fixtureBtn').nth(1).tap();
@@ -3068,8 +3116,8 @@ async function academyWorkbench(page) {
     await page.setViewportSize({ width: 390, height: 844 });
     await freshPage(page);
     const main = page.locator('main');
-    const mov = page.locator('#op11');
-    const literal = page.locator('#editNumber');
+    const mov = page.locator('#pickEmptyBlock');
+    const literal = page.locator('#composeNumber');
     const theme = page.locator('#workbenchTheme');
     const academyTitle = page.locator('.academyContent h1');
     const waitTheme = className => page.waitForFunction(
@@ -3079,7 +3127,7 @@ async function academyWorkbench(page) {
     await waitTheme('workbench');
     for (const width of [320, 390, 1280]) {
         await page.setViewportSize({ width, height: 844 });
-        for (const id of ['op11', 'pickEmptyBlock', 'step']) {
+        for (const id of ['pickEmptyBlock', 'step']) {
             const box = await page.locator('#' + id).boundingBox();
             assert(box && box.y >= 0 && box.y + box.height <= 844, id + ' outside first screen at ' + width);
         }
@@ -3091,18 +3139,16 @@ async function academyWorkbench(page) {
     assert(await page.locator('#drop').isVisible());
     await mov.focus();
     assert(await mov.evaluate(el => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle !== 'none'));
-    await page.selectOption('#dst', '1');
-    await page.fill('#imm', '8');
-    await mov.tap();
+    await compose(page, 'MOV', { Dst: 1, Number: 8 });
     await page.waitForFunction(() => document.querySelector('#source')?.textContent.includes('mov r1, 8'));
     assert.equal(await page.locator('#academyR0').textContent(), '0');
-    await pieceAt(page, 1).tap();
+    await page.locator('.guideEdit').first().tap();
     await literal.fill('65536');
-    await page.tap('#applyEdit');
-    assert.match(await page.innerText('.operandPanel [role=alert]'), /65535/);
+    assert(!(await page.isVisible('#placeBlock')));
+    assert.match(await page.innerText('.composeOutput [role=alert]'), /65535/);
     assert.match(await page.locator('#source').textContent(), /mov r1, 8/);
     await literal.fill('9');
-    await page.tap('#applyEdit');
+    await page.tap('#placeBlock');
     await page.waitForFunction(() => document.querySelector('#source')?.textContent.includes('mov r1, 9'));
     await page.tap('#step');
     await page.waitForFunction(() => document.querySelector('#academyR1')?.textContent.trim() === '9');
@@ -3130,9 +3176,10 @@ async function academyWorkbench(page) {
     assert.equal(await theme.inputValue(), '2');
     assert.match(await academyTitle.textContent(), /Put 6 in r0/);
     await page.waitForFunction(() => document.querySelector('#source')?.textContent.includes('mov r1, 9'));
-    await pieceAt(page, 1).tap();
-    assert.match(await page.innerText('#editDst'), /r1/);
+    await page.locator('.guideEdit').first().tap();
+    assert.equal(await page.inputValue('#composeDst'), '1');
     assert.equal(await literal.inputValue(), '9');
+    await page.tap('#closeBlockPicker');
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await theme.selectOption('1');
@@ -3267,8 +3314,7 @@ async function academyCampaign(page) {
 
     // MOV is the only Academy block at first. Fixture input drives Step.
     assert(!(await page.locator('#op12').isVisible()));
-    await page.fill('#imm', '6');
-    await click('op11');
+    await compose(page, 'MOV', { Number: 6 });
     await page.waitForFunction(() => (document.querySelector('.saveStrip')?.textContent || '').includes('Saved'), undefined, { timeout: 15000 });
     await waitValue(0);
     await click('step');
@@ -3302,12 +3348,8 @@ async function academyCampaign(page) {
     await waitInput('r0=6');
     await waitValue(6);
     await click('clear');
-    await select('dst', 0);
-    await page.fill('#imm', '6');
-    await click('op11');
-    await select('lhs', 0);
-    await select('rhs', 0);
-    await click('op12');
+    await compose(page, 'MOV', { Number: 6 });
+    await compose(page, 'ADD', { B: 0 });
     await click('checkAcademy');
     await waitStars('☆☆☆');
     await page.waitForFunction(
@@ -3350,10 +3392,7 @@ async function academyCampaign(page) {
     await waitNotice('Reopened attempt #1');
     assert.match(await text('#source'), /and r1, r1, r1/);
     await click('clear');
-    await select('dst', 0);
-    await select('lhs', 0);
-    await select('rhs', 0);
-    await click('op12');
+    await compose(page, 'ADD', { B: 0 });
     await click('checkAcademy');
     await waitStars('★★★');
     await waitBest('Best: ★★★');
@@ -3385,16 +3424,13 @@ async function academyCampaign(page) {
     assert(!(await page.locator('#add').isVisible()));
     assert(!(await page.locator('#op64').isVisible()));
     assert(!(await page.locator('#preset255x8').isVisible()));
-    // Repair the ADD carried over from Double, then verify the library can build it too.
-    await pieceAt(page, 1).tap();
-    await click('editB');
-    await click('applyEdit');
+    // Repair the ADD carried over from Double, then verify the composer can build it too.
+    await page.locator('.guideEdit').first().tap();
+    await page.selectOption('#composeB', '1');
+    await click('placeBlock');
     assert.match(await text('#source'), /add r0, r0, r1/);
     await click('clear');
-    await select('dst', 0);
-    await select('lhs', 0);
-    await select('rhs', 1);
-    await click('op12');
+    await compose(page, 'ADD', { B: 1 });
     assert.match(await text('#source'), /add r0, r0, r1/);
     assert.equal(await page.locator('.attemptBtn').count(), 0);
     await click('step');

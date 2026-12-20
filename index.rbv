@@ -639,6 +639,22 @@ let debug_status_text: String = "Ready";
 let debug_notice: String = "";
 
 let query: String = "";
+let composeCmd: Int = 0;
+let composeDst: Int = 0;
+let composeA: Int = 0;
+let composeB: Int = 0;
+let composeRevision: Int = 0;
+let composeId: String = "";
+let composeName: String = "";
+let composeNumber: String = "";
+let composeTitle: String = "";
+let composeHelp: String = "";
+let composeError: String = "";
+let composePreview: String = "";
+let composeEffect: String = "";
+let composeReplace: Bool = false;
+let composeReadA: Bool = false;
+let composeReadB: Bool = false;
 let blockQuery: String = "";
 let block_choices: List<BlockChoice> = [];
 let blockQueryEmpty: Bool = false;
@@ -3276,16 +3292,21 @@ defn controlKind(command: Int) -> Int {
 };
 
 defn controlInstruction(document: Document, command: Int) -> Instruction {
+    let name: String = match command == 60 { true => labelDraft, _ => targetDraft };
+    term flowBlock(document, command, name, left, right);
+};
+
+defn flowBlock(document: Document, command: Int, name: String, a: Int, b: Int) -> Instruction {
     let body: Body = entryBodyOf(document);
     let kind: Int = controlKind(command);
     let symbol: String = "";
-    when command == 60 { symbol = labelDraft; };
-    when command >= 61 { symbol = labelIdForName(body, targetDraft); };
+    when command == 60 { symbol = name; };
+    when command >= 61 { symbol = labelIdForName(body, name); };
     let lhs: Int = 0;
     let rhs: Int = 0;
     when kind >= 13 && kind <= 22 {
-        lhs = left;
-        rhs = right;
+        lhs = a;
+        rhs = b;
     };
     term Instruction {
         id: "", kind: kind, dst: 0, lhs: lhs, rhs: rhs, literal: 0,
@@ -3587,16 +3608,167 @@ txn filter_blocks(text: String) [true][blockQuery == text] {
     term;
 };
 
-txn open_block_picker [true][slot == 0] {
-    choose_position(0, 0);
-    filter_blocks(blockQuery);
+defn composeAllowed(cmd: Int) -> Bool {
+    when mode == 0 && academyIndex <= 3 { term academyBlockAvailable(cmd, academyIndex); };
+    when cmd == 28 { term mode == 1 && armVisible; };
+    when cmd == 18 { term mode == 1 && rvVisible; };
+    term (cmd >= 11 && cmd <= 17) || (cmd >= 60 && cmd <= 71);
+};
+
+defn draftInstruction() -> Instruction {
+    when composeCmd >= 60 {
+        term flowBlock(documents[0], composeCmd, composeName, composeA, composeB);
+    };
+    let op: Int = operandOp(composeCmd, composeDst, composeA, composeB, parse_literal(composeNumber));
+    term instructionFromOp(op, "");
+};
+
+defn draftProblem() -> String {
+    when symbolic { term "Clear the symbolic sample first."; };
+    when composeRevision != documentRevision()
+        || (composeId != "" && slotOfId(documents[0], composeId) == 0) {
+        term "The program changed. Reopen this block.";
+    };
+    when composeReplace {
+        let old: Instruction = instructionById(documents[0], composeId);
+        when old.overrideMask != 0 || old.authored != "" || old.kind > 7 {
+            term "Use Developer to edit this custom block.";
+        };
+    };
+    when !composeReplace && !withinInstructionLimit(count, 1) { term "Instruction limit reached · 512 maximum."; };
+    when !composeAllowed(composeCmd) { term "Choose an available instruction."; };
+    when composeCmd == 11 && parse_literal(composeNumber) < 0 { term "Enter a whole number from 0 to 65535."; };
+    when composeCmd == 60 {
+        when !validLabelName(composeName) { term "Use 1–32 letters, digits or underscores."; };
+        when labelIdForName(entryBodyOf(documents[0]), composeName) != "" { term "That label already exists."; };
+    };
+    when composeCmd > 60 && labelIdForName(entryBodyOf(documents[0]), composeName) == "" {
+        term "Enter the name of an existing label.";
+    };
+    term "";
+};
+
+defn draftEffect() -> String {
+    let dst: String = "r" + to_string(composeDst) + " ← ";
+    let a: String = "r" + to_string(composeA);
+    let b: String = "r" + to_string(composeB);
+    term match composeCmd {
+        11 => dst + to_string(parse_literal(composeNumber)),
+        12 => dst + a + " + " + b,
+        13 => dst + a + " − " + b,
+        14 => dst + a + " AND " + b,
+        15 => dst + a + " OR " + b,
+        16 => dst + a + " XOR " + b,
+        17 => dst + "sign-extend the low 16 bits of " + a,
+        18 => dst + a + " × 2 · RV64 SLLI",
+        28 => dst + a + " × 2 · AArch64 LSL",
+        _ => composeHelp,
+    };
+};
+
+txn preview_block [true][composeCmd >= 0] {
+    composeError = "";
+    when composeCmd > 0 { composeError = draftProblem(); };
+    composePreview = "";
+    composeEffect = "";
+    when composeCmd > 0 && composeError == "" {
+        composePreview = instructionLine(documents[0], draftInstruction());
+        composeEffect = draftEffect();
+    };
     term;
 };
 
-txn insert_block_choice(command: Int) [true][count >= 0] {
+txn compose_dst(n: Int) [true][composeDst == n] { composeDst = n; preview_block(); term; };
+txn compose_a(n: Int) [true][composeA == n] { composeA = n; preview_block(); term; };
+txn compose_b(n: Int) [true][composeB == n] { composeB = n; preview_block(); term; };
+txn compose_number(text: String) [true][composeNumber == text] { composeNumber = text; preview_block(); term; };
+txn compose_name(text: String) [true][composeName == text] { composeName = text; preview_block(); term; };
+
+txn choose_block(cmd: Int) [true][composeCmd >= 0] {
+    composeCmd = cmd;
+    when cmd == 0 && blockQuery != "" { filter_blocks(""); };
+    composeTitle = "Add a block";
+    when composeReplace { composeTitle = "Replace block"; };
+    when composeId != "" && !composeReplace { composeTitle = "Insert before block"; };
+    let choices: List<BlockChoice> = searchableBlocks();
+    foreach choice in choices {
+        when choice.command == cmd {
+            composeTitle = choice.label;
+            composeHelp = choice.help;
+        };
+    };
+    composeReadA = (cmd >= 12 && cmd <= 18) || cmd == 28 || cmd >= 62;
+    composeReadB = (cmd >= 12 && cmd <= 16) || cmd >= 62;
+    preview_block();
+    term;
+};
+
+txn begin_block(n: Int, replace: Bool) [true][composeCmd >= 0] {
+    filter_blocks("");
+    composeRevision = documentRevision();
+    composeId = "";
+    composeReplace = replace;
+    when n > 0 { composeId = instructionIdAt(documents[0], n); };
+    composeCmd = 0;
+    let pos: Int = match replace { true => n, _ => 0 };
+    compose_dst(instructionDstAt(documents[0], pos));
+    compose_a(instructionLhsAt(documents[0], pos));
+    compose_b(instructionRhsAt(documents[0], pos));
+    compose_number(to_string(instructionLiteralAt(documents[0], pos)));
+    compose_name("");
+    select_value("composeDst", to_string(composeDst));
+    select_value("composeA", to_string(composeA));
+    select_value("composeB", to_string(composeB));
+    let cmd: Int = 0;
+    when replace {
+        let kind: Int = instructionKindAt(documents[0], n);
+        when kind >= 1 && kind <= 7 && composeAllowed(kind + 10) { cmd = kind + 10; };
+    };
+    choose_block(cmd);
+    term;
+};
+
+txn compose_row(n: Int) [true][slot >= 0] {
+    choose_position(n, 0);
+    begin_block(n, true);
+    term;
+};
+txn compose_seam(n: Int) [true][slot >= 0] {
+    choose_position(n, 1);
+    begin_block(n, false);
+    term;
+};
+
+// A native form reset restores the current value attributes after a light dismissal.
+txn reset_fields(done: Int) [true][composeCmd >= 0] {
+    preview_block();
+    term;
+};
+
+txn open_block_picker [true][slot == 0] {
     choose_position(0, 0);
-    when mode == 1 || academyIndex > 3 || academyBlockAvailable(command, academyIndex) {
-        edit(command);
+    begin_block(0, false);
+    term;
+};
+
+txn place_block [true][count >= 0] {
+    preview_block();
+    when composeCmd > 0 && composeError == "" {
+        let instruction: Instruction = draftInstruction();
+        when {
+            composeReplace => {
+                let command: EditCommand = dispatch(ReplaceAt(ReplaceGesture {
+                    bodyId: documents[0].entryBodyId, instructionId: composeId, instruction: instruction,
+                }));
+                commit_change(command, "", 0);
+            },
+            _ => {
+                let command: EditCommand = dispatch(InsertAt(InsertGesture {
+                    bodyId: documents[0].entryBodyId, beforeId: composeId, instruction: instruction,
+                }));
+                commit_change(command, "", 0);
+            },
+        };
     };
     term;
 };
@@ -3830,6 +4002,29 @@ defn toggle_shift(old: Int, flag: Int) -> Int {
 // Convert a palette/tray command to a validated operation encoding using the
 // current operand strip. Return 0 when the operands are invalid or a call has
 // no definition yet; drag/drop uses this snapshot, click runs the same check.
+defn operandOp(command: Int, dst: Int, a: Int, b: Int, imm: Int) -> Int {
+    let op: Int = 0;
+    let kind: Int = command - 10;
+    let profile: Int = 0;
+    when command == 18 { kind = 8; profile = 2; };
+    when command == 28 { kind = 8; profile = 1; };
+    op = block(kind, dst, a, b, imm);
+    when command == 18 { op = block(8, dst, a, a, 0) + 10000; };
+    when command == 28 { op = block(8, dst, a, a, 0) + 20000; };
+    let literalValue: Int = 0;
+    when command == 11 { literalValue = imm; };
+    let rhsValue: Int = b;
+    when command == 18 || command == 28 { rhsValue = a; };
+    let opSpec: OpSpec = lookupByKind(kind, profile);
+    let args: OpArgs = OpArgs {
+        dst: dst, lhs: a, rhs: rhsValue, literal: literalValue,
+        overrideMask: overrides(op), supplied: opSpec.arity, profile: profile,
+    };
+    let errors: List<Diagnostic> = validate(opSpec, args);
+    when errors::Length > 0 { op = 0; };
+    term op;
+};
+
 defn paletteOp(command: Int) -> Int {
     let imm: Int = parse_literal(literal);
     let op: Int = 0;
@@ -3837,24 +4032,7 @@ defn paletteOp(command: Int) -> Int {
     when command == 2 { op = 2; };
     when command == 3 { op = block(1, 0, 0, 0, 9); };
     when (command >= 11 && command <= 18) || command == 28 {
-        let kind: Int = command - 10;
-        let profile: Int = 0;
-        when command == 18 { kind = 8; profile = 2; };
-        when command == 28 { kind = 8; profile = 1; };
-        op = block(kind, destination, left, right, imm);
-        when command == 18 { op = block(8, destination, left, left, 0) + 10000; };
-        when command == 28 { op = block(8, destination, left, left, 0) + 20000; };
-        let literalValue: Int = 0;
-        when command == 11 { literalValue = imm; };
-        let rhsValue: Int = right;
-        when command == 18 || command == 28 { rhsValue = left; };
-        let opSpec: OpSpec = lookupByKind(kind, profile);
-        let args: OpArgs = OpArgs {
-            dst: destination, lhs: left, rhs: rhsValue, literal: literalValue,
-            overrideMask: overrides(op), supplied: opSpec.arity, profile: profile,
-        };
-        let errors: List<Diagnostic> = validate(opSpec, args);
-        when errors::Length > 0 { op = 0; };
+        op = operandOp(command, destination, left, right, imm);
     };
     when command == 45 && bodySize > 0 {
         let definition: Definition = findDefinitionById(
@@ -7370,7 +7548,7 @@ hold true { reside; };
 <div class="academyContent" b-show="mode == 0">
 <div class="eyebrow" b-text="academyEyebrow"></div>
 <h1 class="academyAssignment" b-text="academyTitle"></h1>
-<p class="academyPrompt" b-show="practiceStep == 0 && academyIndex == 0">A register holds a number. Set the number, then tap MOV or drag it onto the track. Step runs one block. Leave r1 unchanged.</p>
+<p class="academyPrompt" b-show="practiceStep == 0 && academyIndex == 0">A register holds a number. Tap Add a block, choose MOV, then pick where to put the number. Step runs one block. Leave r1 unchanged.</p>
 <p class="academyPrompt" b-show="academyIndex > 0" b-text="academyPrompt"></p>
 <p id="practicePrompt" class="academyPrompt" b-show="practiceStep > 0" b-text="practicePrompt"></p>
 <p class="academyHint" b-show="academyIndex > 2" b-text="academyHint"></p>
@@ -7608,7 +7786,9 @@ hold true { reside; };
 <div class="row" b-class="{ 'next': row.nextRow, 'selectedRow': row.selected }">
 <span class="rowId" hidden b-text="row.id"></span>
 <small class="rowNo" b-text="row.n"></small>
+<button type="button" class="guideInsert" aria-label="Insert before block" popovertarget="blockPicker" b-on:click="compose_seam(row.n)">+</button>
 <button class="seam" aria-label="Insert before block" b-on:pointerup="drop_before(row.n)" b-on:click="select_seam(row.n)">+</button>
+<button type="button" class="guideEdit" popovertarget="blockPicker" b-class="{ 'moveBlock': row.color == 1, 'mathBlock': row.color == 2, 'userBlock': row.color == 3, 'breakpointRow': row.breakpoint }" b-on:pointerdown="drag_row(row.n)" b-on:pointerup="drop_on_row(row.n)" b-on:click="compose_row(row.n)"><span class="breakGutter" b-show="row.breakpoint" aria-label="Breakpoint set">●</span><code b-text="row.line"></code></button>
 <button type="reset" form="numberForm" class="piece" b-class="{ 'moveBlock': row.color == 1, 'mathBlock': row.color == 2, 'userBlock': row.color == 3, 'breakpointRow': row.breakpoint }" b-on:pointerdown="drag_row(row.n)" b-on:pointerup="drop_on_row(row.n)" b-on:click="select_row(row.n)"><span class="breakGutter" b-show="row.breakpoint" aria-label="Breakpoint set">●</span><code b-text="row.line"></code></button>
 <button class="native targetCell armOverride" b-show="row.showArm" b-class="{ 'chosen': row.lslOn, 'canShift': row.canShift }" b-on:click="toggle_arm(row.n)" b-text="row.arm"></button>
 <button class="native targetCell rvOverride" b-show="row.showRv" b-class="{ 'chosen': row.slliOn, 'canShift': row.canShift }" b-on:click="toggle_rv(row.n)" b-text="row.rv"></button>
@@ -8170,16 +8350,39 @@ hold true { reside; };
 </article>
 </aside>
 </div>
-<section id="blockPicker" class="blockPicker" popover="auto" aria-labelledby="blockPickerTitle">
+<section id="blockPicker" class="blockPicker" popover="auto" role="dialog" b-on:beforetoggle="reset_fields(document.getElementById('draftFields').reset() || 0)" aria-labelledby="blockPickerTitle">
 <div class="blockPickerHead">
-<h2 id="blockPickerTitle">Add a block</h2>
-<button id="closeBlockPicker" type="button" popovertarget="blockPicker" popovertargetaction="hide">Close</button>
+<h2 id="blockPickerTitle" b-text="composeTitle">Add a block</h2>
+<button id="closeBlockPicker" type="button" popovertarget="blockPicker" popovertargetaction="hide">Cancel</button>
 </div>
-<input id="blockPickerQuery" type="text" inputmode="search" aria-label="Find a block" placeholder="Find a block · e.g. ADD" autofocus b-bind:value="blockQuery" />
+<div b-show="composeCmd == 0">
+<input form="draftFields" id="blockPickerQuery" type="text" inputmode="search" aria-label="Find a block" placeholder="Find a block · e.g. ADD" autofocus b-bind:value="blockQuery" />
 <p role="status" b-show="blockQueryEmpty">No matching blocks.</p>
 <div class="blockPickerResults" aria-label="Matching blocks">
 <div b-each:choice="block_choices" b-key="choice.id">
-<button type="button" popovertarget="blockPicker" popovertargetaction="hide" b-on:click="insert_block_choice(choice.command)"><strong b-text="choice.label"></strong><span b-text="choice.help"></span></button>
+<button type="button" b-on:click="choose_block(choice.command)"><strong b-text="choice.label"></strong><span b-text="choice.help"></span></button>
+</div>
+</div>
+</div>
+<div b-show="composeCmd > 0">
+<p b-text="composeHelp"></p>
+<div class="composeFields">
+<label b-show="composeCmd < 60">Write to<select id="composeDst" b-bind:value="composeDst"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option></select></label>
+<label b-show="composeReadA">Read A<select id="composeA" b-bind:value="composeA"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option></select></label>
+<label b-show="composeReadB">Read B<select id="composeB" b-bind:value="composeB"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option></select></label>
+<form id="draftFields">
+<label b-show="composeCmd == 11">Number<input id="composeNumber" type="text" inputmode="numeric" b-attr="value: composeNumber" b-bind:value="composeNumber" /></label>
+<label b-show="composeCmd >= 60"><span b-show="composeCmd == 60">Label name</span><span b-show="composeCmd > 60">Target label</span><input id="composeName" type="text" b-attr="value: composeName" b-bind:value="composeName" /></label>
+</form>
+</div>
+<div class="composeOutput" aria-live="polite">
+<code id="composePreview" b-text="composePreview"></code>
+<span b-text="composeEffect"></span>
+<strong role="alert" b-text="composeError"></strong>
+</div>
+<div class="composeActions">
+<button type="reset" form="draftFields" b-on:click="choose_block(0)">Change instruction</button>
+<button type="button" id="placeBlock" b-show="composeError == ''" popovertarget="blockPicker" popovertargetaction="hide" b-on:click="place_block"><span b-show="composeReplace">Apply</span><span b-hide="composeReplace">Place block</span></button>
 </div>
 </div>
 </section>
@@ -8442,7 +8645,7 @@ summary{font:650 17px var(--editorial);cursor:pointer}
 .library label,.custom small{color:var(--soft-ink);font-size:12px}
 .operands label>*{margin-top:4px}
 .palette button,#call,.definitionCall{width:100%;justify-content:space-between;font:700 14px var(--mono);border:1px solid var(--block-edge,var(--flow));color:var(--block-ink,var(--flow));background:var(--block-fill,var(--flow-wash));padding:11px 12px;cursor:grab;user-select:none;position:relative;margin:0 0 10px}
-.palette button:after,.entry:after,.piece:after{content:"";position:absolute;background:inherit;width:26px;height:7px;bottom:-6px;left:22px;border-radius:0 0 5px 5px;border-bottom:1px solid var(--block-edge,var(--flow));z-index:1}
+.palette button:after,.entry:after,.piece:after,.guideEdit:after{content:"";position:absolute;background:inherit;width:26px;height:7px;bottom:-6px;left:22px;border-radius:0 0 5px 5px;border-bottom:1px solid var(--block-edge,var(--flow));z-index:1}
 .palette span{font:13px system-ui;color:var(--block-ink,var(--flow))}
 #mov,#nine,#op11,.moveBlock{--block-fill:var(--signal-wash);--block-ink:var(--signal);--block-edge:var(--signal)}
 #add,#op12,#op13,.mathBlock{--block-fill:var(--wash);--block-ink:var(--mark);--block-edge:var(--mark)}
@@ -9200,7 +9403,7 @@ main button:disabled{opacity:.55;cursor:default}
 .workbench.academy-programming .row{position:relative;min-height:72px;gap:6px}
 .workbench.academy-programming .rowNo{left:-32px}
 .workbench.academy-programming .row>.seam{display:inline-flex;min-height:40px;padding:0 8px;color:var(--signal)}
-.workbench.academy-programming .row>.piece{
+.workbench.academy-programming .row>:is(.piece,.guideEdit){
     pointer-events:auto;justify-content:start;flex:1;min-height:44px;padding:4px 8px;
     background:var(--block-fill,var(--flow-wash));color:var(--block-ink,var(--flow));
     border:1px solid var(--block-edge,var(--flow));border-radius:4px;
@@ -9265,7 +9468,7 @@ main button:disabled{opacity:.55;cursor:default}
     .workbench .grid>.library{grid-column:1/-1}
 }
 @media(max-width:740px){
-    .blockPicker{margin:auto auto 12px;max-height:62dvh}
+    .blockPicker{margin:auto auto 12px;max-height:85dvh}
     .blockPickerResults{max-height:36dvh}
 }
 
@@ -9368,13 +9571,18 @@ main :is(button,input,select,textarea,summary,a):focus-visible{outline:2px solid
 .workbench.guided-job .fixtureStrip{order:-1}
 .workbench.guided-job .academyResult:has(#academyNotice:empty){display:none}
 .workbench.guided-job .academyResult :is(#academyFailure,#academyNotice){font:14px/1.4 system-ui}
-.workbench.guided-job .library summary{font:700 17px var(--editorial)}
-.workbench.guided-job .operands label{font:600 13px system-ui}
-.workbench.guided-job .operands :is(input,select){display:block;font:16px var(--mono);min-height:40px;padding:4px 6px;width:100%}
-.workbench.mov-job:not(.arithmetic) .operands{grid-template-columns:repeat(2,minmax(0,1fr))}
-.workbench.guided-job .palette button{min-height:44px;padding:7px 10px}
-.workbench.guided-job .palette>div:has(>button){flex:1}
-.workbench.guided-job .palette button span{font-size:13px}
+.workbench.guided-job :is(#blocksPanel,.operandPanel,.row>.seam,.row>.piece),.guideInsert,.guideEdit{display:none}
+.workbench.guided-job .row>.guideInsert{display:flex;min-height:44px;width:36px;color:var(--signal)}
+.workbench.guided-job .row>.guideEdit{display:flex;position:relative;font:inherit}
+.workbench.guided-job .row>.guideEdit:focus-visible{outline:2px solid var(--signal)}
+.composeFields,.composeActions{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;margin-top:12px}
+.composeFields label{flex:1 1 80px;font:600 14px system-ui}
+.composeFields form{display:contents}
+.composeFields select{width:100%;min-height:44px;background:var(--paper);color:inherit;border:1px solid var(--line);border-radius:4px;font:16px var(--mono)}
+.composeOutput{display:grid;padding:12px;margin-top:12px;border:1px dashed var(--rule);background:var(--paper);overflow-wrap:anywhere}
+.composeOutput code{font:700 17px var(--mono);color:var(--signal)}
+.composeOutput strong{color:var(--fault)}
+.blockPicker #placeBlock{background:var(--ink);color:var(--sheet);font-weight:700}
 .workbench.guided-job #drop{min-height:106px;max-height:300px;flex:auto;margin:6px 0}
 .workbench.guided-job #drop:has(.row){min-height:166px}
 .workbench.guided-job .actions{min-height:30px;color:var(--soft-ink)}
@@ -9394,26 +9602,16 @@ main :is(button,input,select,textarea,summary,a):focus-visible{outline:2px solid
 #practiceMessage.passed{color:var(--signal)}
 @media(min-width:761px){
     .workbench.guided-job .grid{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}
-    .workbench.guided-job .grid>.library{grid-column:1;grid-row:1}
-    .workbench.guided-job .editor{grid-column:1;grid-row:2}
-    .workbench.guided-job .academyJob{grid-column:2;grid-row:1/3}
-    .workbench.guided-job #inspectPanel{grid-column:2;grid-row:3}
+    .workbench.guided-job .editor{grid-column:1;grid-row:1/3}
+    .workbench.guided-job .academyJob{grid-column:2;grid-row:1}
+    .workbench.guided-job #inspectPanel{grid-column:2;grid-row:2}
     .workbench.guided-job.practice #inspectPanel{grid-row:1/3}
 }
 @media(min-width:1080px){
-    .workbench.guided-job .grid{grid-template-columns:240px minmax(0,1fr) 310px}
-    .workbench.guided-job .editor{grid-column:2;grid-row:1/3}
-    .workbench.guided-job .academyJob{grid-column:3;grid-row:1}
-    .workbench.guided-job .operands{grid-template-columns:repeat(2,minmax(0,1fr))}
-    .workbench.guided-job .palette{flex-direction:column}
-    .workbench.guided-job #inspectPanel{grid-column:3;grid-row:2}
-    .workbench.guided-job.practice #inspectPanel{grid-column:3;grid-row:1/3}
     .workbench.guided-job #drop{min-height:260px}
 }
 @media(max-width:540px){
-    .workbench.guided-job .library summary{font-size:15px}
     .workbench.guided-job .grid{gap:8px}
-    .workbench.guided-job .palette button{flex-wrap:wrap;gap:2px 6px;justify-content:center}
     .workbench.guided-job .controls button svg{display:none}
     .workbench.guided-job .academyLinks summary{min-height:38px;padding:8px 12px}
 }

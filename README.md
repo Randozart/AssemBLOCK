@@ -6,7 +6,7 @@ Run `make build` with a current Briev checkout in `../briev-lang` and its releas
 
 ## First delivery
 
-1. In **Put 6 in r0**, choose the destination and number in the block library. Tap MOV or drag it to the program track. **Step** runs one block and highlights its destination. **Check & save attempt** tests every starting input.
+1. In **Put 6 in r0**, tap **Add a block** and choose **MOV**. Choose a destination register, enter a number and check the preview. Tap **Place block**. **Step** runs one block and highlights its destination. **Check & save attempt** tests every starting input.
 2. **Next · Two registers** starts three practice steps on that same track. Add another number, combine the two values, then adapt your program to starting values supplied by the machine. Use **Check program** and **Continue**. The resulting block carries into **Double r0**.
 3. In **Add at different widths**, compare the same inputs on counters of different widths. The field manual explains the instructions and flags with independent examples.
 4. In **Guess**, build a comparison tree for a seeded secret in `r1`: return `0` for a low guess, `1` for exact and `2` for high. Replay the low, exact and high fixtures, then inspect the final branch through Graph or a breakpoint.
@@ -26,7 +26,10 @@ the workspace and reset it to 100%. Browser pinch and keyboard zoom are also
 available.
 
 The program track opens immediately. Tap a placed block to edit its operands,
-then **Apply**. Selecting a block and choosing another instruction replaces it.
+then **Apply**. Use **Change instruction** to replace it. **Cancel** or Escape
+discards the draft. Close the composer to use the selected row’s move or delete
+controls. The first three jobs keep the library out of the way. Guess adds the
+control-flow library and Developer retains its draggable toolbox.
 Use the plus beside a block to insert before it. **Add a block** opens a
 searchable picker at the end of the track. Reset restores the starting values
 without removing blocks. The Academy and Developer tabs share edits and undo.
