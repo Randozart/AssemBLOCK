@@ -4722,8 +4722,10 @@ txn world_save [academyIndex == 8][academyCurrentStars <= 3] {
 defn crowdSavedStars(text: String) -> Int {
     term match text {
         "inspect" => 1,
-        "inspect,repair" | "inspect,repair,5" => 2,
-        "inspect,repair,replay" | "inspect,repair,5,replay" => 3,
+        "inspect,repair" => 2,
+        "inspect,repair,5" => 2,
+        "inspect,repair,replay" => 3,
+        "inspect,repair,5,replay" => 3,
         _ => 0,
     };
 };
@@ -5745,7 +5747,8 @@ txn load_attempt(seat: Int) [true][count >= 0] {
             crowd_inspect();
             when score >= 2 {
                 let tile: Int = match saved {
-                    "inspect,repair,5" | "inspect,repair,5,replay" => 5,
+                    "inspect,repair,5" => 5,
+                    "inspect,repair,5,replay" => 5,
                     _ => 1,
                 };
                 crowd_repair(tile);
