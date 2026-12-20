@@ -2952,6 +2952,50 @@ async function blockPicker(page) {
     console.log('Passed portrait and desktop block picker filtering, append, focus, and Escape');
 }
 
+async function academyFirstActions(page) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await freshPage(page, { guided: true });
+    const tap = id => page.locator('#' + id).tap();
+    const effect = page.locator('#guideEffect');
+    const run = page.locator('#guideRun');
+    await tap('academyMovAdd');
+    await tap('academyMovStep');
+    await tap('checkAcademy');
+    await tap('nextDouble');
+    for (const width of [320, 390, 1280]) {
+        await page.setViewportSize({ width, height: 844 });
+        assert(await run.evaluate(el => el.getBoundingClientRect().bottom <= innerHeight));
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    assert(!(await page.locator('#drop').isVisible()));
+    await run.tap();
+    assert.match(await effect.innerText(), /6 \+ 4 → r0 holds 10.*read twice/);
+    await page.selectOption('#guideB', '0');
+    await run.tap();
+    await run.tap();
+    assert.match(await effect.innerText(), /6 \+ 6 → r0 holds 12/);
+    await page.locator('.fixtureBtn').nth(1).tap();
+    assert.equal(await effect.textContent(), '');
+    await run.tap();
+    assert.match(await effect.innerText(), /9 \+ 9 → r0 holds 18/);
+    await tap('checkAcademy');
+    await tap('nextCalc');
+    await page.selectOption('#guideB', '1');
+    await run.tap();
+    assert.match(await effect.innerText(), /255 \+ 1 → r0 holds 0.*Carry/);
+    for (const [index, result] of [[1, /holds 256/], [2, /holds -128.*Overflow/]]) {
+        await page.locator('.fixtureBtn').nth(index).tap();
+        await run.tap();
+        assert.match(await effect.innerText(), result);
+    }
+    await openAcademyEditor(page);
+    await tap('op11');
+    assert(!(await run.isVisible()));
+    assert.equal(await page.locator('.row:visible').count(), 2);
+    console.log('Passed guided first actions, retry, fixture changes and longer program protection');
+}
+
 async function academyWorkbench(page) {
     await page.setViewportSize({ width: 390, height: 844 });
     await freshPage(page, { guided: true });
@@ -4369,6 +4413,7 @@ async function main() {
         await workspacePanels(page);
         await componentThemes(page);
         await blockPicker(page);
+        await academyFirstActions(page);
         await academyWorkbench(page);
         await academyCampaign(page);
         await pixelWorkbench(page);
