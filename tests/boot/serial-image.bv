@@ -1,0 +1,27 @@
+// A checked instruction-byte oracle from serial.s, independently assembled by
+// GNU tools in the host test. layoutImage adds the padding and greeting.
+import { unwrap } from "std/result";
+import { BootBoard, BootImage, BootSection, layoutImage, qemuVirtBoard } from "../../src/board.bv";
+import { bytesToHex } from "../../src/memory.bv";
+
+defn serialSections(base: Int) -> List<BootSection> {
+    let sections: List<BootSection> = [];
+    sections <- BootSection {
+        name: ".text",
+        address: base,
+        alignment: 4,
+        bytes: [
+            183, 2, 0, 16, 151, 3, 0, 0, 147, 131, 195, 3, 3, 195, 3, 0,
+            35, 128, 98, 0, 3, 195, 19, 0, 35, 128, 98, 0, 183, 2, 16, 0,
+            55, 83, 0, 0, 19, 3, 83, 85, 35, 160, 98, 0, 111, 0, 0, 0
+        ],
+    };
+    sections <- BootSection { name: ".rodata", address: base + 64, alignment: 16, bytes: [66, 10] };
+    term sections;
+};
+
+beginprogram;
+let board: BootBoard = qemuVirtBoard();
+let image: BootImage = unwrap(layoutImage(board.id, serialSections(board.ramBase), board.ramBase));
+println!("{}", bytesToHex(image.bytes));
+endprogram 0;

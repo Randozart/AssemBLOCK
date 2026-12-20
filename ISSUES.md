@@ -221,6 +221,12 @@ below distinguish related symptoms before assigning one upstream cause.
 - **Closing regression:** build both projected-aggregate forms with an RBV
   caller and compare the returned struct fields in Chromium and native
   tests. Related to the aggregate family in GAP-2026-12-19-01.
+- **2026-12-20 recheck:** the Academy recovery prototype also reached this
+  failure when it opened the hosted machine solely to get the next RNG draw.
+  The lesson now calls the same pure `machineNextRandom` step as the device
+  implementation. A reduced RBV/Chromium fixture verified the same draw after
+  loading healthy and damaged generations. This removes the device dependency
+  from recovery without closing the existing compiler issue.
 
 ### GAP-2026-12-20-02 · Opening the hosted machine traps through an aggregate result in RBV
 

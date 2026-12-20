@@ -131,8 +131,10 @@ defn endlessLoopProgram() -> Document {
     term program(instructions);
 };
 
-test catalog_has_nine_versioned_assignments {
-    expect assignmentCount() == 9;
+test catalog_has_eleven_versioned_assignments {
+    expect assignmentCount() == 11;
+    expect assignmentAt(10).id == "saves";
+    expect assignmentAt(9).id == "crowds";
     expect assignmentAt(8).id == "world";
     expect assignmentAt(7).id == "arcade";
     expect assignmentAt(6).id == "pixels";

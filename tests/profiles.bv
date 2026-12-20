@@ -6,6 +6,7 @@ import {
     AccessPolicy,
     AccessProfile,
     AccessType,
+    NativeSumProfile,
     PinResult,
     ProfileSpec,
     RegisterPin,
@@ -28,7 +29,8 @@ import {
     reservedSummary,
     resolveRegister,
     validatePin,
-    validatePinSet
+    validatePinSet,
+    x86NativeSumProfile
 } from "../src/profiles.bv";
 
 defn hasError(errors: List<Diagnostic>, code: String) -> Bool {
@@ -36,6 +38,23 @@ defn hasError(errors: List<Diagnostic>, code: String) -> Bool {
         when error.code == code { term true; };
     };
     term false;
+};
+
+test native_x86_sum_declares_abi_and_distinct_flag_effects {
+    let profile: NativeSumProfile = x86NativeSumProfile();
+    expect profile.id == "linux-x86-64-sysv";
+    expect profile.architecture == "x86_64";
+    expect profile.abi == "System V AMD64";
+    expect profile.requiredFeature == "lm";
+    expect profile.resultRegister == "rax";
+    expect profile.argumentRegisters::Length == 2;
+    expect profile.argumentRegisters[0] == "rdi";
+    expect profile.argumentRegisters[1] == "rsi";
+    expect profile.preservedRegisters::Length == 6;
+    expect profile.preservedRegisters[5] == "r15";
+    expect profile.stackRegister == "rsp";
+    expect profile.addWritesFlags;
+    expect !profile.leaWritesFlags;
 };
 
 test profiles_publish_identity_and_abi {

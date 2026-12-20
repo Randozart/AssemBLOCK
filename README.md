@@ -16,7 +16,7 @@ Run `make build` with a current Briev checkout in `../briev-lang` and its releas
 
 ## Academy campaign (ACA-001)
 
-Academy uses the same typed `Document`, editor commands, source emitter and execution module as Developer for its first four jobs, plus dedicated Inventory through World Editor labs. Its campaign contains nine versioned assignments in `src/academy.bv`:
+Academy uses the same typed `Document`, editor commands, source emitter and execution module as Developer for its first four jobs, plus dedicated Inventory through Save labs. Its campaign contains eleven versioned assignments in `src/academy.bv`:
 
 | Stage | Job | Fixtures / goal | Extra stars |
 |---|---|---|---|
@@ -29,6 +29,8 @@ Academy uses the same typed `Document`, editor commands, source emitter and exec
 | 07 | Pixel editor: light the runway | Paint the second row in teal | preserve transparent pixels and replay the image |
 | 08 | Arcade project: grid catch | Catch the moving target | catch within four ticks and replay at 30 and 60 FPS |
 | 09 | World editor: first ride | Build a path and a connected ride | preserve footprint and credits, replay construction |
+| 10 | Crowd project: reopen the route | Inspect a blocked guest and repair the route | board both guests within capacity and replay arrival order |
+| 11 | Save project: recover the park | Build a path and download a world checkpoint | damage the latest generation, then recover and compare replay state |
 
 Every check shows the current stars and best score. The first star requires every correctness fixture to pass; the second and third require correctness plus the job's remaining criteria. The first failing fixture shows its input, expected effect and actual effect. Two stars unlock the next stage, so a perfect score is not required to proceed and older jobs remain worth revisiting.
 
@@ -269,8 +271,8 @@ Bindings are browser-local project metadata stored under
 They survive reload, are kept out of `.assemblock` v1 exports for now, and
 are isolated per project: forks and imported projects do not inherit the
 original project's bindings. This package adds the library model and panel;
-the legacy core simulator does not yet execute library routines, and the
-isolated native runner remains future work.
+the legacy core simulator does not yet execute library routines. The isolated
+x86 runner covers a separate fixed ABI fixture.
 
 ## Local isolated worker boundary (SYS-001)
 
@@ -325,11 +327,31 @@ Tab and Enter or tap a tile to paint. Focus a tile to inspect its RGBA bytes
 and framebuffer offset. **Replay inputs** reproduces the frame even after
 the viewport changes.
 
+## Native and board fixtures
+
+The opt-in x86-64 runner compares portable addition, ADD and LEA on fixed
+Linux SysV inputs with wraparound and ABI canaries. It requires Bubblewrap
+and rejects live-flag incompatibilities before execution.
+
+```sh
+node tools/native/x86-run.cjs --allow-local-x86-64 /path/to/brievc
+```
+
+Developer’s **Profiler** maps a recorded teaching sample to call sites and
+instruction ranges. The display includes merged and unknown samples. Timing
+values come from the fixture. The comparison gate rejects a candidate at the
+first checkpoint, ledger or pixel difference before exposing paired timings.
+
+The [bootloader lesson](lessons/boot/README.md) builds a separate RV64 second
+stage and checks the actual QEMU execution trace. The
+[save recovery lesson](lessons/saves/README.md) uses bounded v1 world exports
+with an earlier generation and a reproducible next tick.
+
 ## Verification
 
 The [RBV app](index.rbv) simulates portable operations and previews assembler text with local formatting rules for the two tested profiles. It does not invoke a compiler or emulator in the browser.
 
-Run `make test` with Node, Playwright installed in the Briev checkout, Playwright Chromium, GNU cross-GCC and cross-binutils for aarch64-linux-gnu and riscv64-linux-gnu, QEMU user emulators on PATH, and Linux Bubblewrap (`bwrap`) plus util-linux `prlimit` for the isolated-worker tests. `make test` also runs `make format-check` for the repository formatting gate. The external test drives Chromium, compares example tracks with brievc assembly and checks the full return register inside each emulated process. No test code ships in the app.
+Run `make test` with Node, Playwright installed in the Briev checkout, Playwright Chromium, GNU cross-GCC and cross-binutils for aarch64-linux-gnu and riscv64-linux-gnu, QEMU user emulators on PATH, QEMU RV64 system emulation and OpenSSL libcrypto, and Linux Bubblewrap (`bwrap`) plus util-linux `prlimit` for the isolated-worker tests. `make test` also runs `make format-check` for the repository formatting gate. The external test drives Chromium, compares example tracks with brievc assembly and checks the full return register inside each emulated process. No test code ships in the app.
 
 See the [master plan](docs/plans/2026-12-17-111426-assemblock-academy-and-developer-environment.md) for separate projects, persistence, full native traces and bootloader milestones.
 

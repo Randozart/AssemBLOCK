@@ -51,17 +51,17 @@ Allowed states are queued, active, review, blocked and done. Transition from que
 | MATH-001 | VII | ISA-002 LIB-001 | done | [Numerical library](packages/world.md#math-001) |
 | WORLD-001 | VII | MATH-001 GFX-001 INPUT-001 | done | [Isometric scene](packages/world.md#world-001) |
 | ACA-007 | VII | ACA-006 WORLD-001 | done | [World editor project](packages/world.md#aca-007) |
-| POOL-001 | VIII | MEM-010 LIB-001 | queued | [Simulation collections](packages/world.md#pool-001) |
-| CROWD-001 | VIII | WORLD-001 TIME-001 POOL-001 | queued | [Crowd routing and simulation](packages/world.md#crowd-001) |
-| ACA-008 | VIII | ACA-007 CROWD-001 | queued | [Autonomous crowd project](packages/world.md#aca-008) |
-| ASSET-001 | IX | PROJ-001 GFX-001 AUDIO-001 | queued | [Project asset pipeline](packages/world.md#asset-001) |
-| WORLD-002 | IX | CROWD-001 ASSET-001 | queued | [Versioned world saves](packages/world.md#world-002) |
+| POOL-001 | VIII | MEM-010 LIB-001 | done | [Simulation collections](packages/world.md#pool-001) |
+| CROWD-001 | VIII | WORLD-001 TIME-001 POOL-001 | done | [Crowd routing and simulation](packages/world.md#crowd-001) |
+| ACA-008 | VIII | ACA-007 CROWD-001 | review | [Autonomous crowd project](packages/world.md#aca-008) |
+| ASSET-001 | IX | PROJ-001 GFX-001 AUDIO-001 | done | [Project asset pipeline](packages/world.md#asset-001) |
+| WORLD-002 | IX | CROWD-001 ASSET-001 | review | [Versioned world saves](packages/world.md#world-002) |
 | ACA-009 | IX | ACA-008 WORLD-002 | queued | [Persistent world project](packages/world.md#aca-009) |
-| NATIVE-001 | X | SYS-002 LIB-001 | queued | [Native profiles and x86-64](packages/capstones.md#native-001) |
-| PERF-001 | X | NATIVE-001 DBG-001 | queued | [Profiler and attribution](packages/capstones.md#perf-001) |
+| NATIVE-001 | X | SYS-002 LIB-001 | done | [Native profiles and x86-64](packages/capstones.md#native-001) |
+| PERF-001 | X | NATIVE-001 DBG-001 | review | [Profiler and attribution](packages/capstones.md#perf-001) |
 | PERF-002 | X | PERF-001 WORLD-002 | queued | [Verified optimization workflow](packages/capstones.md#perf-002) |
 | PARK-001 | X | PERF-002 ACA-009 | queued | [Original park graduation project](packages/capstones.md#park-001) |
 | UX-001 | X | PARK-001 | queued | [Productivity experiment](packages/capstones.md#ux-001) |
-| BOOT-001 | XI | SYS-002 MEM-008 | queued | [Board profile and image layout](packages/capstones.md#boot-001) |
-| BOOT-002 | XI | BOOT-001 ACA-003 | queued | [Bootloader graduation project](packages/capstones.md#boot-002) |
-| BOOT-003 | XI | BOOT-002 GFX-001 | queued | [Bootable graphical application](packages/capstones.md#boot-003) |
+| BOOT-001 | XI | SYS-002 MEM-008 | done | [Board profile and image layout](packages/capstones.md#boot-001) |
+| BOOT-002 | XI | BOOT-001 ACA-003 | done | [Bootloader graduation project](packages/capstones.md#boot-002) |
+| BOOT-003 | XI | BOOT-002 GFX-001 | done | [Bootable graphical application](packages/capstones.md#boot-003) |

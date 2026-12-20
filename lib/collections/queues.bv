@@ -1,0 +1,74 @@
+import { Result } from "std/result";
+import { GenerationHandle } from "./pool.bv";
+
+struct SimulationQueue {
+    capacity: Int;
+    ids: List<GenerationHandle>;
+};
+
+struct QueuePop {
+    queue: SimulationQueue;
+    handle: GenerationHandle;
+};
+
+struct SpatialEntry {
+    cellIndex: Int;
+    handle: GenerationHandle;
+};
+
+defn sameHandle(a: GenerationHandle, b: GenerationHandle) -> Bool {
+    term a.slot == b.slot && a.generation == b.generation;
+};
+
+defn openQueue(capacity: Int) -> SimulationQueue {
+    let ids: List<GenerationHandle> = [];
+    term SimulationQueue { capacity: capacity, ids: ids };
+};
+
+defn enqueue(queue: SimulationQueue, handle: GenerationHandle) -> Result<SimulationQueue, String> {
+    let ids: List<GenerationHandle> = queue.ids;
+    when queue.capacity < 1 || queue.capacity > 10000 || ids::Length >= queue.capacity { term Err("queue-full"); };
+    let next: List<GenerationHandle> = [];
+    foreach item in ids {
+        when sameHandle(item, handle) { term Err("already-queued"); };
+        next <- item;
+    };
+    next <- handle;
+    term Ok(SimulationQueue { capacity: queue.capacity, ids: next });
+};
+
+defn queueRemove(queue: SimulationQueue, handle: GenerationHandle) -> SimulationQueue {
+    let ids: List<GenerationHandle> = queue.ids;
+    let next: List<GenerationHandle> = [];
+    foreach item in ids { when !sameHandle(item, handle) { next <- item; }; };
+    term SimulationQueue { capacity: queue.capacity, ids: next };
+};
+
+defn dequeue(queue: SimulationQueue) -> Result<QueuePop, String> {
+    let ids: List<GenerationHandle> = queue.ids;
+    when ids::Length == 0 { term Err("queue-empty"); };
+    let first: GenerationHandle = ids[0];
+    term Ok(QueuePop { queue: queueRemove(queue, first), handle: first });
+};
+
+// Store the bounded sparse spatial index in deterministic insertion order.
+defn spatialUpsert(entries: List<SpatialEntry>, entry: SpatialEntry) -> Result<List<SpatialEntry>, String> {
+    when entry.cellIndex < 0 || entry.cellIndex >= 65536 || entries::Length > 10000 { term Err("spatial-bounds"); };
+    let next: List<SpatialEntry> = [];
+    let replaced: Bool = false;
+    foreach item in entries {
+        when sameHandle(item.handle, entry.handle) { next <- entry; replaced = true; };
+        when !sameHandle(item.handle, entry.handle) { next <- item; };
+    };
+    when !replaced {
+        when next::Length == 10000 { term Err("spatial-capacity"); };
+        next <- entry;
+    };
+    term Ok(next);
+};
+
+defn spatialAt(entries: List<SpatialEntry>, cell: Int) -> List<GenerationHandle> {
+    let found: List<GenerationHandle> = [];
+    foreach item in entries { when item.cellIndex == cell { found <- item.handle; }; };
+    term found;
+};

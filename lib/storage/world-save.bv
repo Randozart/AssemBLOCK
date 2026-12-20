@@ -1,0 +1,140 @@
+import { Result } from "std/result";
+import { json_parse, json_stringify, JsonValue } from "std/json.bv";
+import { ProjectAsset } from "../../src/project.bv";
+import { TerrainWorld } from "../world/construction.bv";
+import { CrowdMap } from "../guests/routes.bv";
+import { CrowdDelta, CrowdWorld, advanceCrowd, crowdFixture } from "../rides/crowd.bv";
+import { worldRecord, worldRestore } from "../../lessons/world/lesson.bv";
+
+struct WorldArchive {
+    generation: Int;
+    construction: String;
+    tick: Int;
+    seed: Int;
+    paths: List<Bool>;
+    assets: List<ProjectAsset>;
+};
+
+struct LoadedWorld {
+    archive: WorldArchive;
+    terrain: TerrainWorld;
+    crowd: CrowdWorld;
+};
+
+defn worldAssetFound(asset: ProjectAsset, available: List<ProjectAsset>) -> Bool {
+    foreach item in available {
+        when item.path == asset.path && item.sha256 == asset.sha256 && item.size == asset.size { term true; };
+    };
+    term false;
+};
+
+defn worldSignedInt(value: JsonValue) -> Result<Int, String> {
+    term match value { IntVal(number) => Ok(number), _ => Err("invalid-world-integer") };
+};
+
+defn worldString(value: JsonValue) -> Result<String, String> {
+    term match value { StrVal(text) => Ok(text), _ => Err("invalid-world-string") };
+};
+
+defn worldBoolean(value: JsonValue) -> Result<Bool, String> {
+    term match value { BoolVal(flag) => Ok(flag), _ => Err("invalid-world-path") };
+};
+
+defn worldValues(value: JsonValue) -> Result<List<JsonValue>, String> {
+    term match value { Array(items) => Ok(items), _ => Err("invalid-world-array") };
+};
+
+defn worldArchiveValid(archive: WorldArchive) -> Bool {
+    let terrain: TerrainWorld = worldRestore(archive.construction);
+    let paths: List<Bool> = archive.paths;
+    let assets: List<ProjectAsset> = archive.assets;
+    term archive.generation >= 1 && archive.generation <= 1000000 && archive.tick >= 0 && archive.tick <= 24
+        && archive.seed >= 0 && archive.seed <= 65535 && archive.construction::Length <= 24
+        && worldRecord(terrain, false) == archive.construction && paths::Length == 8 && assets::Length <= 32;
+};
+
+defn saveWorld(archive: WorldArchive, version: Int) -> Result<String, String> {
+    when version != 1 { term Err("unsupported-world-version"); };
+    when !worldArchiveValid(archive) { term Err("invalid-world-state"); };
+    let assets: List<JsonValue> = [];
+    let prior: List<ProjectAsset> = archive.assets;
+    foreach item in prior {
+        assets <- Array([StrVal(item.path), StrVal(item.sha256), StrVal(item.size)]);
+    };
+    let paths: List<JsonValue> = [];
+    let open: List<Bool> = archive.paths;
+    foreach value in open { paths <- BoolVal(value); };
+    let payload: JsonValue = Array([
+        IntVal(version), IntVal(archive.generation), StrVal(archive.construction),
+        IntVal(archive.tick), IntVal(archive.seed), Array(paths), Array(assets)
+    ]);
+    term json_stringify(payload);
+};
+
+defn worldDecodeAsset(value: JsonValue) -> Result<ProjectAsset, String> {
+    let tuple: List<JsonValue> = match worldValues(value) {
+        Ok(items) => items, Err(fault) => { term Err(fault); },
+    };
+    when tuple::Length != 3 { term Err("invalid-world-asset"); };
+    let path: String = match worldString(tuple[0]) { Ok(v) => v, Err(e) => { term Err(e); } };
+    let digest: String = match worldString(tuple[1]) { Ok(v) => v, Err(e) => { term Err(e); } };
+    let size: String = match worldString(tuple[2]) { Ok(v) => v, Err(e) => { term Err(e); } };
+    term Ok(ProjectAsset { path: path, sha256: digest, size: size });
+};
+
+defn worldDecodePaths(value: JsonValue) -> Result<List<Bool>, String> {
+    let paths: List<JsonValue> = match worldValues(value) { Ok(v) => v, Err(e) => { term Err(e); } };
+    when paths::Length != 8 { term Err("invalid-world-paths"); };
+    let flags: List<Bool> = [];
+    foreach path in paths {
+        let open: Bool = match worldBoolean(path) { Ok(v) => v, Err(e) => { term Err(e); } };
+        flags <- open;
+    };
+    term Ok(flags);
+};
+
+defn worldDecodeAssets(value: JsonValue, available: List<ProjectAsset>) -> Result<List<ProjectAsset>, String> {
+    let raw: List<JsonValue> = match worldValues(value) { Ok(v) => v, Err(e) => { term Err(e); } };
+    when raw::Length > 32 { term Err("world-asset-limit"); };
+    let assets: List<ProjectAsset> = [];
+    foreach item in raw {
+        let asset: ProjectAsset = match worldDecodeAsset(item) { Ok(v) => v, Err(e) => { term Err(e); } };
+        when !worldAssetFound(asset, available) { term Err("missing-world-asset: " + asset.path); };
+        assets <- asset;
+    };
+    term Ok(assets);
+};
+
+defn loadWorld(bytes: String, available: List<ProjectAsset>) -> Result<LoadedWorld, String> {
+    when bytes::Length > 8192 { term Err("world-save-limit"); };
+    let root: JsonValue = match json_parse(bytes) { Ok(v) => v, Err(_) => { term Err("invalid-world-json"); } };
+    let fields: List<JsonValue> = match worldValues(root) { Ok(v) => v, Err(e) => { term Err(e); } };
+    when fields::Length != 7 { term Err("invalid-world-shape"); };
+    let version: Int = match worldSignedInt(fields[0]) { Ok(v) => v, Err(e) => { term Err(e); } };
+    when version != 1 { term Err("unsupported-world-version"); };
+    let generation: Int = match worldSignedInt(fields[1]) { Ok(v) => v, Err(e) => { term Err(e); } };
+    let construction: String = match worldString(fields[2]) { Ok(v) => v, Err(e) => { term Err(e); } };
+    let tick: Int = match worldSignedInt(fields[3]) { Ok(v) => v, Err(e) => { term Err(e); } };
+    let seed: Int = match worldSignedInt(fields[4]) { Ok(v) => v, Err(e) => { term Err(e); } };
+    let paths: List<Bool> = match worldDecodePaths(fields[5]) { Ok(v) => v, Err(e) => { term Err(e); } };
+    let assets: List<ProjectAsset> = match worldDecodeAssets(fields[6], available) {
+        Ok(v) => v, Err(e) => { term Err(e); },
+    };
+    let archive: WorldArchive = WorldArchive {
+        generation: generation, construction: construction, tick: tick, seed: seed, paths: paths, assets: assets,
+    };
+    when !worldArchiveValid(archive) { term Err("invalid-world-state"); };
+    let terrain: TerrainWorld = worldRestore(construction);
+    let crowd: CrowdWorld = crowdFixture(CrowdMap { width: 4, height: 2, openCells: paths });
+    foreach i in 0..tick {
+        let delta: CrowdDelta = advanceCrowd(crowd, i, 2);
+        when delta.fault != "" { term Err(delta.fault); };
+        crowd = delta.world;
+    };
+    term Ok(LoadedWorld { archive: archive, terrain: terrain, crowd: crowd });
+};
+
+defn recoverWorld(current: String, previous: String, assets: List<ProjectAsset>) -> Result<LoadedWorld, String> {
+    let latest: Result<LoadedWorld, String> = loadWorld(current, assets);
+    term match latest { Ok(value) => Ok(value), Err(_) => loadWorld(previous, assets) };
+};

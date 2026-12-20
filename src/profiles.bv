@@ -13,6 +13,34 @@ struct ProfileSpec {
     known: Bool;
 };
 
+struct NativeSumProfile {
+    id: String;
+    architecture: String;
+    abi: String;
+    requiredFeature: String;
+    resultRegister: String;
+    argumentRegisters: List<String>;
+    preservedRegisters: List<String>;
+    stackRegister: String;
+    addWritesFlags: Bool;
+    leaWritesFlags: Bool;
+};
+
+defn x86NativeSumProfile() -> NativeSumProfile {
+    term NativeSumProfile {
+        id: "linux-x86-64-sysv",
+        architecture: "x86_64",
+        abi: "System V AMD64",
+        requiredFeature: "lm",
+        resultRegister: "rax",
+        argumentRegisters: ["rdi", "rsi"],
+        preservedRegisters: ["rbx", "rbp", "r12", "r13", "r14", "r15"],
+        stackRegister: "rsp",
+        addWritesFlags: true,
+        leaWritesFlags: false,
+    };
+};
+
 struct AccessProfile {
     id: Int;
     name: String;

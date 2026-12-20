@@ -1,0 +1,148 @@
+// BOOT-001: QEMU virt starts at its mask ROM and dispatches to a raw RV64
+// firmware image in RAM when launched with -bios boot.bin.
+// https://github.com/qemu/qemu/blob/master/hw/riscv/virt.c
+// https://github.com/qemu/qemu/blob/master/hw/riscv/boot.c
+import { validStoredBytes } from "./memory.bv";
+import { Diagnostic, makeDiagnostic } from "./program.bv";
+
+struct BootBoard {
+    id: String;
+    resetPc: Int;
+    ramBase: Int;
+    ramBytes: Int;
+    uartBase: Int;
+    testDeviceBase: Int;
+    entryAlignment: Int;
+    imageFormat: String;
+};
+
+struct BootSection {
+    name: String;
+    address: Int;
+    alignment: Int;
+    bytes: List<Int>;
+};
+
+struct BootSpan {
+    name: String;
+    address: Int;
+    imageOffset: Int;
+    bytes: Int;
+};
+
+struct BootImage {
+    board: BootBoard;
+    entry: Int;
+    bytes: List<Int>;
+    addressMap: List<BootSpan>;
+};
+
+defn qemuVirtBoard() -> BootBoard {
+    term BootBoard {
+        id: "qemu-rv64-virt",
+        resetPc: 4096,
+        ramBase: 2147483648,
+        ramBytes: 134217728,
+        uartBase: 268435456,
+        testDeviceBase: 1048576,
+        entryAlignment: 4,
+        imageFormat: "raw-bios",
+    };
+};
+
+defn bootImageLimit() -> Int {
+    // The teaching image uses only the first 64 KiB of the board's RAM.
+    term 65536;
+};
+
+defn bootFault(code: String, message: String, subject: String) -> List<Diagnostic> {
+    let diagnostics: List<Diagnostic> = [];
+    diagnostics <- makeDiagnostic(code, message, subject);
+    term diagnostics;
+};
+
+defn sectionKind(name: String) -> Int {
+    term match name {
+        ".text" => 0,
+        ".rodata" => 1,
+        ".data" => 2,
+        _ => -1,
+    };
+};
+
+defn validateBootSection(section: BootSection, base: Int, nextOffset: Int) -> List<Diagnostic> {
+    let width: Int = section.bytes::Length;
+    let align: Int = section.alignment;
+    when sectionKind(section.name) < 0 {
+        term bootFault("unsupported-section", "Supported raw sections are .text, .rodata and .data.", section.name);
+    };
+    when align <= 0 || align > 4096 || (align & (align - 1)) != 0 {
+        term bootFault("section-alignment", "Use power-of-two section alignment up to 4096 bytes.", section.name);
+    };
+    when section.address < base || section.address >= base + bootImageLimit() {
+        term bootFault("section-address", "The section address is outside the teaching image range.", section.name);
+    };
+    let offset: Int = section.address - base;
+    when offset < nextOffset {
+        term bootFault("section-order", "Sections must be ordered by address and must not overlap.", section.name);
+    };
+    when offset % align != 0 {
+        term bootFault("section-alignment", "The section address does not meet its alignment.", section.name);
+    };
+    when width == 0 || width > bootImageLimit() - offset {
+        term bootFault("section-size", "A section must have bytes and fit in the teaching image range.", section.name);
+    };
+    when !validStoredBytes(section.bytes) {
+        term bootFault("section-byte", "Section payloads must contain only bytes between 0 and 255.", section.name);
+    };
+    term [];
+};
+
+// A raw BIOS has no entry header. QEMU jumps from its ROM to RAM base, so
+// the first section must be .text there, with at least one full instruction.
+defn layoutImage(boardId: String, sections: List<BootSection>, entry: Int) -> Result<BootImage, List<Diagnostic>> {
+    let board: BootBoard = qemuVirtBoard();
+    when boardId != board.id {
+        term Err(bootFault("unsupported-board", "Only the documented QEMU RV64 virt profile is supported.", boardId));
+    };
+    when entry % board.entryAlignment != 0 {
+        term Err(bootFault("entry-alignment", "The RV64I firmware entry needs four-byte alignment.", boardId));
+    };
+    when entry != board.ramBase || sections::Length == 0 {
+        term Err(bootFault("raw-entry", "The raw BIOS needs executable bytes at RAM base.", boardId));
+    };
+    let first: BootSection = sections[0];
+    when first.name != ".text" || first.address != entry || first.bytes::Length < board.entryAlignment {
+        term Err(bootFault("raw-entry", "The first section must hold the entry instruction at RAM base.", boardId));
+    };
+    term packBootSections(board, sections, entry);
+};
+
+defn packBootSections(
+    board: BootBoard,
+    sections: List<BootSection>,
+    entry: Int
+) -> Result<BootImage, List<Diagnostic>> {
+    let image: List<Int> = [];
+    let addressMap: List<BootSpan> = [];
+    let seen: Int = 0;
+    foreach section in sections {
+        let errors: List<Diagnostic> = validateBootSection(section, board.ramBase, image::Length);
+        when errors::Length != 0 { term Err(errors); };
+        let kindMask: Int = 1 << sectionKind(section.name);
+        when (seen & kindMask) != 0 {
+            term Err(bootFault("duplicate-section", "Each supported section can occur only once.", section.name));
+        };
+        seen = seen | kindMask;
+        let offset: Int = section.address - board.ramBase;
+        foreach unused in image::Length..offset { image <- 0; };
+        foreach byteValue in section.bytes { image <- byteValue; };
+        addressMap <- BootSpan {
+            name: section.name,
+            address: section.address,
+            imageOffset: offset,
+            bytes: section.bytes::Length,
+        };
+    };
+    term Ok(BootImage { board: board, entry: entry, bytes: image, addressMap: addressMap });
+};

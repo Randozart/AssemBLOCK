@@ -1,0 +1,7 @@
+section .text
+global shipment
+shipment:
+    arg r0, 1
+    arg r1, 2
+    add r0, r0, r1
+    ret

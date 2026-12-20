@@ -1,0 +1,91 @@
+import { unwrap } from "std/result";
+import { Diagnostic } from "../../src/program.bv";
+import { BootBoard, BootImage, BootSection, layoutImage, qemuVirtBoard } from "../../src/board.bv";
+
+defn section(name: String, address: Int, alignment: Int, bytes: List<Int>) -> BootSection {
+    term BootSection { name: name, address: address, alignment: alignment, bytes: bytes };
+};
+
+defn textOnly(base: Int) -> List<BootSection> {
+    let sections: List<BootSection> = [];
+    sections <- section(".text", base, 4, [19, 0, 0, 0]);
+    term sections;
+};
+
+defn layoutCode(result: Result<BootImage, List<Diagnostic>>) -> String {
+    term match result {
+        Ok(_) => "",
+        Err(errors) => errors[0].code,
+    };
+};
+
+test board_profile_records_reset_ram_uart_and_finisher {
+    let board: BootBoard = qemuVirtBoard();
+    expect board.id == "qemu-rv64-virt";
+    expect board.resetPc == 4096;
+    expect board.ramBase == 2147483648;
+    expect board.ramBytes == 134217728;
+    expect board.uartBase == 268435456;
+    expect board.testDeviceBase == 1048576;
+    expect board.entryAlignment == 4;
+    expect board.imageFormat == "raw-bios";
+};
+
+test raw_image_contains_linked_payloads_and_zero_filled_alignment_gap {
+    let board: BootBoard = qemuVirtBoard();
+    let sections: List<BootSection> = textOnly(board.ramBase);
+    sections <- section(".rodata", board.ramBase + 8, 8, [66, 10]);
+    sections <- section(".data", board.ramBase + 10, 2, [255]);
+    let image: BootImage = unwrap(layoutImage(board.id, sections, board.ramBase));
+    expect image.entry == board.ramBase;
+    expect image.bytes::Length == 11;
+    expect image.addressMap::Length == 3;
+    expect image.addressMap[0].imageOffset == 0;
+    expect image.addressMap[1].address == board.ramBase + 8;
+    expect image.addressMap[1].imageOffset == 8;
+    expect image.addressMap[1].bytes == 2;
+    expect image.addressMap[2].name == ".data";
+    expect image.bytes[0] == 19;
+    expect image.bytes[4] == 0;
+    expect image.bytes[7] == 0;
+    expect image.bytes[8] == 66;
+    expect image.bytes[9] == 10;
+    expect image.bytes[10] == 255;
+};
+
+test raw_image_rejects_wrong_board_entry_and_missing_text {
+    let board: BootBoard = qemuVirtBoard();
+    let sections: List<BootSection> = textOnly(board.ramBase);
+    expect layoutCode(layoutImage("other-board", sections, board.ramBase)) == "unsupported-board";
+    expect layoutCode(layoutImage(board.id, sections, board.ramBase + 2)) == "entry-alignment";
+    expect layoutCode(layoutImage(board.id, sections, board.ramBase + 4)) == "raw-entry";
+    expect layoutCode(layoutImage(board.id, [], board.ramBase)) == "raw-entry";
+    let wrongFirst: List<BootSection> = [];
+    wrongFirst <- section(".data", board.ramBase, 4, [0, 0, 0, 0]);
+    expect layoutCode(layoutImage(board.id, wrongFirst, board.ramBase)) == "raw-entry";
+};
+
+defn appendedCode(extra: BootSection) -> String {
+    let board: BootBoard = qemuVirtBoard();
+    let sections: List<BootSection> = textOnly(board.ramBase);
+    sections <- extra;
+    term layoutCode(layoutImage(board.id, sections, board.ramBase));
+};
+
+test raw_image_rejects_overlap_duplicate_section_and_invalid_payloads {
+    let base: Int = qemuVirtBoard().ramBase;
+    expect appendedCode(section(".data", base + 2, 1, [1])) == "section-order";
+    expect appendedCode(section(".text", base + 4, 4, [1])) == "duplicate-section";
+    expect appendedCode(section(".bss", base + 4, 4, [1])) == "unsupported-section";
+    expect appendedCode(section(".data", base + 4, 3, [1])) == "section-alignment";
+    expect appendedCode(section(".data", base + 5, 2, [1])) == "section-alignment";
+    expect appendedCode(section(".data", base + 4, 1, [])) == "section-size";
+    expect appendedCode(section(".data", base + 4, 1, [256])) == "section-byte";
+};
+
+test raw_image_checks_window_before_allocating_padding {
+    let base: Int = qemuVirtBoard().ramBase;
+    expect appendedCode(section(".data", base - 1, 1, [1])) == "section-address";
+    expect appendedCode(section(".data", base + 65536, 1, [1])) == "section-address";
+    expect appendedCode(section(".data", base + 65535, 1, [1, 2])) == "section-size";
+};

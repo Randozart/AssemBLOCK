@@ -201,6 +201,10 @@ import {
     WorldTileButton, worldBuild, worldButtonRows, worldDescription, worldExists, worldImage,
     worldRecord, worldReplayed, worldRestore, worldScore
 } from "./lessons/world/lesson.bv";
+import { teachingProfileSummary } from "./src/profiler-fixture.bv";
+import { recoveryExport, recoverySummary } from "./lessons/saves/lesson.bv";
+import { ClosureResult, closureFixture, closureMap, closureStatus } from "./lessons/crowds/lesson.bv";
+import { CrowdDelta, CrowdGuest, CrowdWorld, advanceCrowd, crowdFixture } from "./lib/rides/crowd.bv";
 import { TicketLedger, TicketSale } from "./lib/economy/ledger.bv";
 import {
     TicketLab,
@@ -815,6 +819,8 @@ let academyBest5: Int = 0;
 let academyBest6: Int = 0;
 let academyBest7: Int = 0;
 let academyBest8: Int = 0;
+let academyBest9: Int = 0;
+let academyBest10: Int = 0;
 let academyUnlocked1: Bool = false;
 let academyUnlocked2: Bool = false;
 let academyUnlocked3: Bool = false;
@@ -823,6 +829,8 @@ let academyUnlocked5: Bool = false;
 let academyUnlocked6: Bool = false;
 let academyUnlocked7: Bool = false;
 let academyUnlocked8: Bool = false;
+let academyUnlocked9: Bool = false;
+let academyUnlocked10: Bool = false;
 let academyStars0: String = "☆☆☆";
 let academyStars1: String = "☆☆☆";
 let academyStars2: String = "☆☆☆";
@@ -832,6 +840,8 @@ let academyStars5: String = "☆☆☆";
 let academyStars6: String = "☆☆☆";
 let academyStars7: String = "☆☆☆";
 let academyStars8: String = "☆☆☆";
+let academyStars9: String = "☆☆☆";
+let academyStars10: String = "☆☆☆";
 
 // ACA-003: Inventory lab root state stays primitive for the reactive view.
 let inventoryRecordInput: String = "7";
@@ -903,6 +913,22 @@ let worldInspect: String = "Select a terrain tile.";
 let worldNotice: String = "";
 let worldReplayOk: Bool = false;
 let world_tiles: List<WorldTileButton> = worldButtonRows();
+
+let crowdInspected: Bool = false;
+let crowdRepaired: Bool = false;
+let crowdReplayed: Bool = false;
+let crowdTile: Int = -1;
+let crowdNotice: String = "";
+let crowdGuestText: String = "";
+
+let profileSummary: String = "Inspect the recorded guest-routing sample.";
+let recoveryTile: Int = -1;
+let recoveryBaseline: String = "";
+let recoveryLatest: String = "";
+let recoveryDownload: String = "#";
+let recoveryStatus: String = "";
+let recoveryState: String = "";
+let recoveryVerified: Bool = false;
 
 // Source comes from fixed templates, decimal operands and alphanumeric names.
 // Encode every line break and assembler # before binding the download URL.
@@ -4689,8 +4715,255 @@ txn world_save [academyIndex == 8][academyCurrentStars <= 3] {
     term;
 };
 
+defn crowdSavedStars(text: String) -> Int {
+    term match text {
+        "inspect" => 1,
+        "inspect,repair" => 2,
+        "inspect,repair,replay" => 3,
+        _ => 0,
+    };
+};
+
+txn crowd_refresh [academyIndex == 9][academyCurrentStars >= 0 && academyCurrentStars <= 3] {
+    let assignment: AcademyAssignment = assignmentAt(9);
+    academyCriterion0 = assignment.criterion0;
+    academyCriterion1 = assignment.criterion1;
+    academyCriterion2 = assignment.criterion2;
+    academyCriterion0Met = crowdInspected;
+    academyCriterion1Met = crowdInspected && crowdRepaired;
+    academyCriterion2Met = crowdInspected && crowdRepaired && crowdReplayed;
+    academyCurrentStars = 0;
+    when academyCriterion0Met { academyCurrentStars += 1; };
+    when academyCriterion1Met { academyCurrentStars += 1; };
+    when academyCriterion2Met { academyCurrentStars += 1; };
+    academyStarsText = starText(academyCurrentStars);
+    academyFailure = "";
+    term;
+};
+
+txn crowd_reset [academyIndex == 9][crowdInspected == false] {
+    crowdInspected = false;
+    crowdRepaired = false;
+    crowdReplayed = false;
+    crowdTile = -1;
+    crowdNotice = "";
+    crowdGuestText = "";
+    crowd_refresh();
+    term;
+};
+
+txn crowd_inspect [academyIndex == 9][count >= 0] {
+    let start: CrowdWorld = crowdFixture(closureMap());
+    let stepped: CrowdDelta = advanceCrowd(start, 0, 2);
+    let simulated: CrowdWorld = stepped.world;
+    let guests: List<CrowdGuest> = simulated.guests;
+    let guest: CrowdGuest = guests[0];
+    crowdInspected = guest.status == "blocked";
+    crowdGuestText = "Guest " + to_string(guest.id) + " · " + guest.status
+        + " at tile " + to_string(guest.position) + " · position watch: unchanged";
+    crowdNotice = "Simulation paused at the blocked guest.";
+    crowd_refresh();
+    term;
+};
+
+txn crowd_repair(n: Int) [academyIndex == 9][count >= 0] {
+    when !crowdInspected { crowdNotice = "Inspect the blocked guest first."; };
+    when crowdInspected {
+        let run: ClosureResult = closureFixture(closureMap(), n);
+        crowdTile = n;
+        crowdRepaired = run.allEntered && run.capacityHeld;
+        crowdReplayed = false;
+        crowdNotice = closureStatus(run);
+        when crowdRepaired { crowdGuestText = "Guest 1 and guest 2 boarded · one guest per tick."; };
+    };
+    crowd_refresh();
+    term;
+};
+
+txn crowd_replay [academyIndex == 9][count >= 0] {
+    when crowdRepaired {
+        let run: ClosureResult = closureFixture(closureMap(), crowdTile);
+        let world: CrowdWorld = run.world;
+        let arrivals: List<Int> = world.arrivals;
+        crowdReplayed = run.allEntered && run.capacityHeld && arrivals::Length == 2
+            && arrivals[0] == 1 && arrivals[1] == 2;
+        crowdNotice = match crowdReplayed {
+            true => "Replay matched arrival order and ride capacity.",
+            false => "The arrival replay differed.",
+        };
+    };
+    when !crowdRepaired { crowdNotice = "Repair the route before replay."; };
+    crowd_refresh();
+    term;
+};
+
+txn crowd_save [academyIndex == 9][academyCurrentStars <= 3] {
+    let target: Int = 0;
+    let version: Int = academyVersion();
+    let record: String = match academyCurrentStars {
+        1 => "inspect", 2 => "inspect,repair", 3 => "inspect,repair,replay", _ => "",
+    };
+    when record::Length > 0 {
+        target = savedAttemptSlot("crowds", version, record);
+        when target == 0 {
+            let slot: Int = nextAttemptSlot("crowds", version);
+            when slot > 0 && local_set(academyAttemptKey("crowds", version, slot), record) { target = slot; };
+        };
+    };
+    sync_attempt_view();
+    academyNotice = "Not saved · inspect the blocked guest first.";
+    when academyCurrentStars > 0 && target == 0 { academyNotice = "Attempt could not be saved."; };
+    when target > 0 { academyNotice = "Saved attempt #" + to_string(target) + " · " + academyStarsText + "."; };
+    term;
+};
+
+txn inspect_profile() [true][profileSummary::Length > 0] {
+    profileSummary = teachingProfileSummary();
+    term;
+};
+
+defn checkpointBytes(tile: Int, generation: Int) -> String {
+    term match recoveryExport(tile, generation) {
+        Ok(bytes) => bytes,
+        Err(_) => "",
+    };
+};
+
+defn recoveryRecordTile(record: String) -> Int {
+    when record::Length < 3 || record::Length > 8195 { term -1; };
+    when record[1:3] != ":\n" { term -1; };
+    let tile: Int = byte_at(record, 0) - 48;
+    when tile != 1 && tile != 2 { term -1; };
+    term tile;
+};
+
+defn recoverySavedStars(record: String) -> Int {
+    let tile: Int = recoveryRecordTile(record);
+    when tile < 0 { term 0; };
+    let expected: String = checkpointBytes(tile, 1);
+    when expected == "" || expected != record[3:record::Length] { term 0; };
+    term 3;
+};
+
+txn recovery_refresh [academyIndex == 10][academyCurrentStars >= 0 && academyCurrentStars <= 3] {
+    let assignment: AcademyAssignment = assignmentAt(10);
+    academyCriterion0 = assignment.criterion0;
+    academyCriterion1 = assignment.criterion1;
+    academyCriterion2 = assignment.criterion2;
+    academyCriterion0Met = recoveryBaseline != "";
+    academyCriterion1Met = recoveryLatest != "";
+    academyCriterion2Met = recoveryVerified;
+    academyCurrentStars = 0;
+    when academyCriterion0Met { academyCurrentStars += 1; };
+    when academyCriterion1Met { academyCurrentStars += 1; };
+    when academyCriterion2Met { academyCurrentStars += 1; };
+    academyStarsText = starText(academyCurrentStars);
+    academyFailure = "";
+    term;
+};
+
+txn recovery_build(tile: Int) [academyIndex == 10][count >= 0] {
+    recoveryTile = tile;
+    recoveryBaseline = checkpointBytes(tile, 1);
+    recoveryLatest = "";
+    recoveryDownload = "#";
+    recoveryState = "";
+    recoveryVerified = false;
+    recoveryStatus = match recoveryBaseline {
+        "" => "Build a path next to the ride.",
+        _ => "Checkpoint built · generation 1.",
+    };
+    recovery_refresh();
+    term;
+};
+
+txn recovery_prepare [academyIndex == 10][count >= 0] {
+    recoveryStatus = "Build the checkpoint first.";
+    when recoveryBaseline != "" {
+        recoveryLatest = checkpointBytes(recoveryTile, 2);
+        recoveryVerified = false;
+        recoveryDownload = projectExportUrl(recoveryLatest);
+        recoveryStatus = match recoveryLatest {
+            "" => "Could not prepare generation 2.",
+            _ => "Generation 2 is ready to download. Generation 1 is retained.",
+        };
+    };
+    recovery_refresh();
+    term;
+};
+
+txn recovery_damage [academyIndex == 10][count >= 0] {
+    recoveryStatus = "Prepare the export first.";
+    when recoveryLatest != "" {
+        recoveryLatest = "damaged";
+        recoveryVerified = false;
+        recoveryStatus = "Generation 2 is damaged. Recover generation 1.";
+        recoveryState = "";
+    };
+    recovery_refresh();
+    term;
+};
+
+txn recovery_check [academyIndex == 10][count >= 0] {
+    let expected: Result<String, String> = recoverySummary(recoveryBaseline, "");
+    let actual: Result<String, String> = recoverySummary(recoveryLatest, recoveryBaseline);
+    recoveryVerified = false;
+    recoveryState = "";
+    match actual {
+        Ok(summary) => {
+            recoveryState = "Generation : balance : next random draw : guest IDs · " + summary;
+            recoveryVerified = match expected { Ok(value) => summary == value, Err(_) => false };
+            recoveryStatus = match recoveryVerified {
+                true => "Recovered generation 1. Replay matches the earlier checkpoint.",
+                false => "The earlier checkpoint was not selected.",
+            };
+        },
+        Err(fault) => { recoveryStatus = fault; },
+    };
+    recovery_refresh();
+    term;
+};
+
+txn recovery_open_latest [academyIndex == 10][count >= 0] {
+    recoveryStatus = "Damage generation 2 to test recovery.";
+    when recoveryLatest == "damaged" { recovery_check(); };
+    term;
+};
+
+txn recovery_open(record: String) [academyIndex == 10][count >= 0] {
+    recoveryVerified = false;
+    let tile: Int = recoveryRecordTile(record);
+    when tile >= 0 && recoverySavedStars(record) == 3 {
+        recoveryTile = tile;
+        recoveryBaseline = record[3:record::Length];
+        recoveryLatest = "damaged";
+        recoveryDownload = projectExportUrl(checkpointBytes(tile, 2));
+        recovery_check();
+    };
+    term;
+};
+
+txn recovery_save [academyIndex == 10][academyCurrentStars <= 3] {
+    academyNotice = "Recover the earlier checkpoint before saving an attempt.";
+    when recoveryVerified {
+        let version: Int = academyVersion();
+        let record: String = to_string(recoveryTile) + ":\n" + recoveryBaseline;
+        let target: Int = savedAttemptSlot("saves", version, record);
+        when target == 0 {
+            let slot: Int = nextAttemptSlot("saves", version);
+            when slot > 0 && local_set(academyAttemptKey("saves", version, slot), record) { target = slot; };
+        };
+        academyNotice = match target {
+            0 => "Attempt could not be saved.",
+            _ => "Saved attempt #" + to_string(target) + " · " + academyStarsText + ".",
+        };
+    };
+    sync_attempt_view();
+    term;
+};
+
 defn labAssignment(id: String) -> Bool {
-    term id == "inventory" || id == "tickets" || id == "pixels" || id == "arcade" || id == "world";
+    term id == "inventory" || id == "tickets" || id == "pixels" || id == "arcade" || id == "world" || id == "crowds" || id == "saves";
 };
 
 txn academy_pixel_refresh [academyIndex == 6][academyCurrentStars >= 0 && academyCurrentStars <= 3] {
@@ -4790,7 +5063,9 @@ defn academyLabScore(assignmentId: String, text: String) -> Int {
     when assignmentId == "tickets" { term ticketLabScore(restoreTicketLab(text)); };
     when assignmentId == "pixels" { term pixelLessonScore(restorePixelAttempt(text), replayedAttempt(text)); };
     when assignmentId == "arcade" { term arcadeSavedScore(text); };
-    term worldScore(worldRestore(text), worldReplayed(text));
+    when assignmentId == "world" { term worldScore(worldRestore(text), worldReplayed(text)); };
+    when assignmentId == "crowds" { term crowdSavedStars(text); };
+    term recoverySavedStars(text);
 };
 
 txn ticket_refresh_result [true][academyCurrentStars >= 0 && academyCurrentStars <= 3] {
@@ -5007,6 +5282,8 @@ txn sync_stage_map [true][count >= 0] {
     academyStars6 = starText(academyBest6);
     academyStars7 = starText(academyBest7);
     academyStars8 = starText(academyBest8);
+    academyStars9 = starText(academyBest9);
+    academyStars10 = starText(academyBest10);
     academyUnlocked1 = academyBest0 >= unlockStars();
     academyUnlocked2 = academyBest1 >= unlockStars();
     academyUnlocked3 = academyBest2 >= unlockStars();
@@ -5015,6 +5292,8 @@ txn sync_stage_map [true][count >= 0] {
     academyUnlocked6 = academyBest5 >= unlockStars();
     academyUnlocked7 = academyBest6 >= unlockStars();
     academyUnlocked8 = academyBest7 >= unlockStars();
+    academyUnlocked9 = academyBest8 >= unlockStars();
+    academyUnlocked10 = academyBest9 >= unlockStars();
     term;
 };
 
@@ -5027,6 +5306,8 @@ txn refresh_academy_result [true][count >= 0] {
     when current.id == "pixels" { academy_pixel_refresh(); };
     when current.id == "arcade" { arcade_refresh(); };
     when current.id == "world" { world_refresh(); };
+    when current.id == "crowds" { crowd_refresh(); };
+    when current.id == "saves" { recovery_refresh(); };
     when !labAssignment(current.id) {
         let result: AcademyResult = evaluateAttempt(current.id, current.version, documents[0]);
         academyCurrentStars = result.stars;
@@ -5057,6 +5338,8 @@ txn sync_attempt_view [true][count >= 0] {
     when academyIndex == 6 { academyBest6 = stats.bestStars; };
     when academyIndex == 7 { academyBest7 = stats.bestStars; };
     when academyIndex == 8 { academyBest8 = stats.bestStars; };
+    when academyIndex == 9 { academyBest9 = stats.bestStars; };
+    when academyIndex == 10 { academyBest10 = stats.bestStars; };
     let rows: List<AcademyAttemptRow> = buildAcademyAttemptRows(
         current.id, current.version, stats.bestSlot
     );
@@ -5118,6 +5401,10 @@ txn sync_academy_progress [true][count >= 0] {
     academyBest7 = arcadeStats.bestStars;
     let worldStats: AttemptStats = attemptStats("world", version);
     academyBest8 = worldStats.bestStars;
+    let crowdStats: AttemptStats = attemptStats("crowds", version);
+    academyBest9 = crowdStats.bestStars;
+    let savesStats: AttemptStats = attemptStats("saves", version);
+    academyBest10 = savesStats.bestStars;
     sync_stage_map();
     let preferred: String = local_get(academySelectedKey(), "");
     let chosen: Int = assignmentIndexById(preferred);
@@ -5130,6 +5417,8 @@ txn sync_academy_progress [true][count >= 0] {
     when chosen == 6 && !academyUnlocked6 { chosen = 0; };
     when chosen == 7 && !academyUnlocked7 { chosen = 0; };
     when chosen == 8 && !academyUnlocked8 { chosen = 0; };
+    when chosen == 9 && !academyUnlocked9 { chosen = 0; };
+    when chosen == 10 && !academyUnlocked10 { chosen = 0; };
     academyIndex = chosen;
     academyFixtureIndex = 0;
     sync_academy_stage();
@@ -5148,6 +5437,8 @@ txn choose_assignment(n: Int) [true][count >= 0] {
         when n == 6 { unlocked = academyUnlocked6; };
         when n == 7 { unlocked = academyUnlocked7; };
         when n == 8 { unlocked = academyUnlocked8; };
+        when n == 9 { unlocked = academyUnlocked9; };
+        when n == 10 { unlocked = academyUnlocked10; };
         when unlocked {
             academyIndex = n;
             academyFixtureIndex = 0;
@@ -5159,6 +5450,7 @@ txn choose_assignment(n: Int) [true][count >= 0] {
             when n == 6 { academy_pixel_clear(); };
             when n == 7 { arcade_reset(); };
             when n == 8 { world_reset(); };
+            when n == 9 { crowd_reset(); };
             let current: AcademyAssignment = assignmentAt(n);
             local_set(academySelectedKey(), current.id);
             sync_academy_stage();
@@ -5200,6 +5492,8 @@ txn check_academy [true][count >= 0] {
     when current.id == "pixels" { academy_pixel_save(); };
     when current.id == "arcade" { arcade_save(); };
     when current.id == "world" { world_save(); };
+    when current.id == "crowds" { crowd_save(); };
+    when current.id == "saves" { recovery_save(); };
     when !labAssignment(current.id) {
         check_program_academy();
     };
@@ -5310,6 +5604,25 @@ txn load_attempt(seat: Int) [true][count >= 0] {
             worldNotice = "Terrain restored.";
             world_refresh();
             academyNotice = "Reopened attempt #" + to_string(seat) + ".";
+        };
+    };
+    when current.id == "crowds" {
+        let saved: String = local_get(academyAttemptKey(current.id, current.version, seat), "");
+        let score: Int = crowdSavedStars(saved);
+        academyNotice = "That saved attempt is no longer available.";
+        when score > 0 {
+            crowd_inspect();
+            when score >= 2 { crowd_repair(1); };
+            when score >= 3 { crowd_replay(); };
+            academyNotice = "Reopened attempt #" + to_string(seat) + ".";
+        };
+    };
+    when current.id == "saves" {
+        let saved: String = local_get(academyAttemptKey(current.id, current.version, seat), "");
+        recovery_open(saved);
+        academyNotice = match recoveryVerified {
+            true => "Reopened attempt #" + to_string(seat) + ".",
+            false => "That saved attempt is no longer available.",
         };
     };
     when !labAssignment(current.id) {
@@ -6685,6 +6998,8 @@ hold true { reside; };
 <button id="stage6" type="button" b-on:click="choose_assignment(6)" b-class="{ 'chosen': academyIndex == 6, 'locked': academyUnlocked6 == false }"><span class="stageNo">07</span><span class="stageCopy"><b>Pixels</b><small b-text="academyStars6"></small></span></button>
 <button id="stage7" type="button" b-on:click="choose_assignment(7)" b-class="{ 'chosen': academyIndex == 7, 'locked': academyUnlocked7 == false }"><span class="stageNo">08</span><span class="stageCopy"><b>Arcade</b><small b-text="academyStars7"></small></span></button>
 <button id="stage8" type="button" b-on:click="choose_assignment(8)" b-class="{ 'chosen': academyIndex == 8, 'locked': academyUnlocked8 == false }"><span class="stageNo">09</span><span class="stageCopy"><b>World</b><small b-text="academyStars8"></small></span></button>
+<button id="stage9" type="button" b-on:click="choose_assignment(9)" b-class="{ 'chosen': academyIndex == 9, 'locked': academyUnlocked9 == false }"><span class="stageNo">10</span><span class="stageCopy"><b>Crowds</b><small b-text="academyStars9"></small></span></button>
+<button id="stage10" type="button" b-on:click="choose_assignment(10)" b-class="{ 'chosen': academyIndex == 10, 'locked': academyUnlocked10 == false }"><span class="stageNo">11</span><span class="stageCopy"><b>Saves</b><small b-text="academyStars10"></small></span></button>
 </nav>
 <div class="academyJob">
 <div class="jobHead"><b>Criteria</b><small b-text="academyNextRequirement"></small></div>
@@ -6828,6 +7143,32 @@ hold true { reside; };
 <button type="button" b-on:click="world_reset">Reset</button>
 </div>
 <div id="worldNotice" role="status" b-text="worldNotice"></div>
+</div>
+<div class="inventoryLab" id="crowdLab" b-show="academyIndex == 9">
+<div class="jobHead"><b>Closed corridor</b><small>Ride entrance · tile 3</small></div>
+<div class="crowdGrid" aria-label="Two rows of path tiles">
+<span>0 · Guest 1</span><button id="crowdRepair" type="button" b-on:click="crowd_repair(1)">1 · Open path</button><span>2 · Path</span><span>3 · Ride</span>
+<span>4 · Guest 2</span><button id="crowdAlternate" type="button" b-on:click="crowd_repair(5)">5 · Open path</button><span>6 · Path</span><span>7 · Path</span>
+</div>
+<div class="inventoryActions">
+<button id="crowdInspect" type="button" b-on:click="crowd_inspect">Inspect blocked guest</button>
+<button id="crowdReplay" type="button" b-on:click="crowd_replay">Replay route</button>
+</div>
+<div id="crowdGuestText" b-text="crowdGuestText"></div>
+<div id="crowdNotice" role="status" b-text="crowdNotice"></div>
+</div>
+<div class="inventoryLab" id="recoveryLab" b-show="academyIndex == 10">
+<div class="jobHead"><b>Checkpoint cabinet</b><small>Two generations</small></div>
+<div class="inventoryActions">
+<button id="recoveryBuild" type="button" b-on:click="recovery_build(1)">Build path at 1,0</button>
+<button id="recoveryBuildOther" type="button" b-on:click="recovery_build(2)">Build path at 2,0</button>
+<button id="recoveryPrepare" type="button" b-on:click="recovery_prepare">Prepare export</button>
+<a id="recoveryDownload" download="park-world.json" b-attr="href: recoveryDownload" b-show="recoveryDownload != '#'">Download checkpoint</a>
+<button id="recoveryDamage" type="button" b-on:click="recovery_damage">Damage newest save</button>
+<button id="recoveryOpen" type="button" b-on:click="recovery_open_latest">Recover earlier save</button>
+</div>
+<div id="recoveryState" b-text="recoveryState"></div>
+<div id="recoveryStatus" role="status" b-text="recoveryStatus"></div>
 </div>
 <div class="academyResult" role="status">
 <div class="resultHead"><strong id="academyStars" b-text="academyStarsText"></strong><small id="academyBest" b-text="academyBestText"></small></div>
@@ -7201,6 +7542,14 @@ hold true { reside; };
 <button id="moduleRename" type="button" b-on:click="rename_project_module">Rename</button>
 </div>
 <div class="moduleNotice" role="status" b-text="moduleNotice"></div>
+</details>
+<details class="libraryPanel" id="profilerPanel" b-show="mode == 1">
+<summary>Profiler</summary>
+<div class="inventoryLab">
+<div class="jobHead"><b>Guest routing</b><small>Recorded teaching fixture</small></div>
+<button id="inspectProfile" type="button" b-on:click="inspect_profile()">Attribute samples</button>
+<p id="profileSummary" role="status" b-text="profileSummary"></p>
+</div>
 </details>
 <details class="pixelWorkbench" b-show="mode == 1">
 <summary>Framebuffer workbench</summary>
@@ -7646,6 +7995,8 @@ background:repeating-conic-gradient(#2c3640 0% 25%,#202831 0% 50%) 0 0/14px 14px
 .arcadeGrid{aspect-ratio:1}
 .worldViewport{width:100%;overflow:auto;background:#243938;border-radius:6px}
 .worldViewport img{display:block;width:100%;max-width:480px;aspect-ratio:5/4}
+.crowdGrid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+.crowdGrid span,.crowdGrid button{min-width:0;padding:4px;font-size:12px;overflow-wrap:anywhere}
 .worldTileGrid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px}
 .worldTile{width:100%;padding:4px 1px;min-height:36px;font-size:12px}
 #worldInspect,#worldNotice{overflow-wrap:anywhere}

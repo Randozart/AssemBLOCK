@@ -19,6 +19,10 @@ const PROFILE_IDS = [
     'riscv64-objdump',
     'qemu-aarch64',
     'qemu-riscv64',
+    'x86_64-brievc',
+    'x86_64-gcc',
+    'x86_64-objdump',
+    'x86_64-run',
 ];
 const HOST_SECRET_PATH = worker.HOST_SECRET_CANARY;
 const ESCAPE_PATH = worker.ESCAPE_CANARY;

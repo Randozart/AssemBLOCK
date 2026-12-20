@@ -10,6 +10,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
+const { runTrustedX86 } = require('./native/x86-run.cjs');
 
 const PROTOCOL_VERSION = 1;
 const DEFAULT_BWRAP = process.env.ASSEMBLOCK_BWRAP || '/usr/bin/bwrap';
@@ -170,6 +171,46 @@ const TOOL_PROFILES = Object.freeze({
         acceptsInput: false,
         executable: '/usr/bin/qemu-riscv64',
         args: Object.freeze(['/work/program']),
+    }),
+    'x86_64-brievc': Object.freeze({
+        id: 'x86_64-brievc',
+        tool: 'brievc',
+        purpose: 'Lower the trusted .bad sum fixture for x86-64',
+        acceptsInput: true,
+        executable: '/compiler/brievc',
+        args: Object.freeze(['bad', '/work/input.bad', '--target', 'x86_64', '--emit-asm']),
+        outputFile: 'input.s',
+    }),
+    'x86_64-gcc': Object.freeze({
+        id: 'x86_64-gcc',
+        tool: 'x86_64-linux-gnu-gcc',
+        purpose: 'Assemble and link the trusted x86-64 sum harness',
+        acceptsInput: true,
+        executable: '/usr/bin/x86_64-linux-gnu-gcc',
+        outputFile: 'program',
+        args: Object.freeze([
+            '-m64', '-x', 'assembler', '-nostdlib', '-static', '-no-pie', '-Wl,--build-id=none',
+            '-o', '/work/program', '/work/input.s', '/work/harness.s',
+        ]),
+    }),
+    'x86_64-objdump': Object.freeze({
+        id: 'x86_64-objdump',
+        tool: 'objdump',
+        purpose: 'Disassemble the trusted x86-64 sum artifact',
+        acceptsInput: false,
+        executable: '/usr/bin/objdump',
+        args: Object.freeze(['-d', '-w', '-b', 'elf64-x86-64', '/work/program']),
+        readOnlyProgram: true,
+    }),
+    'x86_64-run': Object.freeze({
+        id: 'x86_64-run',
+        tool: 'staged-static-x86_64-elf',
+        purpose: 'Run the trusted x86-64 sum artifact locally',
+        acceptsInput: false,
+        executable: '/work/program',
+        args: Object.freeze([]),
+        readOnlyProgram: true,
+        stagedExecutable: true,
     }),
 });
 
@@ -568,7 +609,7 @@ function buildBwrapArgs(stageDir, profile, native) {
         '--symlink', 'usr/lib', '/lib64',
         '--proc', '/proc',
         '--dev', '/dev',
-        profile.id.startsWith('qemu-') ? '--ro-bind' : '--bind', stageDir, '/work',
+        profile.readOnlyProgram || profile.id.startsWith('qemu-') ? '--ro-bind' : '--bind', stageDir, '/work',
         ...(native?.compiler ? ['--ro-bind', native.compiler, profile.executable] : []),
         '--chdir', '/work',
         '--clearenv',
@@ -721,6 +762,10 @@ async function submitJob(requestInput, policyInput, native) {
     if (jobs.has(request.jobId)) {
         return denied([diagnostic('duplicate-job', 'A job with that id already exists.', request.jobId)]);
     }
+    const profile = TOOL_PROFILES[request.profileId];
+    if (!native && !profile.id.startsWith('probe')) {
+        return denied([diagnostic('native-stage-required', 'Use the local native stage adapter.', profile.id)]);
+    }
     if (!(await checkIsolationAvailable())) {
         return denied([diagnostic(
             'isolation-unavailable',
@@ -728,15 +773,11 @@ async function submitJob(requestInput, policyInput, native) {
             'isolation'
         )]);
     }
-    const profile = TOOL_PROFILES[request.profileId];
     if (jobs.has(request.jobId)) {
         return denied([diagnostic('duplicate-job', 'A job with that id already exists.', request.jobId)]);
     }
-    if (!native && !profile.id.startsWith('probe')) {
-        return denied([diagnostic('native-stage-required', 'Use the local native stage adapter.', profile.id)]);
-    }
     const executable = native?.compiler || profile.executable;
-    if (!checkExecutable(executable)) {
+    if (!profile.stagedExecutable && !checkExecutable(executable)) {
         return denied([diagnostic('tool-unavailable', 'The trusted tool is unavailable.', profile.id)]);
     }
     const stagedBytes = native
@@ -755,7 +796,8 @@ async function submitJob(requestInput, policyInput, native) {
         fs.chmodSync(stageDir, 0o700);
         const files = native?.files || { input: request.input };
         for (const [name, bytes] of Object.entries(files)) {
-            const mode = name === 'program' && profile.id.startsWith('qemu-') ? 0o500 : 0o600;
+            const executableFile = profile.stagedExecutable || profile.id.startsWith('qemu-');
+            const mode = name === 'program' && executableFile ? 0o500 : 0o600;
             fs.writeFileSync(path.join(stageDir, name), bytes, { mode });
         }
     } catch {
@@ -829,9 +871,7 @@ async function submit(request, policy) {
     return submitJob(request, policy);
 }
 
-// Native files come only from the local orchestrator. Each stage has a
-// fixed set of filenames and a fresh namespace; the v1 JSON stays closed.
-async function runNativeStage(request, policy, inputs, compiler) {
+async function runFixedNativeStage(request, policy, inputs, compiler) {
     const errors = requestStructureErrors(request);
     if (errors.length > 0) return denied(errors);
     const profile = Object.hasOwn(TOOL_PROFILES, request.profileId)
@@ -842,6 +882,7 @@ async function runNativeStage(request, policy, inputs, compiler) {
         gcc: { 'input.s': inputs.assembly, 'harness.s': inputs.harness },
         objdump: { program: inputs.program },
         qemu: { program: inputs.program },
+        run: { program: inputs.program },
     };
     const kind = request.profileId.startsWith('qemu-') ? 'qemu' : request.profileId.split('-').at(-1);
     if (!profile || !Object.hasOwn(files, kind)
@@ -857,6 +898,23 @@ async function runNativeStage(request, policy, inputs, compiler) {
     const result = await wait(pending.handle);
     jobs.delete(pending.handle.jobId);
     return { ok: true, result, tool: profile.tool, args: profile.args };
+}
+
+// Generic QEMU stages accept local artifacts. Host execution only consumes
+// the fixed repository fixtures through the separate signed-off adapter.
+async function runNativeStage(request, policy, inputs, compiler) {
+    if (typeof request?.profileId === 'string' && request.profileId.startsWith('x86_64-')) {
+        return denied([diagnostic('fixed-native-adapter-required', 'Use the fixed x86-64 fixture adapter.', request.profileId)]);
+    }
+    return runFixedNativeStage(request, policy, inputs, compiler);
+}
+
+async function runNative(artifact, signedOffProfile, fixture, limits) {
+    return runTrustedX86(artifact, signedOffProfile, fixture, limits, {
+        runStage: runFixedNativeStage,
+        toolPath: profileId => TOOL_PROFILES[profileId].executable,
+        policyValidation,
+    });
 }
 
 async function wait(handle) {
@@ -918,6 +976,7 @@ module.exports = {
     checkIsolationAvailable,
     submit,
     runNativeStage,
+    runNative,
     wait,
     cancel,
 };

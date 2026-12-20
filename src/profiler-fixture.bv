@@ -1,0 +1,71 @@
+import { Result } from "std/result";
+import { to_string } from "std/string";
+import {
+    ProfileAttribution, ProfileBuildMap, ProfileCapture, ProfileCost, ProfileIdentity, ProfileNode,
+    ProfileRange, ProfileSample, ProfileTiming, attribute
+} from "./profiler.bv";
+
+defn teachingProfileIdentity() -> ProfileIdentity {
+    term ProfileIdentity {
+        revision: 1,
+        artifactDigest: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        mapDigest: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        inputDigest: "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        machine: "teaching fixture", clock: "fixture ticks", target: "portable",
+        locationKind: "semantic-step",
+    };
+};
+
+defn teachingProfileMap(identity: ProfileIdentity) -> ProfileBuildMap {
+    term ProfileBuildMap {
+        identity: identity,
+        nodes: [
+            ProfileNode { label: "Frame", parent: -1, level: 0, instructionIds: [] },
+            ProfileNode { label: "Guests", parent: 0, level: 1, instructionIds: [] },
+            ProfileNode { label: "Move guest", parent: 1, level: 2, instructionIds: [] },
+            ProfileNode { label: "Route step", parent: 2, level: 3, instructionIds: ["17", "18"] },
+            ProfileNode { label: "Check ticket", parent: 1, level: 2, instructionIds: [] },
+            ProfileNode { label: "Ticket check", parent: 4, level: 3, instructionIds: ["22"] }
+        ],
+        ranges: [
+            ProfileRange { start: 100, end: 104, scope: 3 },
+            ProfileRange { start: 112, end: 116, scope: 3 },
+            ProfileRange { start: 116, end: 120, scope: 5 }
+        ],
+    };
+};
+
+defn teachingProfileCapture(identity: ProfileIdentity) -> ProfileCapture {
+    term ProfileCapture {
+        identity: identity, warmup: 2, durations: [14, 8, 20, 10],
+        samples: [
+            ProfileSample { location: 100, weight: 5 },
+            ProfileSample { location: 103, weight: 9 },
+            ProfileSample { location: 104, weight: 4 },
+            ProfileSample { location: 112, weight: 12 },
+            ProfileSample { location: 116, weight: 3 },
+            ProfileSample { location: 120, weight: 7 }
+        ],
+    };
+};
+
+defn teachingProfileSummary() -> String {
+    let identity: ProfileIdentity = teachingProfileIdentity();
+    let capture: ProfileCapture = teachingProfileCapture(identity);
+    let buildMap: ProfileBuildMap = teachingProfileMap(identity);
+    term match attribute(capture, buildMap) {
+        Ok(report) => {
+            let costs: List<ProfileCost> = report.costs;
+            let call: ProfileCost = costs[2];
+            let leaf: ProfileCost = costs[3];
+            let timing: ProfileTiming = report.timing;
+            term call.scope.label + " · " + to_string(call.inclusive) + " inclusive"
+                + " · " + to_string(leaf.exclusive) + " at merged instructions 17 and 18"
+                + " · " + to_string(report.unknownWeight) + " / " + to_string(report.totalWeight) + " unknown"
+                + " · " + to_string(timing.repetitions) + " repetitions"
+                + " · median " + to_string((timing.medianLower + timing.medianUpper) / 2)
+                + " · p95 " + to_string(timing.p95) + " fixture ticks";
+        },
+        Err(fault) => "Attribution unavailable (" + fault + ")",
+    };
+};

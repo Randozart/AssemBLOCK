@@ -185,3 +185,16 @@ Linked the three Briev compiler findings to their GitHub issues.
 Added signed fixed-point arithmetic, an integer isometric scene and the
 Academy World Editor with atomic path and ride construction, pan and zoom,
 stable object IDs, and saved construction replay.
+
+## 2026-12-20
+
+Added generational pools, deterministic queues and spatial indexing,
+bounded crowd routing and ride dispatch, the Academy route repair
+assignment, and a versioned world recovery fixture.
+
+
+Added native asset import and content identities for checked RGBA and PCM,
+a fixed x86-64 ADD/LEA ABI comparison, and a QEMU RV64 bootloader fixture
+with a verified second-stage handoff. Added the Academy save recovery lab,
+Developer’s recorded profiler sample, and a parity gate for comparing
+candidate state, ledger and pixels before timing.

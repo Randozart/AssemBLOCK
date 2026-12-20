@@ -169,6 +169,30 @@ defn trustedToolProfiles() -> List<TrustedToolProfile> {
         purpose: "Run the staged RV64 artifact in user mode",
         acceptsInput: false,
     };
+    profiles <- TrustedToolProfile {
+        id: "x86_64-brievc",
+        tool: "brievc",
+        purpose: "Lower the trusted .bad sum fixture for x86-64",
+        acceptsInput: true,
+    };
+    profiles <- TrustedToolProfile {
+        id: "x86_64-gcc",
+        tool: "x86_64-linux-gnu-gcc",
+        purpose: "Assemble and link the trusted x86-64 sum harness",
+        acceptsInput: true,
+    };
+    profiles <- TrustedToolProfile {
+        id: "x86_64-objdump",
+        tool: "objdump",
+        purpose: "Disassemble the trusted x86-64 sum artifact",
+        acceptsInput: false,
+    };
+    profiles <- TrustedToolProfile {
+        id: "x86_64-run",
+        tool: "staged-static-x86_64-elf",
+        purpose: "Run the trusted x86-64 sum artifact locally",
+        acceptsInput: false,
+    };
     term profiles;
 };
 
@@ -185,6 +209,10 @@ defn runnerKnownProfileId(id: String) -> Bool {
         "riscv64-objdump" => true,
         "qemu-aarch64" => true,
         "qemu-riscv64" => true,
+        "x86_64-brievc" => true,
+        "x86_64-gcc" => true,
+        "x86_64-objdump" => true,
+        "x86_64-run" => true,
         _ => false,
     };
 };

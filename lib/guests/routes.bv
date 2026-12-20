@@ -1,0 +1,73 @@
+import { Result } from "std/result";
+
+struct CrowdMap {
+    width: Int;
+    height: Int;
+    openCells: List<Bool>;
+};
+
+struct SearchNode {
+    cellIndex: Int;
+    firstHop: Int;
+};
+
+defn routeMapValid(world: CrowdMap) -> Bool {
+    let open: List<Bool> = world.openCells;
+    term world.width >= 1 && world.width <= 16 && world.height >= 1 && world.height <= 16
+        && open::Length == world.width * world.height;
+};
+
+defn routeCellOpen(world: CrowdMap, index: Int) -> Bool {
+    let open: List<Bool> = world.openCells;
+    when index < 0 || index >= open::Length { term false; };
+    term open[index];
+};
+
+defn routeContains(nodes: List<SearchNode>, index: Int) -> Bool {
+    foreach node in nodes { when node.cellIndex == index { term true; }; };
+    term false;
+};
+
+defn routeNeighbors(index: Int, world: CrowdMap) -> List<Int> {
+    let next: List<Int> = [];
+    let x: Int = index % world.width;
+    let y: Int = index / world.width;
+    // The ordering is stable under equal-length route alternatives.
+    when y > 0 { next <- index - world.width; };
+    when x > 0 { next <- index - 1; };
+    when x + 1 < world.width { next <- index + 1; };
+    when y + 1 < world.height { next <- index + world.width; };
+    term next;
+};
+
+defn nextRouteCell(world: CrowdMap, start: Int, goal: Int) -> Result<Int, String> {
+    when !routeMapValid(world) { term Err("invalid-map"); };
+    when !routeCellOpen(world, start) || !routeCellOpen(world, goal) { term Err("unreachable"); };
+    when start == goal { term Ok(start); };
+    let work: List<SearchNode> = [];
+    work <- SearchNode { cellIndex: start, firstHop: start };
+    foreach i in 0..(world.width * world.height) {
+        when i >= work::Length { term Err("unreachable"); };
+        let node: SearchNode = work[i];
+        let neighbors: List<Int> = routeNeighbors(node.cellIndex, world);
+        foreach candidate in neighbors {
+            when routeCellOpen(world, candidate) && !routeContains(work, candidate) {
+                let hop: Int = node.firstHop;
+                when node.cellIndex == start { hop = candidate; };
+                when candidate == goal { term Ok(hop); };
+                work <- SearchNode { cellIndex: candidate, firstHop: hop };
+            };
+        };
+    };
+    term Err("unreachable");
+};
+
+defn changePath(world: CrowdMap, index: Int, opened: Bool) -> CrowdMap {
+    let before: List<Bool> = world.openCells;
+    let after: List<Bool> = [];
+    foreach i in 0..before::Length {
+        when i == index { after <- opened; };
+        when i != index { after <- before[i]; };
+    };
+    term CrowdMap { width: world.width, height: world.height, openCells: after };
+};

@@ -1,0 +1,60 @@
+import { unwrap, unwrap_err } from "std/result";
+import { TeachingRecord, teachingFieldOffset, teachingPayloadBytes, teachingStride } from "../lib/memory/arena.bv";
+import {
+    GenerationHandle, PoolAllocation, RecordPool, allocate, allocateFresh, openPool, poolValue, release
+} from "../lib/collections/pool.bv";
+import {
+    QueuePop, SimulationQueue, SpatialEntry, dequeue, enqueue, openQueue, queueRemove, spatialAt, spatialUpsert
+} from "../lib/collections/queues.bv";
+
+defn record(value: Int) -> TeachingRecord {
+    term TeachingRecord { x: value, y: value * 2, state: 0 };
+};
+
+test ten_thousand_teaching_records_have_exact_payload_in_both_layouts {
+    let source: List<TeachingRecord> = [];
+    foreach i in 0..10000 { source <- record(i); };
+    let pool: RecordPool = unwrap(allocateFresh(source, 10000));
+    expect pool.liveCount == 10000 && pool.slots::Length == 10000;
+    let last: TeachingRecord = unwrap(poolValue(pool, GenerationHandle { slot: 9999, generation: 1 }));
+    expect last.x == 9999 && last.y == 19998;
+    expect teachingStride() == 12 && teachingPayloadBytes(pool.liveCount) == 120000;
+    expect teachingFieldOffset(9999, 2, 10000, false) == 119996;
+    expect teachingFieldOffset(9999, 2, 10000, true) == 119996;
+    expect teachingFieldOffset(1, 0, 10000, false) == 12;
+    expect teachingFieldOffset(1, 0, 10000, true) == 4;
+    expect unwrap_err(allocate(pool, record(7))) == "pool-full";
+};
+
+test reused_slot_rejects_stale_handles_and_preserves_old_snapshot {
+    let empty: RecordPool = unwrap(openPool(1));
+    let first: PoolAllocation = unwrap(allocate(empty, record(3)));
+    let released: RecordPool = unwrap(release(first.pool, first.handle));
+    let second: PoolAllocation = unwrap(allocate(released, record(8)));
+    expect first.handle.slot == second.handle.slot && second.handle.generation == first.handle.generation + 1;
+    expect unwrap_err(poolValue(second.pool, first.handle)) == "stale-handle";
+    expect unwrap_err(release(second.pool, first.handle)) == "stale-handle";
+    expect unwrap(poolValue(second.pool, second.handle)).x == 8;
+    expect unwrap(poolValue(first.pool, first.handle)).x == 3;
+};
+
+test removing_middle_queue_member_preserves_other_members_and_spatial_moves {
+    let a: GenerationHandle = GenerationHandle { slot: 0, generation: 1 };
+    let b: GenerationHandle = GenerationHandle { slot: 1, generation: 1 };
+    let c: GenerationHandle = GenerationHandle { slot: 2, generation: 1 };
+    let queue: SimulationQueue = unwrap(enqueue(unwrap(enqueue(unwrap(enqueue(openQueue(3), a)), b)), c));
+    let removed: SimulationQueue = queueRemove(queue, b);
+    let first: QueuePop = unwrap(dequeue(removed));
+    expect first.handle.slot == 0;
+    expect unwrap(dequeue(first.queue)).handle.slot == 2;
+    expect queue.ids::Length == 3;
+    expect unwrap_err(enqueue(removed, c)) == "already-queued";
+    let entries: List<SpatialEntry> = [];
+    entries = unwrap(spatialUpsert(entries, SpatialEntry { cellIndex: 2, handle: a }));
+    entries = unwrap(spatialUpsert(entries, SpatialEntry { cellIndex: 2, handle: b }));
+    entries = unwrap(spatialUpsert(entries, SpatialEntry { cellIndex: 3, handle: a }));
+    let oldCell: List<GenerationHandle> = spatialAt(entries, 2);
+    let newCell: List<GenerationHandle> = spatialAt(entries, 3);
+    expect oldCell::Length == 1 && oldCell[0].slot == 1;
+    expect newCell::Length == 1 && newCell[0].slot == 0;
+};

@@ -1,0 +1,47 @@
+import { unwrap, unwrap_err } from "std/result";
+import { ProjectAsset } from "../src/project.bv";
+import { CrowdMap } from "../lib/guests/routes.bv";
+import { CrowdDelta, CrowdWorld, advanceCrowd, crowdFixture } from "../lib/rides/crowd.bv";
+import { LoadedWorld, WorldArchive, loadWorld, recoverWorld, saveWorld } from "../lib/storage/world-save.bv";
+
+defn fixtureAsset() -> ProjectAsset {
+    term ProjectAsset {
+        path: "sprites/car.rgba", size: "4",
+        sha256: "9f64a747e1b97f131fabb6b447296c9b6f0201e79fb3c5356e6c77e89b6a806a",
+    };
+};
+
+defn fixtureArchive(generation: Int) -> WorldArchive {
+    term WorldArchive {
+        generation: generation, construction: "1V", tick: 3, seed: 77,
+        paths: [true, true, true, true, true, false, true, true], assets: [fixtureAsset()],
+    };
+};
+
+test replay_save_reload_continues_the_same_next_tick_and_budget {
+    let archive: WorldArchive = fixtureArchive(1);
+    let bytes: String = unwrap(saveWorld(archive, 1));
+    let loaded: LoadedWorld = unwrap(loadWorld(bytes, [fixtureAsset()]));
+    let continued: CrowdDelta = advanceCrowd(loaded.crowd, 3, 2);
+    let reference: CrowdWorld = crowdFixture(CrowdMap { width: 4, height: 2, openCells: archive.paths });
+    foreach tick in 0..4 {
+        let next: CrowdDelta = advanceCrowd(reference, tick, 2);
+        reference = next.world;
+    };
+    expect continued.fault == "" && continued.world.tick == reference.tick;
+    expect continued.world.guests[0].status == reference.guests[0].status;
+    expect continued.world.guests[1].position == reference.guests[1].position;
+    expect continued.world.arrivals::Length == reference.arrivals::Length;
+    expect loaded.archive.seed == 77 && loaded.terrain.balance == 10;
+    expect loaded.terrain.cells[7].objectId == 2;
+};
+
+test corrupt_or_future_generation_recovers_last_good_and_missing_asset_is_named {
+    let earlier: String = unwrap(saveWorld(fixtureArchive(1), 1));
+    let recovered: LoadedWorld = unwrap(recoverWorld("corrupt", earlier, [fixtureAsset()]));
+    expect recovered.archive.generation == 1;
+    let future: String = "[2,2,\"\",0,1,[true,true,true,true,true,true,true,true],[]]";
+    expect unwrap_err(loadWorld(future, [])) == "unsupported-world-version";
+    expect unwrap(recoverWorld(future, earlier, [fixtureAsset()])).archive.generation == 1;
+    expect unwrap_err(loadWorld(earlier, [])) == "missing-world-asset: sprites/car.rgba";
+};

@@ -1254,3 +1254,147 @@ Checks — full `make test` passed 248 Briev tests across 35 suites, 16 isolatio
 Evidence — private world-editor logs and source-bound checks. Isometric and construction DeepSeek briefs returned. Numerical brief timed out and was resolved using local verification.
 Blockers — none.
 Next — POOL-001, Simulation collections.
+
+## POOL-001 · active · 2026-12-20T15:44:09+01:00 · codex
+
+Baseline and plan — `ebbd911`; [parallel frontier plan](../plans/2026-12-20-154409-parallel-frontier.md).
+Scope — independent frontier package implementation and focused verification.
+Checks — pending.
+Evidence — repository suites and private execution logs.
+Blockers — none.
+Next — implement the package contract and verify its acceptance fixture.
+
+## ASSET-001 · active · 2026-12-20T15:44:09+01:00 · codex
+
+Baseline and plan — `ebbd911`; [parallel frontier plan](../plans/2026-12-20-154409-parallel-frontier.md).
+Scope — independent frontier package implementation and focused verification.
+Checks — pending.
+Evidence — repository suites and private execution logs.
+Blockers — none.
+Next — implement the package contract and verify its acceptance fixture.
+
+## NATIVE-001 · active · 2026-12-20T15:44:09+01:00 · codex
+
+Baseline and plan — `ebbd911`; [parallel frontier plan](../plans/2026-12-20-154409-parallel-frontier.md).
+Scope — independent frontier package implementation and focused verification.
+Checks — pending.
+Evidence — repository suites and private execution logs.
+Blockers — none.
+Next — implement the package contract and verify its acceptance fixture.
+
+## BOOT-001 · active · 2026-12-20T15:44:09+01:00 · codex
+
+Baseline and plan — `ebbd911`; [parallel frontier plan](../plans/2026-12-20-154409-parallel-frontier.md).
+Scope — independent frontier package implementation and focused verification.
+Checks — pending.
+Evidence — repository suites and private execution logs.
+Blockers — none.
+Next — implement the package contract and verify its acceptance fixture.
+
+## POOL-001 · done · 2026-12-20T16:00:01+01:00 · codex
+
+Baseline and plan — `ebbd911`; [parallel frontier plan](../plans/2026-12-20-154409-parallel-frontier.md).
+Behavior — Bounded arena, stale-handle rejection, FIFO and sparse spatial index. Record and field-array offsets cover 10,000 records and a 120,000-byte payload.
+Checks — Three focused tests.
+Evidence — focused suites under `tests/` and private frontier logs.
+Blockers — None.
+Next — Extend via the crowd workloads.
+
+## CROWD-001 · done · 2026-12-20T16:00:01+01:00 · codex
+
+Baseline and plan — `ebbd911`; [parallel frontier plan](../plans/2026-12-20-154409-parallel-frontier.md).
+Behavior — Bounded routing and round-robin guest movement, FIFO ride queue, capacity and deterministic replay.
+Checks — Two focused tests cover closure, repair, bounded walking and duplicate tick refusal.
+Evidence — focused suites under `tests/` and private frontier logs.
+Blockers — None.
+Next — Connect the Academy inspection to debugger events.
+
+## ACA-008 · review · 2026-12-20T16:00:01+01:00 · codex
+
+Baseline and plan — `ebbd911`; [parallel frontier plan](../plans/2026-12-20-154409-parallel-frontier.md).
+Behavior — Playable crowd repair lesson with position inspection, capacity replay and saved attempts.
+Checks — Portrait Chromium covers disconnected route, successful repair, replay and reopening.
+Evidence — focused suites under `tests/` and private frontier logs.
+Blockers — Position readout is a fixture observation. Breakpoint and memory-watch integration is still open.
+Next — Wire the lesson to committed watchpoint events.
+
+## ASSET-001 · done · 2026-12-20T16:00:01+01:00 · codex
+
+Baseline and plan — `ebbd911`; [parallel frontier plan](../plans/2026-12-20-154409-parallel-frontier.md).
+Behavior — Native project-owned RGBA and PCM importer, bounded reads, relative manifest identity and SHA-256.
+Checks — Five Briev tests and compiled clean-copy test.
+Evidence — focused suites under `tests/` and private frontier logs.
+Blockers — None for the native pipeline. A browser file picker is separate.
+Next — Use assets in the park build.
+
+## WORLD-002 · review · 2026-12-20T16:00:01+01:00 · codex
+
+Baseline and plan — `ebbd911`; [parallel frontier plan](../plans/2026-12-20-154409-parallel-frontier.md).
+Behavior — Bounded v1 teaching archive restores construction, crowd clock, seed and referenced assets through replay.
+Checks — Two Briev tests compare the next tick and exercise corruption, future schema and missing assets.
+Evidence — focused suites under `tests/` and private frontier logs.
+Blockers — General park entities, handle persistence, migration and staged durable writes remain open.
+Next — Expand the save contract when the park schema is defined.
+
+## ACA-009 · queued · 2026-12-20T16:00:01+01:00 · codex
+
+Baseline and plan — `ebbd911`; [parallel frontier plan](../plans/2026-12-20-154409-parallel-frontier.md).
+Behavior — Save project builds a path and fixed ride, exports generation 2 and recovers generation 1 from an earlier checkpoint.
+Checks — Three Briev tests plus browser lowering probe; end-to-end checks are in smoke.cjs.
+Evidence — focused suites under `tests/` and private frontier logs.
+Blockers — ACA-008 and WORLD-002 retain open acceptance criteria.
+Next — Complete prerequisite contracts and test arbitrary world continuation.
+
+## NATIVE-001 · done · 2026-12-20T16:00:01+01:00 · codex
+
+Baseline and plan — `ebbd911`; [parallel frontier plan](../plans/2026-12-20-154409-parallel-frontier.md).
+Behavior — Opt-in fixed Linux x86-64 SysV addition, ADD and LEA fixtures under the isolated worker boundary.
+Checks — Twenty host/native tests and Briev runner/profile suites. Eight vectors, ABI canaries and disassembly match.
+Evidence — focused suites under `tests/` and private frontier logs.
+Blockers — No open acceptance for the fixed fixture. Arbitrary host executable inputs remain outside the runner contract.
+Next — Use independently recorded native profiles when available.
+
+## PERF-001 · review · 2026-12-20T16:00:01+01:00 · codex
+
+Baseline and plan — `ebbd911`; [parallel frontier plan](../plans/2026-12-20-154409-parallel-frontier.md).
+Behavior — Revision-bound attribution from a capture and explicit instruction-range map; Developer displays a deterministic example.
+Checks — Five Briev tests and a standalone Chromium lowering check. Synthetic fixture identifies the guest-moving call and reports merged and unknown samples.
+Evidence — focused suites under `tests/` and private frontier logs.
+Blockers — Real native sampling and relocation-aware build-map capture are unverified.
+Next — Capture a real isolated workload with hardware, clock, input and revision provenance.
+
+## PERF-002 · queued · 2026-12-20T16:00:01+01:00 · codex
+
+Baseline and plan — `ebbd911`; [parallel frontier plan](../plans/2026-12-20-154409-parallel-frontier.md).
+Behavior — Bounded parity gate compares replay state, ledger and RGBA bytes and reports the first divergence before returning paired timings.
+Checks — Six tests, including a faster synthetic variant rejected for a one-byte pixel difference.
+Evidence — focused suites under `tests/` and private frontier logs.
+Blockers — PERF-001 and WORLD-002 remain open. No SIMD blitter, layout benchmark or native timing.
+Next — Run the gate on independently generated clipped sprite outputs and real timings.
+
+## BOOT-001 · done · 2026-12-20T16:00:01+01:00 · codex
+
+Baseline and plan — `ebbd911`; [parallel frontier plan](../plans/2026-12-20-154409-parallel-frontier.md).
+Behavior — Fixed QEMU virt address map and checked RV64 raw image packing.
+Checks — Five Briev tests and QEMU firmware and reset trace. Raw Briev and GNU images agree byte for byte.
+Evidence — focused suites under `tests/` and private frontier logs.
+Blockers — None.
+Next — Proceed to second-stage handoff.
+
+## BOOT-002 · done · 2026-12-20T16:00:01+01:00 · codex
+
+Baseline and plan — `ebbd911`; [parallel frontier plan](../plans/2026-12-20-154409-parallel-frontier.md).
+Behavior — Guided fixed bootloader exercise loads a separate payload, validates its header and checksum, copies and enters it.
+Checks — QEMU executed at 0x80008000 and emitted independently rebuilt A/B markers. Missing and corrupt payloads never reached the entry.
+Evidence — focused suites under `tests/` and private frontier logs.
+Blockers — The checksum detects corruption in the fixture.
+Next — Proceed to bootable graphical fixture.
+
+## BOOT-003 · done · 2026-12-20T16:00:01+01:00 · codex
+
+Baseline and plan — `ebbd911`; [parallel frontier plan](../plans/2026-12-20-154409-parallel-frontier.md).
+Behavior — Fixed second stage configures QEMU virt RAMFB from Briev-rendered pixels and advances through three hardware timebase intervals.
+Checks — Focused QEMU readback matches rendered RGB. Missing RAMFB has a separate rejection witness.
+Evidence — focused suites under `tests/` and private frontier logs.
+Blockers — None for the bounded QEMU witness. No hardware run.
+Next — Retain these checks when broadening the board profile.

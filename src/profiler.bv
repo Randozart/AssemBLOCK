@@ -1,0 +1,240 @@
+import { Result } from "std/result";
+
+struct ProfileIdentity {
+    revision: Int;
+    artifactDigest: String;
+    mapDigest: String;
+    inputDigest: String;
+    machine: String;
+    clock: String;
+    target: String;
+    locationKind: String;
+};
+
+struct ProfileSample {
+    location: Int;
+    weight: Int;
+};
+
+struct ProfileCapture {
+    identity: ProfileIdentity;
+    samples: List<ProfileSample>;
+    warmup: Int;
+    durations: List<Int>;
+};
+
+// Parent indices point backward through frame, subsystem, call-site and
+// instruction levels. A range can name a single instruction or a merged leaf.
+struct ProfileNode {
+    label: String;
+    parent: Int;
+    level: Int;
+    instructionIds: List<String>;
+};
+
+struct ProfileRange {
+    start: Int;
+    end: Int;
+    scope: Int;
+};
+
+struct ProfileBuildMap {
+    identity: ProfileIdentity;
+    nodes: List<ProfileNode>;
+    ranges: List<ProfileRange>;
+};
+
+struct ProfileCost {
+    scope: ProfileNode;
+    inclusive: Int;
+    exclusive: Int;
+    merged: Bool;
+};
+
+struct ProfileTiming {
+    warmup: Int;
+    repetitions: Int;
+    medianLower: Int;
+    medianUpper: Int;
+    p95: Int;
+};
+
+struct ProfileAttribution {
+    identity: ProfileIdentity;
+    costs: List<ProfileCost>;
+    ranges: List<ProfileRange>;
+    samples: Int;
+    unknownSamples: Int;
+    totalWeight: Int;
+    unknownWeight: Int;
+    timing: ProfileTiming;
+};
+
+defn profileLabelValid(label: String) -> Bool {
+    term label::Length > 0 && label::Length <= 256;
+};
+
+defn profileDigestValid(digest: String) -> Bool {
+    when digest::Length != 64 { term false; };
+    foreach index in 0..64 {
+        let value: Int = byte_at(digest, index);
+        when !(value >= 48 && value <= 57) && !(value >= 97 && value <= 102) { term false; };
+    };
+    term true;
+};
+
+defn profileIdentityValid(identity: ProfileIdentity) -> Bool {
+    term identity.revision >= 0
+        && profileDigestValid(identity.artifactDigest) && profileDigestValid(identity.mapDigest)
+        && profileDigestValid(identity.inputDigest) && profileLabelValid(identity.machine)
+        && profileLabelValid(identity.clock) && profileLabelValid(identity.target)
+        && (identity.locationKind == "native-pc" || identity.locationKind == "semantic-step");
+};
+
+defn profileWorkloadsMatch(left: ProfileIdentity, right: ProfileIdentity) -> Bool {
+    term profileIdentityValid(left) && profileIdentityValid(right)
+        && left.revision == right.revision && left.inputDigest == right.inputDigest
+        && left.machine == right.machine && left.clock == right.clock && left.target == right.target
+        && left.locationKind == right.locationKind;
+};
+
+defn profileBuildsMatch(left: ProfileIdentity, right: ProfileIdentity) -> Bool {
+    term profileWorkloadsMatch(left, right) && left.artifactDigest == right.artifactDigest
+        && left.mapDigest == right.mapDigest;
+};
+
+defn profileInstructionsValid(ids: List<String>, level: Int) -> Bool {
+    when level < 3 { term ids::Length == 0; };
+    when ids::Length == 0 || ids::Length > 16 { term false; };
+    foreach index in 0..ids::Length {
+        when !profileLabelValid(ids[index]) { term false; };
+        foreach earlier in 0..index {
+            when ids[earlier] == ids[index] { term false; };
+        };
+    };
+    term true;
+};
+
+defn profileNodesValid(nodes: List<ProfileNode>) -> Bool {
+    when nodes::Length > 1024 { term false; };
+    foreach index in 0..nodes::Length {
+        let node: ProfileNode = nodes[index];
+        when node.level < 0 || node.level > 3 || !profileLabelValid(node.label) { term false; };
+        when node.level == 0 && node.parent != -1 { term false; };
+        when node.level > 0 {
+            when node.parent < 0 || node.parent >= index { term false; };
+            let parent: ProfileNode = nodes[node.parent];
+            when parent.level + 1 != node.level { term false; };
+        };
+        when !profileInstructionsValid(node.instructionIds, node.level) { term false; };
+    };
+    term true;
+};
+
+defn profileRangesValid(ranges: List<ProfileRange>, nodes: List<ProfileNode>) -> Bool {
+    when ranges::Length > 1024 { term false; };
+    let previousEnd: Int = 0;
+    foreach range in ranges {
+        when range.start < previousEnd || range.end <= range.start { term false; };
+        when range.scope < 0 || range.scope >= nodes::Length { term false; };
+        let node: ProfileNode = nodes[range.scope];
+        when node.level != 3 { term false; };
+        previousEnd = range.end;
+    };
+    term true;
+};
+
+defn profileNodeAt(ranges: List<ProfileRange>, location: Int) -> Int {
+    let low: Int = 0;
+    let high: Int = ranges::Length;
+    foreach step in 0..11 {
+        when low >= high { term -1; };
+        let middle: Int = low + (high - low) / 2;
+        let candidate: ProfileRange = ranges[middle];
+        when location >= candidate.start && location < candidate.end { term candidate.scope; };
+        when location < candidate.start { high = middle; };
+        when location >= candidate.end { low = middle + 1; };
+    };
+    term -1;
+};
+
+// Timing is separate from sample weights. The two middle values keep an
+// even-sized median exact, and p95 is the nearest-rank observation.
+defn summarizeProfileTiming(capture: ProfileCapture) -> Result<ProfileTiming, String> {
+    let durations: List<Int> = capture.durations;
+    let count: Int = durations::Length;
+    when capture.warmup < 0 || capture.warmup > 1024 || count == 0 || count > 128 {
+        term Err("invalid-repetitions");
+    };
+    let sorted: List<Int> = [];
+    foreach sample in durations {
+        when sample <= 0 { term Err("invalid-duration"); };
+        let position: Int = sorted::Length;
+        sorted <- sample;
+        foreach step in 0..position {
+            when position > 0 && sorted[position - 1] > sample {
+                sorted[position] = sorted[position - 1];
+                position -= 1;
+            };
+        };
+        sorted[position] = sample;
+    };
+    term Ok(ProfileTiming {
+        warmup: capture.warmup, repetitions: count, medianLower: sorted[(count - 1) / 2],
+        medianUpper: sorted[count / 2], p95: sorted[(95 * count + 99) / 100 - 1],
+    });
+};
+
+defn attribute(capture: ProfileCapture, buildMap: ProfileBuildMap) -> Result<ProfileAttribution, String> {
+    when !profileBuildsMatch(capture.identity, buildMap.identity) { term Err("profile-identity-mismatch"); };
+    let nodes: List<ProfileNode> = buildMap.nodes;
+    let ranges: List<ProfileRange> = buildMap.ranges;
+    when !profileNodesValid(nodes) || !profileRangesValid(ranges, nodes) { term Err("invalid-profile-map"); };
+    let samples: List<ProfileSample> = capture.samples;
+    when samples::Length == 0 || samples::Length > 16384 { term Err("invalid-profile-sample-count"); };
+    let timing: ProfileTiming = match summarizeProfileTiming(capture) {
+        Ok(value) => value,
+        Err(fault) => { term Err(fault); },
+    };
+    let exclusive: List<Int> = [];
+    let inclusive: List<Int> = [];
+    foreach node in nodes {
+        exclusive <- 0;
+        inclusive <- 0;
+    };
+    let unknownSamples: Int = 0;
+    let unknownWeight: Int = 0;
+    let totalWeight: Int = 0;
+    foreach sample in samples {
+        when sample.location < 0 || sample.weight <= 0 || sample.weight > 32768 { term Err("invalid-profile-sample"); };
+        totalWeight += sample.weight;
+        let index: Int = profileNodeAt(ranges, sample.location);
+        when index < 0 {
+            unknownSamples += 1;
+            unknownWeight += sample.weight;
+        };
+        when index >= 0 {
+            exclusive[index] = exclusive[index] + sample.weight;
+            inclusive[index] = inclusive[index] + sample.weight;
+        };
+    };
+    let costs: List<ProfileCost> = [];
+    foreach offset in 0..nodes::Length {
+        let index: Int = nodes::Length - 1 - offset;
+        let node: ProfileNode = nodes[index];
+        let parent: Int = node.parent;
+        when parent >= 0 { inclusive[parent] = inclusive[parent] + inclusive[index]; };
+    };
+    foreach index in 0..nodes::Length {
+        let node: ProfileNode = nodes[index];
+        let cost: ProfileCost = ProfileCost {
+            scope: node, inclusive: inclusive[index], exclusive: exclusive[index],
+            merged: node.instructionIds::Length > 1,
+        };
+        costs <- cost;
+    };
+    term Ok(ProfileAttribution {
+        identity: capture.identity, costs: costs, ranges: ranges, samples: samples::Length,
+        unknownSamples: unknownSamples, totalWeight: totalWeight, unknownWeight: unknownWeight, timing: timing,
+    });
+};

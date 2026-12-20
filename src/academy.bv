@@ -55,7 +55,7 @@ import { StackMachine, newStackMachine } from "./stack.bv";
 import { AccessProfile, accessProfile } from "./profiles.bv";
 
 const ACADEMY_VERSION: Int = 1;
-const ACADEMY_ASSIGNMENT_COUNT: Int = 9;
+const ACADEMY_ASSIGNMENT_COUNT: Int = 11;
 const UNLOCK_STARS: Int = 2;
 const MAX_ATTEMPTS: Int = 8;
 
@@ -265,6 +265,30 @@ defn assignmentAt(index: Int) -> AcademyAssignment {
             compactSteps: 3,
         };
     };
+    when index == 9 {
+        term AcademyAssignment {
+            id: "crowds", version: ACADEMY_VERSION, title: "Crowd project: reopen the route",
+            category: "Simulation project",
+            prompt: "Pause at the stranded guest, inspect their position, and repair the route to the ride.",
+            hint: "An isolated cell does not fix a route. Trace the corridor from the guest to the ride at tile 3.",
+            criterion0: "Inspect the blocked guest and position watch",
+            criterion1: "Reconnect the route so both guests board",
+            criterion2: "Replay and preserve ride capacity",
+            compactSteps: 3,
+        };
+    };
+    when index == 10 {
+        term AcademyAssignment {
+            id: "saves", version: ACADEMY_VERSION, title: "Save project: recover the park",
+            category: "Persistence project",
+            prompt: "Build a path, export the checkpoint, then recover after the newest save is damaged.",
+            hint: "Keep the earlier generation. Reopen this page to test recovery in a fresh session.",
+            criterion0: "Build a checkpoint",
+            criterion1: "Prepare both save generations and export a copy",
+            criterion2: "Recover and compare guests, balance and next random draw",
+            compactSteps: 3,
+        };
+    };
     term emptyAssignment();
 };
 
@@ -279,6 +303,8 @@ defn assignmentById(id: String) -> AcademyAssignment {
         "pixels" => assignmentAt(6),
         "arcade" => assignmentAt(7),
         "world" => assignmentAt(8),
+        "crowds" => assignmentAt(9),
+        "saves" => assignmentAt(10),
         _ => emptyAssignment(),
     };
 };
@@ -294,6 +320,8 @@ defn assignmentIndexById(id: String) -> Int {
         "pixels" => 6,
         "arcade" => 7,
         "world" => 8,
+        "crowds" => 9,
+        "saves" => 10,
         _ => 0 - 1,
     };
 };

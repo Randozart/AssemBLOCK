@@ -455,3 +455,26 @@ unchanged. Opening another module in Developer changes only the active editor
 body; the project entry, execution root and autosave export remain tied to
 `projectEntryBodyId`. Switching modules or returning to Academy resets the
 execution readout so it can never describe the previously opened body.
+
+## Simulation collections and closed routes
+
+[Generational collections](../../lib/collections/pool.bv) separate a
+12-byte teaching record from slot lifetime and free-list metadata. Initial
+batch fill is linear in record count. Incremental allocation and release
+preserve earlier value snapshots. Release advances a slot generation and
+retires a slot at the generation ceiling. FIFO removal and the bounded
+sparse spatial index retain deterministic order.
+
+[Crowd routing](../../lib/guests/routes.bv) selects shortest paths with
+a fixed neighbor order. Walking work is bounded by the tick budget.
+[Rides](../../lib/rides/crowd.bv) advance a stable FIFO with an explicit
+per-tick boarding capacity. The Academy corridor fixture inspects a
+blocked position, reopens a path and checks both guests arrive in order.
+
+[World generation serialization](../../lib/storage/world-save.bv) records a
+bounded construction log, crowd starting paths, seed, elapsed tick count
+and identified asset dependencies. It reconstructs the teaching simulation
+by deterministic replay and recovers from malformed or future generations
+using the previous copy. Missing referenced assets are reported by path.
+A recovery fixture exercises this contract separately from the browser
+project save format.

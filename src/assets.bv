@@ -1,0 +1,28 @@
+import { to_string } from "std/string";
+import { ProjectAsset } from "./project.bv";
+import {
+    AssetContent, AssetDescriptor, AssetLimits, decodeValidatedAsset, validateAssetInput
+} from "../lib/storage/asset-media.bv";
+import { assetSha256 } from "../lib/storage/digest.bv";
+
+struct ImportedAsset {
+    manifest: ProjectAsset;
+    content: AssetContent;
+};
+
+// The caller supplies project-owned bytes. The relative path is an identity,
+// never opened as a file or resolved as a URL by this importer.
+defn importAsset(bytes: List<Int>, descriptor: AssetDescriptor, limits: AssetLimits)
+    -> Result<ImportedAsset, String>
+{
+    let count: Int = match validateAssetInput(bytes, descriptor, limits) {
+        Ok(value) => value,
+        Err(fault) => { term Err(fault); },
+    };
+    let digest: String = match assetSha256(bytes) {
+        Ok(value) => value,
+        Err(fault) => { term Err(fault); },
+    };
+    let manifest: ProjectAsset = ProjectAsset { path: descriptor.path, sha256: digest, size: to_string(count) };
+    term Ok(ImportedAsset { manifest: manifest, content: decodeValidatedAsset(bytes, descriptor.format) });
+};

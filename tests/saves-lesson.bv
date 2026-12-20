@@ -1,0 +1,65 @@
+import { unwrap, unwrap_err } from "std/result";
+import { CrowdMap } from "../lib/guests/routes.bv";
+import { CrowdDelta, CrowdGuest, CrowdWorld, advanceCrowd, crowdFixture } from "../lib/rides/crowd.bv";
+import { WorldArchive, saveWorld } from "../lib/storage/world-save.bv";
+import {
+    RecoveryResult, SaveGenerations, recoveryAsset, recoveryExport, recoveryFixture, recoverySummary
+} from "../lessons/saves/lesson.bv";
+
+defn recoveryMap() -> CrowdMap {
+    term CrowdMap { width: 4, height: 2, openCells: [true, true, true, true, true, false, true, true] };
+};
+
+defn exportGeneration(generation: Int, edits: String, tick: Int, seed: Int) -> String {
+    let map: CrowdMap = recoveryMap();
+    term unwrap(saveWorld(WorldArchive {
+        generation: generation, construction: edits, tick: tick, seed: seed,
+        paths: map.openCells, assets: [recoveryAsset()],
+    }, 1));
+};
+
+defn continuousCrowd(end: Int) -> CrowdWorld {
+    let world: CrowdWorld = crowdFixture(recoveryMap());
+    foreach tick in 0..end {
+        let next: CrowdDelta = advanceCrowd(world, tick, 2);
+        world = next.world;
+    };
+    term world;
+};
+
+test fresh_session_prefers_current_and_continues_crowd_and_random_state {
+    let generations: SaveGenerations = SaveGenerations {
+        current: exportGeneration(2, "1V", 3, 77), previous: exportGeneration(1, "1", 2, 7),
+    };
+    let recovered: RecoveryResult = unwrap(recoveryFixture(generations, [recoveryAsset()]));
+    let continuous: CrowdWorld = continuousCrowd(4);
+    let fresh: CrowdWorld = recovered.nextCrowd;
+    expect recovered.generation == 2 && recovered.balance == 10 && recovered.nextRandom == 51626;
+    expect fresh.tick == continuous.tick && fresh.guests::Length == continuous.guests::Length;
+    foreach i in 0..fresh.guests::Length {
+        let actual: CrowdGuest = fresh.guests[i];
+        let expected: CrowdGuest = continuous.guests[i];
+        expect actual.id == expected.id && actual.position == expected.position;
+        expect actual.status == expected.status && actual.need == expected.need;
+    };
+};
+
+test corrupt_current_recovers_previous_and_reports_missing_asset {
+    let generations: SaveGenerations = SaveGenerations {
+        current: "[1,2", previous: exportGeneration(1, "1", 2, 7),
+    };
+    let earlier: RecoveryResult = unwrap(recoveryFixture(generations, [recoveryAsset()]));
+    let crowd: CrowdWorld = earlier.nextCrowd;
+    expect earlier.generation == 1 && earlier.balance == 40 && earlier.nextRandom == 58988;
+    expect crowd.tick == 3 && crowd.guests[0].id == 1 && crowd.guests[1].id == 2;
+    expect unwrap_err(recoveryFixture(generations, [])) == "missing-world-asset: sprites/car.rgba";
+};
+
+test recovery_lesson_exports_the_built_park_and_reports_invalid_tiles {
+    let earlier: String = unwrap(recoveryExport(1, 1));
+    let latest: String = unwrap(recoveryExport(2, 2));
+    expect unwrap(recoverySummary(latest, earlier)) == "2:10:51626:1,2";
+    expect unwrap(recoverySummary("damaged", earlier)) == "1:10:51626:1,2";
+    expect unwrap_err(recoveryExport(0, 3)) == "path-required";
+    expect unwrap_err(recoveryExport(7, 3)) == "footprint-conflict";
+};

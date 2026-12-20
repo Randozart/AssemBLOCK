@@ -1,0 +1,122 @@
+import { safeRelativePath } from "../../src/modules.bv";
+import { PixelColor, pixelByte, pixelColor } from "../graphics/framebuffer.bv";
+
+const ASSET_MAX_PATH_BYTES: Int = 4096;
+const ASSET_MAX_BYTES: Int = 262144;
+const ASSET_MAX_DIMENSION: Int = 256;
+const ASSET_MAX_SAMPLES: Int = 48000;
+const ASSET_MAX_SAMPLE_RATE: Int = 48000;
+
+struct SpriteSize {
+    width: Int;
+    height: Int;
+};
+
+struct PcmLayout {
+    sampleRate: Int;
+    sampleCount: Int;
+};
+
+enum AssetFormat {
+    Rgba8888(SpriteSize),
+    PcmS16Le(PcmLayout),
+};
+
+struct AssetDescriptor {
+    path: String;
+    format: AssetFormat;
+};
+
+struct AssetLimits {
+    maxBytes: Int;
+    maxDimension: Int;
+    maxSamples: Int;
+    maxPathBytes: Int;
+};
+
+struct RgbaSprite {
+    size: SpriteSize;
+    pixels: List<PixelColor>;
+};
+
+struct PcmSamples {
+    sampleRate: Int;
+    samples: List<Int>;
+};
+
+enum AssetContent {
+    Sprite(RgbaSprite),
+    Sample(PcmSamples),
+};
+
+defn assetDefaultLimits() -> AssetLimits {
+    term AssetLimits {
+        maxBytes: ASSET_MAX_BYTES, maxDimension: ASSET_MAX_DIMENSION,
+        maxSamples: ASSET_MAX_SAMPLES, maxPathBytes: ASSET_MAX_PATH_BYTES,
+    };
+};
+
+defn assetExpectedBytes(format: AssetFormat, limits: AssetLimits) -> Result<Int, String> {
+    match format {
+        Rgba8888(size) => {
+            when size.width < 1 || size.height < 1 { term Err("invalid-sprite-dimensions"); };
+            when size.width > ASSET_MAX_DIMENSION || size.height > ASSET_MAX_DIMENSION
+                || size.width > limits.maxDimension || size.height > limits.maxDimension {
+                term Err("asset-dimension-limit");
+            };
+            term Ok(4 * size.width * size.height);
+        },
+        PcmS16Le(pcm) => {
+            when pcm.sampleRate < 1 || pcm.sampleRate > ASSET_MAX_SAMPLE_RATE || pcm.sampleCount < 1 {
+                term Err("invalid-sample-layout");
+            };
+            when pcm.sampleCount > ASSET_MAX_SAMPLES || pcm.sampleCount > limits.maxSamples {
+                term Err("asset-sample-limit");
+            };
+            term Ok(2 * pcm.sampleCount);
+        },
+    };
+};
+
+// Check the complete shape and every byte before creating a digest or decoded asset.
+defn validateAssetInput(bytes: List<Int>, descriptor: AssetDescriptor, limits: AssetLimits) -> Result<Int, String> {
+    when descriptor.path::Length > ASSET_MAX_PATH_BYTES || !safeRelativePath(descriptor.path, limits.maxPathBytes) {
+        term Err("invalid-asset-path");
+    };
+    when bytes::Length > limits.maxBytes || bytes::Length > ASSET_MAX_BYTES { term Err("asset-byte-limit"); };
+    let expected: Int = match assetExpectedBytes(descriptor.format, limits) {
+        Ok(size) => size,
+        Err(fault) => { term Err(fault); },
+    };
+    when expected > limits.maxBytes || expected > ASSET_MAX_BYTES { term Err("asset-byte-limit"); };
+    when bytes::Length != expected { term Err("asset-byte-count"); };
+    foreach value in bytes {
+        when !pixelByte(value) { term Err("invalid-asset-byte"); };
+    };
+    term Ok(expected);
+};
+
+// Straight alpha RGBA, tightly packed in row-major order. PCM uses a single
+// channel of signed 16-bit integers stored low byte first.
+defn decodeValidatedAsset(bytes: List<Int>, format: AssetFormat) -> AssetContent {
+    match format {
+        Rgba8888(size) => {
+            let pixels: List<PixelColor> = [];
+            foreach i in 0..(bytes::Length / 4) {
+                let offset: Int = 4 * i;
+                pixels <- pixelColor(bytes[offset], bytes[offset + 1], bytes[offset + 2], bytes[offset + 3]);
+            };
+            term Sprite(RgbaSprite { size: size, pixels: pixels });
+        },
+        PcmS16Le(pcm) => {
+            let samples: List<Int> = [];
+            foreach i in 0..(bytes::Length / 2) {
+                let offset: Int = 2 * i;
+                let sample: Int = bytes[offset] + 256 * bytes[offset + 1];
+                when sample >= 32768 { sample -= 65536; };
+                samples <- sample;
+            };
+            term Sample(PcmSamples { sampleRate: pcm.sampleRate, samples: samples });
+        },
+    };
+};

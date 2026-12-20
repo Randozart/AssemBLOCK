@@ -1,0 +1,26 @@
+// Native digest boundary: hash the exact validated asset bytes with OpenSSL.
+frgn SHA256(input: Int, length: Int, digest: Int) -> Int from #Link<crypto>;
+
+defn assetSha256(bytes: List<Int>) -> Result<String, String> {
+    let input: Int = Malloc#(bytes::Length) as Int;
+    let output: Int = Malloc#(32) as Int;
+    foreach i in 0..bytes::Length { Store#(input + i, bytes[i], 1); };
+    let hashed: Int = SHA256(input, bytes::Length, output);
+    Free#(input as Ptr<Bit<8>>);
+    when hashed == 0 {
+        Free#(output as Ptr<Bit<8>>);
+        term Err("asset-digest-unavailable");
+    };
+    let alphabet: String = "0123456789abcdef";
+    let text: Int = Malloc#(72) as Int;
+    Store#(text, 64, 8);
+    foreach i in 0..32 {
+        let value: Int = Load#(output + i, 1);
+        Store#(text + 8 + i * 2, byte_at(alphabet, value / 16), 1);
+        Store#(text + 9 + i * 2, byte_at(alphabet, value % 16), 1);
+    };
+    let hex: String = (text as Data) as String;
+    Free#(text as Ptr<Bit<8>>);
+    Free#(output as Ptr<Bit<8>>);
+    term Ok(hex);
+};

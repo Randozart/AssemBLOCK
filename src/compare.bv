@@ -1,0 +1,125 @@
+import {
+    ProfileCapture, ProfileTiming, profileDigestValid, profileWorkloadsMatch, summarizeProfileTiming
+} from "./profiler.bv";
+
+struct ComparisonRecording {
+    inputDigest: String;
+    width: Int;
+    height: Int;
+    checkpoints: List<Int>;
+};
+
+struct ComparisonFrame {
+    tick: Int;
+    stateDigest: String;
+    ledger: List<Int>;
+    rgba: List<Int>;
+};
+
+struct ComparisonRun {
+    profile: ProfileCapture;
+    frames: List<ComparisonFrame>;
+};
+
+struct ComparisonDivergence {
+    tick: Int;
+    kind: String;
+    offset: Int;
+};
+
+struct ComparisonTimings {
+    baseline: ProfileTiming;
+    variant: ProfileTiming;
+    checkpoints: Int;
+    clock: String;
+};
+
+enum ComparisonResult {
+    Diverged(ComparisonDivergence),
+    Paired(ComparisonTimings),
+};
+
+defn comparisonRecordingValid(recording: ComparisonRecording) -> Bool {
+    when !profileDigestValid(recording.inputDigest) || recording.width < 1 || recording.width > 128
+        || recording.height < 1 || recording.height > 128 { term false; };
+    let ticks: List<Int> = recording.checkpoints;
+    when ticks::Length == 0 || ticks::Length > 16 { term false; };
+    let prior: Int = -1;
+    foreach tick in ticks {
+        when tick <= prior { term false; };
+        prior = tick;
+    };
+    term true;
+};
+
+defn comparisonFrameValid(frame: ComparisonFrame, tick: Int, bytes: Int) -> Bool {
+    let rgba: List<Int> = frame.rgba;
+    when frame.tick != tick || rgba::Length != bytes || frame.ledger::Length > 512
+        || !profileDigestValid(frame.stateDigest) { term false; };
+    foreach value in rgba {
+        when value < 0 || value > 255 { term false; };
+    };
+    term true;
+};
+
+// A length difference first diverges at the first missing item.
+defn comparisonFirstOffset(left: List<Int>, right: List<Int>) -> Int {
+    let common: Int = left::Length;
+    when right::Length < common { common = right::Length; };
+    foreach offset in 0..common {
+        when left[offset] != right[offset] { term offset; };
+    };
+    when left::Length != right::Length { term common; };
+    term -1;
+};
+
+defn comparisonDifference(frame: ComparisonFrame, variant: ComparisonFrame) -> ComparisonDivergence {
+    let ledger: Int = comparisonFirstOffset(frame.ledger, variant.ledger);
+    when ledger >= 0 { term ComparisonDivergence { tick: frame.tick, kind: "ledger", offset: ledger }; };
+    when frame.stateDigest != variant.stateDigest {
+        term ComparisonDivergence { tick: frame.tick, kind: "state", offset: -1 };
+    };
+    let pixel: Int = comparisonFirstOffset(frame.rgba, variant.rgba);
+    when pixel >= 0 { term ComparisonDivergence { tick: frame.tick, kind: "rgba", offset: pixel }; };
+    term ComparisonDivergence { tick: frame.tick, kind: "", offset: -1 };
+};
+
+// Compares checkpoint evidence before exposing any timing summaries. The
+// units and provenance are supplied by the profile; fixture clocks are synthetic.
+defn compare(baseline: ComparisonRun, variant: ComparisonRun, recording: ComparisonRecording)
+    -> Result<ComparisonResult, String>
+{
+    when !comparisonRecordingValid(recording) { term Err("invalid-comparison-recording"); };
+    let original: ProfileCapture = baseline.profile;
+    let candidate: ProfileCapture = variant.profile;
+    when !profileWorkloadsMatch(original.identity, candidate.identity)
+        || original.identity.inputDigest != recording.inputDigest { term Err("comparison-workload-mismatch"); };
+    let ticks: List<Int> = recording.checkpoints;
+    let originalFrames: List<ComparisonFrame> = baseline.frames;
+    let candidateFrames: List<ComparisonFrame> = variant.frames;
+    when originalFrames::Length != ticks::Length || candidateFrames::Length != ticks::Length {
+        term Err("incomplete-comparison-checkpoints");
+    };
+    let bytes: Int = recording.width * recording.height * 4;
+    foreach index in 0..ticks::Length {
+        let left: ComparisonFrame = originalFrames[index];
+        let right: ComparisonFrame = candidateFrames[index];
+        when !comparisonFrameValid(left, ticks[index], bytes) || !comparisonFrameValid(right, ticks[index], bytes) {
+            term Err("invalid-comparison-frame");
+        };
+        let difference: ComparisonDivergence = comparisonDifference(left, right);
+        when difference.kind != "" { term Ok(Diverged(difference)); };
+    };
+    when original.warmup != candidate.warmup || original.durations::Length != candidate.durations::Length {
+        term Err("comparison-timing-protocol-mismatch");
+    };
+    let leftTiming: ProfileTiming = match summarizeProfileTiming(original) {
+        Ok(value) => value, Err(fault) => { term Err(fault); },
+    };
+    let rightTiming: ProfileTiming = match summarizeProfileTiming(candidate) {
+        Ok(value) => value, Err(fault) => { term Err(fault); },
+    };
+    term Ok(Paired(ComparisonTimings {
+        baseline: leftTiming, variant: rightTiming, checkpoints: ticks::Length, clock: original.identity.clock,
+    }));
+};

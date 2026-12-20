@@ -1,0 +1,105 @@
+import { Result } from "std/result";
+import { TeachingRecord } from "../memory/arena.bv";
+
+struct GenerationHandle {
+    slot: Int;
+    generation: Int;
+};
+
+struct PoolSlot {
+    generation: Int;
+    live: Bool;
+    nextFree: Int;
+    value: TeachingRecord;
+};
+
+struct RecordPool {
+    capacity: Int;
+    liveCount: Int;
+    freeHead: Int;
+    slots: List<PoolSlot>;
+};
+
+struct PoolAllocation {
+    pool: RecordPool;
+    handle: GenerationHandle;
+};
+
+defn openPool(capacity: Int) -> Result<RecordPool, String> {
+    when capacity < 1 || capacity > 10000 { term Err("pool-capacity"); };
+    let slots: List<PoolSlot> = [];
+    term Ok(RecordPool { capacity: capacity, liveCount: 0, freeHead: -1, slots: slots });
+};
+
+defn poolReplace(slots: List<PoolSlot>, slot: Int, replacement: PoolSlot) -> List<PoolSlot> {
+    let next: List<PoolSlot> = [];
+    foreach i in 0..slots::Length {
+        when i == slot { next <- replacement; };
+        when i != slot { next <- slots[i]; };
+    };
+    term next;
+};
+
+defn allocate(pool: RecordPool, value: TeachingRecord) -> Result<PoolAllocation, String> {
+    let slots: List<PoolSlot> = pool.slots;
+    let index: Int = slots::Length;
+    let generation: Int = 1;
+    let freeHead: Int = pool.freeHead;
+    let next: List<PoolSlot> = [];
+    when freeHead >= 0 {
+        index = freeHead;
+        let entry: PoolSlot = slots[index];
+        generation = entry.generation;
+        freeHead = entry.nextFree;
+        next = poolReplace(slots, index, PoolSlot {
+            generation: generation, live: true, nextFree: -1, value: value,
+        });
+    };
+    when pool.freeHead < 0 {
+        when index >= pool.capacity { term Err("pool-full"); };
+        foreach entry in slots { next <- entry; };
+        next <- PoolSlot { generation: generation, live: true, nextFree: -1, value: value };
+    };
+    let result: RecordPool = RecordPool {
+        capacity: pool.capacity, liveCount: pool.liveCount + 1, freeHead: freeHead, slots: next,
+    };
+    term Ok(PoolAllocation { pool: result, handle: GenerationHandle { slot: index, generation: generation } });
+};
+
+// Fresh arenas support a single-pass batch fill; the 10k allocation
+// fixture need not repeatedly copy each previously constructed record.
+defn allocateFresh(records: List<TeachingRecord>, capacity: Int) -> Result<RecordPool, String> {
+    when capacity < 1 || capacity > 10000 || records::Length > capacity { term Err("pool-capacity"); };
+    let slots: List<PoolSlot> = [];
+    foreach value in records { slots <- PoolSlot { generation: 1, live: true, nextFree: -1, value: value }; };
+    term Ok(RecordPool { capacity: capacity, liveCount: records::Length, freeHead: -1, slots: slots });
+};
+
+defn poolHandleValid(pool: RecordPool, handle: GenerationHandle) -> Bool {
+    let slots: List<PoolSlot> = pool.slots;
+    when handle.slot < 0 || handle.slot >= slots::Length { term false; };
+    let entry: PoolSlot = slots[handle.slot];
+    term entry.live && entry.generation == handle.generation;
+};
+
+defn poolValue(pool: RecordPool, handle: GenerationHandle) -> Result<TeachingRecord, String> {
+    when !poolHandleValid(pool, handle) { term Err("stale-handle"); };
+    let slots: List<PoolSlot> = pool.slots;
+    let value: TeachingRecord = slots[handle.slot].value;
+    term Ok(value);
+};
+
+defn release(pool: RecordPool, handle: GenerationHandle) -> Result<RecordPool, String> {
+    when !poolHandleValid(pool, handle) { term Err("stale-handle"); };
+    let slots: List<PoolSlot> = pool.slots;
+    let entry: PoolSlot = slots[handle.slot];
+    let freeHead: Int = handle.slot;
+    let generation: Int = entry.generation;
+    when generation >= 2147483647 { freeHead = pool.freeHead; };
+    when generation < 2147483647 { generation += 1; };
+    let cleared: TeachingRecord = TeachingRecord { x: 0, y: 0, state: 0 };
+    let next: List<PoolSlot> = poolReplace(slots, handle.slot, PoolSlot {
+        generation: generation, live: false, nextFree: pool.freeHead, value: cleared,
+    });
+    term Ok(RecordPool { capacity: pool.capacity, liveCount: pool.liveCount - 1, freeHead: freeHead, slots: next });
+};

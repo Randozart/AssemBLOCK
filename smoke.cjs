@@ -3390,6 +3390,58 @@ async function academyCampaign(page) {
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     console.log('Passed ACA-007 path, ride, atomic refusal, camera, inspection and saved construction replay');
 
+    await click('stage9');
+    await waitTitle('Crowd project: reopen the route');
+    await click('crowdRepair');
+    assert.match(await text('#crowdNotice'), /Inspect the blocked guest first/);
+    await click('crowdInspect');
+    assert.match(await text('#crowdGuestText'), /blocked.*position watch: unchanged/);
+    await click('crowdRepair');
+    assert.match(await text('#crowdGuestText'), /one guest per tick/);
+    await click('crowdReplay');
+    assert.match(await text('#crowdNotice'), /Replay matched arrival order/);
+    await click('checkAcademy');
+    await waitStars('★★★');
+    await waitBest('Best: ★★★');
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await waitTitle('Crowd project: reopen the route');
+    await page.locator('.attemptBtn').first().click();
+    await waitStars('★★★');
+    console.log('Passed ACA-008 blocked guest inspection, repair, capacity replay and saved attempt');
+
+    await click('stage10');
+    await waitTitle('Save project: recover the park');
+    await click('recoveryOpen');
+    assert.match(await text('#recoveryStatus'), /Damage generation 2/);
+    await click('recoveryBuildOther');
+    await waitStars('★☆☆');
+    await click('recoveryPrepare');
+    await waitStars('★★☆');
+    const [download] = await Promise.all([
+        page.waitForEvent('download'), click('recoveryDownload'),
+    ]);
+    const checkpoint = JSON.parse(readFileSync(await download.path(), 'utf8'));
+    assert.equal(checkpoint[1], 2);
+    await click('recoveryDamage');
+    await click('recoveryOpen');
+    await waitStars('★★★');
+    const recoveryReadout = await text('#recoveryState');
+    assert.match(recoveryReadout, /1:10:51626:1,2/);
+    await click('checkAcademy');
+    await waitBest('Best: ★★★');
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await waitTitle('Save project: recover the park');
+    await page.locator('.attemptBtn').first().click();
+    await waitStars('★★★');
+    assert.equal(await text('#recoveryState'), recoveryReadout);
+    console.log('Passed ACA-009 checkpoint download, damaged generation fallback and fresh reload');
+
+    await click('dev');
+    await page.locator('#profilerPanel summary').click();
+    await click('inspectProfile');
+    assert.match(await text('#profileSummary'), /Move guest.*26 inclusive.*merged instructions 17 and 18.*11 \/ 40 unknown/);
+    console.log('Passed PERF-001 Developer attribution of fixed teaching samples');
+
     // A fresh browser import of a correct project shows the provisional result but
     // cannot award best stars or unlock a stage without an Academy check/attempt.
     await freshPage(page);

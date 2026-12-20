@@ -1,0 +1,148 @@
+import { Result } from "std/result";
+import { CrowdMap, nextRouteCell, routeMapValid } from "../guests/routes.bv";
+import { GenerationHandle } from "../collections/pool.bv";
+import { QueuePop, SimulationQueue, dequeue, enqueue, openQueue } from "../collections/queues.bv";
+
+struct CrowdGuest {
+    id: Int;
+    position: Int;
+    need: Int;
+    status: String;
+};
+
+struct CrowdWorld {
+    map: CrowdMap;
+    guests: List<CrowdGuest>;
+    queue: SimulationQueue;
+    arrivals: List<Int>;
+    goal: Int;
+    rideCapacity: Int;
+    cursor: Int;
+    tick: Int;
+};
+
+struct CrowdDelta {
+    world: CrowdWorld;
+    fault: String;
+    moved: Int;
+    joined: Int;
+    boarded: Int;
+};
+
+struct GuestMove {
+    guest: CrowdGuest;
+    moved: Bool;
+};
+
+defn moveCrowdGuest(guest: CrowdGuest, terrain: CrowdMap, goal: Int) -> GuestMove {
+    when guest.status == "queued" || guest.status == "riding" || guest.status == "completed" {
+        term GuestMove { guest: guest, moved: false };
+    };
+    let result: Result<Int, String> = nextRouteCell(terrain, guest.position, goal);
+    let status: String = "walking";
+    let next: Int = match result {
+        Ok(value) => value,
+        Err(_) => { status = "blocked"; guest.position },
+    };
+    let need: Int = guest.need;
+    when need > 0 { need -= 1; };
+    when status == "walking" && next == goal { status = "arrived"; };
+    term GuestMove {
+        guest: CrowdGuest { id: guest.id, position: next, need: need, status: status },
+        moved: next != guest.position,
+    };
+};
+
+defn crowdFault(world: CrowdWorld, fault: String) -> CrowdDelta {
+    term CrowdDelta { world: world, fault: fault, moved: 0, joined: 0, boarded: 0 };
+};
+
+defn crowdReplace(guests: List<CrowdGuest>, slot: Int, replacement: CrowdGuest) -> List<CrowdGuest> {
+    let next: List<CrowdGuest> = [];
+    foreach i in 0..guests::Length {
+        when i == slot { next <- replacement; };
+        when i != slot { next <- guests[i]; };
+    };
+    term next;
+};
+
+defn advanceCrowd(world: CrowdWorld, tick: Int, budget: Int) -> CrowdDelta {
+    let guests: List<CrowdGuest> = world.guests;
+    when tick != world.tick || tick < 0 || tick >= 1000000 || budget < 1 || budget > 32
+        || guests::Length == 0 || guests::Length > 256 || !routeMapValid(world.map)
+        || world.cursor < 0 || world.cursor >= guests::Length || world.rideCapacity < 1 || world.rideCapacity > 32 {
+        term crowdFault(world, "invalid-crowd-advance");
+    };
+    let queue: SimulationQueue = world.queue;
+    let arrivals: List<Int> = [];
+    let previous: List<Int> = world.arrivals;
+    foreach id in previous { arrivals <- id; };
+    let moved: Int = 0;
+    let joined: Int = 0;
+    let boarded: Int = 0;
+    let work: Int = budget;
+    when work > guests::Length { work = guests::Length; };
+    foreach i in 0..work {
+        let slot: Int = (world.cursor + i) % guests::Length;
+        let guest: CrowdGuest = guests[slot];
+        let movement: GuestMove = moveCrowdGuest(guest, world.map, world.goal);
+        let next: CrowdGuest = movement.guest;
+        when movement.moved { moved += 1; };
+        when next.status == "arrived" {
+            let handle: GenerationHandle = GenerationHandle { slot: slot, generation: 1 };
+            match enqueue(queue, handle) {
+                Ok(updated) => {
+                    queue = updated;
+                    arrivals <- next.id;
+                    joined += 1;
+                    next = CrowdGuest { id: next.id, position: next.position, need: next.need, status: "queued" };
+                },
+                Err(_) => {},
+            };
+        };
+        guests = crowdReplace(guests, slot, next);
+    };
+    // One-tick ride: previous riders complete independently of walking budget.
+    foreach i in 0..guests::Length {
+        let guest: CrowdGuest = guests[i];
+        when guest.status == "riding" {
+            guests = crowdReplace(guests, i, CrowdGuest {
+                id: guest.id, position: guest.position, need: guest.need, status: "completed",
+            });
+        };
+    };
+    foreach i in 0..world.rideCapacity {
+        let ids: List<GenerationHandle> = queue.ids;
+        when ids::Length > 0 {
+            let taken: QueuePop = match dequeue(queue) {
+                Ok(value) => value,
+                Err(fault) => { term crowdFault(world, fault); },
+            };
+            let slot: Int = taken.handle.slot;
+            when slot < 0 || slot >= guests::Length || taken.handle.generation != 1
+                || guests[slot].status != "queued" { term crowdFault(world, "invalid-queue-member"); };
+            let guest: CrowdGuest = guests[slot];
+            guests = crowdReplace(guests, slot, CrowdGuest {
+                id: guest.id, position: guest.position, need: guest.need, status: "riding",
+            });
+            queue = taken.queue;
+            boarded += 1;
+        };
+    };
+    let next: CrowdWorld = CrowdWorld {
+        map: world.map, guests: guests, queue: queue, arrivals: arrivals, goal: world.goal,
+        rideCapacity: world.rideCapacity, cursor: (world.cursor + work) % guests::Length, tick: tick + 1,
+    };
+    term CrowdDelta { world: next, fault: "", moved: moved, joined: joined, boarded: boarded };
+};
+
+defn crowdFixture(terrain: CrowdMap) -> CrowdWorld {
+    let guests: List<CrowdGuest> = [
+        CrowdGuest { id: 1, position: 0, need: 10, status: "walking" },
+        CrowdGuest { id: 2, position: 4, need: 10, status: "walking" }
+    ];
+    term CrowdWorld {
+        map: terrain, guests: guests, queue: openQueue(2), arrivals: [], goal: 3,
+        rideCapacity: 1, cursor: 0, tick: 0,
+    };
+};

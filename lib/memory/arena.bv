@@ -1,0 +1,22 @@
+// Three little-endian u32 fields in one aligned record. This module owns
+// the declared payload accounting; handles and free-list fields are metadata.
+struct TeachingRecord {
+    x: Int;
+    y: Int;
+    state: Int;
+};
+
+defn teachingStride() -> Int { term 12; };
+
+defn teachingPayloadBytes(count: Int) -> Int {
+    when count < 0 || count > 10000 { term -1; };
+    term count * teachingStride();
+};
+
+defn teachingFieldOffset(index: Int, fieldIndex: Int, count: Int, byField: Bool) -> Int {
+    when teachingPayloadBytes(count) < 0 || index < 0 || index >= count || fieldIndex < 0 || fieldIndex > 2 {
+        term -1;
+    };
+    when byField { term (fieldIndex * count + index) * 4; };
+    term index * teachingStride() + fieldIndex * 4;
+};

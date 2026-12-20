@@ -1,0 +1,79 @@
+import { unwrap, unwrap_err } from "std/result";
+import {
+    AssetDescriptor, AssetLimits, PcmLayout, PcmS16Le, Rgba8888, Sample, Sprite, SpriteSize,
+    assetDefaultLimits, decodeValidatedAsset, validateAssetInput
+} from "../lib/storage/asset-media.bv";
+
+defn spriteInput(path: String, width: Int, height: Int) -> AssetDescriptor {
+    term AssetDescriptor { path: path, format: Rgba8888(SpriteSize { width: width, height: height }) };
+};
+
+defn pcmInput(rate: Int, count: Int) -> AssetDescriptor {
+    term AssetDescriptor { path: "samples/arrival.pcm", format: PcmS16Le(PcmLayout {
+        sampleRate: rate, sampleCount: count,
+    }) };
+};
+
+test raw_sprite_has_exact_rgba_pixels {
+    let input: AssetDescriptor = spriteInput("sprites/sign.rgba", 2, 1);
+    let bytes: List<Int> = [0, 10, 128, 255, 254, 192, 32, 0];
+    expect unwrap(validateAssetInput(bytes, input, assetDefaultLimits())) == 8;
+    match decodeValidatedAsset(bytes, input.format) {
+        Sprite(sprite) => {
+            let pixels = sprite.pixels;
+            expect pixels::Length == 2;
+            expect pixels[0].red == 0 && pixels[0].green == 10 && pixels[0].blue == 128 && pixels[0].alpha == 255;
+            expect pixels[1].red == 254 && pixels[1].green == 192 && pixels[1].blue == 32 && pixels[1].alpha == 0;
+        },
+        Sample(_) => { expect false; },
+    };
+};
+
+test raw_pcm_has_exact_signed_little_endian_samples {
+    let input: AssetDescriptor = pcmInput(16000, 5);
+    let bytes: List<Int> = [0, 128, 255, 255, 0, 0, 52, 18, 255, 127];
+    expect unwrap(validateAssetInput(bytes, input, assetDefaultLimits())) == 10;
+    match decodeValidatedAsset(bytes, input.format) {
+        Sample(pcm) => {
+            let samples: List<Int> = pcm.samples;
+            expect pcm.sampleRate == 16000 && samples::Length == 5;
+            expect samples[0] == -32768 && samples[1] == -1 && samples[2] == 0;
+            expect samples[3] == 4660 && samples[4] == 32767;
+        },
+        Sprite(_) => { expect false; },
+    };
+};
+
+test assets_reject_paths_that_are_not_project_relative {
+    let limits: AssetLimits = assetDefaultLimits();
+    let paths: List<String> = ["", "/etc/passwd", "C:/asset", "./asset", "assets/../share", "assets//file",
+        "assets/file/", "https://example.test/a", "assets\\file", "assets/line\nbreak"];
+    foreach path in paths {
+        expect unwrap_err(validateAssetInput([0, 0, 0, 0], spriteInput(path, 1, 1), limits)) == "invalid-asset-path";
+    };
+};
+
+test assets_reject_malformed_raw_media_and_byte_values {
+    let limits: AssetLimits = assetDefaultLimits();
+    let sprite: AssetDescriptor = spriteInput("sprites/sign.rgba", 1, 1);
+    expect unwrap_err(validateAssetInput([1, 2, 3], sprite, limits)) == "asset-byte-count";
+    expect unwrap_err(validateAssetInput([1, 2, 3, 4, 5], sprite, limits)) == "asset-byte-count";
+    expect unwrap_err(validateAssetInput([256, 2, 3, 4], sprite, limits)) == "invalid-asset-byte";
+    expect unwrap_err(validateAssetInput([0, -1], pcmInput(8000, 1), limits)) == "invalid-asset-byte";
+    expect unwrap_err(validateAssetInput([1, 2, 3], pcmInput(8000, 2), limits)) == "asset-byte-count";
+};
+
+test assets_bound_dimensions_samples_and_payload_before_decoding {
+    let limits: AssetLimits = AssetLimits { maxBytes: 8, maxDimension: 2, maxSamples: 4, maxPathBytes: 64 };
+    let noBytes: List<Int> = [];
+    let tooMany: List<Int> = [0, 0, 0, 0, 0, 0, 0, 0, 0];
+    expect unwrap_err(validateAssetInput(noBytes, spriteInput("s", 0, 1), limits)) == "invalid-sprite-dimensions";
+    expect unwrap_err(validateAssetInput(noBytes, spriteInput("s", 9223372036854775807, 2), limits))
+        == "asset-dimension-limit";
+    expect unwrap_err(validateAssetInput(noBytes, spriteInput("s", 2, 2), limits)) == "asset-byte-limit";
+    expect unwrap_err(validateAssetInput(tooMany, spriteInput("s", 1, 1), limits)) == "asset-byte-limit";
+    expect unwrap_err(validateAssetInput(noBytes, pcmInput(0, 1), limits)) == "invalid-sample-layout";
+    expect unwrap_err(validateAssetInput(noBytes, pcmInput(48001, 1), limits)) == "invalid-sample-layout";
+    expect unwrap_err(validateAssetInput(noBytes, pcmInput(8000, 0), limits)) == "invalid-sample-layout";
+    expect unwrap_err(validateAssetInput(noBytes, pcmInput(8000, 5), limits)) == "asset-sample-limit";
+};

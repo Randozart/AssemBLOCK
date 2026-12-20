@@ -260,6 +260,11 @@ defn machineServiceFault(declared: Bool) -> String {
     term "service-unavailable";
 };
 
+// The hosted generator has period 2^16 and keeps the arithmetic within i32.
+defn machineNextRandom(seed: Int) -> Int {
+    term (seed * 25173 + 13849) % 65536;
+};
+
 // Both the request and its replacement state remain pure values. Every
 // fault exits before a replacement session or external effect is published.
 defn deviceRequest(session: MachineSession, request: DeviceRequest) -> Result<DeviceReply, String> {
@@ -301,8 +306,7 @@ defn deviceRequest(session: MachineSession, request: DeviceRequest) -> Result<De
                 },
                 "read-tick" => { value = tick; },
                 "next-random" => {
-                    // Period 2^16 and arithmetic stays within signed i32.
-                    seed = (seed * 25173 + 13849) % 65536;
+                    seed = machineNextRandom(seed);
                     value = seed;
                 },
                 "audio-output" => { term Err(machineServiceFault(session.manifest.audio)); },

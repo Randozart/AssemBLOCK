@@ -1,0 +1,112 @@
+import { unwrap, unwrap_err } from "std/result";
+import { ProfileCapture, ProfileIdentity } from "../../src/profiler.bv";
+import {
+    ComparisonFrame, ComparisonRecording, ComparisonRun, Diverged, Paired, compare
+} from "../../src/compare.bv";
+
+const PERF_INPUT_DIGEST: String = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+const PERF_STATE_DIGEST: String = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+const PERF_BASE_DIGEST: String = "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+const PERF_VARIANT_DIGEST: String = "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd";
+
+// The first pixel represents the visible edge of a clipped sprite.
+defn comparisonFixture(tick: Int, edgeRed: Int, balance: Int) -> ComparisonFrame {
+    term ComparisonFrame {
+        tick: tick, stateDigest: PERF_STATE_DIGEST, ledger: [balance, 2, 1],
+        rgba: [edgeRed, 40, 120, 255, 0, 0, 0, 0],
+    };
+};
+
+defn comparisonCapture(frames: List<ComparisonFrame>, artifact: String, durations: List<Int>) -> ComparisonRun {
+    let identity: ProfileIdentity = ProfileIdentity {
+        revision: 3, artifactDigest: artifact, mapDigest: artifact, inputDigest: PERF_INPUT_DIGEST,
+        machine: "comparison-fixture", clock: "synthetic-ticks", target: "portable", locationKind: "semantic-step",
+    };
+    term ComparisonRun {
+        profile: ProfileCapture { identity: identity, samples: [], warmup: 1, durations: durations }, frames: frames,
+    };
+};
+
+defn comparisonRecording() -> ComparisonRecording {
+    term ComparisonRecording { inputDigest: PERF_INPUT_DIGEST, width: 2, height: 1, checkpoints: [0, 5, 6] };
+};
+
+defn baselineFixture() -> ComparisonRun {
+    let frames: List<ComparisonFrame> = [
+        comparisonFixture(0, 0, 42), comparisonFixture(5, 200, 30), comparisonFixture(6, 201, 28)
+    ];
+    term comparisonCapture(frames, PERF_BASE_DIGEST, [20, 10, 12]);
+};
+
+test distinct_builds_with_identical_checkpoints_expose_paired_synthetic_timings {
+    let baseline: ComparisonRun = baselineFixture();
+    let variant: ComparisonRun = comparisonCapture(baseline.frames, PERF_VARIANT_DIGEST, [21, 33, 25]);
+    match unwrap(compare(baseline, variant, comparisonRecording())) {
+        Paired(result) => {
+            expect result.checkpoints == 3 && result.clock == "synthetic-ticks";
+            expect result.baseline.medianLower == 12 && result.variant.medianLower == 25;
+            expect result.baseline.repetitions == 3 && result.variant.p95 == 33;
+        },
+        Diverged(_) => { expect false; },
+    };
+};
+
+test first_pixel_difference_prevents_timing_comparison_even_if_variant_is_faster {
+    let frames: List<ComparisonFrame> = [
+        comparisonFixture(0, 0, 42), comparisonFixture(5, 199, 30), comparisonFixture(6, 201, 29)
+    ];
+    let variant: ComparisonRun = comparisonCapture(frames, PERF_VARIANT_DIGEST, [1, 1, 1]);
+    match unwrap(compare(baselineFixture(), variant, comparisonRecording())) {
+        Diverged(result) => { expect result.tick == 5 && result.kind == "rgba" && result.offset == 0; },
+        Paired(_) => { expect false; },
+    };
+};
+
+test ledger_difference_prevents_timing_comparison_with_identical_pixels {
+    let frames: List<ComparisonFrame> = [
+        comparisonFixture(0, 0, 42), comparisonFixture(5, 200, 31), comparisonFixture(6, 201, 28)
+    ];
+    let variant: ComparisonRun = comparisonCapture(frames, PERF_VARIANT_DIGEST, [1, 1, 1]);
+    match unwrap(compare(baselineFixture(), variant, comparisonRecording())) {
+        Diverged(result) => { expect result.tick == 5 && result.kind == "ledger" && result.offset == 0; },
+        Paired(_) => { expect false; },
+    };
+};
+
+test mismatched_recording_and_incomplete_checkpoints_fail_closed {
+    let baseline: ComparisonRun = baselineFixture();
+    let recording: ComparisonRecording = ComparisonRecording {
+        inputDigest: PERF_VARIANT_DIGEST, width: 2, height: 1, checkpoints: [0, 5, 6],
+    };
+    expect unwrap_err(compare(baseline, baseline, recording)) == "comparison-workload-mismatch";
+    let incomplete: ComparisonRun = comparisonCapture([comparisonFixture(0, 0, 42)], PERF_VARIANT_DIGEST, [1, 2, 3]);
+    expect unwrap_err(compare(baseline, incomplete, comparisonRecording())) == "incomplete-comparison-checkpoints";
+    let changedProtocol: ComparisonRun = comparisonCapture(baseline.frames, PERF_VARIANT_DIGEST, [1, 2]);
+    expect unwrap_err(compare(baseline, changedProtocol, comparisonRecording())) == "comparison-timing-protocol-mismatch";
+};
+
+test state_digest_difference_prevents_ranking_with_identical_pixels_and_ledger {
+    let baseline: ComparisonRun = baselineFixture();
+    let frames: List<ComparisonFrame> = baseline.frames;
+    let variant: ComparisonRun = comparisonCapture([
+        frames[0], frames[1], ComparisonFrame {
+            tick: 6, stateDigest: PERF_VARIANT_DIGEST, ledger: frames[2].ledger, rgba: frames[2].rgba,
+        }
+    ], PERF_VARIANT_DIGEST, [1, 1, 1]);
+    match unwrap(compare(baseline, variant, comparisonRecording())) {
+        Diverged(result) => { expect result.tick == 6 && result.kind == "state" && result.offset == -1; },
+        Paired(_) => { expect false; },
+    };
+};
+
+test out_of_range_channels_and_misaligned_checkpoints_are_invalid_observations {
+    let baseline: ComparisonRun = baselineFixture();
+    let invalidColor: ComparisonRun = comparisonCapture([
+        comparisonFixture(0, 0, 42), comparisonFixture(5, 256, 30), comparisonFixture(6, 201, 28)
+    ], PERF_VARIANT_DIGEST, [1, 1, 1]);
+    expect unwrap_err(compare(baseline, invalidColor, comparisonRecording())) == "invalid-comparison-frame";
+    let invalidTick: ComparisonRun = comparisonCapture([
+        comparisonFixture(0, 0, 42), comparisonFixture(4, 200, 30), comparisonFixture(6, 201, 28)
+    ], PERF_VARIANT_DIGEST, [1, 1, 1]);
+    expect unwrap_err(compare(baseline, invalidTick, comparisonRecording())) == "invalid-comparison-frame";
+};

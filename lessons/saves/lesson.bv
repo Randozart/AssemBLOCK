@@ -1,0 +1,62 @@
+import { ProjectAsset } from "../../src/project.bv";
+import { to_string } from "std/string";
+import { machineNextRandom } from "../../src/machine.bv";
+import { Construction, initialWorld } from "../../lib/world/construction.bv";
+import { worldBuild, worldRecord } from "../world/lesson.bv";
+import { CrowdDelta, CrowdWorld, advanceCrowd } from "../../lib/rides/crowd.bv";
+import { LoadedWorld, WorldArchive, recoverWorld, saveWorld } from "../../lib/storage/world-save.bv";
+
+struct SaveGenerations {
+    current: String;
+    previous: String;
+};
+
+struct RecoveryResult {
+    generation: Int;
+    balance: Int;
+    nextCrowd: CrowdWorld;
+    nextRandom: Int;
+};
+
+defn recoveryFixture(generations: SaveGenerations, assets: List<ProjectAsset>) -> Result<RecoveryResult, String> {
+    let loaded: LoadedWorld = match recoverWorld(generations.current, generations.previous, assets) {
+        Ok(value) => value, Err(fault) => { term Err(fault); },
+    };
+    let next: CrowdDelta = advanceCrowd(loaded.crowd, loaded.archive.tick, 2);
+    when next.fault != "" { term Err(next.fault); };
+    term Ok(RecoveryResult {
+        generation: loaded.archive.generation, balance: loaded.terrain.balance,
+        nextCrowd: next.world, nextRandom: machineNextRandom(loaded.archive.seed),
+    });
+};
+
+// Identity for the four raw RGBA bytes [1, 2, 3, 4] bundled in the exercise.
+defn recoveryAsset() -> ProjectAsset {
+    term ProjectAsset {
+        path: "sprites/car.rgba", size: "4",
+        sha256: "9f64a747e1b97f131fabb6b447296c9b6f0201e79fb3c5356e6c77e89b6a806a",
+    };
+};
+
+defn recoveryExport(tile: Int, generation: Int) -> Result<String, String> {
+    let path: Construction = worldBuild(initialWorld(), tile, 1);
+    when path.fault != "" { term Err(path.fault); };
+    let ride: Construction = worldBuild(path.world, 7, 2);
+    when ride.fault != "" { term Err(ride.fault); };
+    term saveWorld(WorldArchive {
+        generation: generation, construction: worldRecord(ride.world, false), tick: 3, seed: 77,
+        paths: [true, true, true, true, true, false, true, true], assets: [recoveryAsset()],
+    }, 1);
+};
+
+// A projection for the UI so it does not hold a borrowed crowd aggregate.
+defn recoverySummary(current: String, previous: String) -> Result<String, String> {
+    let generations: SaveGenerations = SaveGenerations { current: current, previous: previous };
+    let result: RecoveryResult = match recoveryFixture(generations, [recoveryAsset()]) {
+        Ok(value) => value, Err(fault) => { term Err(fault); },
+    };
+    let crowd: CrowdWorld = result.nextCrowd;
+    let summary: String = to_string(result.generation) + ":" + to_string(result.balance)
+        + ":" + to_string(result.nextRandom) + ":" + to_string(crowd.guests[0].id) + "," + to_string(crowd.guests[1].id);
+    term Ok(summary);
+};

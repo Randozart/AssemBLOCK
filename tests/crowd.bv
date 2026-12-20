@@ -1,0 +1,31 @@
+import { unwrap, unwrap_err } from "std/result";
+import { CrowdMap, changePath, nextRouteCell } from "../lib/guests/routes.bv";
+import { CrowdDelta, CrowdWorld, advanceCrowd, crowdFixture } from "../lib/rides/crowd.bv";
+import { ClosureResult, closureFixture, closureMap } from "../lessons/crowds/lesson.bv";
+
+test route_closure_has_counterexample_and_repair_replays_identical_arrivals {
+    let terrain: CrowdMap = closureMap();
+    expect unwrap_err(nextRouteCell(terrain, 0, 3)) == "unreachable";
+    let attempted: ClosureResult = closureFixture(terrain, 2);
+    expect attempted.initialBlocked && !attempted.allEntered;
+    let repaired: ClosureResult = closureFixture(terrain, 1);
+    let replay: ClosureResult = closureFixture(terrain, 1);
+    expect repaired.initialBlocked && repaired.allEntered && repaired.capacityHeld;
+    expect repaired.world.guests::Length == 2 && repaired.world.queue.ids::Length == 0;
+    expect repaired.world.arrivals::Length == 2;
+    expect repaired.world.arrivals[0] == 1 && repaired.world.arrivals[1] == 2;
+    expect replay.world.arrivals[0] == repaired.world.arrivals[0];
+    expect replay.world.arrivals[1] == repaired.world.arrivals[1];
+};
+
+test budget_bounds_walkers_and_late_recording_cannot_repeat_a_tick {
+    let terrain: CrowdMap = changePath(closureMap(), 1, true);
+    expect unwrap(nextRouteCell(terrain, 0, 3)) == 1;
+    let initial: CrowdWorld = crowdFixture(terrain);
+    let first: CrowdDelta = advanceCrowd(initial, 0, 1);
+    expect first.fault == "" && first.moved == 1;
+    expect first.world.guests[0].position == 1 && first.world.guests[1].position == 4;
+    expect first.world.guests[0].need == 9 && first.world.guests[1].need == 10;
+    let stale: CrowdDelta = advanceCrowd(first.world, 0, 2);
+    expect stale.fault == "invalid-crowd-advance" && stale.world.tick == 1 && stale.moved == 0;
+};

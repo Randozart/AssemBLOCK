@@ -1,0 +1,176 @@
+import { Result } from "std/result";
+import {
+    ProfileAttribution, ProfileBuildMap, ProfileCapture, ProfileCost, ProfileIdentity, ProfileNode,
+    ProfileRange, ProfileSample, ProfileTiming, attribute, profileWorkloadsMatch, summarizeProfileTiming
+} from "../src/profiler.bv";
+import { teachingProfileSummary } from "../src/profiler-fixture.bv";
+
+defn withFixtureBuild(input: String, clock: String, revision: Int, artifact: String) -> ProfileIdentity {
+    term ProfileIdentity {
+        revision: revision,
+        artifactDigest: artifact,
+        mapDigest: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        inputDigest: input, machine: "teaching-fixture", clock: clock, target: "x86_64",
+        locationKind: "native-pc",
+    };
+};
+
+defn fixtureIdentity(input: String, clock: String, revision: Int) -> ProfileIdentity {
+    term withFixtureBuild(input, clock, revision,
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+};
+
+defn inputDigest() -> String {
+    term "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc";
+};
+
+defn fixtureMap() -> ProfileBuildMap {
+    term ProfileBuildMap {
+        identity: fixtureIdentity(inputDigest(), "fixture-ticks", 5),
+        nodes: [
+            ProfileNode { label: "frame", parent: -1, level: 0, instructionIds: [] },
+            ProfileNode { label: "guests", parent: 0, level: 1, instructionIds: [] },
+            ProfileNode { label: "moveGuest", parent: 1, level: 2, instructionIds: [] },
+            ProfileNode { label: "move", parent: 2, level: 3, instructionIds: ["17", "18"] },
+            ProfileNode { label: "rides", parent: 0, level: 1, instructionIds: [] },
+            ProfileNode { label: "admit", parent: 4, level: 2, instructionIds: [] },
+            ProfileNode { label: "gate", parent: 5, level: 3, instructionIds: ["22"] }
+        ],
+        ranges: [
+            ProfileRange { start: 100, end: 104, scope: 3 },
+            ProfileRange { start: 112, end: 116, scope: 3 },
+            ProfileRange { start: 116, end: 120, scope: 6 }
+        ],
+    };
+};
+
+defn fixtureCapture(identity: ProfileIdentity) -> ProfileCapture {
+    term ProfileCapture {
+        identity: identity, warmup: 2, durations: [14, 8, 20, 10],
+        samples: [
+            ProfileSample { location: 100, weight: 5 },
+            ProfileSample { location: 103, weight: 9 },
+            ProfileSample { location: 104, weight: 4 },
+            ProfileSample { location: 112, weight: 12 },
+            ProfileSample { location: 116, weight: 3 },
+            ProfileSample { location: 120, weight: 7 }
+        ],
+    };
+};
+
+defn attributionFailed(capture: ProfileCapture, buildMap: ProfileBuildMap, expected: String) -> Bool {
+    term match attribute(capture, buildMap) {
+        Err(fault) => fault == expected,
+        Ok(_) => false,
+    };
+};
+
+test maps_hot_routine_merged_ranges_and_unknown_share {
+    let buildMap: ProfileBuildMap = fixtureMap();
+    let capture: ProfileCapture = fixtureCapture(buildMap.identity);
+    match attribute(capture, buildMap) {
+        Ok(report) => {
+            expect report.samples == 6;
+            expect report.unknownSamples == 2;
+            expect report.totalWeight == 40;
+            expect report.unknownWeight == 11;
+            expect report.ranges::Length == 3;
+            let costs: List<ProfileCost> = report.costs;
+            let frame: ProfileCost = costs[0];
+            let guests: ProfileCost = costs[1];
+            let routine: ProfileCost = costs[2];
+            let merged: ProfileCost = costs[3];
+            let rides: ProfileCost = costs[4];
+            let gate: ProfileCost = costs[6];
+            expect frame.inclusive == 29;
+            expect frame.exclusive == 0;
+            expect guests.inclusive == 26;
+            expect routine.scope.label == "moveGuest";
+            expect routine.inclusive == 26;
+            expect routine.exclusive == 0;
+            expect merged.inclusive == 26;
+            expect merged.exclusive == 26;
+            expect merged.merged;
+            expect merged.scope.instructionIds[1] == "18";
+            expect rides.inclusive == 3;
+            expect gate.exclusive == 3;
+            expect !gate.merged;
+            let timing: ProfileTiming = report.timing;
+            expect timing.warmup == 2;
+            expect timing.repetitions == 4;
+            expect timing.medianLower == 10;
+            expect timing.medianUpper == 14;
+            expect timing.p95 == 20;
+        },
+        Err(_) => { expect false; },
+    };
+};
+
+test rejects_mixed_revision_workload_clock_and_artifact {
+    let buildMap: ProfileBuildMap = fixtureMap();
+    let changedRevision: ProfileIdentity = fixtureIdentity(inputDigest(), "fixture-ticks", 6);
+    let changedClock: ProfileIdentity = fixtureIdentity(inputDigest(), "other-clock", 5);
+    let changedInput: ProfileIdentity = fixtureIdentity(
+        "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "fixture-ticks", 5
+    );
+    let changedArtifact: ProfileIdentity = withFixtureBuild(inputDigest(), "fixture-ticks", 5,
+        "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd");
+    expect !profileWorkloadsMatch(buildMap.identity, changedRevision);
+    expect !profileWorkloadsMatch(buildMap.identity, changedClock);
+    expect !profileWorkloadsMatch(buildMap.identity, changedInput);
+    expect profileWorkloadsMatch(buildMap.identity, changedArtifact);
+    expect attributionFailed(fixtureCapture(changedRevision), buildMap, "profile-identity-mismatch");
+    expect attributionFailed(fixtureCapture(changedClock), buildMap, "profile-identity-mismatch");
+    expect attributionFailed(fixtureCapture(changedInput), buildMap, "profile-identity-mismatch");
+    expect attributionFailed(fixtureCapture(changedArtifact), buildMap, "profile-identity-mismatch");
+};
+
+test rejects_ambiguous_ranges_and_invalid_samples {
+    let buildMap: ProfileBuildMap = fixtureMap();
+    let capture: ProfileCapture = fixtureCapture(buildMap.identity);
+    let ranges: List<ProfileRange> = [];
+    ranges <- ProfileRange { start: 100, end: 104, scope: 3 };
+    ranges <- ProfileRange { start: 102, end: 106, scope: 6 };
+    let invalidMap: ProfileBuildMap = ProfileBuildMap {
+        identity: buildMap.identity, nodes: buildMap.nodes, ranges: ranges,
+    };
+    expect attributionFailed(capture, invalidMap, "invalid-profile-map");
+    let malformed: ProfileCapture = ProfileCapture {
+        identity: buildMap.identity, warmup: 0, durations: [1],
+        samples: [ProfileSample { location: 100, weight: 0 }],
+    };
+    expect attributionFailed(malformed, buildMap, "invalid-profile-sample");
+};
+
+test reports_odd_median_and_nearest_rank_tail {
+    let capture: ProfileCapture = ProfileCapture {
+        identity: fixtureIdentity(inputDigest(), "fixture-ticks", 5), samples: [], warmup: 0,
+        durations: [20, 19, 18, 17, 16, 15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1],
+    };
+    match summarizeProfileTiming(capture) {
+        Ok(timing) => {
+            expect timing.repetitions == 20;
+            expect timing.medianLower == 10;
+            expect timing.medianUpper == 11;
+            expect timing.p95 == 19;
+        },
+        Err(_) => { expect false; },
+    };
+    let odd: ProfileCapture = ProfileCapture {
+        identity: capture.identity, samples: [], warmup: 0, durations: [3, 1, 2],
+    };
+    match summarizeProfileTiming(odd) {
+        Ok(timing) => {
+            expect timing.medianLower == 2;
+            expect timing.medianUpper == 2;
+            expect timing.p95 == 3;
+        },
+        Err(_) => { expect false; },
+    };
+};
+
+test teaching_fixture_summarizes_attribution_and_timing {
+    let expected: String = "Move guest · 26 inclusive · 26 at merged instructions 17 and 18"
+        + " · 11 / 40 unknown · 4 repetitions · median 12 · p95 20 fixture ticks";
+    expect teachingProfileSummary() == expected;
+};

@@ -15,6 +15,8 @@ test: build format-check
 	$(BRIEVC) test $(CURDIR)/tests/instructions.bv
 	$(BRIEVC) test $(CURDIR)/tests/calculator.bv
 	$(BRIEVC) test $(CURDIR)/tests/profiles.bv
+	$(BRIEVC) test $(CURDIR)/tests/profiler.bv
+	$(BRIEVC) test $(CURDIR)/tests/perf/compare.bv
 	$(BRIEVC) test $(CURDIR)/tests/modules.bv
 	$(BRIEVC) test $(CURDIR)/tests/project.bv
 	$(BRIEVC) test $(CURDIR)/tests/storage.bv
@@ -39,6 +41,14 @@ test: build format-check
 	$(BRIEVC) test $(CURDIR)/tests/pixel-lesson.bv
 	$(BRIEVC) test $(CURDIR)/tests/arcade.bv
 	$(BRIEVC) test $(CURDIR)/tests/world.bv
+	$(BRIEVC) test $(CURDIR)/tests/pool.bv
+	$(BRIEVC) test $(CURDIR)/tests/crowd.bv
+	$(BRIEVC) test $(CURDIR)/tests/world-save.bv
+	$(BRIEVC) test $(CURDIR)/tests/saves-lesson.bv
+	$(BRIEVC) test $(CURDIR)/tests/boot/board.bv
+	BRIEVC=$(BRIEVC) node --test $(CURDIR)/tests/boot/system.test.cjs
+	$(BRIEVC) test $(CURDIR)/tests/assets.bv
+	BRIEVC=$(BRIEVC) node --test $(CURDIR)/tests/assets.test.cjs
 	$(BRIEVC) test $(CURDIR)/tests/inspect.bv
 	$(BRIEVC) test $(CURDIR)/tests/stack.bv
 	$(BRIEVC) test $(CURDIR)/tests/abi.bv

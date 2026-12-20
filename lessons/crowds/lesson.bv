@@ -1,0 +1,36 @@
+import { CrowdMap, changePath } from "../../lib/guests/routes.bv";
+import { CrowdDelta, CrowdGuest, CrowdWorld, advanceCrowd, crowdFixture } from "../../lib/rides/crowd.bv";
+
+struct ClosureResult {
+    initialBlocked: Bool;
+    allEntered: Bool;
+    capacityHeld: Bool;
+    world: CrowdWorld;
+};
+
+defn closureMap() -> CrowdMap {
+    term CrowdMap { width: 4, height: 2, openCells: [true, false, true, true, true, false, true, true] };
+};
+
+defn closureFixture(terrain: CrowdMap, pathChange: Int) -> ClosureResult {
+    let a: CrowdWorld = crowdFixture(terrain);
+    let initial: CrowdDelta = advanceCrowd(a, 0, 2);
+    let wasBlocked: Bool = initial.world.guests[0].status == "blocked";
+    let next: CrowdWorld = crowdFixture(changePath(terrain, pathChange, true));
+    let capacity: Bool = true;
+    foreach tick in 0..8 {
+        let run: CrowdDelta = advanceCrowd(next, tick, 2);
+        when run.fault != "" || run.boarded > 1 { capacity = false; };
+        next = run.world;
+    };
+    let finished: Bool = next.guests[0].status == "completed" && next.guests[1].status == "completed";
+    term ClosureResult {
+        initialBlocked: wasBlocked, allEntered: finished, capacityHeld: capacity, world: next,
+    };
+};
+
+defn closureStatus(result: ClosureResult) -> String {
+    when !result.initialBlocked { term "The inspection did not find a blocked guest."; };
+    when result.allEntered && result.capacityHeld { term "Both guests reached the ride in capacity order."; };
+    term "The route is still disconnected. The blocked guest cannot reach the ride.";
+};

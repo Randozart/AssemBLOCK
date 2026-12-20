@@ -1,0 +1,72 @@
+import { arg } from "std/cli";
+import { print_int, print_str } from "std/cast_lanes";
+import { fs_read } from "std/os/fs.bv";
+import { AssetDescriptor, PcmLayout, PcmS16Le, Rgba8888, Sample, Sprite, SpriteSize, assetDefaultLimits }
+    from "../lib/storage/asset-media.bv";
+import { ImportedAsset, importAsset } from "../src/assets.bv";
+
+// The test runner pipes a small bounded raw fixture, including NUL and non-UTF-8 bytes.
+defn readAssetFixture() -> List<Int> {
+    let buffer: Int = Malloc#(1) as Int;
+    let bytes: List<Int> = [];
+    foreach i in 0..11 {
+        when fs_read(0, buffer, 1) != 1 {
+            Free#(buffer as Ptr<Bit<8>>);
+            term bytes;
+        };
+        bytes <- Load#(buffer, 1);
+    };
+    Free#(buffer as Ptr<Bit<8>>);
+    term bytes;
+};
+
+defn assetFixtureDescriptor(kind: String, path: String) -> AssetDescriptor {
+    when kind == "pcm" {
+        term AssetDescriptor { path: path, format: PcmS16Le(PcmLayout { sampleRate: 16000, sampleCount: 5 }) };
+    };
+    term AssetDescriptor { path: path, format: Rgba8888(SpriteSize { width: 2, height: 1 }) };
+};
+
+defn printAssetFixture(asset: ImportedAsset) -> Int {
+    print_str(asset.manifest.path + " " + asset.manifest.sha256 + " " + asset.manifest.size + "\n");
+    match asset.content {
+        Sprite(sprite) => {
+            let pixels = sprite.pixels;
+            print_int(sprite.size.width);
+            print_str(" ");
+            print_int(sprite.size.height);
+            print_str(" ");
+            print_int(pixels::Length);
+            foreach color in pixels {
+                print_str(" ");
+                print_int(color.red);
+                print_str(" ");
+                print_int(color.green);
+                print_str(" ");
+                print_int(color.blue);
+                print_str(" ");
+                print_int(color.alpha);
+            };
+        },
+        Sample(pcm) => {
+            let samples = pcm.samples;
+            print_int(pcm.sampleRate);
+            print_str(" ");
+            print_int(samples::Length);
+            foreach sample in samples {
+                print_str(" ");
+                print_int(sample);
+            };
+        },
+    };
+    term print_str("\n");
+};
+
+node inspectAsset [beginprogram][true] {
+    let input: AssetDescriptor = assetFixtureDescriptor(arg(1), arg(2));
+    match importAsset(readAssetFixture(), input, assetDefaultLimits()) {
+        Ok(asset) => { printAssetFixture(asset); },
+        Err(fault) => { print_str(fault + "\n"); },
+    };
+    endprogram;
+};
