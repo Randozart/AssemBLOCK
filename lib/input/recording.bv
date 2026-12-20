@@ -1,0 +1,178 @@
+import { MachineInput, machineInputShape } from "../../src/machine.bv";
+
+struct InputViewport {
+    left: Int;
+    top: Int;
+    width: Int;
+    height: Int;
+    columns: Int;
+    rows: Int;
+};
+
+struct RawInput {
+    owner: Int;
+    source: String;
+    action: String;
+    contact: Int;
+    code: Int;
+    x: Int;
+    y: Int;
+};
+
+struct InputStamp {
+    tick: Int;
+    sequence: Int;
+};
+
+struct HeldInput {
+    source: String;
+    contact: Int;
+    event: MachineInput;
+};
+
+struct InputFocus {
+    owner: Int;
+    lastTick: Int;
+    nextSequence: Int;
+    held: List<HeldInput>;
+};
+
+struct InputUpdate {
+    focus: InputFocus;
+    events: List<MachineInput>;
+};
+
+defn viewportValid(view: InputViewport) -> Bool {
+    term view.left >= -65536 && view.left <= 65536 && view.top >= -65536 && view.top <= 65536
+        && view.width > 0 && view.width <= 65536 && view.height > 0 && view.height <= 65536
+        && view.columns > 0 && view.columns <= 512 && view.rows > 0 && view.rows <= 512;
+};
+
+defn normalizeInput(raw: RawInput, view: InputViewport, stamp: InputStamp) -> Result<MachineInput, String> {
+    when stamp.tick < 0 || stamp.tick >= 1000000 || stamp.sequence < 0 || stamp.sequence >= 4096 {
+        term Err("invalid-input-stamp");
+    };
+    let kind: String = "";
+    let x: Int = 0;
+    let y: Int = 0;
+    match raw.source {
+        "keyboard" => { kind = "key-" + raw.action; },
+        "pointer" => { kind = "pointer-" + raw.action; },
+        "touch" => { kind = "pointer-" + raw.action; },
+        _ => { term Err("invalid-input-source"); },
+    };
+    when raw.source != "keyboard" {
+        when !viewportValid(view) { term Err("invalid-viewport"); };
+        when raw.x < view.left || raw.y < view.top
+            || raw.x >= view.left + view.width || raw.y >= view.top + view.height {
+            term Err("outside-viewport");
+        };
+        x = ((raw.x - view.left) * view.columns) / view.width;
+        y = ((raw.y - view.top) * view.rows) / view.height;
+    };
+    let event: MachineInput = MachineInput {
+        tick: stamp.tick, sequence: stamp.sequence, kind: kind, code: raw.code, x: x, y: y,
+    };
+    when !machineInputShape(event) { term Err("invalid-input-event"); };
+    term Ok(event);
+};
+
+defn acquireInputFocus(owner: Int) -> InputFocus {
+    let empty: List<HeldInput> = [];
+    term InputFocus { owner: owner, lastTick: -1, nextSequence: 0, held: empty };
+};
+
+defn inputSequence(focus: InputFocus, tick: Int) -> Int {
+    when tick == focus.lastTick { term focus.nextSequence; };
+    term 0;
+};
+
+defn inputTokenIndex(held: List<HeldInput>, raw: RawInput) -> Int {
+    foreach i in 0..held::Length {
+        let token: HeldInput = held[i];
+        when token.source == raw.source && token.contact == raw.contact && token.event.code == raw.code {
+            term i;
+        };
+    };
+    term -1;
+};
+
+defn applyInput(focus: InputFocus, raw: RawInput, view: InputViewport, tick: Int) -> Result<InputUpdate, String> {
+    when focus.owner <= 0 || raw.owner != focus.owner { term Err("input-not-focused"); };
+    when tick < focus.lastTick { term Err("input-order"); };
+    when raw.contact < 0 || raw.contact > 65535 { term Err("invalid-input-contact"); };
+    let held: List<HeldInput> = focus.held;
+    let index: Int = inputTokenIndex(held, raw);
+    let events: List<MachineInput> = [];
+    when (raw.action == "down" && index >= 0) || (raw.action == "up" && index < 0) {
+        term Ok(InputUpdate { focus: focus, events: events });
+    };
+    when raw.action == "down" && held::Length >= 32 { term Err("held-input-limit"); };
+    let sequence: Int = inputSequence(focus, tick);
+    when raw.source != "keyboard" && raw.action == "up" && index >= 0 {
+        // Release uses the held tile, including when a contact lifts outside
+        // the viewport. It can never create a new painted pixel.
+        let prior: MachineInput = held[index].event;
+        let release: MachineInput = MachineInput {
+            tick: tick, sequence: sequence, kind: "pointer-up",
+            code: prior.code, x: prior.x, y: prior.y,
+        };
+        when tick < 0 || tick >= 1000000 || sequence >= 4096 { term Err("invalid-input-stamp"); };
+        let remaining: List<HeldInput> = [];
+        foreach i in 0..held::Length { when i != index { remaining <- held[i]; }; };
+        events <- release;
+        let next: InputFocus = InputFocus {
+            owner: focus.owner, lastTick: tick, nextSequence: sequence + 1, held: remaining,
+        };
+        term Ok(InputUpdate { focus: next, events: events });
+    };
+    let event: MachineInput = match normalizeInput(raw, view, InputStamp { tick: tick, sequence: sequence }) {
+        Ok(value) => value,
+        Err(fault) => { term Err(fault); },
+    };
+    let nextHeld: List<HeldInput> = [];
+    foreach i in 0..held::Length {
+        when raw.action != "up" || i != index { nextHeld <- held[i]; };
+    };
+    when raw.action == "down" {
+        nextHeld <- HeldInput { source: raw.source, contact: raw.contact, event: event };
+    };
+    events <- event;
+    let next: InputFocus = InputFocus {
+        owner: focus.owner, lastTick: tick, nextSequence: sequence + 1, held: nextHeld,
+    };
+    term Ok(InputUpdate { focus: next, events: events });
+};
+
+// The caller supplies its current focus token. Older owners cannot
+// synthesize releases for the live surface.
+defn releaseInput(focus: InputFocus, owner: Int, tick: Int) -> Result<InputUpdate, String> {
+    when focus.owner <= 0 || owner != focus.owner { term Err("input-not-focused"); };
+    when tick < focus.lastTick { term Err("input-order"); };
+    let held: List<HeldInput> = focus.held;
+    let nextSequence: Int = inputSequence(focus, tick);
+    when tick < 0 || tick >= 1000000 || nextSequence + held::Length > 4096 {
+        term Err("invalid-input-stamp");
+    };
+    let events: List<MachineInput> = [];
+    foreach token in held {
+        let pressed: MachineInput = token.event;
+        let kind: String = "pointer-up";
+        when token.source == "keyboard" { kind = "key-up"; };
+        events <- MachineInput {
+            tick: tick, sequence: nextSequence, kind: kind, code: pressed.code, x: pressed.x, y: pressed.y,
+        };
+        nextSequence += 1;
+    };
+    let empty: List<HeldInput> = [];
+    let next: InputFocus = InputFocus { owner: 0, lastTick: tick, nextSequence: nextSequence, held: empty };
+    term Ok(InputUpdate { focus: next, events: events });
+};
+
+defn reacquireInput(focus: InputFocus, owner: Int) -> Result<InputFocus, String> {
+    let held: List<HeldInput> = focus.held;
+    when focus.owner != 0 || owner <= 0 || held::Length > 0 { term Err("invalid-focus-transfer"); };
+    term Ok(InputFocus {
+        owner: owner, lastTick: focus.lastTick, nextSequence: focus.nextSequence, held: held,
+    });
+};

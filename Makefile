@@ -34,6 +34,8 @@ test: build format-check
 	$(BRIEVC) test $(CURDIR)/tests/memory/watchpoints.bv
 	$(BRIEVC) test $(CURDIR)/tests/memory/history.bv
 	$(BRIEVC) test $(CURDIR)/tests/machine.bv
+	$(BRIEVC) test $(CURDIR)/tests/framebuffer.bv
+	$(BRIEVC) test $(CURDIR)/tests/input.bv
 	$(BRIEVC) test $(CURDIR)/tests/inspect.bv
 	$(BRIEVC) test $(CURDIR)/tests/stack.bv
 	$(BRIEVC) test $(CURDIR)/tests/abi.bv

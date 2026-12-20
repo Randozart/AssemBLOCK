@@ -160,3 +160,9 @@ both wallet-guard outcomes for the isolated AArch64 and RV64 runner.
 ## 2026-12-20 13:16 CET
 
 Added the VM-001 hosted machine profile with capability discovery, bounded RGBA framebuffer access, virtual ticks, recorded inputs and seeded simulation randomness.
+
+## 2026-12-20
+
+Added GFX-001 framebuffer drawing and INPUT-001 recorded input. The
+Developer workbench shows a live RGBA fixture with clipped indexed sprites,
+alpha, pixel inspection, frame checksum and deterministic tile replay.

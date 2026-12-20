@@ -1101,3 +1101,57 @@ Checks — full `make test` passed, with 232 Briev tests across 30 suites, 16 is
 Evidence — private VM-001 logs and six focused fixtures. Two DeepSeek briefs informed design; results were verified independently.
 Blockers — none.
 Next — GFX-001 and INPUT-001 are now independently eligible and together unlock ACA-005. TIME-001 is also eligible.
+
+## GFX-001 · active · 2026-12-20T13:49:53+01:00 · codex
+
+Baseline and plan — `be9d0ac`; [pixel workbench plan](../plans/2026-12-20-134953-gfx-001-input-001-pixel-workbench.md).
+Scope — framebuffer drawing and normalized input on the VM-001 profile, with a shared Developer workbench.
+Checks — pending.
+Evidence — repository suites and private execution logs.
+Blockers — none.
+Next — implement and integrate the shared fixture.
+
+## INPUT-001 · active · 2026-12-20T13:49:53+01:00 · codex
+
+Baseline and plan — `be9d0ac`; [pixel workbench plan](../plans/2026-12-20-134953-gfx-001-input-001-pixel-workbench.md).
+Scope — framebuffer drawing and normalized input on the VM-001 profile, with a shared Developer workbench.
+Checks — pending.
+Evidence — repository suites and private execution logs.
+Blockers — none.
+Next — implement and integrate the shared fixture.
+
+## GFX-001 · review · 2026-12-20T14:00:20+01:00 · codex
+
+Baseline and plan — `be9d0ac`; [pixel workbench plan](../plans/2026-12-20-134953-gfx-001-input-001-pixel-workbench.md).
+Behavior — bounded RGBA drawing and deterministic normalized input libraries, plus a fixed Developer framebuffer workbench.
+Checks — six focused Briev cases passed. A standalone Briev browser build decoded exact display pixels. Full gate running.
+Evidence — private pixel workbench logs. DeepSeek reviewed palette/alpha and focus/viewport behavior in two bounded OpenCode Go briefs.
+Blockers — full hosted state is kept out of the RBV view pending compiler aggregate-result fixes.
+Next — close the package after the full project gate.
+
+## INPUT-001 · review · 2026-12-20T14:00:20+01:00 · codex
+
+Baseline and plan — `be9d0ac`; [pixel workbench plan](../plans/2026-12-20-134953-gfx-001-input-001-pixel-workbench.md).
+Behavior — bounded RGBA drawing and deterministic normalized input libraries, plus a fixed Developer framebuffer workbench.
+Checks — six focused Briev cases passed. A standalone Briev browser build decoded exact display pixels. Full gate running.
+Evidence — private pixel workbench logs. DeepSeek reviewed palette/alpha and focus/viewport behavior in two bounded OpenCode Go briefs.
+Blockers — full hosted state is kept out of the RBV view pending compiler aggregate-result fixes.
+Next — close the package after the full project gate.
+
+## GFX-001 · done · 2026-12-20T14:10:02+01:00 · codex
+
+Baseline and plan — `be9d0ac`; [pixel workbench plan](../plans/2026-12-20-134953-gfx-001-input-001-pixel-workbench.md).
+Behavior — bounded RGBA drawing and deterministic input libraries, with a Developer demo that shows pixel bytes and replays tile selections after resize.
+Checks — full `make test` passed 238 Briev and 16 isolation tests, complete Chromium smoke with decoded display bytes and keyboard/touch parity, and 20 legacy fixtures with 38 QEMU runs.
+Evidence — private pixel workbench logs and six focused fixtures; source-bound review records the Briev Wasm boundary.
+Blockers — none for this package. The browser uses a fixed Briev view model due to hosted aggregate-result lowering.
+Next — ACA-005 is eligible.
+
+## INPUT-001 · done · 2026-12-20T14:10:02+01:00 · codex
+
+Baseline and plan — `be9d0ac`; [pixel workbench plan](../plans/2026-12-20-134953-gfx-001-input-001-pixel-workbench.md).
+Behavior — bounded RGBA drawing and deterministic input libraries, with a Developer demo that shows pixel bytes and replays tile selections after resize.
+Checks — full `make test` passed 238 Briev and 16 isolation tests, complete Chromium smoke with decoded display bytes and keyboard/touch parity, and 20 legacy fixtures with 38 QEMU runs.
+Evidence — private pixel workbench logs and six focused fixtures; source-bound review records the Briev Wasm boundary.
+Blockers — none for this package. The browser uses a fixed Briev view model due to hosted aggregate-result lowering.
+Next — ACA-005 is eligible.

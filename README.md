@@ -311,6 +311,11 @@ defines virtual ticks, seeded randomness, recorded inputs and a bounded RGBA
 framebuffer for future graphics and input labs. Audio and project storage
 have explicit capability states for their future adapters.
 
+In Developer, open **Framebuffer workbench**, load the demo, and use
+Tab and Enter or tap a tile to paint. Focus a tile to inspect its RGBA bytes
+and framebuffer offset. **Replay inputs** reproduces the frame even after
+the viewport changes.
+
 ## Verification
 
 The [RBV app](index.rbv) simulates portable operations and previews assembler text with local formatting rules for the two tested profiles. It does not invoke a compiler or emulator in the browser.

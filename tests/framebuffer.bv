@@ -1,0 +1,87 @@
+import { unwrap, unwrap_err } from "std/result";
+import {
+    DeviceManifest, DeviceRange, FrameWrite, FramebufferLayout, MachineOpen, MachineSession,
+    machineDefaultLimits, machineReadFrame, machineWriteFrame, openMachine } from "../src/machine.bv";
+import { AddressSpace } from "../src/memory.bv";
+import {
+    Blit, DrawResult, Fill, FillRect, IndexedSprite, PixelColor, SpriteBlit,
+    draw, framebufferPixel, pixelColor, pixelOver, pixelRect, present
+} from "../lib/graphics/framebuffer.bv";
+import { PixelWorkbench, workbenchDemo, workbenchHash } from "../lib/graphics/workbench.bv";
+
+defn fixtureSurface() -> MachineSession {
+    let manifest: DeviceManifest = DeviceManifest {
+        schema: 1, tickHz: 60, seed: 1, input: true, audio: false, storage: false,
+        framebuffer: FramebufferLayout { format: "rgba8888", width: 4, height: 4, stride: 20 },
+    };
+    let opened: MachineOpen = unwrap(openMachine(manifest, machineDefaultLimits()));
+    term opened.session;
+};
+
+test known_sprite_has_exact_pixels_raw_bytes_and_checksum {
+    let source: MachineSession = fixtureSurface();
+    let palette: List<PixelColor> = [
+        pixelColor(0, 0, 0, 0), pixelColor(249, 149, 73, 255), pixelColor(80, 207, 183, 128)
+    ];
+    let sprite: IndexedSprite = IndexedSprite {
+        width: 3, height: 3, palette: palette, indices: [0, 1, 0, 1, 2, 1, 0, 1, 0],
+    };
+    let result: DrawResult = unwrap(draw(
+        source, Blit(SpriteBlit { x: 0, y: 1, sprite: sprite }), pixelRect(0, 0, 4, 4)
+    ));
+    let surface: MachineSession = result.surface;
+    let center: PixelColor = unwrap(framebufferPixel(surface, 1, 2));
+    expect center.red == 80 && center.green == 207 && center.blue == 183 && center.alpha == 128;
+    let edge: PixelColor = unwrap(framebufferPixel(surface, 0, 1));
+    expect edge.alpha == 0;
+    let opaque: PixelColor = unwrap(framebufferPixel(surface, 1, 1));
+    expect opaque.red == 249 && opaque.green == 149 && opaque.blue == 73 && opaque.alpha == 255;
+    let bytes: List<Int> = unwrap(machineReadFrame(surface, DeviceRange { offset: 44, length: 4 }));
+    expect bytes[0] == 80 && bytes[1] == 207 && bytes[2] == 183 && bytes[3] == 128;
+    expect unwrap(present(surface)) == 49784;
+    expect unwrap(present(source)) == 0;
+    let browserFixture: PixelWorkbench = workbenchDemo();
+    expect workbenchHash(browserFixture) == "49784";
+};
+
+test clipped_sprite_preserves_source_offset_padding_and_unrelated_pixels {
+    let initial: MachineSession = fixtureSurface();
+    let frame: AddressSpace = unwrap(machineWriteFrame(initial, FrameWrite { offset: 16, bytes: [99] }));
+    let guarded: MachineSession = MachineSession {
+        manifest: initial.manifest, limits: initial.limits, framebuffer: frame, tick: initial.tick,
+        randomState: initial.randomState, recording: initial.recording, inputCursor: initial.inputCursor,
+    };
+    let palette: List<PixelColor> = [pixelColor(255, 0, 0, 255), pixelColor(0, 255, 0, 255)];
+    let sprite: IndexedSprite = IndexedSprite { width: 2, height: 1, palette: palette, indices: [0, 1] };
+    let result: DrawResult = unwrap(draw(
+        guarded, Blit(SpriteBlit { x: -1, y: 0, sprite: sprite }), pixelRect(0, 0, 4, 4)
+    ));
+    expect result.changed.x == 0 && result.changed.y == 0 && result.changed.width == 1;
+    let pixel: PixelColor = unwrap(framebufferPixel(result.surface, 0, 0));
+    expect pixel.red == 0 && pixel.green == 255;
+    let other: PixelColor = unwrap(framebufferPixel(result.surface, 1, 0));
+    expect other.alpha == 0;
+    let pad: List<Int> = unwrap(machineReadFrame(result.surface, DeviceRange { offset: 16, length: 1 }));
+    expect pad[0] == 99;
+    expect unwrap(present(guarded)) == unwrap(present(initial));
+};
+
+test alpha_is_rounded_consistently_and_no_op_has_empty_changed_bounds {
+    let src: PixelColor = pixelColor(255, 0, 0, 128);
+    let dst: PixelColor = pixelColor(0, 0, 255, 128);
+    let blended: PixelColor = pixelOver(src, dst);
+    expect blended.red == 170 && blended.green == 0 && blended.blue == 85 && blended.alpha == 192;
+    let surface: MachineSession = fixtureSurface();
+    let result: DrawResult = unwrap(draw(surface, Fill(FillRect {
+        bounds: pixelRect(0, 0, 4, 4), color: pixelColor(255, 0, 0, 0),
+    }), pixelRect(0, 0, 4, 4)));
+    expect result.changed.width == 0;
+    expect unwrap(present(result.surface)) == 0;
+    expect unwrap_err(draw(surface, Fill(FillRect {
+        bounds: pixelRect(0, 0, -1, 1), color: src,
+    }), pixelRect(0, 0, 4, 4))) == "invalid-rectangle";
+    let invalid: IndexedSprite = IndexedSprite { width: 1, height: 1, palette: [src], indices: [1] };
+    expect unwrap_err(draw(surface, Blit(SpriteBlit {
+        x: 0, y: 0, sprite: invalid,
+    }), pixelRect(0, 0, 4, 4))) == "invalid-sprite";
+};

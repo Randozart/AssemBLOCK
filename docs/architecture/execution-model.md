@@ -156,6 +156,38 @@ inputs, and 1,048,576 framebuffer bytes. The two-tick fixture in
 snapshot continuation, and state preservation on rejected requests. The
 machine API is independent of the current browser register simulator.
 
+## Framebuffer drawing and recorded input (GFX-001 and INPUT-001)
+
+[`draw(surface, primitive, clip)`](../../lib/graphics/framebuffer.bv)
+validates a fill or a palette-indexed sprite, clips to the supplied
+half-open rectangle and the screen, and returns a replacement session
+and the bounds of actual pixel changes. A single-pixel fill provides a
+pixel write. The destination is straight-alpha RGBA8888. Sprite indices
+resolve to RGBA palette entries before integer source-over composition.
+Drawing leaves row padding intact. `present(surface)` checksums visible
+row-major RGBA bytes with `h = (h × 251 + byte) mod 65521`, starting at
+zero. Pixel inspection reports exact bytes and device-local offsets.
+
+[`normalizeInput(raw, viewport, stamp)`](../../lib/input/recording.bv)
+admits keyboard, pointer and touch events. Pointer and touch coordinates
+are scaled from half-open viewport bounds into integer tile coordinates.
+Events carry logical tick and sequence. The optional held-input reducer
+tracks contact identity, suppresses repeated presses, and emits ordered
+releases when the active focus token is lost. A stale focus token cannot
+release the current owner's inputs. A contact lifting outside the viewport
+releases its held tile. Out-of-view presses produce a refusal.
+
+Developer's **Framebuffer workbench** uses accessible tile buttons. A
+completed activation paints and records one tick. Native browser button
+activation covers keyboard, touch and mouse. The recording stores the
+resolved tile, so replay is independent of page size. The lab starts from
+a deterministic demo sprite and exposes raw pixel values, the corresponding
+20-byte-stride address, and the frame checksum. The browser uses a fixed
+4 × 4 Briev view model because the current Wasm compiler cannot reliably
+lower the hosted machine's aggregate results. The native tests exercise
+the hosted framebuffer and check its demo pixels against the browser
+fixture. The Academy Pixel Editor remains a separate package.
+
 ## Replay and profiling
 
 Keep simple prefix replay until a bounded snapshot and event log passes equivalent forward, reverse and branch-after-edit tests. Invalidate the future on edits. Do not reissue external I/O when replaying. State outside the captured boundary disables reverse step with a reason. Show inline expansion steps separately from a call-level step.

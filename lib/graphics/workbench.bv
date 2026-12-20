@@ -1,0 +1,136 @@
+import { to_string } from "std/string";
+import { MachineInput } from "../../src/machine.bv";
+import {
+    PixelColor, pixelColor, pixelOver, validSprite, IndexedSprite
+} from "./framebuffer.bv";
+import { InputStamp, InputViewport, RawInput, normalizeInput } from "../input/recording.bv";
+
+struct PixelWorkbench {
+    pixels: List<PixelColor>;
+    recording: List<Int>;
+};
+
+struct PixelTile {
+    id: String;
+    ordinal: Int;
+    label: String;
+};
+
+defn workbenchSurface() -> PixelWorkbench {
+    let pixels: List<PixelColor> = [];
+    let recording: List<Int> = [];
+    foreach i in 0..16 { pixels <- pixelColor(0, 0, 0, 0); };
+    term PixelWorkbench { pixels: pixels, recording: recording };
+};
+
+defn workbenchDemo() -> PixelWorkbench {
+    let palette: List<PixelColor> = [
+        pixelColor(0, 0, 0, 0), pixelColor(249, 149, 73, 255), pixelColor(80, 207, 183, 128)
+    ];
+    let sprite: IndexedSprite = IndexedSprite {
+        width: 3, height: 3, palette: palette, indices: [0, 1, 0, 1, 2, 1, 0, 1, 0],
+    };
+    let initial: PixelWorkbench = workbenchSurface();
+    when !validSprite(sprite) { term initial; };
+    let pixels: List<PixelColor> = [];
+    let indices: List<Int> = sprite.indices;
+    foreach i in 0..16 {
+        let color: PixelColor = pixelColor(0, 0, 0, 0);
+        when i >= 4 && i % 4 < 3 {
+            color = palette[indices[((i / 4) - 1) * 3 + i % 4]];
+        };
+        pixels <- color;
+    };
+    term PixelWorkbench { pixels: pixels, recording: initial.recording };
+};
+
+defn workbenchSelect(surface: PixelWorkbench, ordinal: Int) -> PixelWorkbench {
+    when ordinal < 0 || ordinal >= 16 { term surface; };
+    let prior: List<Int> = surface.recording;
+    when prior::Length >= 4096 { term surface; };
+    let view: InputViewport = InputViewport { left: 0, top: 0, width: 4, height: 4, columns: 4, rows: 4 };
+    let raw: RawInput = RawInput {
+        owner: 1, source: "pointer", action: "down", contact: 0, code: 0,
+        x: ordinal % 4, y: ordinal / 4,
+    };
+    let event: MachineInput = match normalizeInput(raw, view, InputStamp { tick: prior::Length, sequence: 0 }) {
+        Ok(item) => item,
+        Err(_) => { term surface; },
+    };
+    let index: Int = event.y * 4 + event.x;
+    let oldPixels: List<PixelColor> = surface.pixels;
+    let pixels: List<PixelColor> = [];
+    foreach i in 0..16 {
+        let next: PixelColor = oldPixels[i];
+        when i == index { next = pixelOver(pixelColor(80, 207, 183, 255), next); };
+        pixels <- next;
+    };
+    let recording: List<Int> = [];
+    foreach item in prior { recording <- item; };
+    recording <- index;
+    term PixelWorkbench { pixels: pixels, recording: recording };
+};
+
+defn workbenchTick(surface: PixelWorkbench) -> Int {
+    let recording: List<Int> = surface.recording;
+    term recording::Length;
+};
+
+defn workbenchReplay(surface: PixelWorkbench) -> PixelWorkbench {
+    let next: PixelWorkbench = workbenchDemo();
+    let recording: List<Int> = surface.recording;
+    foreach index in recording { next = workbenchSelect(next, index); };
+    term next;
+};
+
+defn workbenchPixelAt(surface: PixelWorkbench, index: Int) -> PixelColor {
+    let pixels: List<PixelColor> = surface.pixels;
+    when index < 0 || index >= pixels::Length { term pixelColor(0, 0, 0, 0); };
+    term pixels[index];
+};
+
+defn workbenchPixelLabel(color: PixelColor) -> String {
+    term "RGBA " + to_string(color.red) + ", " + to_string(color.green) + ", "
+        + to_string(color.blue) + ", " + to_string(color.alpha);
+};
+
+defn workbenchTiles() -> List<PixelTile> {
+    let tiles: List<PixelTile> = [];
+    foreach i in 0..16 {
+        let x: Int = i % 4;
+        let y: Int = i / 4;
+        tiles <- PixelTile {
+            id: "pixel-" + to_string(i), ordinal: i,
+            label: "Pixel " + to_string(x) + ", " + to_string(y),
+        };
+    };
+    term tiles;
+};
+
+defn workbenchImage(surface: PixelWorkbench) -> String {
+    let url: String = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 4 4'"
+        + " shape-rendering='crispEdges'%3E";
+    foreach i in 0..16 {
+        let x: Int = i % 4;
+        let y: Int = i / 4;
+        let color: PixelColor = workbenchPixelAt(surface, i);
+        let scaled: Int = (color.alpha * 1000000 + 127) / 255;
+        let fraction: String = to_string(10000 + scaled % 10000);
+        let opacity: String = to_string(scaled / 10000) + "." + fraction[1:5] + "%25";
+        url = url + "%3Crect x='" + to_string(x) + "' y='" + to_string(y)
+            + "' width='1' height='1' fill='rgb(" + to_string(color.red) + ","
+            + to_string(color.green) + "," + to_string(color.blue) + ")' fill-opacity='"
+            + opacity + "'/%3E";
+    };
+    term url + "%3C/svg%3E";
+};
+
+defn workbenchHash(surface: PixelWorkbench) -> String {
+    let hash: Int = 0;
+    let pixels: List<PixelColor> = surface.pixels;
+    foreach pixel in pixels {
+        let bytes: List<Int> = [pixel.red, pixel.green, pixel.blue, pixel.alpha];
+        foreach byte in bytes { hash = (hash * 251 + byte) % 65521; };
+    };
+    term to_string(hash);
+};

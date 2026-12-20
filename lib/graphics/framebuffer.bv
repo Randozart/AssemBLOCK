@@ -1,0 +1,248 @@
+import {
+    DeviceRange, FrameWrite, FramebufferLayout, MachineSession, machineReadFrame, machineWriteFrame
+} from "../../src/machine.bv";
+import { AddressSpace } from "../../src/memory.bv";
+
+struct PixelColor {
+    red: Int;
+    green: Int;
+    blue: Int;
+    alpha: Int;
+};
+
+struct PixelRect {
+    x: Int;
+    y: Int;
+    width: Int;
+    height: Int;
+};
+
+struct IndexedSprite {
+    width: Int;
+    height: Int;
+    palette: List<PixelColor>;
+    indices: List<Int>;
+};
+
+struct SpriteBlit {
+    x: Int;
+    y: Int;
+    sprite: IndexedSprite;
+};
+
+struct FillRect {
+    bounds: PixelRect;
+    color: PixelColor;
+};
+
+enum DrawPrimitive {
+    Fill(FillRect),
+    Blit(SpriteBlit),
+};
+
+struct DrawResult {
+    surface: MachineSession;
+    changed: PixelRect;
+};
+
+struct PrimitiveExtent {
+    bounds: PixelRect;
+    fault: String;
+};
+
+defn pixelByte(value: Int) -> Bool { term value >= 0 && value <= 255; };
+
+defn validPixelColor(c: PixelColor) -> Bool {
+    term pixelByte(c.red) && pixelByte(c.green) && pixelByte(c.blue) && pixelByte(c.alpha);
+};
+
+defn pixelColor(r: Int, g: Int, b: Int, a: Int) -> PixelColor {
+    term PixelColor { red: r, green: g, blue: b, alpha: a };
+};
+
+defn pixelRect(x: Int, y: Int, w: Int, h: Int) -> PixelRect {
+    term PixelRect { x: x, y: y, width: w, height: h };
+};
+
+defn validPixelRect(rect: PixelRect) -> Bool {
+    term rect.x >= -65536 && rect.x <= 65536 && rect.y >= -65536 && rect.y <= 65536
+        && rect.width >= 0 && rect.height >= 0 && rect.width <= 65536 && rect.height <= 65536;
+};
+
+defn maxPixel(left: Int, right: Int) -> Int {
+    when left > right { term left; };
+    term right;
+};
+
+defn minPixel(left: Int, right: Int) -> Int {
+    when left < right { term left; };
+    term right;
+};
+
+defn pixelIntersection(a: PixelRect, b: PixelRect) -> PixelRect {
+    let x: Int = maxPixel(a.x, b.x);
+    let y: Int = maxPixel(a.y, b.y);
+    let right: Int = minPixel(a.x + a.width, b.x + b.width);
+    let bottom: Int = minPixel(a.y + a.height, b.y + b.height);
+    when right <= x || bottom <= y { term pixelRect(0, 0, 0, 0); };
+    term pixelRect(x, y, right - x, bottom - y);
+};
+
+defn validSprite(sprite: IndexedSprite) -> Bool {
+    when sprite.width <= 0 || sprite.height <= 0 || sprite.width > 512 || sprite.height > 512 {
+        term false;
+    };
+    let palette: List<PixelColor> = sprite.palette;
+    let indices: List<Int> = sprite.indices;
+    when palette::Length == 0 || palette::Length > 256 || indices::Length != sprite.width * sprite.height {
+        term false;
+    };
+    foreach color in palette {
+        when !validPixelColor(color) { term false; };
+    };
+    foreach index in indices {
+        when index < 0 || index >= palette::Length { term false; };
+    };
+    term true;
+};
+
+defn primitiveBounds(primitive: DrawPrimitive) -> PrimitiveExtent {
+    let empty: PixelRect = pixelRect(0, 0, 0, 0);
+    match primitive {
+        Fill(fill) => {
+            when !validPixelColor(fill.color) {
+                term PrimitiveExtent { bounds: empty, fault: "invalid-color" };
+            };
+            term PrimitiveExtent { bounds: fill.bounds, fault: "" };
+        },
+        Blit(blit) => {
+            when !validSprite(blit.sprite) {
+                term PrimitiveExtent { bounds: empty, fault: "invalid-sprite" };
+            };
+            let bounds: PixelRect = pixelRect(blit.x, blit.y, blit.sprite.width, blit.sprite.height);
+            term PrimitiveExtent { bounds: bounds, fault: "" };
+        },
+    };
+};
+
+defn primitiveColor(primitive: DrawPrimitive, x: Int, y: Int) -> PixelColor {
+    match primitive {
+        Fill(fill) => { term fill.color; },
+        Blit(blit) => {
+            let sprite: IndexedSprite = blit.sprite;
+            let indices: List<Int> = sprite.indices;
+            let palette: List<PixelColor> = sprite.palette;
+            let index: Int = (y - blit.y) * sprite.width + x - blit.x;
+            term palette[indices[index]];
+        },
+    };
+};
+
+defn framebufferPixel(surface: MachineSession, x: Int, y: Int) -> Result<PixelColor, String> {
+    let layout: FramebufferLayout = surface.manifest.framebuffer;
+    when layout.format == "" { term Err("missing-capability"); };
+    when x < 0 || y < 0 || x >= layout.width || y >= layout.height { term Err("pixel-out-of-range"); };
+    let bytes: List<Int> = match machineReadFrame(
+        surface, DeviceRange { offset: y * layout.stride + x * 4, length: 4 }
+    ) {
+        Ok(value) => value,
+        Err(fault) => { term Err(fault); },
+    };
+    term Ok(pixelColor(bytes[0], bytes[1], bytes[2], bytes[3]));
+};
+
+// Straight alpha source-over. The carried weights sum to unrounded alpha
+// times 255, so RGB does not use a rounded intermediate alpha.
+defn pixelOver(src: PixelColor, dst: PixelColor) -> PixelColor {
+    when src.alpha == 0 { term dst; };
+    when src.alpha == 255 || dst.alpha == 0 { term src; };
+    let front: Int = src.alpha * 255;
+    let back: Int = dst.alpha * (255 - src.alpha);
+    let weight: Int = front + back;
+    let half: Int = weight / 2;
+    term pixelColor(
+        (src.red * front + dst.red * back + half) / weight,
+        (src.green * front + dst.green * back + half) / weight,
+        (src.blue * front + dst.blue * back + half) / weight,
+        (weight + 127) / 255
+    );
+};
+
+defn samePixel(a: PixelColor, b: PixelColor) -> Bool {
+    term a.red == b.red && a.green == b.green && a.blue == b.blue && a.alpha == b.alpha;
+};
+
+defn writePixel(surface: MachineSession, x: Int, y: Int, color: PixelColor) -> Result<MachineSession, String> {
+    let layout: FramebufferLayout = surface.manifest.framebuffer;
+    let frame: AddressSpace = match machineWriteFrame(surface, FrameWrite {
+        offset: y * layout.stride + x * 4, bytes: [color.red, color.green, color.blue, color.alpha],
+    }) {
+        Ok(value) => value,
+        Err(fault) => { term Err(fault); },
+    };
+    term Ok(MachineSession {
+        manifest: surface.manifest, limits: surface.limits, framebuffer: frame, tick: surface.tick,
+        randomState: surface.randomState, recording: surface.recording, inputCursor: surface.inputCursor,
+    });
+};
+
+defn includePixel(bounds: PixelRect, x: Int, y: Int) -> PixelRect {
+    when bounds.width == 0 { term pixelRect(x, y, 1, 1); };
+    let left: Int = minPixel(bounds.x, x);
+    let top: Int = minPixel(bounds.y, y);
+    let right: Int = maxPixel(bounds.x + bounds.width, x + 1);
+    let bottom: Int = maxPixel(bounds.y + bounds.height, y + 1);
+    term pixelRect(left, top, right - left, bottom - top);
+};
+
+defn draw(surface: MachineSession, primitive: DrawPrimitive, clip: PixelRect) -> Result<DrawResult, String> {
+    let layout: FramebufferLayout = surface.manifest.framebuffer;
+    when layout.format == "" { term Err("missing-capability"); };
+    let geometry: PrimitiveExtent = primitiveBounds(primitive);
+    when geometry.fault != "" { term Err(geometry.fault); };
+    let extent: PixelRect = geometry.bounds;
+    when !validPixelRect(extent) || !validPixelRect(clip) { term Err("invalid-rectangle"); };
+    let screen: PixelRect = pixelRect(0, 0, layout.width, layout.height);
+    let target: PixelRect = pixelIntersection(pixelIntersection(extent, clip), screen);
+    let next: MachineSession = surface;
+    let changed: PixelRect = pixelRect(0, 0, 0, 0);
+    foreach y in target.y..(target.y + target.height) {
+        foreach x in target.x..(target.x + target.width) {
+            let src: PixelColor = primitiveColor(primitive, x, y);
+            when src.alpha > 0 {
+                let prior: PixelColor = match framebufferPixel(next, x, y) {
+                    Ok(value) => value,
+                    Err(fault) => { term Err(fault); },
+                };
+                let result: PixelColor = pixelOver(src, prior);
+                when !samePixel(prior, result) {
+                    next = match writePixel(next, x, y, result) {
+                        Ok(value) => value,
+                        Err(fault) => { term Err(fault); },
+                    };
+                    changed = includePixel(changed, x, y);
+                };
+            };
+        };
+    };
+    term Ok(DrawResult { surface: next, changed: changed });
+};
+
+// A compact reproducibility checksum over visible row-major RGBA only.
+// The multiplier and modulus keep all intermediates within signed i32.
+defn present(surface: MachineSession) -> Result<Int, String> {
+    let layout: FramebufferLayout = surface.manifest.framebuffer;
+    when layout.format == "" { term Err("missing-capability"); };
+    let hash: Int = 0;
+    foreach y in 0..layout.height {
+        foreach x in 0..layout.width {
+            let pixel: PixelColor = match framebufferPixel(surface, x, y) {
+                Ok(value) => value,
+                Err(fault) => { term Err(fault); },
+            };
+            let bytes: List<Int> = [pixel.red, pixel.green, pixel.blue, pixel.alpha];
+            foreach byte in bytes { hash = (hash * 251 + byte) % 65521; };
+        };
+    };
+    term Ok(hash);
+};

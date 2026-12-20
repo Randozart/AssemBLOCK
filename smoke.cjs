@@ -1400,6 +1400,44 @@ async function projLab(page) {
     console.log('Passed PROJ-001 multi-module import, navigation, rename, reload and rejection checks');
 }
 
+async function pixelWorkbench(page) {
+    await freshPage(page);
+    await page.click('#dev');
+    await page.getByText('Framebuffer workbench', { exact: true }).click();
+    await page.click('#pixelDemo');
+    const tiles = page.locator('.pixelTile');
+    await tiles.nth(15).waitFor();
+    assert.equal(await tiles.count(), 16);
+    const pixels = await page.locator('#pixelImage').evaluate(async image => {
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 4;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(image, 0, 0, 4, 4);
+        return Array.from(ctx.getImageData(0, 0, 4, 4).data);
+    });
+    assert.deepEqual(pixels.slice(20, 24), [249, 149, 73, 255]);
+    assert.deepEqual(pixels.slice(16, 20), [0, 0, 0, 0]);
+    assert.equal(pixels[39], 128);
+    assert(pixels.slice(36, 39).every((channel, i) => Math.abs(channel - [80, 207, 183][i]) <= 1));
+    await tiles.nth(9).focus();
+    assert.match(await page.textContent('#pixelSelected'), /byte 44.*RGBA 80, 207, 183, 128/);
+    await tiles.nth(6).press('Enter');
+    const expected = await page.textContent('#pixelHash');
+    assert.match(await page.textContent('#pixelNotice'), /Painted and recorded at tick 0/);
+    await page.setViewportSize({ width: 320, height: 800 });
+    await page.click('#pixelReplay');
+    assert.match(await page.textContent('#pixelNotice'), /Replay matched/);
+    assert.equal(await page.textContent('#pixelHash'), expected);
+    await page.click('#pixelDemo');
+    await tiles.nth(6).tap();
+    assert.equal(await page.textContent('#pixelHash'), expected);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.setViewportSize({ width: 360, height: 800 });
+    await freshPage(page);
+    console.log('Passed GFX-001 and INPUT-001 visible pixels, inspection, keyboard/touch parity and resize replay');
+}
+
 async function developer(page) {
     const click = id => page.click('#' + id);
     const select = (id, value) => page.selectOption('#' + id, String(value));
@@ -3837,6 +3875,7 @@ async function main() {
         await controlFlowGraph(page);
         await debugBreakpoints(page);
         await academyCampaign(page);
+        await pixelWorkbench(page);
         for (const width of [320, 390, 768, 801, 1024, 1152, 1366]) {
             await page.setViewportSize({ width, height: 800 });
             assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));

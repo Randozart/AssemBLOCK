@@ -1,0 +1,73 @@
+import { unwrap, unwrap_err } from "std/result";
+import { MachineInput } from "../src/machine.bv";
+import {
+    PixelWorkbench, workbenchDemo, workbenchHash, workbenchReplay, workbenchSelect, workbenchTick
+} from "../lib/graphics/workbench.bv";
+import {
+    InputFocus, InputStamp, InputUpdate, InputViewport, RawInput,
+    acquireInputFocus, applyInput, normalizeInput, reacquireInput, releaseInput
+} from "../lib/input/recording.bv";
+
+defn viewport(width: Int, height: Int) -> InputViewport {
+    term InputViewport { left: 10, top: -20, width: width, height: height, columns: 4, rows: 4 };
+};
+
+defn pointer(source: String, action: String, x: Int, y: Int) -> RawInput {
+    term RawInput { owner: 1, source: source, action: action, contact: 0, code: 0, x: x, y: y };
+};
+
+defn keyboard(owner: Int, action: String, code: Int) -> RawInput {
+    term RawInput { owner: owner, source: "keyboard", action: action, contact: 0, code: code, x: 0, y: 0 };
+};
+
+test resized_pointer_touch_and_keyboard_select_the_same_tile {
+    let empty: PixelWorkbench = workbenchDemo();
+    let first: InputStamp = InputStamp { tick: 0, sequence: 0 };
+    let a: MachineInput = unwrap(normalizeInput(pointer("pointer", "down", 61, 8), viewport(100, 100), first));
+    let b: MachineInput = unwrap(normalizeInput(pointer("touch", "down", 112, 36), viewport(200, 200), first));
+    let c: MachineInput = unwrap(normalizeInput(keyboard(1, "down", 6), viewport(100, 100), first));
+    expect a.x == 2 && a.y == 1 && a.kind == "pointer-down";
+    expect b.x == a.x && b.y == a.y;
+    let reference: String = workbenchHash(workbenchSelect(empty, a.y * 4 + a.x));
+    expect workbenchHash(workbenchSelect(empty, b.y * 4 + b.x)) == reference;
+    expect workbenchHash(workbenchSelect(empty, c.code)) == reference;
+    let recorded: PixelWorkbench = workbenchSelect(workbenchSelect(empty, 6), 0);
+    let replay: PixelWorkbench = workbenchReplay(recorded);
+    expect workbenchHash(replay) == workbenchHash(recorded);
+    expect workbenchTick(replay) == 2;
+    expect replay.recording[0] == 6 && replay.recording[1] == 0;
+};
+
+test focus_loss_releases_held_sources_in_order_and_rejects_stale_owner {
+    let initial: InputFocus = acquireInputFocus(1);
+    let view: InputViewport = viewport(100, 100);
+    let press: InputUpdate = unwrap(applyInput(initial, keyboard(1, "down", 12), view, 0));
+    let repeat: InputUpdate = unwrap(applyInput(press.focus, keyboard(1, "down", 12), view, 0));
+    expect repeat.events::Length == 0;
+    let touch: InputUpdate = unwrap(applyInput(repeat.focus, pointer("touch", "down", 61, 8), view, 0));
+    expect touch.events[0].sequence == 1;
+    let blur: InputUpdate = unwrap(releaseInput(touch.focus, 1, 0));
+    expect blur.events::Length == 2;
+    expect blur.events[0].kind == "key-up" && blur.events[0].sequence == 2;
+    expect blur.events[1].kind == "pointer-up" && blur.events[1].sequence == 3;
+    expect blur.focus.held::Length == 0;
+    let fresh: InputFocus = unwrap(reacquireInput(blur.focus, 2));
+    expect unwrap_err(releaseInput(fresh, 1, 0)) == "input-not-focused";
+    let again: InputUpdate = unwrap(applyInput(fresh, keyboard(2, "down", 5), view, 0));
+    expect again.events[0].sequence == 4;
+};
+
+test out_of_bounds_selection_changes_no_frame_and_pointer_can_release_outside {
+    let surface: PixelWorkbench = workbenchDemo();
+    let first: InputStamp = InputStamp { tick: 0, sequence: 0 };
+    let view: InputViewport = viewport(100, 100);
+    expect unwrap_err(normalizeInput(pointer("pointer", "down", 110, 0), view, first)) == "outside-viewport";
+    expect unwrap_err(normalizeInput(pointer("pointer", "down", 9, 0), view, first)) == "outside-viewport";
+    expect workbenchHash(workbenchSelect(surface, 16)) == workbenchHash(surface);
+    let focused: InputFocus = acquireInputFocus(1);
+    let pressed: InputUpdate = unwrap(applyInput(focused, pointer("pointer", "down", 10, -20), view, 1));
+    let released: InputUpdate = unwrap(applyInput(pressed.focus, pointer("pointer", "up", 120, 0), view, 1));
+    expect released.focus.held::Length == 0;
+    expect released.events[0].kind == "pointer-up" && released.events[0].x == 0;
+    expect unwrap_err(applyInput(released.focus, keyboard(1, "down", 1), view, 0)) == "input-order";
+};
