@@ -2,10 +2,10 @@
 schema: "codex-work-plan/v1"
 created_at: "2026-12-20T20:27:24+01:00"
 timezone: "Europe/Amsterdam"
-status: "planned"
+status: "superseded"
 baseline_commit: "ced5be94bc8e0ee832faf0e69a52b6aafe5d56e6"
 supersedes: []
-superseded_by: []
+superseded_by: ["docs/plans/2026-12-20-221757-academy-one-editor.md"]
 related: []
 ---
 
@@ -81,3 +81,5 @@ describing execution. Run make test with the separately built fresh build target
 The compiled 8-bit unsigned walkthrough exposed sign extension in the raw
 register. Format the quick register and calculation using the selected word
 interpretation. Assert 255 before Run in addition to the resulting carry.
+
+- 2026-12-20T22:17:57+01:00 — Superseded by [2026-12-20-221757-academy-one-editor.md](2026-12-20-221757-academy-one-editor.md). Original rationale retained.

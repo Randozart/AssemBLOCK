@@ -2,10 +2,10 @@
 schema: "codex-work-plan/v1"
 created_at: "2026-12-20T21:17:19+01:00"
 timezone: "Europe/Amsterdam"
-status: "planned"
+status: "superseded"
 baseline_commit: "6ceef816e8b5a280fdacf197e10f3171db8dfcb3"
 supersedes: []
-superseded_by: []
+superseded_by: ["docs/plans/2026-12-20-221757-academy-one-editor.md"]
 related: []
 ---
 
@@ -67,3 +67,5 @@ instructions and the Run control without scrolling. The wider campaign,
 animated demonstrations and player assessment remain separate work.
 Use make build followed by make -o build test on the same hashed HTML,
 with final logs in /tmp/ab-inquiry-suite and /tmp/ab-inquiry-evidence.
+
+- 2026-12-20T22:17:57+01:00 — Superseded by [2026-12-20-221757-academy-one-editor.md](2026-12-20-221757-academy-one-editor.md). Original rationale retained.

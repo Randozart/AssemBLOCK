@@ -16,6 +16,8 @@ Run `make build` with a current Briev checkout in `../briev-lang` and its releas
 
 ## Academy campaign (ACA-001)
 
+**Planned direction.** [Academy grows into Developer](docs/decisions/2026-12-20-academy-one-editor.md) describes how learners will build a playable simulation in the real block editor. The instructions below describe the current prototype.
+
 Academy opens in **Field Manual**. Use **Theme** to preview **Blueprint** or
 **Digital Field Manual**. The choice is saved in this browser and applies in Developer.
 Toggle **Program**, **Blocks**, and **Inspect** independently. Choose **Show all**

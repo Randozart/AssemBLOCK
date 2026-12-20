@@ -2,6 +2,8 @@
 
 Read [the agent guide](../AGENT_GUIDE.md) first. The [master plan](../plans/2026-12-17-111426-assemblock-academy-and-developer-environment.md) defines the product. The [capstone plan](../plans/2026-12-17-125140-theme-park-capstone.md) explains the two graduation goals and the experiments. This roadmap breaks those goals into verifiable assignments. All packages are planned until recorded otherwise in [the queue](DEPENDENCIES.md).
 
+For Academy work, follow [Academy grows into Developer](../decisions/2026-12-20-academy-one-editor.md). Use one progressively revealed block editor across phases. Each assignment should contribute to the learner's own project. Existing lab milestones describe capabilities, not completion of this interface migration.
+
 | Phase | Package group | Exit demonstration |
 |---|---|---|
 | I | [Editor foundations](packages/foundation.md) | CORE-001 freezes current behavior. Replace encoded slots with typed operations, grow beyond four instructions, save a project and solve the calculator job in ACA-001. |
