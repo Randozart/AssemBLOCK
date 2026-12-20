@@ -16,7 +16,7 @@ Run `make build` with a current Briev checkout in `../briev-lang` and its releas
 
 ## Academy campaign (ACA-001)
 
-Academy uses the same typed `Document`, editor commands, source emitter and execution module as Developer for its first four jobs, plus dedicated Inventory and Ticket Economy labs. Its campaign contains six versioned assignments in `src/academy.bv`:
+Academy uses the same typed `Document`, editor commands, source emitter and execution module as Developer for its first four jobs, plus dedicated Inventory, Ticket Economy and Pixel Editor labs. Its campaign contains seven versioned assignments in `src/academy.bv`:
 
 | Stage | Job | Fixtures / goal | Extra stars |
 |---|---|---|---|
@@ -26,6 +26,7 @@ Academy uses the same typed `Document`, editor commands, source emitter and exec
 | 04 | Guess · Number guessing | seeded secret in `r1`; low → 0, exact → 1, high → 2 for seeds 7 and 23 | every guess exits and preserves `r1`, within 8 executed steps |
 | 05 | Inventory project: record 7 | 10 × 8 B indexed layout; inspect record 7, watched quantity store, rewind and compare 79 unrelated bytes | watched hit, exact rewind and unrelated-record preservation |
 | 06 | Ticket economy: open the booth | Sell a 42-credit ticket and observe both balances | refuse a duplicate, rewind and refuse a price of 43 |
+| 07 | Pixel editor: light the runway | Paint the second row in teal | preserve transparent pixels and replay the image |
 
 Every check shows the current stars and best score. The first star requires every correctness fixture to pass; the second and third require correctness plus the job's remaining criteria. The first failing fixture shows its input, expected effect and actual effect. Two stars unlock the next stage, so a perfect score is not required to proceed and older jobs remain worth revisiting.
 
@@ -72,6 +73,12 @@ rewind and try 43. The booth updates both balances and its receipt as one
 ledger event. Prepare the two wallet-guard exports to reproduce the
 affordable and unaffordable branches on AArch64 and RV64.
 [Ticket Economy lesson](lessons/tickets/README.md)
+
+### Pixel Editor (ACA-005)
+
+Paint one teal runway row by touch or keyboard, inspect its RGBA bytes, and
+replay the identical image. Saved attempts preserve the ordered strokes.
+[Pixel Editor lesson](lessons/pixels/README.md)
 
 ## Register lab
 

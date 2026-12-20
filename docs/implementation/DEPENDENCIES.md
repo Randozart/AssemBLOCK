@@ -44,7 +44,7 @@ Allowed states are queued, active, review, blocked and done. Transition from que
 | VM-001 | V | MEM-010 PROJ-001 | done | [Hosted machine profile](packages/machine.md#vm-001) |
 | GFX-001 | V | VM-001 LIB-001 | done | [Framebuffer and drawing](packages/machine.md#gfx-001) |
 | INPUT-001 | V | VM-001 | done | [Recorded input](packages/machine.md#input-001) |
-| ACA-005 | V | ACA-004 GFX-001 INPUT-001 | queued | [Pixel editor](packages/machine.md#aca-005) |
+| ACA-005 | V | ACA-004 GFX-001 INPUT-001 | done | [Pixel editor](packages/machine.md#aca-005) |
 | TIME-001 | VI | VM-001 | queued | [Fixed-tick scheduler](packages/machine.md#time-001) |
 | AUDIO-001 | VI | TIME-001 | queued | [Audio mixer](packages/machine.md#audio-001) |
 | ACA-006 | VI | ACA-005 AUDIO-001 | queued | [Arcade project](packages/machine.md#aca-006) |

@@ -1,0 +1,57 @@
+import { PixelColor, samePixel, pixelColor } from "../lib/graphics/framebuffer.bv";
+import { PixelWorkbench, workbenchHash, workbenchPixelAt, workbenchTick } from "../lib/graphics/workbench.bv";
+import {
+    PaintCommand, PixelFixture, lessonPalette, packPixelAttempt, paintFixture,
+    paintLessonTile, pixelLessonScore, replayedAttempt, restorePixelAttempt
+} from "../lessons/pixels/lesson.bv";
+
+defn runwayLine() -> List<PaintCommand> {
+    let line: List<PaintCommand> = [];
+    foreach x in 0..4 { line <- PaintCommand { x: x, y: 1, ink: 0 }; };
+    term line;
+};
+
+test line_scores_against_exact_bytes_and_round_trips {
+    let fixture: PixelFixture = paintFixture(runwayLine(), lessonPalette());
+    expect fixture.ok && fixture.lineComplete && fixture.exactImage;
+    expect pixelLessonScore(fixture, false) == 2;
+    expect fixture.imageHash == "20875";
+    let surface: PixelWorkbench = fixture.surface;
+    foreach i in 0..16 {
+        let expected: PixelColor = pixelColor(0, 0, 0, 0);
+        when i >= 4 && i < 8 { expected = pixelColor(80, 207, 183, 255); };
+        expect samePixel(workbenchPixelAt(surface, i), expected);
+    };
+    let encoded: String = packPixelAttempt(fixture.surface, true);
+    expect encoded == "r4567";
+    let restored: PixelFixture = restorePixelAttempt(encoded);
+    expect restored.imageHash == fixture.imageHash;
+    expect pixelLessonScore(restored, replayedAttempt(encoded)) == 3;
+    expect pixelLessonScore(restorePixelAttempt("r456?"), true) == 0;
+};
+
+test wrong_color_and_extra_pixels_are_distinguished_from_the_line {
+    let commands: List<PaintCommand> = runwayLine();
+    commands <- PaintCommand { x: 0, y: 0, ink: 1 };
+    let extra: PixelFixture = paintFixture(commands, lessonPalette());
+    expect extra.lineComplete && !extra.exactImage;
+    expect pixelLessonScore(extra, false) == 1;
+    commands <- PaintCommand { x: 1, y: 1, ink: 1 };
+    let wrong: PixelFixture = paintFixture(commands, lessonPalette());
+    expect !wrong.lineComplete && !wrong.exactImage;
+    expect pixelLessonScore(wrong, false) == 0;
+};
+
+test invalid_batch_and_incremental_out_of_bounds_preserve_the_accepted_image {
+    let accepted: PixelFixture = paintFixture(runwayLine(), lessonPalette());
+    let bad: PaintCommand = PaintCommand { x: 4, y: 1, ink: 0 };
+    let preserved: PixelWorkbench = paintLessonTile(accepted.surface, bad, lessonPalette());
+    expect workbenchHash(preserved) == accepted.imageHash;
+    expect workbenchTick(preserved) == 4;
+    let commands: List<PaintCommand> = runwayLine();
+    commands <- bad;
+    let rejected: PixelFixture = paintFixture(commands, lessonPalette());
+    expect !rejected.ok && rejected.fault == "outside-image";
+    expect rejected.imageHash == "0";
+    expect workbenchTick(rejected.surface) == 0;
+};

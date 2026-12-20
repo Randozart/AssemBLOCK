@@ -166,3 +166,10 @@ Added the VM-001 hosted machine profile with capability discovery, bounded RGBA 
 Added GFX-001 framebuffer drawing and INPUT-001 recorded input. The
 Developer workbench shows a live RGBA fixture with clipped indexed sprites,
 alpha, pixel inspection, frame checksum and deterministic tile replay.
+
+## 2026-12-20
+
+Added Academy's Pixel Editor with a runway painting fixture, raw RGBA
+inspection, keyboard and touch interaction, and replayable saved attempts.
+Recorded the Wasm aggregate-result and keyed-row presentation limitations
+in the implementation issue log.

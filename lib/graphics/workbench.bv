@@ -46,6 +46,11 @@ defn workbenchDemo() -> PixelWorkbench {
 
 defn workbenchSelect(surface: PixelWorkbench, ordinal: Int) -> PixelWorkbench {
     when ordinal < 0 || ordinal >= 16 { term surface; };
+    term workbenchPaint(surface, ordinal, pixelColor(80, 207, 183, 255), ordinal);
+};
+
+defn workbenchPaint(surface: PixelWorkbench, ordinal: Int, ink: PixelColor, token: Int) -> PixelWorkbench {
+    when ordinal < 0 || ordinal >= 16 { term surface; };
     let prior: List<Int> = surface.recording;
     when prior::Length >= 4096 { term surface; };
     let view: InputViewport = InputViewport { left: 0, top: 0, width: 4, height: 4, columns: 4, rows: 4 };
@@ -62,12 +67,12 @@ defn workbenchSelect(surface: PixelWorkbench, ordinal: Int) -> PixelWorkbench {
     let pixels: List<PixelColor> = [];
     foreach i in 0..16 {
         let next: PixelColor = oldPixels[i];
-        when i == index { next = pixelOver(pixelColor(80, 207, 183, 255), next); };
+        when i == index { next = pixelOver(ink, next); };
         pixels <- next;
     };
     let recording: List<Int> = [];
     foreach item in prior { recording <- item; };
-    recording <- index;
+    recording <- token;
     term PixelWorkbench { pixels: pixels, recording: recording };
 };
 

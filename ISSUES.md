@@ -196,3 +196,54 @@ A single string replacement encoded only the first newline. The RBV download bui
 - **Workaround and risk:** bind the nested list to a typed local first or use indexed loops over `0..list::Length`. PROJ-001 also keeps module reconciliation loops on indexed access. The workaround is verified by the full build and browser smoke, but future transaction code must remember this constraint.
 - **Closing regression:** a WASM/RBV txn fixture must compile and iterate nested `List<Struct>` fields without panicking, then the local indexed-loop workarounds can be simplified.
 - **GitHub:** https://github.com/Randozart/briev-lang/issues/327
+
+## 2026-12-20 14:11 CET · Graphics workbench compiler findings
+
+Observed during GFX-001 with Briev `08e9211b6394d947cdc6b77541d7d1b0abfa22e4`,
+release SHA-256 `cf2121299b5cd55a6f0675b5425f528d421a63c21e2f4e4df7427428e081402b`,
+and Chromium on Linux. These are local tracked findings. The closing tests
+below distinguish related symptoms before assigning one upstream cause.
+
+### GAP-2026-12-20-01 · Projected aggregate Result payload emits invalid wasm32 IR
+
+- **Reproduction:** build an RBV entry point importing `machineWriteFrame`
+  and calling it from a transaction's reachable drawing path. It matches
+  `Result<StoreResult, List<Diagnostic>>` and returns
+  `Ok(result.space)` as `Result<AddressSpace, String>`.
+  A second form wraps a nested `PixelRect` field directly in `Ok`.
+- **Observed:** native Briev tests pass. The wasm32 module verifier rejects a
+  projected aggregate address produced by `ptrtoint ... to i32` and then
+  stored in an `i64` enum payload slot without widening.
+- **Workaround:** the live 4×4 browser view uses a compact pixel value model.
+  The general VM drawing APIs still use their typed native results.
+- **Closing regression:** build both projected-aggregate forms with an RBV
+  caller and compare the returned struct fields in Chromium and native
+  tests. Related to the aggregate family in GAP-2026-12-19-01.
+
+### GAP-2026-12-20-02 · Opening the hosted machine traps through an aggregate result in RBV
+
+- **Reproduction:** from RBV initialization, call a helper constructing a v1
+  `DeviceManifest` for a 4×4 RGBA8888 framebuffer with stride 20, input
+  enabled, and seed 1. Call `unwrap(openMachine(manifest, machineDefaultLimits()))`
+  as `MachineOpen` and return its `session`.
+- **Observed:** a reduced app compiled, then Chromium reported
+  `RuntimeError: unreachable` at the specialized `unwrap<MachineOpen, String>`
+  during boot and when the transaction retried it. The same fixture boots in
+  native tests. The browser evidence establishes the trap, not which
+  upstream code misreads the result or its input.
+- **Closing regression:** boot the reduced RBV app, verify the expected
+  ready framebuffer/input capability and first zero RGBA sample, then issue
+  a valid frame write and an out-of-range request.
+
+### GAP-2026-12-20-03 · Per-item dynamic styling is unavailable in generated b-each rows
+
+- **Reproduction:** bind `b-style="background-color: tile.color"` and
+  `b-attr="aria-label: tile.label"` on descendants of a typed
+  `b-each:tile` pixel row. Inspect the emitted item dispatcher.
+- **Observed:** its supported item directives include text, class,
+  visibility and triggers. Attribute/style operations have no item-dispatch
+  cases on the inspected compiler. The framebuffer uses a single image
+  binding and real per-item text for accessible tile names.
+- **Closing regression:** update a keyed row's color and accessible label
+  from its data and assert the live computed style and accessible name
+  update without replacing the button or losing focus.

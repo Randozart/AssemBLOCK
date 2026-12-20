@@ -55,7 +55,7 @@ import { StackMachine, newStackMachine } from "./stack.bv";
 import { AccessProfile, accessProfile } from "./profiles.bv";
 
 const ACADEMY_VERSION: Int = 1;
-const ACADEMY_ASSIGNMENT_COUNT: Int = 6;
+const ACADEMY_ASSIGNMENT_COUNT: Int = 7;
 const UNLOCK_STARS: Int = 2;
 const MAX_ATTEMPTS: Int = 8;
 
@@ -229,6 +229,18 @@ defn assignmentAt(index: Int) -> AcademyAssignment {
             compactSteps: 4,
         };
     };
+    when index == 6 {
+        term AcademyAssignment {
+            id: "pixels", version: ACADEMY_VERSION, title: "Pixel editor: light the runway",
+            category: "Graphics project",
+            prompt: "Paint the second row in teal. Leave all other pixels transparent.",
+            hint: "Select a tile with touch or Tab and Enter. Inspect its RGBA bytes, then replay your stroke.",
+            criterion0: "Paint all four runway pixels teal",
+            criterion1: "Keep every other pixel transparent",
+            criterion2: "Replay the exact image",
+            compactSteps: 4,
+        };
+    };
     term emptyAssignment();
 };
 
@@ -240,6 +252,7 @@ defn assignmentById(id: String) -> AcademyAssignment {
         "guess" => assignmentAt(3),
         "inventory" => assignmentAt(4),
         "tickets" => assignmentAt(5),
+        "pixels" => assignmentAt(6),
         _ => emptyAssignment(),
     };
 };
@@ -252,6 +265,7 @@ defn assignmentIndexById(id: String) -> Int {
         "guess" => 3,
         "inventory" => 4,
         "tickets" => 5,
+        "pixels" => 6,
         _ => 0 - 1,
     };
 };

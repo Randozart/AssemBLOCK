@@ -188,6 +188,10 @@ import {
     PixelTile, PixelWorkbench, workbenchDemo, workbenchHash, workbenchImage, workbenchPixelAt,
     workbenchPixelLabel, workbenchReplay, workbenchSelect, workbenchSurface, workbenchTick, workbenchTiles
 } from "./lib/graphics/workbench.bv";
+import {
+    PaintCommand, PixelFixture, assessPixelLesson, lessonPalette, packPixelAttempt,
+    paintLessonTile, pixelLessonScore, replayedAttempt, restorePixelAttempt
+} from "./lessons/pixels/lesson.bv";
 import { TicketLedger, TicketSale } from "./lib/economy/ledger.bv";
 import {
     TicketLab,
@@ -799,17 +803,20 @@ let academyBest2: Int = 0;
 let academyBest3: Int = 0;
 let academyBest4: Int = 0;
 let academyBest5: Int = 0;
+let academyBest6: Int = 0;
 let academyUnlocked1: Bool = false;
 let academyUnlocked2: Bool = false;
 let academyUnlocked3: Bool = false;
 let academyUnlocked4: Bool = false;
 let academyUnlocked5: Bool = false;
+let academyUnlocked6: Bool = false;
 let academyStars0: String = "☆☆☆";
 let academyStars1: String = "☆☆☆";
 let academyStars2: String = "☆☆☆";
 let academyStars3: String = "☆☆☆";
 let academyStars4: String = "☆☆☆";
 let academyStars5: String = "☆☆☆";
+let academyStars6: String = "☆☆☆";
 
 // ACA-003: Inventory lab root state stays primitive for the reactive view.
 let inventoryRecordInput: String = "7";
@@ -854,6 +861,14 @@ let pixelImage: String = "";
 let pixelHash: String = "";
 let pixelSelected: String = "";
 let pixelNotice: String = "";
+
+let academyPixels: PixelWorkbench = workbenchSurface();
+let academyPixelInk: Int = 0;
+let academyPixelImage: String = "";
+let academyPixelHash: String = "";
+let academyPixelSelected: String = "";
+let academyPixelNotice: String = "";
+let academyPixelReplayed: Bool = false;
 
 // Source comes from fixed templates, decimal operands and alphanumeric names.
 // Encode every line break and assembler # before binding the download URL.
@@ -4463,9 +4478,106 @@ txn inventory_check_attempt [true][count >= 0] {
     term;
 };
 
+defn labAssignment(id: String) -> Bool {
+    term id == "inventory" || id == "tickets" || id == "pixels";
+};
+
+txn academy_pixel_refresh [academyIndex == 6][academyCurrentStars >= 0 && academyCurrentStars <= 3] {
+    let result: PixelFixture = assessPixelLesson(academyPixels);
+    let assignment: AcademyAssignment = assignmentAt(6);
+    academyPixelHash = result.imageHash;
+    academyPixelImage = workbenchImage(academyPixels);
+    academyCriterion0 = assignment.criterion0;
+    academyCriterion1 = assignment.criterion1;
+    academyCriterion2 = assignment.criterion2;
+    academyCriterion0Met = result.lineComplete;
+    academyCriterion1Met = result.exactImage;
+    academyCriterion2Met = result.exactImage && academyPixelReplayed;
+    academyCurrentStars = pixelLessonScore(result, academyPixelReplayed);
+    academyStarsText = starText(academyCurrentStars);
+    academyFailure = "";
+    term;
+};
+
+txn academy_pixel_ink(n: Int) [academyIndex == 6][academyPixelInk >= 0 && academyPixelInk <= 2] {
+    when n >= 0 && n <= 2 { academyPixelInk = n; };
+    term;
+};
+
+txn academy_pixel_clear [academyIndex == 6][academyPixelReplayed == false] {
+    academyPixels = workbenchSurface();
+    academyPixelReplayed = false;
+    academyPixelSelected = "";
+    academyPixelNotice = "Canvas cleared.";
+    academy_pixel_refresh();
+    term;
+};
+
+txn academy_pixel_inspect(n: Int) [academyIndex == 6][count >= 0] {
+    when n >= 0 && n < 16 {
+        let x: Int = n % 4;
+        let y: Int = n / 4;
+        let color: PixelColor = workbenchPixelAt(academyPixels, n);
+        academyPixelSelected = "Pixel " + to_string(x) + ", " + to_string(y)
+            + " · byte " + to_string(y * 20 + x * 4) + " · " + workbenchPixelLabel(color);
+    };
+    term;
+};
+
+txn academy_pixel_paint(n: Int) [academyIndex == 6][academyCurrentStars <= 3] {
+    when n < 0 || n >= 16 { academyPixelNotice = "Outside the image. Pixels are unchanged."; };
+    when n >= 0 && n < 16 {
+        let full: Bool = workbenchTick(academyPixels) >= 64;
+        when full { academyPixelNotice = "Stroke limit reached. Clear the canvas to start again."; };
+        when !full {
+            let paint: PaintCommand = PaintCommand { x: n % 4, y: n / 4, ink: academyPixelInk };
+            academyPixels = paintLessonTile(academyPixels, paint, lessonPalette());
+            academyPixelReplayed = false;
+            academyPixelNotice = "Pixel painted.";
+            academy_pixel_refresh();
+            academy_pixel_inspect(n);
+        };
+    };
+    term;
+};
+
+txn academy_pixel_replay [academyIndex == 6][academyCurrentStars <= 3] {
+    let recorded: String = packPixelAttempt(academyPixels, false);
+    let replay: PixelFixture = restorePixelAttempt(recorded);
+    let current: PixelFixture = assessPixelLesson(academyPixels);
+    // Both sides must independently match every expected pixel.
+    academyPixelReplayed = current.exactImage && replay.ok && replay.exactImage
+        && replay.imageHash == academyPixelHash && recorded::Length > 0;
+    academyPixelNotice = match academyPixelReplayed {
+        true => "Replay matched the runway image.",
+        false => "Complete the runway image before claiming replay.",
+    };
+    academy_pixel_refresh();
+    term;
+};
+
+txn academy_pixel_save [academyIndex == 6][academyCurrentStars <= 3] {
+    let target: Int = 0;
+    let version: Int = academyVersion();
+    let record: String = packPixelAttempt(academyPixels, academyPixelReplayed);
+    when record::Length > 0 && academyCurrentStars > 0 {
+        target = savedAttemptSlot("pixels", version, record);
+        when target == 0 {
+            let slot: Int = nextAttemptSlot("pixels", version);
+            when slot > 0 && local_set(academyAttemptKey("pixels", version, slot), record) { target = slot; };
+        };
+    };
+    sync_attempt_view();
+    academyNotice = "Not saved · paint the runway row first.";
+    when academyCurrentStars > 0 && target == 0 { academyNotice = "Attempt could not be saved."; };
+    when target > 0 { academyNotice = "Saved attempt #" + to_string(target) + " · " + academyStarsText + "."; };
+    term;
+};
+
 defn academyLabScore(assignmentId: String, text: String) -> Int {
     when assignmentId == "inventory" { term inventorySavedScore(text); };
-    term ticketLabScore(restoreTicketLab(text));
+    when assignmentId == "tickets" { term ticketLabScore(restoreTicketLab(text)); };
+    term pixelLessonScore(restorePixelAttempt(text), replayedAttempt(text));
 };
 
 txn ticket_refresh_result [true][academyCurrentStars >= 0 && academyCurrentStars <= 3] {
@@ -4543,7 +4655,7 @@ defn attemptDocument(text: String) -> Result<Document, List<Diagnostic>> {
 };
 
 defn attemptStats(assignmentId: String, version: Int) -> AttemptStats {
-    when assignmentId == "inventory" || assignmentId == "tickets" {
+    when labAssignment(assignmentId) {
         let best: Int = 0;
         let bestSlot: Int = 0;
         foreach candidate in 1..(maxAttempts() + 1) {
@@ -4598,7 +4710,7 @@ defn buildAcademyFixtureRows(assignmentId: String, version: Int, selected: Int) 
 
 defn buildAcademyAttemptRows(assignmentId: String, version: Int, bestSlot: Int) -> List<AcademyAttemptRow> {
     let rows: List<AcademyAttemptRow> = [];
-    when assignmentId == "inventory" || assignmentId == "tickets" {
+    when labAssignment(assignmentId) {
         foreach candidate in 1..(maxAttempts() + 1) {
             let text: String = local_get(
                 academyAttemptKey(assignmentId, version, candidate), ""
@@ -4679,11 +4791,13 @@ txn sync_stage_map [true][count >= 0] {
     academyStars3 = starText(academyBest3);
     academyStars4 = starText(academyBest4);
     academyStars5 = starText(academyBest5);
+    academyStars6 = starText(academyBest6);
     academyUnlocked1 = academyBest0 >= unlockStars();
     academyUnlocked2 = academyBest1 >= unlockStars();
     academyUnlocked3 = academyBest2 >= unlockStars();
     academyUnlocked4 = academyBest3 >= unlockStars();
     academyUnlocked5 = academyBest4 >= unlockStars();
+    academyUnlocked6 = academyBest5 >= unlockStars();
     term;
 };
 
@@ -4693,7 +4807,8 @@ txn refresh_academy_result [true][count >= 0] {
         inventory_refresh_result();
     };
     when current.id == "tickets" { ticket_refresh_result(); };
-    when current.id != "inventory" && current.id != "tickets" {
+    when current.id == "pixels" { academy_pixel_refresh(); };
+    when !labAssignment(current.id) {
         let result: AcademyResult = evaluateAttempt(current.id, current.version, documents[0]);
         academyCurrentStars = result.stars;
         academyStarsText = starText(result.stars);
@@ -4720,6 +4835,7 @@ txn sync_attempt_view [true][count >= 0] {
     when academyIndex == 3 { academyBest3 = stats.bestStars; };
     when academyIndex == 4 { academyBest4 = stats.bestStars; };
     when academyIndex == 5 { academyBest5 = stats.bestStars; };
+    when academyIndex == 6 { academyBest6 = stats.bestStars; };
     let rows: List<AcademyAttemptRow> = buildAcademyAttemptRows(
         current.id, current.version, stats.bestSlot
     );
@@ -4775,6 +4891,8 @@ txn sync_academy_progress [true][count >= 0] {
     academyBest4 = inventoryStats.bestStars;
     let ticketStats: AttemptStats = attemptStats("tickets", version);
     academyBest5 = ticketStats.bestStars;
+    let pixelStats: AttemptStats = attemptStats("pixels", version);
+    academyBest6 = pixelStats.bestStars;
     sync_stage_map();
     let preferred: String = local_get(academySelectedKey(), "");
     let chosen: Int = assignmentIndexById(preferred);
@@ -4784,6 +4902,7 @@ txn sync_academy_progress [true][count >= 0] {
     when chosen == 3 && !academyUnlocked3 { chosen = 0; };
     when chosen == 4 && !academyUnlocked4 { chosen = 0; };
     when chosen == 5 && !academyUnlocked5 { chosen = 0; };
+    when chosen == 6 && !academyUnlocked6 { chosen = 0; };
     academyIndex = chosen;
     academyFixtureIndex = 0;
     sync_academy_stage();
@@ -4799,6 +4918,7 @@ txn choose_assignment(n: Int) [true][count >= 0] {
         when n == 3 { unlocked = academyUnlocked3; };
         when n == 4 { unlocked = academyUnlocked4; };
         when n == 5 { unlocked = academyUnlocked5; };
+        when n == 6 { unlocked = academyUnlocked6; };
         when unlocked {
             academyIndex = n;
             academyFixtureIndex = 0;
@@ -4807,6 +4927,7 @@ txn choose_assignment(n: Int) [true][count >= 0] {
                 ticketLab = newTicketLab();
                 ticket_price("42");
             };
+            when n == 6 { academy_pixel_clear(); };
             let current: AcademyAssignment = assignmentAt(n);
             local_set(academySelectedKey(), current.id);
             sync_academy_stage();
@@ -4845,7 +4966,8 @@ txn check_academy [true][count >= 0] {
         inventory_check_attempt();
     };
     when current.id == "tickets" { ticket_check_attempt(); };
-    when current.id != "inventory" && current.id != "tickets" {
+    when current.id == "pixels" { academy_pixel_save(); };
+    when !labAssignment(current.id) {
         check_program_academy();
     };
     term;
@@ -4917,7 +5039,21 @@ txn load_attempt(seat: Int) [true][count >= 0] {
             academyNotice = "Reopened attempt #" + to_string(seat) + ".";
         };
     };
-    when current.id != "inventory" && current.id != "tickets" {
+    when current.id == "pixels" {
+        let saved: String = local_get(academyAttemptKey(current.id, current.version, seat), "");
+        let restored: PixelFixture = restorePixelAttempt(saved);
+        let replayed: Bool = replayedAttempt(saved);
+        academyNotice = "That saved attempt is no longer available.";
+        when pixelLessonScore(restored, replayed) > 0 {
+            academyPixels = restored.surface;
+            academyPixelReplayed = replayed;
+            academyPixelSelected = "";
+            academyPixelNotice = "";
+            academy_pixel_refresh();
+            academyNotice = "Reopened attempt #" + to_string(seat) + ".";
+        };
+    };
+    when !labAssignment(current.id) {
         load_program_attempt(seat);
     };
     term;
@@ -6287,6 +6423,7 @@ hold true { reside; };
 <button id="stage3" type="button" b-on:click="choose_assignment(3)" b-class="{ 'chosen': academyIndex == 3, 'locked': academyUnlocked3 == false }"><span class="stageNo">04</span><span class="stageCopy"><b>Guess</b><small b-text="academyStars3"></small></span></button>
 <button id="stage4" type="button" b-on:click="choose_assignment(4)" b-class="{ 'chosen': academyIndex == 4, 'locked': academyUnlocked4 == false }"><span class="stageNo">05</span><span class="stageCopy"><b>Inventory</b><small b-text="academyStars4"></small></span></button>
 <button id="stage5" type="button" b-on:click="choose_assignment(5)" b-class="{ 'chosen': academyIndex == 5, 'locked': academyUnlocked5 == false }"><span class="stageNo">06</span><span class="stageCopy"><b>Tickets</b><small b-text="academyStars5"></small></span></button>
+<button id="stage6" type="button" b-on:click="choose_assignment(6)" b-class="{ 'chosen': academyIndex == 6, 'locked': academyUnlocked6 == false }"><span class="stageNo">07</span><span class="stageCopy"><b>Pixels</b><small b-text="academyStars6"></small></span></button>
 </nav>
 <div class="academyJob">
 <div class="jobHead"><b>Criteria</b><small b-text="academyNextRequirement"></small></div>
@@ -6362,6 +6499,29 @@ hold true { reside; };
 <a id="ticketHigh" download="ticket-unaffordable.native.json" b-attr="href: ticketExportHigh">Download price 43</a>
 </div>
 </details>
+</div>
+<div class="inventoryLab" id="academyPixelLab" b-show="academyIndex == 6">
+<div class="jobHead"><b>Runway stencil</b><small>Row 1 · RGBA8888</small></div>
+<div class="inventoryOps" role="group" aria-label="Paint palette">
+<button id="runwayTeal" type="button" class="inventoryOpBtn" b-class="{ 'chosen': academyPixelInk == 0 }" b-on:click="academy_pixel_ink(0)">Teal</button>
+<button id="runwayAmber" type="button" class="inventoryOpBtn" b-class="{ 'chosen': academyPixelInk == 1 }" b-on:click="academy_pixel_ink(1)">Amber</button>
+<button id="runwayBlack" type="button" class="inventoryOpBtn" b-class="{ 'chosen': academyPixelInk == 2 }" b-on:click="academy_pixel_ink(2)">Black</button>
+</div>
+<div class="pixelGrid" aria-label="Runway canvas">
+<img class="pixelImage" id="academyPixelImage" b-attr="src: academyPixelImage" alt="">
+<div class="pixelCell" b-each:tile="pixel_tiles" b-key="tile.id">
+<button type="button" class="pixelTile" b-on:click="academy_pixel_paint(tile.ordinal)" b-on:focus="academy_pixel_inspect(tile.ordinal)">
+<span class="pixelTileLabel" b-text="tile.label"></span>
+</button>
+</div>
+</div>
+<small>Frame checksum <code id="academyPixelHash" b-text="academyPixelHash"></code></small>
+<div id="academyPixelSelected" b-text="academyPixelSelected"></div>
+<div class="inventoryActions">
+<button id="runwayReplay" type="button" b-on:click="academy_pixel_replay">Replay strokes</button>
+<button id="runwayClear" type="button" b-on:click="academy_pixel_clear">Clear canvas</button>
+</div>
+<div id="academyPixelNotice" role="status" b-text="academyPixelNotice"></div>
 </div>
 <div class="academyResult" role="status">
 <div class="resultHead"><strong id="academyStars" b-text="academyStarsText"></strong><small id="academyBest" b-text="academyBestText"></small></div>
@@ -6744,7 +6904,7 @@ hold true { reside; };
 <button id="pixelReplay" type="button" b-on:click="pixel_replay">Replay inputs</button>
 </div>
 <div class="pixelGrid" b-show="pixelHash != ''" aria-label="Framebuffer tiles">
-<img id="pixelImage" b-attr="src: pixelImage" alt="">
+<img class="pixelImage" id="pixelImage" b-attr="src: pixelImage" alt="">
 <div class="pixelCell" b-each:tile="pixel_tiles" b-key="tile.id">
 <button type="button" class="pixelTile" b-on:click="pixel_select(tile.ordinal)" b-on:focus="pixel_inspect(tile.ordinal)">
 <span class="pixelTileLabel" b-text="tile.label"></span>
@@ -7176,7 +7336,7 @@ main:not(.studio) .stack{display:contents}
 .pixelGrid{position:relative;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));
 width:min(100%,240px);margin:8px 0;
 background:repeating-conic-gradient(#2c3640 0% 25%,#202831 0% 50%) 0 0/14px 14px}
-#pixelImage{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated;pointer-events:none}
+.pixelImage{position:absolute;inset:0;width:100%;height:100%;image-rendering:pixelated;pointer-events:none}
 .pixelCell{position:relative;min-width:0}
 .pixelTile{display:block;width:100%;aspect-ratio:1;padding:0;min-height:0;border:1px solid #536169;
 border-radius:0;background:transparent;overflow:hidden}

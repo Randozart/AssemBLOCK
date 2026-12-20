@@ -1155,3 +1155,30 @@ Checks — full `make test` passed 238 Briev and 16 isolation tests, complete Ch
 Evidence — private pixel workbench logs and six focused fixtures; source-bound review records the Briev Wasm boundary.
 Blockers — none for this package. The browser uses a fixed Briev view model due to hosted aggregate-result lowering.
 Next — ACA-005 is eligible.
+
+## ACA-005 · active · 2026-12-20T14:11:35+01:00 · codex
+
+Baseline and plan — `9e12e41`; [pixel editor plan](../plans/2026-12-20-141135-aca-005-pixel-editor.md).
+Scope — compiler gap documentation and Academy Pixel Editor with exact pixel evaluation and replay.
+Checks — pending.
+Evidence — repository suites and private execution logs.
+Blockers — none.
+Next — implement the lesson on the established pixel view model.
+
+## ACA-005 · review · 2026-12-20T14:15:05+01:00 · codex
+
+Baseline and plan — `9e12e41`; [pixel editor plan](../plans/2026-12-20-141135-aca-005-pixel-editor.md).
+Behavior — exact teal runway stencil with palette, byte inspection, replay and saved commands. Logged three prior Briev Wasm/view findings with closing regressions.
+Checks — three focused lesson tests passed. Full browser and project gate running.
+Evidence — private ACA-005 logs and the reproductions described in ISSUES.md.
+Blockers — none.
+Next — close the package after the full project gate.
+
+## ACA-005 · done · 2026-12-20T14:32:01+01:00 · codex
+
+Baseline and plan — `9e12e41`; [pixel editor plan](../plans/2026-12-20-141135-aca-005-pixel-editor.md).
+Behavior — Academy paints and inspects a deterministic runway image, rejects invalid coordinates, and saves replayable palette/tile commands. Three Briev compiler/view observations are now recorded in ISSUES.md.
+Checks — full build, 241 Briev tests and 16 isolation tests passed. The full Chromium/QEMU smoke gate passed after scoping a Developer tile test selector to that workbench.
+Evidence — private ACA-005 test logs and source-bound checks.
+Blockers — none.
+Next — TIME-001 fixed-tick scheduler.

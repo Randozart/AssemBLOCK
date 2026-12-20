@@ -1405,7 +1405,7 @@ async function pixelWorkbench(page) {
     await page.click('#dev');
     await page.getByText('Framebuffer workbench', { exact: true }).click();
     await page.click('#pixelDemo');
-    const tiles = page.locator('.pixelTile');
+    const tiles = page.locator('.pixelWorkbench .pixelTile');
     await tiles.nth(15).waitFor();
     assert.equal(await tiles.count(), 16);
     const pixels = await page.locator('#pixelImage').evaluate(async image => {
@@ -3273,6 +3273,50 @@ async function academyCampaign(page) {
     assert.equal(await text('#ticketBooth'), '0');
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     console.log('Passed ACA-004 ticket ledger, rewind, saved replay and two-target exports');
+
+    await click('stage6');
+    await waitTitle('Pixel editor: light the runway');
+    const runway = page.locator('#academyPixelLab .pixelTile');
+    await runway.nth(15).waitFor();
+    assert.equal(await text('#academyPixelHash'), '0');
+    await click('runwayAmber');
+    await runway.nth(4).press('Enter');
+    await click('checkAcademy');
+    await waitNotice('Not saved');
+    await click('runwayClear');
+    await click('runwayTeal');
+    for (let i = 4; i < 8; i++) await runway.nth(i).press('Enter');
+    const keyboardHash = await text('#academyPixelHash');
+    const pixels = await page.locator('#academyPixelImage').evaluate(async image => {
+        await image.decode();
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 4;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(image, 0, 0, 4, 4);
+        return Array.from(ctx.getImageData(0, 0, 4, 4).data);
+    });
+    for (let i = 0; i < 16; i++) {
+        assert.deepEqual(pixels.slice(i * 4, i * 4 + 4), i >= 4 && i < 8 ? [80, 207, 183, 255] : [0, 0, 0, 0]);
+    }
+    await runway.nth(4).focus();
+    assert.match(await text('#academyPixelSelected'), /byte 20.*RGBA 80, 207, 183, 255/);
+    await page.setViewportSize({ width: 320, height: 844 });
+    await click('runwayClear');
+    for (let i = 4; i < 8; i++) await runway.nth(i).tap();
+    assert.equal(await text('#academyPixelHash'), keyboardHash);
+    await click('runwayReplay');
+    assert.match(await text('#academyPixelNotice'), /Replay matched/);
+    await click('checkAcademy');
+    await waitStars('★★★');
+    await waitBest('Best: ★★★');
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await waitTitle('Pixel editor: light the runway');
+    await page.locator('.attemptBtn').first().click();
+    await waitStars('★★★');
+    assert.equal(await text('#academyPixelHash'), keyboardHash);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.setViewportSize({ width: 390, height: 844 });
+    console.log('Passed ACA-005 exact runway image, inspection, keyboard/touch parity and saved replay');
 
     // A fresh browser import of a correct project shows the provisional result but
     // cannot award best stars or unlock a stage without an Academy check/attempt.

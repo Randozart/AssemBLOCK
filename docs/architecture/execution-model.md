@@ -186,7 +186,8 @@ a deterministic demo sprite and exposes raw pixel values, the corresponding
 4 × 4 Briev view model because the current Wasm compiler cannot reliably
 lower the hosted machine's aggregate results. The native tests exercise
 the hosted framebuffer and check its demo pixels against the browser
-fixture. The Academy Pixel Editor remains a separate package.
+fixture. ACA-005 uses the same browser presentation and pixel operations
+with its own palette, exact image criteria and saved command replay.
 
 ## Replay and profiling
 

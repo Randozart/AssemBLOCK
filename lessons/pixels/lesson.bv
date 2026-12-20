@@ -1,0 +1,123 @@
+import { byte_at } from "std/string";
+import { PixelColor, pixelColor, samePixel, validPixelColor } from "../../lib/graphics/framebuffer.bv";
+import {
+    PixelWorkbench, workbenchHash, workbenchPaint, workbenchPixelAt, workbenchSurface
+} from "../../lib/graphics/workbench.bv";
+
+struct PaintCommand {
+    x: Int;
+    y: Int;
+    ink: Int;
+};
+
+struct PixelFixture {
+    ok: Bool;
+    fault: String;
+    surface: PixelWorkbench;
+    imageHash: String;
+    lineComplete: Bool;
+    exactImage: Bool;
+};
+
+defn lessonPalette() -> List<PixelColor> {
+    term [pixelColor(80, 207, 183, 255), pixelColor(249, 149, 73, 255), pixelColor(0, 0, 0, 255)];
+};
+
+defn paintCommandFault(command: PaintCommand, palette: List<PixelColor>) -> String {
+    when command.x < 0 || command.x >= 4 || command.y < 0 || command.y >= 4 {
+        term "outside-image";
+    };
+    when command.ink < 0 || command.ink >= palette::Length { term "invalid-ink"; };
+    when !validPixelColor(palette[command.ink]) { term "invalid-color"; };
+    term "";
+};
+
+defn paintLessonTile(surface: PixelWorkbench, command: PaintCommand, palette: List<PixelColor>) -> PixelWorkbench {
+    when paintCommandFault(command, palette) != "" { term surface; };
+    let ordinal: Int = command.y * 4 + command.x;
+    term workbenchPaint(surface, ordinal, palette[command.ink], ordinal + 16 * command.ink);
+};
+
+defn assessPixelLesson(surface: PixelWorkbench) -> PixelFixture {
+    let line: Bool = true;
+    let clean: Bool = true;
+    let ink: PixelColor = pixelColor(80, 207, 183, 255);
+    let blank: PixelColor = pixelColor(0, 0, 0, 0);
+    foreach i in 0..16 {
+        let color: PixelColor = workbenchPixelAt(surface, i);
+        when i >= 4 && i < 8 && !samePixel(color, ink) { line = false; };
+        when (i < 4 || i >= 8) && !samePixel(color, blank) { clean = false; };
+    };
+    term PixelFixture {
+        ok: true, fault: "", surface: surface, imageHash: workbenchHash(surface),
+        lineComplete: line, exactImage: line && clean,
+    };
+};
+
+defn paintFixture(commands: List<PaintCommand>, palette: List<PixelColor>) -> PixelFixture {
+    let blank: PixelWorkbench = workbenchSurface();
+    let fault: String = "";
+    when commands::Length > 64 { fault = "command-limit"; };
+    when palette::Length == 0 || palette::Length > 3 { fault = "invalid-palette"; };
+    foreach command in commands {
+        when fault == "" { fault = paintCommandFault(command, palette); };
+    };
+    when fault != "" {
+        term PixelFixture {
+            ok: false, fault: fault, surface: blank, imageHash: workbenchHash(blank),
+            lineComplete: false, exactImage: false,
+        };
+    };
+    let surface: PixelWorkbench = blank;
+    foreach command in commands { surface = paintLessonTile(surface, command, palette); };
+    term assessPixelLesson(surface);
+};
+
+// Each accepted tile/ink command is one ASCII character. A leading "r"
+// records that the exact image was replayed before saving the attempt.
+const PAINT_TOKENS: String = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijkl";
+
+defn packPixelAttempt(surface: PixelWorkbench, replayed: Bool) -> String {
+    let text: String = "";
+    when replayed { text = "r"; };
+    let recording: List<Int> = surface.recording;
+    when recording::Length == 0 || recording::Length > 64 { term ""; };
+    foreach token in recording {
+        when token < 0 || token >= PAINT_TOKENS::Length { term ""; };
+        text = text + PAINT_TOKENS[token:(token + 1)];
+    };
+    term text;
+};
+
+defn parsePaintToken(code: Int) -> Int {
+    foreach i in 0..PAINT_TOKENS::Length {
+        when byte_at(PAINT_TOKENS, i) == code { term i; };
+    };
+    term -1;
+};
+
+defn replayedAttempt(text: String) -> Bool {
+    term text::Length > 0 && byte_at(text, 0) == 114;
+};
+
+defn restorePixelAttempt(text: String) -> PixelFixture {
+    let commands: List<PaintCommand> = [];
+    let start: Int = 0;
+    when replayedAttempt(text) { start = 1; };
+    let palette: List<PixelColor> = lessonPalette();
+    when text::Length > start + 64 { term paintFixture(commands, []); };
+    foreach i in start..text::Length {
+        let token: Int = parsePaintToken(byte_at(text, i));
+        when token < 0 { term paintFixture(commands, []); };
+        let ordinal: Int = token % 16;
+        commands <- PaintCommand { x: ordinal % 4, y: ordinal / 4, ink: token / 16 };
+    };
+    term paintFixture(commands, palette);
+};
+
+defn pixelLessonScore(fixture: PixelFixture, replayed: Bool) -> Int {
+    when !fixture.lineComplete { term 0; };
+    when !fixture.exactImage { term 1; };
+    when !replayed { term 2; };
+    term 3;
+};
