@@ -1,0 +1,319 @@
+// VM-001: the machine owns value state only. It feeds device-local offsets
+// to the same virtual memory primitives as RAM, in a separate address space.
+import { Diagnostic } from "./program.bv";
+import {
+    AddressSpace, LoadedValue, StoreResult, load, map, newAddressSpace, ramRegion, store
+} from "./memory.bv";
+
+const MACHINE_VERSION: Int = 1;
+const FRAME_MAX_BYTES: Int = 1048576;
+const TICK_MAX: Int = 1000000;
+const INPUT_MAX: Int = 4096;
+const SEED_MAX: Int = 65535;
+
+struct FramebufferLayout {
+    format: String;
+    width: Int;
+    height: Int;
+    stride: Int;
+};
+
+struct DeviceManifest {
+    schema: Int;
+    tickHz: Int;
+    seed: Int;
+    framebuffer: FramebufferLayout;
+    input: Bool;
+    audio: Bool;
+    storage: Bool;
+};
+
+struct MachineLimits {
+    maxTicks: Int;
+    maxInputEvents: Int;
+    maxFramebufferBytes: Int;
+};
+
+struct DeviceCapability {
+    id: String;
+    version: Int;
+    status: String;
+};
+
+struct MachineInput {
+    tick: Int;
+    sequence: Int;
+    kind: String;
+    code: Int;
+    x: Int;
+    y: Int;
+};
+
+struct MachineSession {
+    manifest: DeviceManifest;
+    limits: MachineLimits;
+    framebuffer: AddressSpace;
+    tick: Int;
+    randomState: Int;
+    recording: List<MachineInput>;
+    inputCursor: Int;
+};
+
+struct MachineOpen {
+    capabilities: List<DeviceCapability>;
+    session: MachineSession;
+};
+
+struct DeviceRange {
+    offset: Int;
+    length: Int;
+};
+
+struct FrameWrite {
+    offset: Int;
+    bytes: List<Int>;
+};
+
+enum DeviceRequest {
+    ReadFrame(DeviceRange),
+    WriteFrame(FrameWrite),
+    RecordInput(MachineInput),
+    Control(String),
+};
+
+struct DeviceReply {
+    session: MachineSession;
+    value: Int;
+    bytes: List<Int>;
+    inputs: List<MachineInput>;
+};
+
+defn machineDefaultLimits() -> MachineLimits {
+    term MachineLimits { maxTicks: TICK_MAX, maxInputEvents: INPUT_MAX, maxFramebufferBytes: FRAME_MAX_BYTES };
+};
+
+defn machineNoFramebuffer() -> FramebufferLayout {
+    term FramebufferLayout { format: "", width: 0, height: 0, stride: 0 };
+};
+
+defn machineLimitsValid(limits: MachineLimits) -> Bool {
+    term limits.maxTicks > 0 && limits.maxTicks <= TICK_MAX
+        && limits.maxInputEvents > 0 && limits.maxInputEvents <= INPUT_MAX
+        && limits.maxFramebufferBytes > 0 && limits.maxFramebufferBytes <= FRAME_MAX_BYTES;
+};
+
+defn machineFrameSize(layout: FramebufferLayout, limit: Int) -> Result<Int, String> {
+    when layout.format == "" && layout.width == 0 && layout.height == 0 && layout.stride == 0 {
+        term Ok(0);
+    };
+    when layout.format != "rgba8888" { term Err("unsupported-framebuffer-format"); };
+    when layout.width <= 0 || layout.width > 512 || layout.height <= 0 || layout.height > 512 {
+        term Err("invalid-framebuffer-dimensions");
+    };
+    when layout.stride < layout.width * 4 || layout.stride > 4096 || layout.stride % 4 != 0 {
+        term Err("invalid-framebuffer-stride");
+    };
+    when layout.height > limit / layout.stride { term Err("framebuffer-limit"); };
+    term Ok(layout.stride * layout.height);
+};
+
+defn machineCapability(id: String, declared: Bool, available: Bool) -> DeviceCapability {
+    let status: String = "missing";
+    when declared { status = "unavailable"; };
+    when declared && available { status = "ready"; };
+    term DeviceCapability { id: id, version: MACHINE_VERSION, status: status };
+};
+
+defn machineCapabilities(session: MachineSession) -> List<DeviceCapability> {
+    let result: List<DeviceCapability> = [];
+    let manifest: DeviceManifest = session.manifest;
+    result <- machineCapability("clock", true, true);
+    result <- machineCapability("seed", true, true);
+    result <- machineCapability("framebuffer", manifest.framebuffer.format != "", true);
+    result <- machineCapability("input", manifest.input, true);
+    result <- machineCapability("audio", manifest.audio, false);
+    result <- machineCapability("storage", manifest.storage, false);
+    term result;
+};
+
+defn machineMemoryFault(errors: List<Diagnostic>) -> String {
+    when errors::Length == 0 { term "device-memory-fault"; };
+    term errors[0].code;
+};
+
+defn openMachine(manifest: DeviceManifest, limits: MachineLimits) -> Result<MachineOpen, String> {
+    when manifest.schema != MACHINE_VERSION { term Err("unsupported-machine-version"); };
+    when !machineLimitsValid(limits) { term Err("invalid-machine-limits"); };
+    when manifest.tickHz <= 0 || manifest.tickHz > 240 { term Err("invalid-tick-rate"); };
+    when manifest.seed < 0 || manifest.seed > SEED_MAX { term Err("invalid-seed"); };
+    let frameSize: Int = match machineFrameSize(manifest.framebuffer, limits.maxFramebufferBytes) {
+        Ok(size) => size,
+        Err(fault) => { term Err(fault); },
+    };
+    let framebuffer: AddressSpace = newAddressSpace("machine-framebuffer", 32);
+    when frameSize > 0 {
+        let mapped: Result<AddressSpace, List<Diagnostic>> = map(
+            framebuffer, ramRegion("framebuffer", "RGBA framebuffer", 0, frameSize)
+        );
+        framebuffer = match mapped {
+            Ok(space) => space,
+            Err(errors) => { term Err(machineMemoryFault(errors)); },
+        };
+    };
+    let recording: List<MachineInput> = [];
+    let session: MachineSession = MachineSession {
+        manifest: manifest, limits: limits, framebuffer: framebuffer, tick: 0,
+        randomState: manifest.seed, recording: recording, inputCursor: 0,
+    };
+    term Ok(MachineOpen { capabilities: machineCapabilities(session), session: session });
+};
+
+defn machineFramebufferAccess(session: MachineSession, offset: Int, width: Int) -> String {
+    let layout: FramebufferLayout = session.manifest.framebuffer;
+    when layout.format == "" { term "missing-capability"; };
+    when width != 1 && width != 2 && width != 4 { term "invalid-device-width"; };
+    let total: Int = layout.stride * layout.height;
+    when offset < 0 || offset > total - width { term "device-offset-out-of-range"; };
+    term "";
+};
+
+defn machineReadFrame(session: MachineSession, range: DeviceRange) -> Result<List<Int>, String> {
+    let fault: String = machineFramebufferAccess(session, range.offset, range.length);
+    when fault != "" { term Err(fault); };
+    let bytes: List<Int> = [];
+    foreach i in 0..range.length {
+        let loaded: Result<LoadedValue, List<Diagnostic>> = load(session.framebuffer, range.offset + i, 1, 0);
+        let value: Int = match loaded {
+            Ok(byte) => byte.bits,
+            Err(errors) => {
+                let code: String = machineMemoryFault(errors);
+                when code != "uninitialized" { term Err(code); };
+                0
+            },
+        };
+        bytes <- value;
+    };
+    term Ok(bytes);
+};
+
+defn machineWriteFrame(session: MachineSession, write: FrameWrite) -> Result<AddressSpace, String> {
+    let bytes: List<Int> = write.bytes;
+    let fault: String = machineFramebufferAccess(session, write.offset, bytes::Length);
+    when fault != "" { term Err(fault); };
+    let stored: Result<StoreResult, List<Diagnostic>> = store(session.framebuffer, write.offset, bytes);
+    term match stored {
+        Ok(result) => Ok(result.space),
+        Err(errors) => Err(machineMemoryFault(errors)),
+    };
+};
+
+defn machineInputShape(event: MachineInput) -> Bool {
+    term match event.kind {
+        "key-down" => event.code >= 0 && event.code <= 65535 && event.x == 0 && event.y == 0,
+        "key-up" => event.code >= 0 && event.code <= 65535 && event.x == 0 && event.y == 0,
+        "pointer-down" => event.code >= 0 && event.code <= 31 && event.x >= 0 && event.y >= 0
+            && event.x <= 65535 && event.y <= 65535,
+        "pointer-up" => event.code >= 0 && event.code <= 31 && event.x >= 0 && event.y >= 0
+            && event.x <= 65535 && event.y <= 65535,
+        "pointer-move" => event.code == 0 && event.x >= 0 && event.y >= 0
+            && event.x <= 65535 && event.y <= 65535,
+        _ => false,
+    };
+};
+
+defn machineRecordInput(session: MachineSession, event: MachineInput) -> Result<List<MachineInput>, String> {
+    when !session.manifest.input { term Err("missing-capability"); };
+    when event.tick < session.tick || event.tick >= session.limits.maxTicks {
+        term Err("input-tick-out-of-range");
+    };
+    when event.sequence < 0 || event.sequence >= INPUT_MAX || !machineInputShape(event) {
+        term Err("invalid-input-event");
+    };
+    let prior: List<MachineInput> = session.recording;
+    let length: Int = prior::Length;
+    when length > 0 {
+        let last: MachineInput = prior[length - 1];
+        when event.tick < last.tick || (event.tick == last.tick && event.sequence <= last.sequence) {
+            term Err("input-order");
+        };
+    };
+    when length >= session.limits.maxInputEvents { term Err("input-limit"); };
+    let next: List<MachineInput> = [];
+    foreach existing in prior { next <- existing; };
+    next <- event;
+    term Ok(next);
+};
+
+defn machineInputsAtTick(session: MachineSession) -> List<MachineInput> {
+    let inputs: List<MachineInput> = [];
+    let recording: List<MachineInput> = session.recording;
+    foreach i in session.inputCursor..recording::Length {
+        let event: MachineInput = recording[i];
+        when event.tick > session.tick { term inputs; };
+        inputs <- event;
+    };
+    term inputs;
+};
+
+defn machineServiceFault(declared: Bool) -> String {
+    when !declared { term "missing-capability"; };
+    term "service-unavailable";
+};
+
+// Both the request and its replacement state remain pure values. Every
+// fault exits before a replacement session or external effect is published.
+defn deviceRequest(session: MachineSession, request: DeviceRequest) -> Result<DeviceReply, String> {
+    let frame: AddressSpace = session.framebuffer;
+    let tick: Int = session.tick;
+    let seed: Int = session.randomState;
+    let recording: List<MachineInput> = session.recording;
+    let cursor: Int = session.inputCursor;
+    let value: Int = 0;
+    let bytes: List<Int> = [];
+    let inputs: List<MachineInput> = [];
+    match request {
+        ReadFrame(range) => {
+            bytes = match machineReadFrame(session, range) {
+                Ok(result) => result,
+                Err(fault) => { term Err(fault); },
+            };
+        },
+        WriteFrame(write) => {
+            frame = match machineWriteFrame(session, write) {
+                Ok(result) => result,
+                Err(fault) => { term Err(fault); },
+            };
+        },
+        RecordInput(event) => {
+            recording = match machineRecordInput(session, event) {
+                Ok(result) => result,
+                Err(fault) => { term Err(fault); },
+            };
+        },
+        Control(operation) => {
+            match operation {
+                "advance-tick" => {
+                    when tick >= session.limits.maxTicks { term Err("tick-limit"); };
+                    inputs = machineInputsAtTick(session);
+                    cursor += inputs::Length;
+                    value = tick;
+                    tick += 1;
+                },
+                "read-tick" => { value = tick; },
+                "next-random" => {
+                    // Period 2^16 and arithmetic stays within signed i32.
+                    seed = (seed * 25173 + 13849) % 65536;
+                    value = seed;
+                },
+                "audio-output" => { term Err(machineServiceFault(session.manifest.audio)); },
+                "project-storage" => { term Err(machineServiceFault(session.manifest.storage)); },
+                _ => { term Err("unknown-device-operation"); },
+            };
+        },
+    };
+    let next: MachineSession = MachineSession {
+        manifest: session.manifest, limits: session.limits, framebuffer: frame, tick: tick,
+        randomState: seed, recording: recording, inputCursor: cursor,
+    };
+    term Ok(DeviceReply { session: next, value: value, bytes: bytes, inputs: inputs });
+};

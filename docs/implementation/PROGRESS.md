@@ -1074,3 +1074,30 @@ Checks — `make test` built the browser app and passed all 226 Briev and 16 iso
 Evidence — private ACA-004 logs and source-bound checks. DeepSeek brief results informed the design, with independent integration and verification.
 Blockers — none.
 Next — VM-001 remains the first eligible queued package.
+
+## VM-001 · active · 2026-12-20T13:12:54+01:00 · codex
+
+Baseline and plan — `c2dc795`; [hosted machine plan](../plans/2026-12-20-131254-vm-001-hosted-machine.md).
+Scope — pure hosted-machine profile, device capability discovery, bounded framebuffer and deterministic input/tick/seed state.
+Checks — pending.
+Evidence — repository suites and private execution logs.
+Blockers — none.
+Next — implement the manifest and verify the two-tick replay fixture.
+
+## VM-001 · review · 2026-12-20T13:16:46+01:00 · codex
+
+Baseline and plan — `c2dc795`; [hosted machine plan](../plans/2026-12-20-131254-vm-001-hosted-machine.md).
+Behavior — pure capability discovery, private sparse RGBA plane, bounded tick/input state and seeded stream with explicit missing and unimplemented services.
+Checks — six focused Briev cases passed. Full gate pending.
+Evidence — machine fixture and private logs. Two DeepSeek briefs informed bounds and replay semantics through OpenCode Go.
+Blockers — none.
+Next — final validation and commit.
+
+## VM-001 · done · 2026-12-20T13:26:20+01:00 · codex
+
+Baseline and plan — `c2dc795`; [hosted machine plan](../plans/2026-12-20-131254-vm-001-hosted-machine.md).
+Behavior — typed hosted-machine v1 profile, R/G/B/A framebuffer with stride, strict recorded input order and cursor, virtual ticks, seeded simulation stream and explicit missing/unavailable device outcomes.
+Checks — full `make test` passed, with 232 Briev tests across 30 suites, 16 isolation tests and complete Chromium/QEMU smoke. Format, queue, Praetor and source-bound checks passed.
+Evidence — private VM-001 logs and six focused fixtures. Two DeepSeek briefs informed design; results were verified independently.
+Blockers — none.
+Next — GFX-001 and INPUT-001 are now independently eligible and together unlock ACA-005. TIME-001 is also eligible.

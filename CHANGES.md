@@ -156,3 +156,7 @@ Added the ACA-004 Ticket Economy lab. The guest wallet, booth till and
 receipt advance together, duplicates are refused, and rewind restores the
 prior ledger. The Academy saves scored event sequences and can export
 both wallet-guard outcomes for the isolated AArch64 and RV64 runner.
+
+## 2026-12-20 13:16 CET
+
+Added the VM-001 hosted machine profile with capability discovery, bounded RGBA framebuffer access, virtual ticks, recorded inputs and seeded simulation randomness.

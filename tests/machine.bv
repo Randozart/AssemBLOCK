@@ -1,0 +1,236 @@
+import { unwrap, unwrap_err } from "std/result";
+import {
+    Control,
+    DeviceCapability,
+    DeviceManifest,
+    DeviceRange,
+    DeviceReply,
+    FrameWrite,
+    FramebufferLayout,
+    MachineInput,
+    MachineLimits,
+    MachineOpen,
+    MachineSession,
+    ReadFrame,
+    RecordInput,
+    WriteFrame,
+    deviceRequest,
+    machineDefaultLimits,
+    machineNoFramebuffer,
+    openMachine
+} from "../src/machine.bv";
+
+defn fixtureManifest() -> DeviceManifest {
+    term DeviceManifest {
+        schema: 1, tickHz: 60, seed: 7,
+        framebuffer: FramebufferLayout { format: "rgba8888", width: 2, height: 2, stride: 12 },
+        input: true, audio: true, storage: false,
+    };
+};
+
+defn fixtureCaps() -> MachineLimits {
+    term MachineLimits { maxTicks: 2, maxInputEvents: 3, maxFramebufferBytes: 24 };
+};
+
+defn fixtureMachine() -> MachineSession {
+    let opened: MachineOpen = unwrap(openMachine(fixtureManifest(), fixtureCaps()));
+    term opened.session;
+};
+
+defn key(tick: Int, sequence: Int, kind: String, code: Int) -> MachineInput {
+    term MachineInput { tick: tick, sequence: sequence, kind: kind, code: code, x: 0, y: 0 };
+};
+
+defn withInput(session: MachineSession, event: MachineInput) -> MachineSession {
+    let reply: DeviceReply = unwrap(deviceRequest(session, RecordInput(event)));
+    term reply.session;
+};
+
+defn fixtureRecording() -> MachineSession {
+    let session: MachineSession = fixtureMachine();
+    session = withInput(session, key(0, 0, "key-down", 65));
+    session = withInput(session, key(0, 1, "key-down", 66));
+    term withInput(session, key(1, 0, "key-up", 65));
+};
+
+defn frameRead(session: MachineSession, offset: Int, length: Int) -> DeviceReply {
+    term unwrap(deviceRequest(session, ReadFrame(DeviceRange { offset: offset, length: length })));
+};
+
+test boot_enumerates_ready_missing_and_unavailable_devices {
+    let opened: MachineOpen = unwrap(openMachine(fixtureManifest(), fixtureCaps()));
+    let capabilities: List<DeviceCapability> = opened.capabilities;
+    expect capabilities::Length == 6;
+    expect capabilities[0].id == "clock";
+    expect capabilities[0].status == "ready";
+    expect capabilities[1].id == "seed";
+    expect capabilities[2].id == "framebuffer";
+    expect capabilities[2].status == "ready";
+    expect capabilities[3].id == "input";
+    expect capabilities[3].status == "ready";
+    expect capabilities[4].id == "audio";
+    expect capabilities[4].status == "unavailable";
+    expect capabilities[5].id == "storage";
+    expect capabilities[5].status == "missing";
+    let session: MachineSession = opened.session;
+    expect unwrap_err(deviceRequest(session, Control("audio-output"))) == "service-unavailable";
+    expect unwrap_err(deviceRequest(session, Control("project-storage"))) == "missing-capability";
+    expect unwrap_err(deviceRequest(session, Control("host-time"))) == "unknown-device-operation";
+    let clock: DeviceReply = unwrap(deviceRequest(session, Control("read-tick")));
+    expect clock.value == 0;
+    expect clock.session.randomState == 7;
+};
+
+test recording_replay_and_snapshot_produce_identical_order_and_seed {
+    let session: MachineSession = fixtureRecording();
+    let replay: MachineSession = fixtureMachine();
+    let events: List<MachineInput> = session.recording;
+    foreach event in events { replay = withInput(replay, event); };
+
+    let first: DeviceReply = unwrap(deviceRequest(session, Control("advance-tick")));
+    let firstReplay: DeviceReply = unwrap(deviceRequest(replay, Control("advance-tick")));
+    expect first.value == 0;
+    expect first.session.tick == 1;
+    expect first.session.inputCursor == 2;
+    expect first.inputs::Length == 2;
+    expect firstReplay.inputs::Length == 2;
+    foreach i in 0..2 {
+        expect first.inputs[i].code == 65 + i;
+        expect first.inputs[i].sequence == i;
+        expect firstReplay.inputs[i].kind == first.inputs[i].kind;
+        expect firstReplay.inputs[i].code == first.inputs[i].code;
+        expect firstReplay.inputs[i].sequence == first.inputs[i].sequence;
+    };
+
+    let draw: DeviceReply = unwrap(deviceRequest(first.session, Control("next-random")));
+    let drawReplay: DeviceReply = unwrap(deviceRequest(firstReplay.session, Control("next-random")));
+    expect draw.value == 58988;
+    expect draw.value == drawReplay.value;
+    expect draw.session.tick == 1;
+    let second: DeviceReply = unwrap(deviceRequest(draw.session, Control("advance-tick")));
+    let secondReplay: DeviceReply = unwrap(deviceRequest(drawReplay.session, Control("advance-tick")));
+    expect second.value == 1;
+    expect second.session.tick == 2;
+    expect second.session.inputCursor == 3;
+    expect second.inputs::Length == 1;
+    expect second.inputs[0].kind == "key-up";
+    expect second.inputs[0].code == 65;
+    expect secondReplay.inputs[0].kind == second.inputs[0].kind;
+    expect secondReplay.inputs[0].code == second.inputs[0].code;
+
+    let drawnAgain: DeviceReply = unwrap(deviceRequest(first.session, Control("next-random")));
+    expect drawnAgain.value == draw.value;
+    expect unwrap_err(deviceRequest(second.session, Control("advance-tick"))) == "tick-limit";
+    expect session.tick == 0;
+    expect session.inputCursor == 0;
+    expect session.randomState == 7;
+};
+
+test queue_rejects_late_duplicate_invalid_and_overflow_without_consuming_state {
+    let initial: MachineSession = fixtureMachine();
+    let first: MachineSession = withInput(initial, key(0, 1, "key-down", 65));
+    expect unwrap_err(deviceRequest(first, RecordInput(key(0, 1, "key-up", 65)))) == "input-order";
+    expect unwrap_err(deviceRequest(first, RecordInput(key(0, 0, "key-down", 66)))) == "input-order";
+    expect unwrap_err(deviceRequest(first, RecordInput(key(0, 2, "unknown", 66)))) == "invalid-input-event";
+    expect unwrap_err(deviceRequest(first, RecordInput(key(2, 0, "key-down", 66)))) == "input-tick-out-of-range";
+
+    let advanced: DeviceReply = unwrap(deviceRequest(first, Control("advance-tick")));
+    expect unwrap_err(deviceRequest(advanced.session, RecordInput(key(0, 2, "key-down", 66))))
+        == "input-tick-out-of-range";
+    let full: MachineSession = withInput(
+        withInput(advanced.session, key(1, 0, "key-down", 66)), key(1, 1, "key-up", 66)
+    );
+    expect unwrap_err(deviceRequest(full, RecordInput(key(1, 2, "key-up", 65)))) == "input-limit";
+    let delivered: DeviceReply = unwrap(deviceRequest(full, Control("advance-tick")));
+    expect delivered.inputs::Length == 2;
+    expect delivered.session.recording::Length == 3;
+    expect delivered.session.randomState == 7;
+    expect delivered.session.inputCursor == 3;
+};
+
+test framebuffer_bounds_invalid_bytes_and_sparse_initial_pixels_are_isolated {
+    let initial: MachineSession = fixtureMachine();
+    let original: DeviceReply = frameRead(initial, 0, 4);
+    expect original.bytes[0] == 0;
+    expect original.bytes[3] == 0;
+
+    let wrote: DeviceReply = unwrap(deviceRequest(initial, WriteFrame(FrameWrite {
+        offset: 12, bytes: [17, 34, 51, 255],
+    })));
+    let changed: MachineSession = wrote.session;
+    let pixel: DeviceReply = frameRead(changed, 12, 4);
+    expect pixel.bytes[0] == 17;
+    expect pixel.bytes[1] == 34;
+    expect pixel.bytes[2] == 51;
+    expect pixel.bytes[3] == 255;
+    let padding: DeviceReply = frameRead(changed, 8, 4);
+    expect padding.bytes[0] == 0;
+    expect padding.bytes[3] == 0;
+    let otherPixel: DeviceReply = frameRead(changed, 16, 4);
+    expect otherPixel.bytes[0] == 0;
+    let initialPixel: DeviceReply = frameRead(initial, 12, 4);
+    expect initialPixel.bytes[0] == 0;
+
+    expect unwrap_err(deviceRequest(changed, WriteFrame(FrameWrite { offset: 23, bytes: [1, 2] })))
+        == "device-offset-out-of-range";
+    expect unwrap_err(deviceRequest(changed, WriteFrame(FrameWrite { offset: 12, bytes: [1, 256] })))
+        == "invalid-byte";
+    expect unwrap_err(deviceRequest(changed, ReadFrame(DeviceRange { offset: -1, length: 1 })))
+        == "device-offset-out-of-range";
+    expect unwrap_err(deviceRequest(changed, ReadFrame(DeviceRange { offset: 0, length: 3 })))
+        == "invalid-device-width";
+    let afterFault: DeviceReply = frameRead(changed, 12, 4);
+    expect afterFault.bytes[0] == 17;
+    expect afterFault.bytes[3] == 255;
+    expect afterFault.session.tick == 0;
+    expect afterFault.session.randomState == 7;
+};
+
+test manifest_rejects_invalid_size_version_rate_seed_and_limits {
+    let badVersion: DeviceManifest = DeviceManifest {
+        schema: 2, tickHz: 60, seed: 0, framebuffer: machineNoFramebuffer(),
+        input: false, audio: false, storage: false,
+    };
+    expect unwrap_err(openMachine(badVersion, fixtureCaps())) == "unsupported-machine-version";
+    let invalidRate: DeviceManifest = DeviceManifest {
+        schema: 1, tickHz: 0, seed: 0, framebuffer: machineNoFramebuffer(),
+        input: false, audio: false, storage: false,
+    };
+    expect unwrap_err(openMachine(invalidRate, fixtureCaps())) == "invalid-tick-rate";
+    let badSeed: DeviceManifest = DeviceManifest {
+        schema: 1, tickHz: 60, seed: 65536, framebuffer: machineNoFramebuffer(),
+        input: false, audio: false, storage: false,
+    };
+    expect unwrap_err(openMachine(badSeed, fixtureCaps())) == "invalid-seed";
+    let badStride: DeviceManifest = DeviceManifest {
+        schema: 1, tickHz: 60, seed: 0,
+        framebuffer: FramebufferLayout { format: "rgba8888", width: 2, height: 2, stride: 7 },
+        input: false, audio: false, storage: false,
+    };
+    expect unwrap_err(openMachine(badStride, fixtureCaps())) == "invalid-framebuffer-stride";
+    let tooSmall: MachineLimits = MachineLimits { maxTicks: 2, maxInputEvents: 3, maxFramebufferBytes: 23 };
+    expect unwrap_err(openMachine(fixtureManifest(), tooSmall)) == "framebuffer-limit";
+    let badLimits: MachineLimits = MachineLimits { maxTicks: 0, maxInputEvents: 3, maxFramebufferBytes: 24 };
+    expect unwrap_err(openMachine(fixtureManifest(), badLimits)) == "invalid-machine-limits";
+};
+
+test headless_machine_ticks_and_refuses_absent_devices {
+    let manifest: DeviceManifest = DeviceManifest {
+        schema: 1, tickHz: 60, seed: 0, framebuffer: machineNoFramebuffer(),
+        input: false, audio: false, storage: true,
+    };
+    let opened: MachineOpen = unwrap(openMachine(manifest, machineDefaultLimits()));
+    expect opened.capabilities[2].status == "missing";
+    expect opened.capabilities[3].status == "missing";
+    expect opened.capabilities[4].status == "missing";
+    expect opened.capabilities[5].status == "unavailable";
+    let session: MachineSession = opened.session;
+    expect unwrap_err(deviceRequest(session, ReadFrame(DeviceRange { offset: 0, length: 1 })))
+        == "missing-capability";
+    expect unwrap_err(deviceRequest(session, RecordInput(key(0, 0, "key-down", 65))))
+        == "missing-capability";
+    expect unwrap_err(deviceRequest(session, Control("project-storage"))) == "service-unavailable";
+    let tick: DeviceReply = unwrap(deviceRequest(session, Control("advance-tick")));
+    expect tick.session.tick == 1;
+    expect tick.inputs::Length == 0;
+};

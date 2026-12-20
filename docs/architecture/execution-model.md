@@ -109,6 +109,53 @@ subsequent editor changes. For an existing report, callers use
 `reportStatus(report, currentExport, fixture)` to check project, revision,
 source/map digests, and fixture before displaying a current result.
 
+## Hosted machine profile (VM-001)
+
+`openMachine(manifest, limits)` in [machine.bv](../../src/machine.bv)
+validates a typed v1 manifest and returns a session with six ordered
+capability descriptors. Clock and seed are always ready. Framebuffer and
+input are optional. Declared audio output and project storage report
+`unavailable` until their adapters exist. Requests to omitted devices report
+`missing-capability`. A declared but unavailable service returns
+`service-unavailable`. Audio will be a tick-stamped sample boundary and
+storage will use project-scoped logical objects. This profile grants access
+only to its own state values. It cannot reach host memory, files, clocks,
+entropy, audio outputs or input devices.
+
+The clock begins at tick 0. The manifest declares a rate of 1–240 Hz for
+presentation adapters. Only `Control("advance-tick")` advances the virtual
+clock. It delivers all inputs for the current tick, returns that tick number,
+and advances the session to the next tick. The seed is an unsigned 16-bit
+value. Each `Control("next-random")` draw applies
+`(state × 25173 + 13849) mod 65536` exactly once. Clock reads and input
+delivery consume no random values. This stream is for simulation.
+
+`RecordInput` accepts normalized key and pointer events in strict ascending
+`(tick, sequence)` order. Ticks before the current tick or beyond the run
+budget are rejected. Sequences are unique within each tick. The recording
+retains delivered inputs up to the per-session limit, then rejects new
+entries. The session's immutable recording, delivery cursor, tick and seed
+make replay and snapshot continuation deterministic. Browser event
+normalization and focus ownership belong to INPUT-001. Wall-time pacing and
+catch-up belong to TIME-001.
+
+The v1 framebuffer is RGBA8888 with dimensions of 1–512 pixels per axis,
+four-byte-aligned stride at least `width × 4`, and row padding inside the
+allocation. Row `y` starts at `y × stride`. The plane is initially zero and
+is backed by a separate sparse virtual address space. `ReadFrame` and
+`WriteFrame` transfer 1, 2 or 4 bytes in memory order. Offset validation
+uses the complete access range before any write, including accesses that
+cross the final byte. Unrelated bytes and padding stay intact unless
+explicitly addressed. Drawing and presentation belong to GFX-001.
+
+`deviceRequest(session, request)` returns a replacement session with the
+applicable value, bytes or inputs, or an error before publishing any change.
+Limits are fixed at boot with ceilings of 1,000,000 ticks, 4,096 recorded
+inputs, and 1,048,576 framebuffer bytes. The two-tick fixture in
+[tests/machine.bv](../../tests/machine.bv) checks enumeration, replay,
+snapshot continuation, and state preservation on rejected requests. The
+machine API is independent of the current browser register simulator.
+
 ## Replay and profiling
 
 Keep simple prefix replay until a bounded snapshot and event log passes equivalent forward, reverse and branch-after-edit tests. Invalidate the future on edits. Do not reissue external I/O when replaying. State outside the captured boundary disables reverse step with a reason. Show inline expansion steps separately from a call-level step.

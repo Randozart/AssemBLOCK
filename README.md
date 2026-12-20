@@ -304,6 +304,13 @@ callee-saved register canaries per target. The trace records the fixture's
 entry inputs and harness-observed return state. Use it with trusted projects.
 [Execution contract](docs/architecture/execution-model.md)
 
+## Hosted machine (VM-001)
+
+The versioned [hosted machine profile](docs/architecture/execution-model.md#hosted-machine-profile-vm-001)
+defines virtual ticks, seeded randomness, recorded inputs and a bounded RGBA
+framebuffer for future graphics and input labs. Audio and project storage
+have explicit capability states for their future adapters.
+
 ## Verification
 
 The [RBV app](index.rbv) simulates portable operations and previews assembler text with local formatting rules for the two tested profiles. It does not invoke a compiler or emulator in the browser.
