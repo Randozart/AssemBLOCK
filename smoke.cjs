@@ -3396,8 +3396,10 @@ async function academyCampaign(page) {
     assert.match(await text('#crowdNotice'), /Inspect the blocked guest first/);
     await click('crowdInspect');
     assert.match(await text('#crowdGuestText'), /blocked.*position watch: unchanged/);
+    assert.match(await text('#crowdNotice'), /Breakpoint hit/);
     await click('crowdRepair');
-    assert.match(await text('#crowdGuestText'), /one guest per tick/);
+    assert.match(await text('#crowdGuestText'), /position watch: 0 → 1/);
+    assert.match(await text('#crowdNotice'), /one guest per tick/);
     await click('crowdReplay');
     assert.match(await text('#crowdNotice'), /Replay matched arrival order/);
     await click('checkAcademy');
@@ -3415,16 +3417,35 @@ async function academyCampaign(page) {
     assert.match(await text('#recoveryStatus'), /Prepare generation 2 first/);
     await click('recoveryBuildOther');
     await waitStars('★☆☆');
+    const cabinetKey = 'assemblock:v1:academy:saves:cabinet';
+    const originalCabinet = await page.evaluate(key => localStorage.getItem(key), cabinetKey);
+    await page.evaluate(key => {
+        const original = Storage.prototype.setItem;
+        window.__worldSetItem = original;
+        Storage.prototype.setItem = function (name, value) {
+            if (name === key) throw new DOMException('full', 'QuotaExceededError');
+            return original.call(this, name, value);
+        };
+    }, cabinetKey);
+    await click('recoveryPrepare');
+    assert.match(await text('#recoveryStatus'), /Could not publish/);
+    await waitStars('★☆☆');
+    assert.equal(await page.evaluate(key => localStorage.getItem(key), cabinetKey), originalCabinet);
+    await page.evaluate(() => { Storage.prototype.setItem = window.__worldSetItem; });
     await click('recoveryPrepare');
     await waitStars('★★☆');
     const [download] = await Promise.all([
         page.waitForEvent('download'), click('recoveryDownload'),
     ]);
     const checkpoint = JSON.parse(readFileSync(await download.path(), 'utf8'));
+    assert.equal(checkpoint[0], 2);
     assert.equal(checkpoint[1], 2);
     await click('recoveryDamage');
     assert.match(await text('#recoveryStatus'), /working copy of generation 2 is damaged/);
     assert.equal(await text('#recoveryDownload'), 'Download original checkpoint');
+    await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });
+    await waitTitle('Save project: recover the park');
+    assert.match(await text('#recoveryStatus'), /Generation 2 is damaged/);
     await click('recoveryOpen');
     await waitStars('★★★');
     const recoveryReadout = await text('#recoveryState');

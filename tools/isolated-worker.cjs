@@ -11,6 +11,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { runTrustedX86 } = require('./native/x86-run.cjs');
+const { captureTrustedProfile } = require('./native/x86-profiler.cjs');
 
 const PROTOCOL_VERSION = 1;
 const DEFAULT_BWRAP = process.env.ASSEMBLOCK_BWRAP || '/usr/bin/bwrap';
@@ -209,6 +210,28 @@ const TOOL_PROFILES = Object.freeze({
         acceptsInput: false,
         executable: '/work/program',
         args: Object.freeze([]),
+        readOnlyProgram: true,
+        stagedExecutable: true,
+    }),
+    'x86_64-profile-link': Object.freeze({
+        id: 'x86_64-profile-link',
+        tool: 'x86_64-linux-gnu-gcc',
+        purpose: 'Assemble and link the fixed profiling fixture',
+        acceptsInput: false,
+        executable: '/usr/bin/x86_64-linux-gnu-gcc',
+        outputFile: 'program',
+        args: Object.freeze([
+            '-m64', '-x', 'assembler', '-nostdlib', '-static', '-no-pie', '-Wl,--build-id=none',
+            '-o', '/work/program', '/work/input.s',
+        ]),
+    }),
+    'x86_64-profile-capture': Object.freeze({
+        id: 'x86_64-profile-capture',
+        tool: 'python3',
+        purpose: 'Capture user-mode instruction samples and separate timings for the fixed fixture',
+        acceptsInput: false,
+        executable: '/usr/bin/python3',
+        args: Object.freeze(['-I', '-B', '/work/collect.py']),
         readOnlyProgram: true,
         stagedExecutable: true,
     }),
@@ -777,7 +800,7 @@ async function submitJob(requestInput, policyInput, native) {
         return denied([diagnostic('duplicate-job', 'A job with that id already exists.', request.jobId)]);
     }
     const executable = native?.compiler || profile.executable;
-    if (!profile.stagedExecutable && !checkExecutable(executable)) {
+    if (profile.executable !== '/work/program' && !checkExecutable(executable)) {
         return denied([diagnostic('tool-unavailable', 'The trusted tool is unavailable.', profile.id)]);
     }
     const stagedBytes = native
@@ -883,8 +906,11 @@ async function runFixedNativeStage(request, policy, inputs, compiler) {
         objdump: { program: inputs.program },
         qemu: { program: inputs.program },
         run: { program: inputs.program },
+        'profile-link': { 'input.s': inputs.assembly },
+        'profile-capture': { program: inputs.program, 'collect.py': inputs.collector },
     };
-    const kind = request.profileId.startsWith('qemu-') ? 'qemu' : request.profileId.split('-').at(-1);
+    const kind = request.profileId.startsWith('x86_64-profile-') ? request.profileId.slice('x86_64-'.length)
+        : request.profileId.startsWith('qemu-') ? 'qemu' : request.profileId.split('-').at(-1);
     if (!profile || !Object.hasOwn(files, kind)
         || (kind === 'brievc' && !compiler)
         || Object.values(files[kind]).some(bytes => !Buffer.isBuffer(bytes))) {
@@ -911,6 +937,14 @@ async function runNativeStage(request, policy, inputs, compiler) {
 
 async function runNative(artifact, signedOffProfile, fixture, limits) {
     return runTrustedX86(artifact, signedOffProfile, fixture, limits, {
+        runStage: runFixedNativeStage,
+        toolPath: profileId => TOOL_PROFILES[profileId].executable,
+        policyValidation,
+    });
+}
+
+async function captureNativeProfile(profile, limits) {
+    return captureTrustedProfile(profile, limits, {
         runStage: runFixedNativeStage,
         toolPath: profileId => TOOL_PROFILES[profileId].executable,
         policyValidation,
@@ -977,6 +1011,7 @@ module.exports = {
     submit,
     runNativeStage,
     runNative,
+    captureNativeProfile,
     wait,
     cancel,
 };

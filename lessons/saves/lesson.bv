@@ -4,7 +4,13 @@ import { machineNextRandom } from "../../src/machine.bv";
 import { Construction, initialWorld } from "../../lib/world/construction.bv";
 import { worldBuild, worldRecord } from "../world/lesson.bv";
 import { CrowdDelta, CrowdWorld, advanceCrowd } from "../../lib/rides/crowd.bv";
-import { LoadedWorld, WorldArchive, recoverWorld, saveWorld } from "../../lib/storage/world-save.bv";
+import {
+    LoadedWorld, WorldArchive, loadWorld, migrateWorld, recoverWorld, saveWorld, saveWorldRuntime
+} from "../../lib/storage/world-save.bv";
+
+import {
+    WorldSaveHead, WorldSavePair, decodeWorldSavePair, encodeWorldSavePair, requireNextWorldGeneration, worldSaveHead
+} from "../../lib/storage/world-store.bv";
 
 struct SaveGenerations {
     current: String;
@@ -59,4 +65,30 @@ defn recoverySummary(current: String, previous: String) -> Result<String, String
     let summary: String = to_string(result.generation) + ":" + to_string(result.balance)
         + ":" + to_string(result.nextRandom) + ":" + to_string(crowd.guests[0].id) + "," + to_string(crowd.guests[1].id);
     term Ok(summary);
+};
+
+// Keep the old v1 export available to verify saved Academy attempt records.
+defn recoveryExportRuntime(tile: Int, generation: Int) -> Result<String, String> {
+    let legacy: String = match recoveryExport(tile, generation) { Ok(v) => v, Err(e) => { term Err(e); } };
+    term migrateWorld(legacy, [recoveryAsset()]);
+};
+
+defn encodeRecoveryPair(pair: SaveGenerations) -> String {
+    term encodeWorldSavePair(WorldSavePair { current: pair.current, previous: pair.previous });
+};
+
+defn decodeRecoveryPair(bytes: String) -> Result<SaveGenerations, String> {
+    let pair: WorldSavePair = match decodeWorldSavePair(bytes) { Ok(v) => v, Err(e) => { term Err(e); } };
+    term Ok(SaveGenerations { current: pair.current, previous: pair.previous });
+};
+
+defn stageRecoveryWorld(candidate: String, current: String, previous: String) -> Result<String, String> {
+    let assets: List<ProjectAsset> = [recoveryAsset()];
+    let world: LoadedWorld = match loadWorld(candidate, assets) { Ok(v) => v, Err(e) => { term Err(e); } };
+    let pair: WorldSavePair = WorldSavePair { current: current, previous: previous };
+    let head: WorldSaveHead = match worldSaveHead(pair, assets) { Ok(v) => v, Err(e) => { term Err(e); } };
+    match requireNextWorldGeneration(head, world.archive.generation) {
+        Ok(_) => {}, Err(e) => { term Err(e); },
+    };
+    term saveWorldRuntime(world);
 };

@@ -1,6 +1,7 @@
 import { unwrap, unwrap_err } from "std/result";
 import { CrowdMap, changePath, nextRouteCell } from "../lib/guests/routes.bv";
 import { CrowdDelta, CrowdWorld, advanceCrowd, crowdFixture } from "../lib/rides/crowd.bv";
+import { CrowdInspection, routeInspection } from "../lessons/crowds/inspect.bv";
 import { ClosureResult, closureFixture, closureMap } from "../lessons/crowds/lesson.bv";
 
 test route_closure_has_counterexample_and_repair_replays_identical_arrivals {
@@ -28,4 +29,22 @@ test budget_bounds_walkers_and_late_recording_cannot_repeat_a_tick {
     expect first.world.guests[0].need == 9 && first.world.guests[1].need == 10;
     let stale: CrowdDelta = advanceCrowd(first.world, 0, 2);
     expect stale.fault == "invalid-crowd-advance" && stale.world.tick == 1 && stale.moved == 0;
+};
+
+test crowd_debugger_hits_blocked_source_and_does_not_write_position {
+    let closed: CrowdInspection = routeInspection(-1);
+    let disconnected: CrowdInspection = routeInspection(2);
+    expect closed.valid && closed.guestId == 1 && closed.blocked && closed.breakpointHit && !closed.watchHit;
+    expect closed.beforePosition == 0 && closed.afterPosition == 0;
+    expect disconnected.valid && disconnected.breakpointHit && !disconnected.watchHit;
+    expect disconnected.beforePosition == 0 && disconnected.afterPosition == 0;
+};
+
+test crowd_debugger_bypasses_blocked_source_and_watches_both_repairs {
+    let top: CrowdInspection = routeInspection(1);
+    let bottom: CrowdInspection = routeInspection(5);
+    expect top.valid && !top.blocked && !top.breakpointHit && top.watchHit;
+    expect top.beforePosition == 0 && top.afterPosition == 1;
+    expect bottom.valid && !bottom.blocked && !bottom.breakpointHit && bottom.watchHit;
+    expect bottom.beforePosition == 0 && bottom.afterPosition == 4;
 };

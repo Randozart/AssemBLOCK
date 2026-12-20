@@ -223,7 +223,8 @@ async function main(args) {
 }
 
 module.exports = {
-    FIXTURE_ID, PROFILE_ID, preflight, readSumArtifact, runTrustedX86, shipmentInstruction, staticX86Executable,
+    FIXTURE_ID, PROFILE_ID, hostCapabilities, preflight, readSumArtifact, runTrustedX86, shipmentInstruction,
+    staticX86Executable,
 };
 
 if (require.main === module) {

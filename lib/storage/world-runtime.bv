@@ -1,0 +1,161 @@
+import { JsonValue } from "std/json.bv";
+import { GenerationHandle } from "../collections/pool.bv";
+import { SimulationQueue } from "../collections/queues.bv";
+import { CrowdMap, routeMapValid } from "../guests/routes.bv";
+import { CrowdGuest, CrowdWorld } from "../rides/crowd.bv";
+
+const WORLD_RUNTIME_GUESTS: Int = 64;
+
+struct WorldRuntime {
+    balance: Int;
+    crowd: CrowdWorld;
+};
+
+struct RuntimeClock {
+    tick: Int;
+    paths: List<Bool>;
+};
+
+defn runtimeContains(values: List<Int>, sought: Int) -> Bool {
+    foreach value in values { when value == sought { term true; }; };
+    term false;
+};
+
+defn worldGuestStatus(status: String) -> Bool {
+    term status == "walking" || status == "blocked" || status == "arrived"
+        || status == "queued" || status == "riding" || status == "completed";
+};
+
+defn runtimeQueueValid(queue: SimulationQueue, guests: List<CrowdGuest>) -> Bool {
+    let handles: List<GenerationHandle> = queue.ids;
+    when queue.capacity < 1 || queue.capacity > 10000 || handles::Length > queue.capacity
+        || handles::Length > guests::Length { term false; };
+    let slots: List<Int> = [];
+    foreach handle in handles {
+        when handle.slot < 0 || handle.slot >= guests::Length || handle.generation != 1 { term false; };
+        when guests[handle.slot].status != "queued" || runtimeContains(slots, handle.slot) { term false; };
+        slots <- handle.slot;
+    };
+    foreach index in 0..guests::Length {
+        when guests[index].status == "queued" && !runtimeContains(slots, index) { term false; };
+    };
+    term true;
+};
+
+defn runtimeGuestsValid(guests: List<CrowdGuest>, arrivals: List<Int>, cells: Int, goal: Int) -> Bool {
+    let ids: List<Int> = [];
+    foreach guest in guests {
+        when guest.id < 1 || guest.position < 0 || guest.position >= cells || guest.need < 0
+            || !worldGuestStatus(guest.status) || runtimeContains(ids, guest.id) { term false; };
+        when (guest.status == "queued" || guest.status == "riding" || guest.status == "completed")
+            && guest.position != goal { term false; };
+        ids <- guest.id;
+    };
+    let seen: List<Int> = [];
+    foreach arrival in arrivals {
+        when !runtimeContains(ids, arrival) || runtimeContains(seen, arrival) { term false; };
+        seen <- arrival;
+    };
+    foreach guest in guests {
+        let admitted: Bool = guest.status == "queued" || guest.status == "riding" || guest.status == "completed";
+        when admitted != runtimeContains(seen, guest.id) { term false; };
+    };
+    term true;
+};
+
+defn worldRuntimeValid(runtime: WorldRuntime) -> Bool {
+    let crowd: CrowdWorld = runtime.crowd;
+    let guests: List<CrowdGuest> = crowd.guests;
+    let arrivals: List<Int> = crowd.arrivals;
+    when runtime.balance < 0 || crowd.tick < 0 || crowd.tick > 1000000 || !routeMapValid(crowd.map)
+        || guests::Length == 0 || guests::Length > WORLD_RUNTIME_GUESTS || arrivals::Length > guests::Length {
+        term false;
+    };
+    let cells: Int = crowd.map.width * crowd.map.height;
+    term crowd.goal >= 0 && crowd.goal < cells && crowd.rideCapacity >= 1 && crowd.rideCapacity <= 32
+        && crowd.cursor >= 0 && crowd.cursor < guests::Length && runtimeQueueValid(crowd.queue, guests)
+        && runtimeGuestsValid(guests, arrivals, cells, crowd.goal);
+};
+
+defn encodeWorldRuntime(runtime: WorldRuntime) -> JsonValue {
+    let crowd: CrowdWorld = runtime.crowd;
+    let guests: List<JsonValue> = [];
+    let handles: List<JsonValue> = [];
+    let arrivals: List<JsonValue> = [];
+    foreach guest in crowd.guests {
+        guests <- Array([IntVal(guest.id), IntVal(guest.position), IntVal(guest.need), StrVal(guest.status)]);
+    };
+    let queue: SimulationQueue = crowd.queue;
+    foreach handle in queue.ids { handles <- Array([IntVal(handle.slot), IntVal(handle.generation)]); };
+    foreach id in crowd.arrivals { arrivals <- IntVal(id); };
+    let size: CrowdMap = crowd.map;
+    term Array([IntVal(runtime.balance), IntVal(size.width), IntVal(size.height), IntVal(crowd.goal),
+        IntVal(crowd.rideCapacity), IntVal(crowd.cursor), IntVal(queue.capacity),
+        Array(guests), Array(handles), Array(arrivals)]);
+};
+
+defn runtimeValues(value: JsonValue) -> Result<List<JsonValue>, String> {
+    term match value { Array(items) => Ok(items), _ => Err("invalid-world-runtime") };
+};
+
+defn runtimeIntegers(values: List<JsonValue>, count: Int) -> Result<List<Int>, String> {
+    let integers: List<Int> = [];
+    foreach i in 0..count {
+        match values[i] {
+            IntVal(value) => { integers <- value; },
+            _ => { term Err("invalid-world-runtime"); },
+        };
+    };
+    term Ok(integers);
+};
+
+defn runtimeGuest(entry: JsonValue) -> Result<CrowdGuest, String> {
+    let fields: List<JsonValue> = match runtimeValues(entry) { Ok(v) => v, Err(e) => { term Err(e); } };
+    when fields::Length != 4 { term Err("invalid-world-runtime"); };
+    let ints: List<Int> = match runtimeIntegers(fields, 3) { Ok(v) => v, Err(e) => { term Err(e); } };
+    let status: String = match fields[3] { StrVal(v) => v, _ => { term Err("invalid-world-runtime"); } };
+    term Ok(CrowdGuest { id: ints[0], position: ints[1], need: ints[2], status: status });
+};
+
+defn runtimeGuests(value: JsonValue) -> Result<List<CrowdGuest>, String> {
+    let entries: List<JsonValue> = match runtimeValues(value) { Ok(v) => v, Err(e) => { term Err(e); } };
+    when entries::Length == 0 || entries::Length > WORLD_RUNTIME_GUESTS { term Err("invalid-world-runtime"); };
+    let guests: List<CrowdGuest> = [];
+    foreach entry in entries {
+        match runtimeGuest(entry) { Ok(guest) => { guests <- guest; }, Err(e) => { term Err(e); } };
+    };
+    term Ok(guests);
+};
+
+defn runtimeHandles(value: JsonValue) -> Result<List<GenerationHandle>, String> {
+    let entries: List<JsonValue> = match runtimeValues(value) { Ok(v) => v, Err(e) => { term Err(e); } };
+    when entries::Length > WORLD_RUNTIME_GUESTS { term Err("invalid-world-runtime"); };
+    let handles: List<GenerationHandle> = [];
+    foreach entry in entries {
+        let fields: List<JsonValue> = match runtimeValues(entry) { Ok(v) => v, Err(e) => { term Err(e); } };
+        when fields::Length != 2 { term Err("invalid-world-runtime"); };
+        let ints: List<Int> = match runtimeIntegers(fields, 2) { Ok(v) => v, Err(e) => { term Err(e); } };
+        handles <- GenerationHandle { slot: ints[0], generation: ints[1] };
+    };
+    term Ok(handles);
+};
+
+defn decodeWorldRuntime(value: JsonValue, clock: RuntimeClock) -> Result<WorldRuntime, String> {
+    let fields: List<JsonValue> = match runtimeValues(value) { Ok(v) => v, Err(e) => { term Err(e); } };
+    when fields::Length != 10 { term Err("invalid-world-runtime"); };
+    let ints: List<Int> = match runtimeIntegers(fields, 7) { Ok(v) => v, Err(e) => { term Err(e); } };
+    let guests: List<CrowdGuest> = match runtimeGuests(fields[7]) { Ok(v) => v, Err(e) => { term Err(e); } };
+    let handles: List<GenerationHandle> = match runtimeHandles(fields[8]) { Ok(v) => v, Err(e) => { term Err(e); } };
+    let raw: List<JsonValue> = match runtimeValues(fields[9]) { Ok(v) => v, Err(e) => { term Err(e); } };
+    when raw::Length > WORLD_RUNTIME_GUESTS { term Err("invalid-world-runtime"); };
+    let arrivals: List<Int> = match runtimeIntegers(raw, raw::Length) { Ok(v) => v, Err(e) => { term Err(e); } };
+    let runtime: WorldRuntime = WorldRuntime {
+        balance: ints[0], crowd: CrowdWorld {
+            map: CrowdMap { width: ints[1], height: ints[2], openCells: clock.paths },
+            guests: guests, queue: SimulationQueue { capacity: ints[6], ids: handles },
+            arrivals: arrivals, goal: ints[3], rideCapacity: ints[4], cursor: ints[5], tick: clock.tick,
+        },
+    };
+    when !worldRuntimeValid(runtime) { term Err("invalid-world-runtime"); };
+    term Ok(runtime);
+};

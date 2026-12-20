@@ -17,6 +17,7 @@ test: build format-check
 	$(BRIEVC) test $(CURDIR)/tests/profiles.bv
 	$(BRIEVC) test $(CURDIR)/tests/profiler.bv
 	$(BRIEVC) test $(CURDIR)/tests/perf/compare.bv
+	$(BRIEVC) test $(CURDIR)/tests/perf/blitter.bv
 	$(BRIEVC) test $(CURDIR)/tests/modules.bv
 	$(BRIEVC) test $(CURDIR)/tests/project.bv
 	$(BRIEVC) test $(CURDIR)/tests/storage.bv
@@ -49,6 +50,8 @@ test: build format-check
 	BRIEVC=$(BRIEVC) node --test $(CURDIR)/tests/boot/system.test.cjs
 	$(BRIEVC) test $(CURDIR)/tests/assets.bv
 	BRIEVC=$(BRIEVC) node --test $(CURDIR)/tests/assets.test.cjs
+	BRIEVC=$(BRIEVC) node --test $(CURDIR)/tests/perf/native-profile.test.cjs
+	node --test $(CURDIR)/tests/perf/x86-blitter.test.cjs
 	$(BRIEVC) test $(CURDIR)/tests/inspect.bv
 	$(BRIEVC) test $(CURDIR)/tests/stack.bv
 	$(BRIEVC) test $(CURDIR)/tests/abi.bv

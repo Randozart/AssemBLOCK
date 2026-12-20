@@ -202,9 +202,13 @@ import {
     worldRecord, worldReplayed, worldRestore, worldScore
 } from "./lessons/world/lesson.bv";
 import { teachingProfileSummary } from "./src/profiler-fixture.bv";
-import { recoveryExport, recoverySummary } from "./lessons/saves/lesson.bv";
+import {
+    SaveGenerations, decodeRecoveryPair, encodeRecoveryPair, recoveryExport, recoveryExportRuntime,
+    recoverySummary, stageRecoveryWorld
+} from "./lessons/saves/lesson.bv";
 import { ClosureResult, closureFixture, closureMap, closureStatus } from "./lessons/crowds/lesson.bv";
-import { CrowdDelta, CrowdGuest, CrowdWorld, advanceCrowd, crowdFixture } from "./lib/rides/crowd.bv";
+import { CrowdWorld } from "./lib/rides/crowd.bv";
+import { CrowdInspection, routeInspection, routeInspectionText } from "./lessons/crowds/inspect.bv";
 import { TicketLedger, TicketSale } from "./lib/economy/ledger.bv";
 import {
     TicketLab,
@@ -4718,8 +4722,8 @@ txn world_save [academyIndex == 8][academyCurrentStars <= 3] {
 defn crowdSavedStars(text: String) -> Int {
     term match text {
         "inspect" => 1,
-        "inspect,repair" => 2,
-        "inspect,repair,replay" => 3,
+        "inspect,repair" | "inspect,repair,5" => 2,
+        "inspect,repair,replay" | "inspect,repair,5,replay" => 3,
         _ => 0,
     };
 };
@@ -4753,15 +4757,13 @@ txn crowd_reset [academyIndex == 9][crowdInspected == false] {
 };
 
 txn crowd_inspect [academyIndex == 9][count >= 0] {
-    let start: CrowdWorld = crowdFixture(closureMap());
-    let stepped: CrowdDelta = advanceCrowd(start, 0, 2);
-    let simulated: CrowdWorld = stepped.world;
-    let guests: List<CrowdGuest> = simulated.guests;
-    let guest: CrowdGuest = guests[0];
-    crowdInspected = guest.status == "blocked";
-    crowdGuestText = "Guest " + to_string(guest.id) + " · " + guest.status
-        + " at tile " + to_string(guest.position) + " · position watch: unchanged";
-    crowdNotice = "Simulation paused at the blocked guest.";
+    let observed: CrowdInspection = routeInspection(-1);
+    crowdInspected = observed.valid && observed.breakpointHit && !observed.watchHit;
+    crowdGuestText = routeInspectionText(observed);
+    crowdNotice = match crowdInspected {
+        true => "Breakpoint hit before the blocked guest could advance.",
+        false => "The breakpoint did not fire.",
+    };
     crowd_refresh();
     term;
 };
@@ -4771,10 +4773,12 @@ txn crowd_repair(n: Int) [academyIndex == 9][count >= 0] {
     when crowdInspected {
         let run: ClosureResult = closureFixture(closureMap(), n);
         crowdTile = n;
-        crowdRepaired = run.allEntered && run.capacityHeld;
+        let observed: CrowdInspection = routeInspection(n);
+        crowdRepaired = observed.valid && observed.watchHit && run.allEntered && run.capacityHeld;
         crowdReplayed = false;
         crowdNotice = closureStatus(run);
-        when crowdRepaired { crowdGuestText = "Guest 1 and guest 2 boarded · one guest per tick."; };
+        crowdGuestText = routeInspectionText(observed);
+        when crowdRepaired { crowdNotice = "Guest 1 and guest 2 boarded · one guest per tick."; };
     };
     crowd_refresh();
     term;
@@ -4802,6 +4806,13 @@ txn crowd_save [academyIndex == 9][academyCurrentStars <= 3] {
     let version: Int = academyVersion();
     let record: String = match academyCurrentStars {
         1 => "inspect", 2 => "inspect,repair", 3 => "inspect,repair,replay", _ => "",
+    };
+    when crowdTile == 5 {
+        record = match academyCurrentStars {
+            2 => "inspect,repair,5",
+            3 => "inspect,repair,5,replay",
+            _ => record,
+        };
     };
     when record::Length > 0 {
         target = savedAttemptSlot("crowds", version, record);
@@ -4862,30 +4873,82 @@ txn recovery_refresh [academyIndex == 10][academyCurrentStars >= 0 && academyCur
     term;
 };
 
-txn recovery_build(tile: Int) [academyIndex == 10][count >= 0] {
-    recoveryTile = tile;
-    recoveryBaseline = checkpointBytes(tile, 1);
-    recoveryLatest = "";
-    recoveryDownload = "#";
-    recoveryState = "";
-    recoveryVerified = false;
-    recoveryStatus = match recoveryBaseline {
-        "" => "Build a path next to the ride.",
-        _ => "Checkpoint built · generation 1.",
+const WORLD_CABINET_KEY: String = "assemblock:v1:academy:saves:cabinet";
+const WORLD_CABINET_STAGE: String = "assemblock:v1:academy:saves:pending";
+
+defn runtimeCheckpoint(tile: Int, generation: Int) -> String {
+    term match recoveryExportRuntime(tile, generation) {
+        Ok(bytes) => bytes,
+        Err(_) => "",
     };
+};
+
+defn cabinetRecord(tile: Int, pair: SaveGenerations) -> String {
+    term to_string(tile) + ":\n" + encodeRecoveryPair(pair);
+};
+
+defn cabinetTile(record: String) -> Int {
+    when record::Length < 3 || record[1:3] != ":\n" { term -1; };
+    let tile: Int = byte_at(record, 0) - 48;
+    when tile != 1 && tile != 2 { term -1; };
+    term tile;
+};
+
+defn persistCabinet(record: String, previousRecord: String) -> String {
+    when !local_set(WORLD_CABINET_STAGE, record) { term "Could not stage the checkpoint."; };
+    let readback: String = local_get(WORLD_CABINET_STAGE, "");
+    when readback != record { term "The staged checkpoint did not verify."; };
+    when local_get(WORLD_CABINET_KEY, "") != previousRecord { term "The cabinet changed in another tab."; };
+    when !local_set(WORLD_CABINET_KEY, readback) { term "Could not publish the checkpoint."; };
+    local_remove(WORLD_CABINET_STAGE);
+    term "";
+};
+
+txn recovery_build(tile: Int) [academyIndex == 10][count >= 0] {
+    let candidate: String = runtimeCheckpoint(tile, 1);
+    let status: String = "Build a path next to the ride.";
+    when candidate != "" {
+        let pair: SaveGenerations = SaveGenerations { current: candidate, previous: "" };
+        status = persistCabinet(cabinetRecord(tile, pair), local_get(WORLD_CABINET_KEY, ""));
+        when status == "" {
+            recoveryTile = tile;
+            recoveryBaseline = candidate;
+            recoveryLatest = "";
+            recoveryDownload = "#";
+            recoveryState = "";
+            recoveryVerified = false;
+            status = "Checkpoint stored · generation 1.";
+        };
+    };
+    recoveryStatus = status;
     recovery_refresh();
     term;
 };
 
 txn recovery_prepare [academyIndex == 10][count >= 0] {
     recoveryStatus = "Build the checkpoint first.";
-    when recoveryBaseline != "" {
-        recoveryLatest = checkpointBytes(recoveryTile, 2);
-        recoveryVerified = false;
-        recoveryDownload = projectExportUrl(recoveryLatest);
-        recoveryStatus = match recoveryLatest {
-            "" => "Could not prepare generation 2.",
-            _ => "Generation 2 is ready to download. Generation 1 is retained.",
+    when recoveryLatest != "" {
+        recoveryStatus = "Generation 2 is already prepared. Build a new checkpoint to start over.";
+    };
+    when recoveryBaseline != "" && recoveryLatest == "" {
+        let candidate: String = runtimeCheckpoint(recoveryTile, 2);
+        let verified: Result<String, String> = stageRecoveryWorld(candidate, recoveryBaseline, "");
+        match verified {
+            Ok(bytes) => {
+                let prior: SaveGenerations = SaveGenerations { current: recoveryBaseline, previous: "" };
+                let pair: SaveGenerations = SaveGenerations { current: bytes, previous: recoveryBaseline };
+                let fault: String = persistCabinet(
+                    cabinetRecord(recoveryTile, pair), cabinetRecord(recoveryTile, prior)
+                );
+                recoveryStatus = fault;
+                when fault == "" {
+                    recoveryLatest = bytes;
+                    recoveryVerified = false;
+                    recoveryDownload = projectExportUrl(bytes);
+                    recoveryStatus = "Generation 2 is ready to download. Generation 1 is retained.";
+                };
+            },
+            Err(fault) => { recoveryStatus = fault; },
         };
     };
     recovery_refresh();
@@ -4894,13 +4957,70 @@ txn recovery_prepare [academyIndex == 10][count >= 0] {
 
 txn recovery_damage [academyIndex == 10][count >= 0] {
     recoveryStatus = "Prepare the export first.";
-    when recoveryLatest != "" {
-        recoveryLatest = "damaged";
-        recoveryVerified = false;
-        recoveryStatus = "The working copy of generation 2 is damaged. Recover generation 1.";
-        recoveryState = "";
+    when recoveryLatest != "" && recoveryLatest != "damaged" {
+        let prior: SaveGenerations = SaveGenerations { current: recoveryLatest, previous: recoveryBaseline };
+        let pair: SaveGenerations = SaveGenerations { current: "damaged", previous: recoveryBaseline };
+        let fault: String = persistCabinet(cabinetRecord(recoveryTile, pair), cabinetRecord(recoveryTile, prior));
+        recoveryStatus = fault;
+        when fault == "" {
+            recoveryLatest = "damaged";
+            recoveryVerified = false;
+            recoveryStatus = "The working copy of generation 2 is damaged. Recover generation 1.";
+            recoveryState = "";
+        };
     };
     recovery_refresh();
+    term;
+};
+
+txn recovery_restore_cabinet [academyIndex == 10][count >= 0] {
+    let raw: String = local_get(WORLD_CABINET_KEY, "");
+    let tile: Int = cabinetTile(raw);
+    when tile >= 0 {
+        let decoded: Result<SaveGenerations, String> = decodeRecoveryPair(raw[3:raw::Length]);
+        match decoded {
+            Ok(pair) => { recovery_restore_pair(tile, pair.current, pair.previous); },
+            Err(fault) => { recoveryStatus = fault; },
+        };
+    };
+    recovery_refresh();
+    term;
+};
+
+txn recovery_restore_pair(tile: Int, current: String, earlier: String) [academyIndex == 10][count >= 0] {
+    let checked: Result<String, String> = recoverySummary(current, "");
+    match checked {
+        Ok(_) => {
+            recoveryTile = tile;
+            recoveryState = "";
+            recoveryVerified = false;
+            recoveryBaseline = earlier;
+            recoveryLatest = current;
+            recoveryDownload = projectExportUrl(current);
+            recoveryStatus = "Reopened the checkpoint cabinet.";
+            when earlier == "" {
+                recoveryBaseline = current;
+                recoveryLatest = "";
+                recoveryDownload = "#";
+            };
+        },
+        Err(fault) => {
+            recoveryStatus = fault;
+            let fallback: Result<String, String> = recoverySummary(current, earlier);
+            match fallback {
+                Ok(_) => {
+                    recoveryTile = tile;
+                    recoveryState = "";
+                    recoveryVerified = false;
+                    recoveryBaseline = earlier;
+                    recoveryLatest = "damaged";
+                    recoveryDownload = "#";
+                    recoveryStatus = "Generation 2 is damaged. Recover generation 1.";
+                },
+                Err(fallbackFault) => { recoveryStatus = fallbackFault; },
+            };
+        },
+    };
     term;
 };
 
@@ -4937,11 +5057,17 @@ txn recovery_open(record: String) [academyIndex == 10][count >= 0] {
     recoveryVerified = false;
     let tile: Int = recoveryRecordTile(record);
     when tile >= 0 && recoverySavedStars(record) == 3 {
-        recoveryTile = tile;
-        recoveryBaseline = record[3:record::Length];
-        recoveryLatest = "damaged";
-        recoveryDownload = projectExportUrl(checkpointBytes(tile, 2));
-        recovery_check();
+        recovery_restore_cabinet();
+        when recoveryTile == tile && recoveryLatest == "damaged" {
+            recovery_check();
+        };
+        when !recoveryVerified {
+            recoveryTile = tile;
+            recoveryBaseline = record[3:record::Length];
+            recoveryLatest = "damaged";
+            recoveryDownload = projectExportUrl(checkpointBytes(tile, 2));
+            recovery_check();
+        };
     };
     term;
 };
@@ -4950,7 +5076,7 @@ txn recovery_save [academyIndex == 10][academyCurrentStars <= 3] {
     academyNotice = "Recover the earlier checkpoint before saving an attempt.";
     when recoveryVerified {
         let version: Int = academyVersion();
-        let record: String = to_string(recoveryTile) + ":\n" + recoveryBaseline;
+        let record: String = to_string(recoveryTile) + ":\n" + checkpointBytes(recoveryTile, 1);
         let target: Int = savedAttemptSlot("saves", version, record);
         when target == 0 {
             let slot: Int = nextAttemptSlot("saves", version);
@@ -5424,6 +5550,7 @@ txn sync_academy_progress [true][count >= 0] {
     when chosen == 10 && !academyUnlocked10 { chosen = 0; };
     academyIndex = chosen;
     academyFixtureIndex = 0;
+    when chosen == 10 { recovery_restore_cabinet(); };
     sync_academy_stage();
     advance(0);
     term;
@@ -5454,6 +5581,7 @@ txn choose_assignment(n: Int) [true][count >= 0] {
             when n == 7 { arcade_reset(); };
             when n == 8 { world_reset(); };
             when n == 9 { crowd_reset(); };
+            when n == 10 { recovery_restore_cabinet(); };
             let current: AcademyAssignment = assignmentAt(n);
             local_set(academySelectedKey(), current.id);
             sync_academy_stage();
@@ -5615,7 +5743,13 @@ txn load_attempt(seat: Int) [true][count >= 0] {
         academyNotice = "That saved attempt is no longer available.";
         when score > 0 {
             crowd_inspect();
-            when score >= 2 { crowd_repair(1); };
+            when score >= 2 {
+                let tile: Int = match saved {
+                    "inspect,repair,5" | "inspect,repair,5,replay" => 5,
+                    _ => 1,
+                };
+                crowd_repair(tile);
+            };
             when score >= 3 { crowd_replay(); };
             academyNotice = "Reopened attempt #" + to_string(seat) + ".";
         };

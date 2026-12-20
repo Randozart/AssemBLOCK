@@ -1398,3 +1398,48 @@ Checks — Focused QEMU readback matches rendered RGB. Missing RAMFB has a separ
 Evidence — focused suites under `tests/` and private frontier logs.
 Blockers — None for the bounded QEMU witness. No hardware run.
 Next — Retain these checks when broadening the board profile.
+
+## ACA-008 · done · 2026-12-20T16:30:43+01:00 · codex
+
+Baseline and plan — `631eb32`; [park prerequisites](../plans/2026-12-20-162143-park-prerequisites.md).
+Behavior — The blocked route hits the stable source breakpoint. Repair triggers a byte write watch and replay preserves FIFO and capacity. The watched byte mirrors guest position for the teaching fixture.
+Checks — Four focused Briev tests and portrait Chromium; blocked route has no write and either valid repair produces one committed watch hit.
+Evidence — repository suites and private park validation logs.
+Blockers — None.
+Next — Recover a saved running world in ACA-009.
+
+## WORLD-002 · done · 2026-12-20T16:30:43+01:00 · codex
+
+Baseline and plan — `631eb32`; [park prerequisites](../plans/2026-12-20-162143-park-prerequisites.md).
+Behavior — Schema 2 stores bounded live crowd state, FIFO handles, scheduler and RNG state, provenance and the construction ledger. Migrates v1 through replay, and publishes two generations after staging and readback.
+Checks — Nine focused archive tests cover migration, changed route continuation, durable recovery, invalid runtime, quota and stale writes. Browser exercise publishes and reopens its cabinet.
+Evidence — repository suites and private park validation logs.
+Blockers — The current model has at most 64 guests and generation-one handles into stable slots.
+Next — Apply the schema and limits to future park runtime.
+
+## ACA-009 · done · 2026-12-20T16:30:43+01:00 · codex
+
+Baseline and plan — `631eb32`; [park prerequisites](../plans/2026-12-20-162143-park-prerequisites.md).
+Behavior — Academy downloads schema 2 checkpoint bytes and recovers the earlier archive after damage and a fresh reload. Legacy attempts retain their v1 verification path.
+Checks — Four focused lesson tests and portrait browser build, export, damage, reopen, matching credits, IDs and seeded draw.
+Evidence — repository suites and private park validation logs.
+Blockers — None for the teaching scenario.
+Next — Integrate save and recovery into the park graduation project.
+
+## PERF-001 · done · 2026-12-20T16:30:43+01:00 · codex
+
+Baseline and plan — `631eb32`; [park prerequisites](../plans/2026-12-20-162143-park-prerequisites.md).
+Behavior — Fixed Linux x86-64 ELF yields real retired-instruction samples and exact digest-bound mapping via compiled Briev. Timing runs separately; Developer teaches attribution with its compact recorded example.
+Checks — Captured 1,200 hot and 100 cold samples with zero unknown/lost in the focused run. Tests check ELF ranges, denials, counts and timing parity.
+Evidence — repository suites and private park validation logs.
+Blockers — Native sampling requires supported Linux hardware counters and uses the fixed static fixture.
+Next — Use checked cost attribution to choose an optimization target.
+
+## PERF-002 · review · 2026-12-20T16:30:43+01:00 · codex
+
+Baseline and plan — `631eb32`; [park prerequisites](../plans/2026-12-20-162143-park-prerequisites.md).
+Behavior — Briev binary-alpha sprite fast path retains the reference for partial alpha. Isolated native fixed SSE2 fixture compares scalar, interleaved and planar replay outputs plus independent checkpoint bytes before reporting timings.
+Checks — Briev exact framebuffer and changed-region tests; six native pixel checkpoints and padded rows, followed by 21 samples per variant.
+Evidence — repository suites and private park validation logs.
+Blockers — Native benchmark is a pre-expanded kernel. Connecting real native measurements to portable ledger plus world checkpoint evidence and packaging them with a block remain open.
+Next — Attach native observations to the verified comparison and block export path.

@@ -1,0 +1,95 @@
+import { StorageState, storageGet, storageRemove, storageSet, validStorageId } from "../../src/storage.bv";
+import { ProjectAsset } from "../../src/project.bv";
+import { LoadedWorld, loadWorld, recoverWorld, saveWorldRuntime } from "./world-save.bv";
+
+struct WorldSavePair {
+    current: String;
+    previous: String;
+};
+
+struct WorldStorageCommit {
+    id: String;
+    expectedGeneration: Int;
+    world: LoadedWorld;
+    assets: List<ProjectAsset>;
+};
+
+defn encodeWorldSavePair(pair: WorldSavePair) -> String {
+    term pair.current + "\n" + pair.previous;
+};
+
+// Canonical world JSON contains no literal newline. Publish both generations
+// under one key after validating the separately staged candidate.
+defn decodeWorldSavePair(bytes: String) -> Result<WorldSavePair, String> {
+    when bytes::Length == 0 { term Ok(WorldSavePair { current: "", previous: "" }); };
+    when bytes::Length > 16385 { term Err("invalid-world-save-pair"); };
+    let offset: Int = -1;
+    foreach index in 0..bytes::Length {
+        when byte_at(bytes, index) == 10 {
+            when offset != -1 { term Err("invalid-world-save-pair"); };
+            offset = index;
+        };
+    };
+    when offset <= 0 || offset > 8192 || bytes::Length - offset - 1 > 8192 {
+        term Err("invalid-world-save-pair");
+    };
+    term Ok(WorldSavePair { current: bytes[0:offset], previous: bytes[(offset + 1):bytes::Length] });
+};
+
+defn storedWorldKey(id: String) -> String { term "assemblock:v1:world:" + id + ":published"; };
+
+defn stagedWorldKey(id: String) -> String { term "assemblock:v1:world:" + id + ":staged"; };
+
+defn publishedWorldPair(state: StorageState, id: String) -> Result<WorldSavePair, String> {
+    when !validStorageId(id) { term Err("invalid-world-storage-id"); };
+    term decodeWorldSavePair(storageGet(state, storedWorldKey(id), ""));
+};
+
+defn reopenWorld(state: StorageState, id: String, assets: List<ProjectAsset>) -> Result<LoadedWorld, String> {
+    let pair: WorldSavePair = match publishedWorldPair(state, id) { Ok(v) => v, Err(e) => { term Err(e); } };
+    when pair.current == "" { term Err("missing-world-save"); };
+    term recoverWorld(pair.current, pair.previous, assets);
+};
+
+struct WorldSaveHead {
+    bytes: String;
+    generation: Int;
+};
+
+defn worldSaveHead(pair: WorldSavePair, assets: List<ProjectAsset>) -> Result<WorldSaveHead, String> {
+    when pair.current == "" && pair.previous == "" { term Ok(WorldSaveHead { bytes: "", generation: 0 }); };
+    match loadWorld(pair.current, assets) {
+        Ok(value) => { term Ok(WorldSaveHead { bytes: pair.current, generation: value.archive.generation }); },
+        Err(_) => {},
+    };
+    let earlier: LoadedWorld = match recoverWorld(pair.current, pair.previous, assets) {
+        Ok(v) => v, Err(e) => { term Err(e); },
+    };
+    term Ok(WorldSaveHead { bytes: pair.previous, generation: earlier.archive.generation });
+};
+
+defn requireNextWorldGeneration(head: WorldSaveHead, generation: Int) -> Result<Int, String> {
+    when generation != head.generation + 1 { term Err("world-generation-conflict"); };
+    term Ok(generation);
+};
+
+// Failures return no replacement state. The original published pair is
+// retained on invalid bytes, stale saves, quota exhaustion or denied writes.
+defn commitWorld(state: StorageState, commit: WorldStorageCommit) -> Result<StorageState, String> {
+    let pair: WorldSavePair = match publishedWorldPair(state, commit.id) { Ok(v) => v, Err(e) => { term Err(e); } };
+    let head: WorldSaveHead = match worldSaveHead(pair, commit.assets) { Ok(v) => v, Err(e) => { term Err(e); } };
+    when commit.expectedGeneration != head.generation { term Err("world-generation-conflict"); };
+    match requireNextWorldGeneration(head, commit.world.archive.generation) {
+        Ok(_) => {}, Err(e) => { term Err(e); },
+    };
+    let bytes: String = match saveWorldRuntime(commit.world) { Ok(v) => v, Err(e) => { term Err(e); } };
+    let scratch: String = stagedWorldKey(commit.id);
+    let staged: StorageState = match storageSet(state, scratch, bytes) { Ok(v) => v, Err(e) => { term Err(e); } };
+    let readBack: String = storageGet(staged, scratch, "");
+    when readBack != bytes { term Err("world-readback-failed"); };
+    match loadWorld(readBack, commit.assets) {
+        Ok(_) => {}, Err(e) => { term Err(e); },
+    };
+    let published: String = encodeWorldSavePair(WorldSavePair { current: readBack, previous: head.bytes });
+    term storageSet(storageRemove(staged, scratch), storedWorldKey(commit.id), published);
+};

@@ -1,0 +1,94 @@
+import { unwrap, unwrap_err } from "std/result";
+import {
+    Blit, DrawResult, IndexedSprite, PixelColor, PixelRect, SpriteBlit, draw, drawIndexedFast,
+    framebufferPixel, indexedPaletteBinary, pixelColor, pixelRect, present, samePixel, writePixel
+} from "../../lib/graphics/framebuffer.bv";
+import {
+    DeviceManifest, DeviceRange, FrameWrite, FramebufferLayout, MachineOpen, MachineSession,
+    machineDefaultLimits, machineReadFrame, machineWriteFrame, openMachine
+} from "../../src/machine.bv";
+import { AddressSpace } from "../../src/memory.bv";
+
+defn paddedSurface() -> MachineSession {
+    let manifest: DeviceManifest = DeviceManifest {
+        schema: 1, tickHz: 60, seed: 1, input: false, audio: false, storage: false,
+        framebuffer: FramebufferLayout { format: "rgba8888", width: 5, height: 4, stride: 24 },
+    };
+    let opened: MachineOpen = unwrap(openMachine(manifest, machineDefaultLimits()));
+    let seed: MachineSession = unwrap(writePixel(opened.session, 1, 1, pixelColor(0, 0, 200, 255)));
+    let guarded: AddressSpace = unwrap(machineWriteFrame(seed, FrameWrite { offset: 44, bytes: [99] }));
+    term MachineSession {
+        manifest: seed.manifest, limits: seed.limits, framebuffer: guarded, tick: seed.tick,
+        randomState: seed.randomState, recording: seed.recording, inputCursor: seed.inputCursor,
+    };
+};
+
+defn oddSprite(x: Int, y: Int, alpha: Int) -> SpriteBlit {
+    let palette: List<PixelColor> = [pixelColor(255, 0, 0, 0), pixelColor(200, 12, 0, alpha)];
+    let sprite: IndexedSprite = IndexedSprite {
+        width: 5, height: 3, palette: palette, indices: [1, 0, 1, 0, 1, 0, 1, 1, 0, 0, 1, 1, 1, 1, 1],
+    };
+    term SpriteBlit { x: x, y: y, sprite: sprite };
+};
+
+defn fullBytesEqual(first: MachineSession, second: MachineSession) -> Bool {
+    foreach offset in 0..96 {
+        let range: DeviceRange = DeviceRange { offset: offset, length: 1 };
+        let left: List<Int> = unwrap(machineReadFrame(first, range));
+        let right: List<Int> = unwrap(machineReadFrame(second, range));
+        when left[0] != right[0] { term false; };
+    };
+    term true;
+};
+
+defn sameRect(a: PixelRect, b: PixelRect) -> Bool {
+    term a.x == b.x && a.y == b.y && a.width == b.width && a.height == b.height;
+};
+
+test binary_palette_path_matches_pixels_bounds_and_padding_for_clipped_odd_sprite {
+    let initial: MachineSession = paddedSurface();
+    let sprite: SpriteBlit = oddSprite(-1, -1, 255);
+    let clip: PixelRect = pixelRect(1, 0, 3, 2);
+    expect indexedPaletteBinary(sprite.sprite.palette);
+    let reference: DrawResult = unwrap(draw(initial, Blit(sprite), clip));
+    let variant: DrawResult = unwrap(drawIndexedFast(initial, sprite, clip));
+    expect fullBytesEqual(reference.surface, variant.surface);
+    expect sameRect(reference.changed, variant.changed);
+    expect sameRect(variant.changed, pixelRect(1, 0, 3, 2));
+    expect unwrap(present(reference.surface)) == unwrap(present(variant.surface));
+    let opaque: PixelColor = unwrap(framebufferPixel(variant.surface, 1, 0));
+    let transparent: PixelColor = unwrap(framebufferPixel(variant.surface, 2, 0));
+    expect samePixel(opaque, pixelColor(200, 12, 0, 255));
+    expect samePixel(transparent, pixelColor(0, 0, 0, 0));
+    let pad: List<Int> = unwrap(machineReadFrame(variant.surface, DeviceRange { offset: 44, length: 1 }));
+    expect pad[0] == 99;
+    let repeated: DrawResult = unwrap(drawIndexedFast(variant.surface, sprite, clip));
+    expect sameRect(repeated.changed, pixelRect(0, 0, 0, 0));
+    expect fullBytesEqual(repeated.surface, variant.surface);
+};
+
+test partial_alpha_fallback_keeps_reference_rounding_on_opaque_pixels {
+    let initial: MachineSession = paddedSurface();
+    let sprite: SpriteBlit = oddSprite(-1, -1, 128);
+    let clip: PixelRect = pixelRect(1, 0, 3, 2);
+    expect !indexedPaletteBinary(sprite.sprite.palette);
+    let reference: DrawResult = unwrap(draw(initial, Blit(sprite), clip));
+    let variant: DrawResult = unwrap(drawIndexedFast(initial, sprite, clip));
+    expect fullBytesEqual(reference.surface, variant.surface);
+    expect sameRect(reference.changed, variant.changed);
+    let blended: PixelColor = unwrap(framebufferPixel(variant.surface, 1, 1));
+    expect samePixel(blended, pixelColor(100, 6, 100, 255));
+};
+
+test fast_blitter_preserves_fully_clipped_and_invalid_input_contracts {
+    let initial: MachineSession = paddedSurface();
+    let sprite: SpriteBlit = oddSprite(4, 3, 255);
+    let clipped: DrawResult = unwrap(drawIndexedFast(initial, sprite, pixelRect(0, 0, 4, 3)));
+    expect sameRect(clipped.changed, pixelRect(0, 0, 0, 0));
+    expect fullBytesEqual(clipped.surface, initial);
+    expect unwrap_err(drawIndexedFast(initial, sprite, pixelRect(0, 0, -1, 1))) == "invalid-rectangle";
+    let bad: SpriteBlit = SpriteBlit {
+        x: 0, y: 0, sprite: IndexedSprite { width: 1, height: 1, palette: sprite.sprite.palette, indices: [2] },
+    };
+    expect unwrap_err(drawIndexedFast(initial, bad, pixelRect(0, 0, 1, 1))) == "invalid-sprite";
+};

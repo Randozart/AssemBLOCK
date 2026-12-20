@@ -1,0 +1,123 @@
+import { unwrap } from "std/result";
+import { to_string } from "std/string";
+import { CrowdMap, changePath } from "../../lib/guests/routes.bv";
+import { CrowdDelta, CrowdGuest, CrowdWorld, advanceCrowd, crowdFixture } from "../../lib/rides/crowd.bv";
+import { Breakpoint, DebugLimits, DebugResult, MemoryWatchResult, executeMemoryWatched, resume } from "../../src/debug.bv";
+import { Fixture, MemorySession, Session, makeMemorySession, prepare, starterLimits } from "../../src/execution.bv";
+import { AddressExpression, MemoryInstruction, Pointer } from "../../src/instructions.bv";
+import { FieldSpec, Layout, layout } from "../../src/layout.bv";
+import {
+    AddressSpace, LoadedValue, StoreResult, WatchpointSubscription, load, map, newAddressSpace, ramRegion, store
+} from "../../src/memory.bv";
+import { Body, Document, Instruction } from "../../src/program.bv";
+import { closureMap } from "./lesson.bv";
+
+struct CrowdInspection {
+    guestId: Int;
+    status: String;
+    beforePosition: Int;
+    afterPosition: Int;
+    blocked: Bool;
+    breakpointHit: Bool;
+    watchHit: Bool;
+    valid: Bool;
+};
+
+// The first guest's tile is mirrored into a stable byte for this teaching
+// fixture. The simulation owns the authoritative guest state.
+const GUEST_POSITION: Int = 4096;
+
+// The real crowd tick supplies the fixture flag. JNZ then selects the
+// blocked arm where the source breakpoint is set, before that arm executes.
+defn probeInstruction(id: String, kind: Int, symbol: String) -> Instruction {
+    let rhs: Int = match kind { 14 => 1, _ => 0 };
+    term Instruction {
+        id: id, kind: kind, dst: 0, lhs: 0, rhs: rhs, literal: 0,
+        overrideMask: 0, symbol: symbol, authored: "",
+    };
+};
+
+defn crowdProbe(blocked: Bool) -> DebugResult {
+    let body: Body = Body {
+        id: "1", kind: "entry", name: "inspect_guest", instructions: [
+            probeInstruction("2", 14, "4"), probeInstruction("3", 12, "6"),
+            probeInstruction("4", 11, "blocked"), probeInstruction("5", 1, ""),
+            probeInstruction("6", 11, "done")
+        ],
+    };
+    let document: Document = Document {
+        revision: 1, nextId: 7, entryBodyId: "1", bodies: [body], definitions: [],
+    };
+    let flag: Int = match blocked { true => 1, false => 0 };
+    let fixture: Fixture = Fixture { r0: flag, r1: 0, width: 32, signedness: 1 };
+    let session: Session = prepare(document, fixture, starterLimits());
+    let breakpoints: List<Breakpoint> = [Breakpoint { instructionId: "5" }];
+    term resume(session, breakpoints, DebugLimits { maxUnits: 8, maxEvents: 8 });
+};
+
+defn positionStore(space: AddressSpace, nextPosition: Int) -> MemoryWatchResult {
+    let fields: List<FieldSpec> = [FieldSpec { name: "position", width: 1, alignment: 1 }];
+    let raw: Layout = unwrap(layout(fields, "natural", 0));
+    let session: MemorySession = makeMemorySession(0, space, raw, "guest", 1, nextPosition, GUEST_POSITION);
+    let instruction: MemoryInstruction = MemoryInstruction {
+        id: "guest-step", blockId: "guest-step", op: "store.u8", register: 0,
+        address: AddressExpression {
+            blockId: "guest-step", form: 0, baseReg: 1, indexReg: -1, indexImmediate: 0, scale: 1,
+            displacement: 0, layoutTypeId: "", fieldName: "", count: 0,
+        },
+    };
+    let pointer: Pointer = Pointer {
+        id: "", regionId: "", base: 0, regionStart: 0, regionLength: 0,
+        layoutTypeId: "", layoutGeneration: 0, stride: 0, count: 0,
+    };
+    let watches: List<WatchpointSubscription> = [WatchpointSubscription {
+        id: "guest-1-position", address: GUEST_POSITION, length: 1, kind: "write", enabled: true,
+    }];
+    term executeMemoryWatched(session, instruction, pointer, watches);
+};
+
+defn routeInspection(pathChange: Int) -> CrowdInspection {
+    let terrain: CrowdMap = changePath(closureMap(), pathChange, true);
+    let start: CrowdWorld = crowdFixture(terrain);
+    let tick: CrowdDelta = advanceCrowd(start, 0, 2);
+    let prior: CrowdGuest = start.guests[0];
+    let guest: CrowdGuest = tick.world.guests[0];
+    let blocked: Bool = guest.status == "blocked";
+    let debug: DebugResult = crowdProbe(blocked);
+    let breakpoint: Bool = debug.stop == "breakpoint" && debug.hitId == "5";
+    let mapped: AddressSpace = unwrap(map(
+        newAddressSpace("crowd-teaching", 16), ramRegion("guests", "Guest tile bytes", GUEST_POSITION, 4)
+    ));
+    let seeded: StoreResult = unwrap(store(mapped, GUEST_POSITION, [prior.position]));
+    let old: LoadedValue = unwrap(load(seeded.space, GUEST_POSITION, 1, 0));
+    let mirror: AddressSpace = seeded.space;
+    let watch: Bool = false;
+    let stopped: Bool = debug.stop == "halted" || breakpoint;
+    let valid: Bool = tick.fault == "" && stopped && breakpoint == blocked;
+    when guest.position != old.value {
+        let write: MemoryWatchResult = positionStore(mirror, guest.position);
+        watch = write.ok && write.stop == "watchpoint" && write.pauseCount == 1
+            && write.hitIds::Length == 1 && write.hitIds[0] == "guest-1-position"
+            && write.access.delta.beforeBytes[0] == old.value && write.access.delta.afterBytes[0] == guest.position;
+        mirror = write.session.space;
+        valid = valid && watch && !blocked;
+    };
+    let current: LoadedValue = unwrap(load(mirror, GUEST_POSITION, 1, 0));
+    term CrowdInspection {
+        guestId: guest.id, status: guest.status, beforePosition: old.value, afterPosition: current.value,
+        blocked: blocked, breakpointHit: breakpoint, watchHit: watch, valid: valid && current.value == guest.position,
+    };
+};
+
+defn routeInspectionText(inspection: CrowdInspection) -> String {
+    when !inspection.valid { term "Could not verify the guest debugger trace."; };
+    let guest: String = "Guest " + to_string(inspection.guestId) + " · " + inspection.status;
+    when inspection.breakpointHit {
+        term guest + " at tile " + to_string(inspection.afterPosition) + " · position watch: unchanged";
+    };
+    when inspection.watchHit {
+        term guest + " · position watch: " + to_string(inspection.beforePosition)
+            + " → " + to_string(inspection.afterPosition);
+    };
+    term guest;
+};

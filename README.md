@@ -29,7 +29,7 @@ Academy uses the same typed `Document`, editor commands, source emitter and exec
 | 07 | Pixel editor: light the runway | Paint the second row in teal | preserve transparent pixels and replay the image |
 | 08 | Arcade project: grid catch | Catch the moving target | catch within four ticks and replay at 30 and 60 FPS |
 | 09 | World editor: first ride | Build a path and a connected ride | preserve footprint and credits, replay construction |
-| 10 | Crowd project: reopen the route | Inspect a blocked guest and repair the route | board both guests within capacity and replay arrival order |
+| 10 | Crowd project: reopen the route | Hit the blocked-route breakpoint and watch the guest position after repair | board both guests within capacity and replay arrival order |
 | 11 | Save project: recover the park | Build a path and download a world checkpoint | damage the latest generation, then recover and compare replay state |
 
 Every check shows the current stars and best score. The first star requires every correctness fixture to pass; the second and third require correctness plus the job's remaining criteria. The first failing fixture shows its input, expected effect and actual effect. Two stars unlock the next stage, so a perfect score is not required to proceed and older jobs remain worth revisiting.
@@ -337,15 +337,30 @@ and rejects live-flag incompatibilities before execution.
 node tools/native/x86-run.cjs --allow-local-x86-64 /path/to/brievc
 ```
 
-Developer’s **Profiler** maps a recorded teaching sample to call sites and
-instruction ranges. The display includes merged and unknown samples. Timing
-values come from the fixture. The comparison gate rejects a candidate at the
-first checkpoint, ledger or pixel difference before exposing paired timings.
+Developer’s **Profiler** maps a teaching sample to call sites and instruction
+ranges, including merged and unknown samples. The local Linux x86-64 fixture
+also captures real retired-instruction samples from a fixed static binary,
+verifies its executable ranges, and calls the same Briev attribution model.
+Its timing repetitions run separately with sampling off. It requires a Linux
+host with access to hardware performance counters.
+
+```sh
+BRIEVC=/path/to/brievc node tools/native/x86-profiler.cjs --allow-local-x86-64
+```
+
+The report includes the executable, map and input digests, machine identity,
+unknown sample counts, median and p95. The comparison gate rejects a candidate
+at the first checkpoint, ledger or pixel difference before exposing timings.
+The fixed SSE2 sprite benchmark compares scalar, interleaved SSE2 and planar
+SSE2 output against six replay checkpoints before timing. Its measurements
+cover the pre-expanded binary-alpha kernel and include padded rows and clipped
+tails.
 
 The [bootloader lesson](lessons/boot/README.md) builds a separate RV64 second
 stage and checks the actual QEMU execution trace. The
-[save recovery lesson](lessons/saves/README.md) uses bounded v1 world exports
-with an earlier generation and a reproducible next tick.
+[save recovery lesson](lessons/saves/README.md) uses a staged two-generation
+cabinet, runtime snapshots, and a reproducible next tick. It can migrate
+legacy v1 world exports by replaying their saved construction and crowd inputs.
 
 ## Verification
 

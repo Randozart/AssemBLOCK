@@ -3,7 +3,8 @@ import { CrowdMap } from "../lib/guests/routes.bv";
 import { CrowdDelta, CrowdGuest, CrowdWorld, advanceCrowd, crowdFixture } from "../lib/rides/crowd.bv";
 import { WorldArchive, saveWorld } from "../lib/storage/world-save.bv";
 import {
-    RecoveryResult, SaveGenerations, recoveryAsset, recoveryExport, recoveryFixture, recoverySummary
+    RecoveryResult, SaveGenerations, decodeRecoveryPair, encodeRecoveryPair, recoveryAsset, recoveryExport,
+    recoveryExportRuntime, recoveryFixture, recoverySummary, stageRecoveryWorld
 } from "../lessons/saves/lesson.bv";
 
 defn recoveryMap() -> CrowdMap {
@@ -62,4 +63,17 @@ test recovery_lesson_exports_the_built_park_and_reports_invalid_tiles {
     expect unwrap(recoverySummary("damaged", earlier)) == "1:10:51626:1,2";
     expect unwrap_err(recoveryExport(0, 3)) == "path-required";
     expect unwrap_err(recoveryExport(7, 3)) == "footprint-conflict";
+};
+
+test recovery_pair_roundtrips_legacy_and_v2_without_overwriting_the_previous_checkpoint {
+    let legacy: String = unwrap(recoveryExport(1, 1));
+    let candidate: String = unwrap(recoveryExportRuntime(2, 2));
+    let next: String = unwrap(stageRecoveryWorld(candidate, legacy, ""));
+    expect next == candidate;
+    let encoded: String = encodeRecoveryPair(SaveGenerations { current: next, previous: legacy });
+    let pair: SaveGenerations = unwrap(decodeRecoveryPair(encoded));
+    expect pair.current == next && pair.previous == legacy;
+    expect unwrap(recoverySummary(pair.current, pair.previous)) == "2:10:51626:1,2";
+    expect unwrap_err(stageRecoveryWorld(next, pair.current, pair.previous)) == "world-generation-conflict";
+    expect unwrap_err(decodeRecoveryPair("broken\nextra\nrecords")) == "invalid-world-save-pair";
 };

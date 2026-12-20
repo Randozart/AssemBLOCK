@@ -1,8 +1,18 @@
 import { unwrap, unwrap_err } from "std/result";
 import { ProjectAsset } from "../src/project.bv";
-import { CrowdMap } from "../lib/guests/routes.bv";
-import { CrowdDelta, CrowdWorld, advanceCrowd, crowdFixture } from "../lib/rides/crowd.bv";
-import { LoadedWorld, WorldArchive, loadWorld, recoverWorld, saveWorld } from "../lib/storage/world-save.bv";
+import { StorageState, storageEmpty, storageGet, storageSet, storageTotal } from "../src/storage.bv";
+import { machineNextRandom } from "../src/machine.bv";
+import { GenerationHandle } from "../lib/collections/pool.bv";
+import { SimulationQueue } from "../lib/collections/queues.bv";
+import { CrowdMap, changePath } from "../lib/guests/routes.bv";
+import { CrowdDelta, CrowdGuest, CrowdWorld, advanceCrowd, crowdFixture } from "../lib/rides/crowd.bv";
+import {
+    LoadedWorld, WorldArchive, loadWorld, migrateWorld, recoverWorld, saveWorld, saveWorldRuntime
+} from "../lib/storage/world-save.bv";
+import {
+    WorldSavePair, WorldStorageCommit, commitWorld, encodeWorldSavePair, publishedWorldPair, reopenWorld,
+    stagedWorldKey, storedWorldKey
+} from "../lib/storage/world-store.bv";
 
 defn fixtureAsset() -> ProjectAsset {
     term ProjectAsset {
@@ -40,7 +50,7 @@ test corrupt_or_future_generation_recovers_last_good_and_missing_asset_is_named 
     let earlier: String = unwrap(saveWorld(fixtureArchive(1), 1));
     let recovered: LoadedWorld = unwrap(recoverWorld("corrupt", earlier, [fixtureAsset()]));
     expect recovered.archive.generation == 1;
-    let future: String = "[2,2,\"\",0,1,[true,true,true,true,true,true,true,true],[]]";
+    let future: String = "[3,2,\"\",0,1,[true,true,true,true,true,true,true,true],[]]";
     expect unwrap_err(loadWorld(future, [])) == "unsupported-world-version";
     expect unwrap(recoverWorld(future, earlier, [fixtureAsset()])).archive.generation == 1;
     expect unwrap_err(loadWorld(earlier, [])) == "missing-world-asset: sprites/car.rgba";
@@ -90,6 +100,106 @@ test recovery_preserves_the_specific_failure_when_neither_generation_loads {
     expect unwrap_err(recoverWorld(good, "", [])) == missing;
     expect unwrap_err(recoverWorld(good, "broken", [])) == missing;
     expect unwrap_err(recoverWorld("broken", good, [])) == missing;
-    let future: String = "[2,2,\"\",0,1,[true,true,true,true,true,true,true,true],[]]";
+    let future: String = "[3,2,\"\",0,1,[true,true,true,true,true,true,true,true],[]]";
     expect unwrap_err(recoverWorld(future, "broken", [])) == "unsupported-world-version";
+};
+
+defn runtimeFixture(generation: Int) -> LoadedWorld {
+    let legacy: String = unwrap(saveWorld(fixtureArchive(generation), 1));
+    term unwrap(loadWorld(legacy, [fixtureAsset()]));
+};
+
+test legacy_migration_is_canonical_and_preserves_simulation {
+    let legacy: String = unwrap(saveWorld(fixtureArchive(1), 1));
+    let migrated: String = unwrap(migrateWorld(legacy, [fixtureAsset()]));
+    expect migrated[0:3] == "[2,";
+    expect unwrap(migrateWorld(migrated, [fixtureAsset()])) == migrated;
+    let world: LoadedWorld = unwrap(loadWorld(migrated, [fixtureAsset()]));
+    expect world.archive.tick == 3 && world.archive.seed == 77 && world.terrain.balance == 10;
+    expect world.crowd.guests[0].status == "riding" && world.crowd.guests[1].position == 2;
+};
+
+test resumed_v2_world_keeps_changed_terrain_guest_state_fifo_handles_and_rng {
+    let original: LoadedWorld = runtimeFixture(2);
+    let crowd: CrowdWorld = original.crowd;
+    // Capture a supported state with a pending ride admission, whose IDs and
+    // queue membership are distinct from those of the legacy seeded fixture.
+    let queue: SimulationQueue = SimulationQueue {
+        capacity: 4, ids: [GenerationHandle { slot: 1, generation: 1 }, GenerationHandle { slot: 0, generation: 1 }],
+    };
+    let liveMap: CrowdMap = changePath(crowd.map, 5, true);
+    let live: CrowdWorld = CrowdWorld {
+        map: liveMap, cursor: 1, goal: crowd.goal, rideCapacity: 1, tick: 40, queue: queue,
+        guests: [CrowdGuest { id: 44, position: 3, need: 2, status: "queued" },
+            CrowdGuest { id: 12, position: 3, need: 4, status: "queued" }], arrivals: [12, 44],
+    };
+    let source: WorldArchive = original.archive;
+    let archive: WorldArchive = WorldArchive {
+        generation: source.generation, construction: source.construction, tick: source.tick,
+        seed: machineNextRandom(source.seed), paths: source.paths, assets: source.assets,
+    };
+    let checkpoint: LoadedWorld = LoadedWorld { archive: archive, terrain: original.terrain, crowd: live };
+    let bytes: String = unwrap(saveWorldRuntime(checkpoint));
+    let reopened: LoadedWorld = unwrap(loadWorld(bytes, [fixtureAsset()]));
+    let reopenedCrowd: CrowdWorld = reopened.crowd;
+    let handles: List<GenerationHandle> = reopenedCrowd.queue.ids;
+    expect reopened.archive.tick == 40 && reopenedCrowd.cursor == 1 && reopenedCrowd.map.openCells[5];
+    expect handles::Length == 2 && handles[0].slot == 1 && handles[0].generation == 1 && handles[1].slot == 0;
+    expect reopenedCrowd.guests[1].id == 12 && reopenedCrowd.guests[1].need == 4;
+    expect reopened.terrain.balance == 10;
+    expect machineNextRandom(reopened.archive.seed) == machineNextRandom(archive.seed);
+    let continued: CrowdDelta = advanceCrowd(live, live.tick, 2);
+    let resumed: CrowdDelta = advanceCrowd(reopenedCrowd, reopenedCrowd.tick, 2);
+    expect resumed.fault == "" && resumed.world.tick == continued.world.tick && resumed.boarded == continued.boarded;
+    expect resumed.world.guests[1].status == "riding" && resumed.world.guests[0].status == "queued";
+    let resumedState: LoadedWorld = LoadedWorld {
+        archive: reopened.archive, terrain: reopened.terrain, crowd: resumed.world,
+    };
+    let continuousState: LoadedWorld = LoadedWorld {
+        archive: archive, terrain: original.terrain, crowd: continued.world,
+    };
+    expect unwrap(saveWorldRuntime(resumedState)) == unwrap(saveWorldRuntime(continuousState));
+};
+
+test durable_commit_recovers_previous_and_rejects_stale_or_failed_publication {
+    let assets: List<ProjectAsset> = [fixtureAsset()];
+    let first: WorldStorageCommit = WorldStorageCommit {
+        id: "park", expectedGeneration: 0, world: runtimeFixture(1), assets: assets,
+    };
+    let second: WorldStorageCommit = WorldStorageCommit {
+        id: "park", expectedGeneration: 1, world: runtimeFixture(2), assets: assets,
+    };
+    let head: StorageState = unwrap(commitWorld(storageEmpty(), first));
+    let committed: StorageState = unwrap(commitWorld(head, second));
+    expect unwrap(reopenWorld(committed, "park", assets)).archive.generation == 2;
+    expect storageGet(committed, stagedWorldKey("park"), "missing") == "missing";
+    expect unwrap_err(commitWorld(committed, second)) == "world-generation-conflict";
+    let pair: WorldSavePair = unwrap(publishedWorldPair(committed, "park"));
+    let corrupted: String = encodeWorldSavePair(WorldSavePair { current: "damaged", previous: pair.previous });
+    let broken: StorageState = unwrap(storageSet(committed, storedWorldKey("park"), corrupted));
+    expect unwrap(reopenWorld(broken, "park", assets)).archive.generation == 1;
+    expect unwrap(reopenWorld(unwrap(commitWorld(broken, second)), "park", assets)).archive.generation == 2;
+    let denied: StorageState = StorageState { entries: head.entries, quotaBytes: head.quotaBytes, denied: true };
+    expect unwrap_err(commitWorld(denied, second)) == "storage-denied";
+    let quota: StorageState = StorageState {
+        entries: head.entries, quotaBytes: storageTotal(head.entries), denied: false,
+    };
+    expect unwrap_err(commitWorld(quota, second)) == "quota-exceeded";
+    let nextBytes: String = unwrap(saveWorldRuntime(second.world));
+    let stageOnlyQuota: Int = storageTotal(head.entries) + stagedWorldKey("park")::Length + nextBytes::Length;
+    let canStage: StorageState = StorageState { entries: head.entries, quotaBytes: stageOnlyQuota, denied: false };
+    expect unwrap(commitWorld(canStage, second)).quotaBytes == stageOnlyQuota;
+    expect unwrap(reopenWorld(quota, "park", assets)).archive.generation == 1;
+};
+
+test malformed_runtime_ledger_and_stale_queue_handle_are_rejected {
+    let prefix: String = "[2,1,\"\",3,77,[true,true,true,true,true,false,true,true],[],[";
+    let guests: String = "[[1,3,7,\"queued\"],[2,2,7,\"walking\"]]";
+    let runtime: String = "4,2,3,1,0,2," + guests + ",";
+    let incorrectBalance: String = prefix + "41," + runtime + "[[0,1]],[1]]]";
+    let staleHandle: String = prefix + "42," + runtime + "[[0,2]],[1]]]";
+    let wrongGuest: String = prefix + "42," + runtime + "[[1,1]],[1]]]";
+    expect unwrap_err(loadWorld(incorrectBalance, [])) == "invalid-world-ledger";
+    expect unwrap_err(loadWorld(staleHandle, [])) == "invalid-world-runtime";
+    expect unwrap_err(loadWorld(wrongGuest, [])) == "invalid-world-runtime";
 };

@@ -23,6 +23,8 @@ const PROFILE_IDS = [
     'x86_64-gcc',
     'x86_64-objdump',
     'x86_64-run',
+    'x86_64-profile-link',
+    'x86_64-profile-capture',
 ];
 const HOST_SECRET_PATH = worker.HOST_SECRET_CANARY;
 const ESCAPE_PATH = worker.ESCAPE_CANARY;

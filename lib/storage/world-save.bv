@@ -2,6 +2,8 @@ import { Result } from "std/result";
 import { json_parse, json_stringify, JsonValue } from "std/json.bv";
 import { ProjectAsset, hasString, isLowerHex64, isNonNegativeDecimal, safeAssetPath } from "../../src/project.bv";
 import { TerrainWorld } from "../world/construction.bv";
+import { RuntimeClock, WorldRuntime, decodeWorldRuntime, encodeWorldRuntime, worldRuntimeValid }
+    from "./world-runtime.bv";
 import { CrowdMap } from "../guests/routes.bv";
 import { CrowdDelta, CrowdWorld, advanceCrowd, crowdFixture } from "../rides/crowd.bv";
 import { worldRecord, worldRestore } from "../../lessons/world/lesson.bv";
@@ -66,17 +68,14 @@ defn worldValues(value: JsonValue) -> Result<List<JsonValue>, String> {
     term match value { Array(items) => Ok(items), _ => Err("invalid-world-array") };
 };
 
-defn worldArchiveValid(archive: WorldArchive) -> Bool {
+defn worldArchiveValid(archive: WorldArchive, maxTick: Int) -> Bool {
     let terrain: TerrainWorld = worldRestore(archive.construction);
-    let paths: List<Bool> = archive.paths;
-    term archive.generation >= 1 && archive.generation <= 1000000 && archive.tick >= 0 && archive.tick <= 24
+    term archive.generation >= 1 && archive.generation <= 1000000 && archive.tick >= 0 && archive.tick <= maxTick
         && archive.seed >= 0 && archive.seed <= 65535 && archive.construction::Length <= 24
-        && worldRecord(terrain, false) == archive.construction && paths::Length == 8;
+        && worldRecord(terrain, false) == archive.construction;
 };
 
-defn saveWorld(archive: WorldArchive, version: Int) -> Result<String, String> {
-    when version != 1 { term Err("unsupported-world-version"); };
-    when !worldArchiveValid(archive) { term Err("invalid-world-state"); };
+defn encodeWorldArchive(archive: WorldArchive, version: Int, runtime: JsonValue) -> Result<String, String> {
     let prior: List<ProjectAsset> = archive.assets;
     let fault: String = worldAssetListFault(prior);
     when fault != "" { term Err(fault); };
@@ -87,15 +86,40 @@ defn saveWorld(archive: WorldArchive, version: Int) -> Result<String, String> {
     let paths: List<JsonValue> = [];
     let open: List<Bool> = archive.paths;
     foreach value in open { paths <- BoolVal(value); };
-    let payload: JsonValue = Array([
+    let fields: List<JsonValue> = [
         IntVal(version), IntVal(archive.generation), StrVal(archive.construction),
         IntVal(archive.tick), IntVal(archive.seed), Array(paths), Array(assets)
-    ]);
+    ];
+    when version == 2 { fields <- runtime; };
+    let payload: JsonValue = Array(fields);
     let bytes: String = match json_stringify(payload) {
         Ok(value) => value, Err(error) => { term Err(error); },
     };
     when bytes::Length > WORLD_SAVE_BYTE_LIMIT { term Err("world-save-limit"); };
     term Ok(bytes);
+};
+
+defn saveWorld(archive: WorldArchive, version: Int) -> Result<String, String> {
+    when version != 1 { term Err("unsupported-world-version"); };
+    when !worldArchiveValid(archive, 24) || archive.paths::Length != 8 { term Err("invalid-world-state"); };
+    term encodeWorldArchive(archive, version, Null());
+};
+
+// The current map and tick come from the simulation. The construction log is
+// retained as a complete ledger for rebuilding terrain, IDs and credit use.
+defn saveWorldRuntime(world: LoadedWorld) -> Result<String, String> {
+    let source: WorldArchive = world.archive;
+    let crowd: CrowdWorld = world.crowd;
+    let archive: WorldArchive = WorldArchive {
+        generation: source.generation, construction: worldRecord(world.terrain, false),
+        tick: crowd.tick, seed: source.seed, paths: crowd.map.openCells, assets: source.assets,
+    };
+    let terrain: TerrainWorld = worldRestore(archive.construction);
+    let runtime: WorldRuntime = WorldRuntime { balance: world.terrain.balance, crowd: crowd };
+    when terrain.balance != runtime.balance || !worldArchiveValid(archive, 1000000) || !worldRuntimeValid(runtime) {
+        term Err("invalid-world-runtime");
+    };
+    term encodeWorldArchive(archive, 2, encodeWorldRuntime(runtime));
 };
 
 defn worldDecodeAsset(value: JsonValue) -> Result<ProjectAsset, String> {
@@ -111,7 +135,7 @@ defn worldDecodeAsset(value: JsonValue) -> Result<ProjectAsset, String> {
 
 defn worldDecodePaths(value: JsonValue) -> Result<List<Bool>, String> {
     let paths: List<JsonValue> = match worldValues(value) { Ok(v) => v, Err(e) => { term Err(e); } };
-    when paths::Length != 8 { term Err("invalid-world-paths"); };
+    when paths::Length == 0 || paths::Length > 256 { term Err("invalid-world-paths"); };
     let flags: List<Bool> = [];
     foreach path in paths {
         let open: Bool = match worldBoolean(path) { Ok(v) => v, Err(e) => { term Err(e); } };
@@ -140,9 +164,10 @@ defn loadWorld(bytes: String, available: List<ProjectAsset>) -> Result<LoadedWor
     when bytes::Length > WORLD_SAVE_BYTE_LIMIT { term Err("world-save-limit"); };
     let root: JsonValue = match json_parse(bytes) { Ok(v) => v, Err(_) => { term Err("invalid-world-json"); } };
     let fields: List<JsonValue> = match worldValues(root) { Ok(v) => v, Err(e) => { term Err(e); } };
-    when fields::Length != 7 { term Err("invalid-world-shape"); };
+    when fields::Length == 0 { term Err("invalid-world-shape"); };
     let version: Int = match worldSignedInt(fields[0]) { Ok(v) => v, Err(e) => { term Err(e); } };
-    when version != 1 { term Err("unsupported-world-version"); };
+    when version != 1 && version != 2 { term Err("unsupported-world-version"); };
+    when fields::Length != version + 6 { term Err("invalid-world-shape"); };
     let generation: Int = match worldSignedInt(fields[1]) { Ok(v) => v, Err(e) => { term Err(e); } };
     let construction: String = match worldString(fields[2]) { Ok(v) => v, Err(e) => { term Err(e); } };
     let tick: Int = match worldSignedInt(fields[3]) { Ok(v) => v, Err(e) => { term Err(e); } };
@@ -154,8 +179,17 @@ defn loadWorld(bytes: String, available: List<ProjectAsset>) -> Result<LoadedWor
     let archive: WorldArchive = WorldArchive {
         generation: generation, construction: construction, tick: tick, seed: seed, paths: paths, assets: assets,
     };
-    when !worldArchiveValid(archive) { term Err("invalid-world-state"); };
+    let maxTick: Int = match version { 1 => 24, _ => 1000000 };
+    when !worldArchiveValid(archive, maxTick) { term Err("invalid-world-state"); };
     let terrain: TerrainWorld = worldRestore(construction);
+    when version == 2 {
+        let runtime: WorldRuntime = match decodeWorldRuntime(fields[7], RuntimeClock { tick: tick, paths: paths }) {
+            Ok(value) => value, Err(fault) => { term Err(fault); },
+        };
+        when runtime.balance != terrain.balance { term Err("invalid-world-ledger"); };
+        term Ok(LoadedWorld { archive: archive, terrain: terrain, crowd: runtime.crowd });
+    };
+    when paths::Length != 8 { term Err("invalid-world-paths"); };
     let crowd: CrowdWorld = crowdFixture(CrowdMap { width: 4, height: 2, openCells: paths });
     foreach i in 0..tick {
         let delta: CrowdDelta = advanceCrowd(crowd, i, 2);
@@ -163,6 +197,12 @@ defn loadWorld(bytes: String, available: List<ProjectAsset>) -> Result<LoadedWor
         crowd = delta.world;
     };
     term Ok(LoadedWorld { archive: archive, terrain: terrain, crowd: crowd });
+};
+
+// Legacy archives are replayed once into the same validated runtime model.
+defn migrateWorld(bytes: String, assets: List<ProjectAsset>) -> Result<String, String> {
+    let world: LoadedWorld = match loadWorld(bytes, assets) { Ok(v) => v, Err(e) => { term Err(e); } };
+    term saveWorldRuntime(world);
 };
 
 defn recoverWorld(current: String, previous: String, assets: List<ProjectAsset>) -> Result<LoadedWorld, String> {

@@ -193,6 +193,15 @@ defn trustedToolProfiles() -> List<TrustedToolProfile> {
         purpose: "Run the trusted x86-64 sum artifact locally",
         acceptsInput: false,
     };
+    profiles <- TrustedToolProfile {
+        id: "x86_64-profile-link", tool: "x86_64-linux-gnu-gcc",
+        purpose: "Assemble and link the fixed profiling fixture", acceptsInput: false,
+    };
+    profiles <- TrustedToolProfile {
+        id: "x86_64-profile-capture", tool: "python3",
+        purpose: "Capture user-mode instruction samples and separate timings for the fixed fixture",
+        acceptsInput: false,
+    };
     term profiles;
 };
 
@@ -213,6 +222,8 @@ defn runnerKnownProfileId(id: String) -> Bool {
         "x86_64-gcc" => true,
         "x86_64-objdump" => true,
         "x86_64-run" => true,
+        "x86_64-profile-link" => true,
+        "x86_64-profile-capture" => true,
         _ => false,
     };
 };

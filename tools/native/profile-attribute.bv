@@ -1,0 +1,165 @@
+import { Result } from "std/result";
+import { arg } from "std/cli";
+import { read_file } from "std/os/fs.bv";
+import { print_str } from "std/cast_lanes";
+import { to_string } from "std/string";
+import { JsonValue, json_parse } from "std/json.bv";
+import {
+    ProfileAttribution, ProfileBuildMap, ProfileCapture, ProfileCost, ProfileIdentity, ProfileNode,
+    ProfileRange, ProfileSample, ProfileTiming, attribute
+} from "../../src/profiler.bv";
+
+defn profileText(value: JsonValue) -> Result<String, String> {
+    term match value { StrVal(text) => Ok(text), _ => Err("invalid-profile-text") };
+};
+
+defn profileNumber(value: JsonValue) -> Result<Int, String> {
+    term match value { IntVal(number) => Ok(number), _ => Err("invalid-profile-number") };
+};
+
+defn profileArray(value: JsonValue) -> Result<List<JsonValue>, String> {
+    term match value { Array(items) => Ok(items), _ => Err("invalid-profile-array") };
+};
+
+defn profileTextAt(values: List<JsonValue>, index: Int) -> String {
+    term match profileText(values[index]) { Ok(text) => text, Err(_) => "" };
+};
+
+defn profileNumberAt(values: List<JsonValue>, index: Int) -> Int {
+    term match profileNumber(values[index]) { Ok(number) => number, Err(_) => -1 };
+};
+
+defn decodeProfileIdentity(value: JsonValue) -> Result<ProfileIdentity, String> {
+    let fields: List<JsonValue> = match profileArray(value) {
+        Ok(items) => items, Err(fault) => { term Err(fault); },
+    };
+    when fields::Length != 8 { term Err("invalid-profile-identity"); };
+    term Ok(ProfileIdentity {
+        revision: profileNumberAt(fields, 0), artifactDigest: profileTextAt(fields, 1),
+        mapDigest: profileTextAt(fields, 2), inputDigest: profileTextAt(fields, 3),
+        machine: profileTextAt(fields, 4), clock: profileTextAt(fields, 5), target: profileTextAt(fields, 6),
+        locationKind: profileTextAt(fields, 7),
+    });
+};
+
+defn decodeProfileNodes(value: JsonValue) -> Result<List<ProfileNode>, String> {
+    let records: List<JsonValue> = match profileArray(value) {
+        Ok(items) => items, Err(fault) => { term Err(fault); },
+    };
+    when records::Length > 1024 { term Err("too-many-profile-nodes"); };
+    let nodes: List<ProfileNode> = [];
+    foreach record in records {
+        let fields: List<JsonValue> = match profileArray(record) {
+            Ok(items) => items, Err(fault) => { term Err(fault); },
+        };
+        when fields::Length != 4 { term Err("invalid-profile-node"); };
+        let ids: List<JsonValue> = match profileArray(fields[3]) {
+            Ok(items) => items, Err(fault) => { term Err(fault); },
+        };
+        when ids::Length > 16 { term Err("invalid-profile-instruction-ids"); };
+        let names: List<String> = [];
+        foreach id in ids {
+            let name: String = match profileText(id) {
+                Ok(text) => text, Err(fault) => { term Err(fault); },
+            };
+            names <- name;
+        };
+        let scope: ProfileNode = ProfileNode {
+            label: profileTextAt(fields, 0), parent: profileNumberAt(fields, 1),
+            level: profileNumberAt(fields, 2), instructionIds: names,
+        };
+        nodes <- scope;
+    };
+    term Ok(nodes);
+};
+
+defn decodeProfileRanges(value: JsonValue) -> Result<List<ProfileRange>, String> {
+    let records: List<JsonValue> = match profileArray(value) {
+        Ok(items) => items, Err(fault) => { term Err(fault); },
+    };
+    when records::Length > 1024 { term Err("too-many-profile-ranges"); };
+    let ranges: List<ProfileRange> = [];
+    foreach record in records {
+        let fields: List<JsonValue> = match profileArray(record) {
+            Ok(items) => items, Err(fault) => { term Err(fault); },
+        };
+        when fields::Length != 3 { term Err("invalid-profile-range"); };
+        ranges <- ProfileRange {
+            start: profileNumberAt(fields, 0), end: profileNumberAt(fields, 1), scope: profileNumberAt(fields, 2),
+        };
+    };
+    term Ok(ranges);
+};
+
+defn decodeNativeCapture(identity: ProfileIdentity, fields: List<JsonValue>) -> Result<ProfileCapture, String> {
+    let raw: List<JsonValue> = match profileArray(fields[0]) {
+        Ok(items) => items, Err(fault) => { term Err(fault); },
+    };
+    let durations: List<JsonValue> = match profileArray(fields[2]) {
+        Ok(items) => items, Err(fault) => { term Err(fault); },
+    };
+    when raw::Length > 4096 || durations::Length > 128 { term Err("invalid-capture-size"); };
+    let samples: List<ProfileSample> = [];
+    foreach index in 0..raw::Length {
+        samples <- ProfileSample { location: profileNumberAt(raw, index), weight: 1 };
+    };
+    let timings: List<Int> = [];
+    foreach index in 0..durations::Length {
+        timings <- profileNumberAt(durations, index);
+    };
+    term Ok(ProfileCapture {
+        identity: identity, samples: samples, warmup: profileNumberAt(fields, 1), durations: timings,
+    });
+};
+
+defn attributeNativeData(text: String) -> Result<ProfileAttribution, String> {
+    when text::Length > 65536 { term Err("profile-transfer-too-large"); };
+    let json: JsonValue = match json_parse(text) { Ok(value) => value, Err(fault) => { term Err(fault); } };
+    let fields: List<JsonValue> = match profileArray(json) {
+        Ok(items) => items, Err(fault) => { term Err(fault); },
+    };
+    when fields::Length != 7 { term Err("invalid-profile-transfer"); };
+    let identity: ProfileIdentity = match decodeProfileIdentity(fields[3]) {
+        Ok(value) => value, Err(fault) => { term Err(fault); },
+    };
+    let capture: ProfileCapture = match decodeNativeCapture(identity, fields) {
+        Ok(value) => value, Err(fault) => { term Err(fault); },
+    };
+    let mapIdentity: ProfileIdentity = match decodeProfileIdentity(fields[4]) {
+        Ok(value) => value, Err(fault) => { term Err(fault); },
+    };
+    let nodes: List<ProfileNode> = match decodeProfileNodes(fields[5]) {
+        Ok(value) => value, Err(fault) => { term Err(fault); },
+    };
+    let ranges: List<ProfileRange> = match decodeProfileRanges(fields[6]) {
+        Ok(value) => value, Err(fault) => { term Err(fault); },
+    };
+    term attribute(capture, ProfileBuildMap { identity: mapIdentity, nodes: nodes, ranges: ranges });
+};
+
+defn printNativeAttribution(report: ProfileAttribution) -> Int {
+    let timing: ProfileTiming = report.timing;
+    let response: String = "ok " + to_string(report.samples) + " " + to_string(report.unknownSamples)
+        + " " + to_string(report.totalWeight) + " " + to_string(report.unknownWeight)
+        + " " + to_string(timing.warmup) + " " + to_string(timing.repetitions)
+        + " " + to_string(timing.medianLower) + " " + to_string(timing.medianUpper) + " " + to_string(timing.p95);
+    print_str(response + "\n");
+    let rows: List<ProfileCost> = report.costs;
+    foreach row in rows {
+        print_str(to_string(row.inclusive) + " " + to_string(row.exclusive) + "\n");
+    };
+    term 0;
+};
+
+node profileEntry [beginprogram][true] {
+    match read_file(arg(1)) {
+        Ok(record) => {
+            match attributeNativeData(record) {
+                Ok(report) => { printNativeAttribution(report); },
+                Err(fault) => { print_str("error " + fault + "\n"); },
+            };
+        },
+        Err(_) => { print_str("error profile-transfer-unreadable\n"); },
+    };
+    endprogram;
+};

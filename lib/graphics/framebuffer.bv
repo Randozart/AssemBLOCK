@@ -246,3 +246,54 @@ defn present(surface: MachineSession) -> Result<Int, String> {
     };
     term Ok(hash);
 };
+
+// A binary-alpha palette needs neither source-over arithmetic nor a per-pixel
+// drawing primitive dispatch. Valid indexed sprites with other palettes retain
+// the shared reference path, including its rounding behavior.
+defn indexedPaletteBinary(palette: List<PixelColor>) -> Bool {
+    foreach color in palette {
+        when color.alpha != 0 && color.alpha != 255 { term false; };
+    };
+    term true;
+};
+
+defn drawIndexedFast(surface: MachineSession, blit: SpriteBlit, clip: PixelRect) -> Result<DrawResult, String> {
+    let layout: FramebufferLayout = surface.manifest.framebuffer;
+    when layout.format == "" { term Err("missing-capability"); };
+    let sprite: IndexedSprite = blit.sprite;
+    when !validSprite(sprite) { term Err("invalid-sprite"); };
+    let extent: PixelRect = pixelRect(blit.x, blit.y, sprite.width, sprite.height);
+    when !validPixelRect(extent) || !validPixelRect(clip) { term Err("invalid-rectangle"); };
+    when !indexedPaletteBinary(sprite.palette) { term draw(surface, Blit(blit), clip); };
+    let screen: PixelRect = pixelRect(0, 0, layout.width, layout.height);
+    let target: PixelRect = pixelIntersection(pixelIntersection(extent, clip), screen);
+    term drawBinaryIndexed(surface, blit, target);
+};
+
+defn drawBinaryIndexed(surface: MachineSession, blit: SpriteBlit, target: PixelRect) -> Result<DrawResult, String> {
+    let sprite: IndexedSprite = blit.sprite;
+    let palette: List<PixelColor> = sprite.palette;
+    let indices: List<Int> = sprite.indices;
+    let next: MachineSession = surface;
+    let changed: PixelRect = pixelRect(0, 0, 0, 0);
+    foreach y in target.y..(target.y + target.height) {
+        let sourceRow: Int = (y - blit.y) * sprite.width - blit.x;
+        foreach x in target.x..(target.x + target.width) {
+            let color: PixelColor = palette[indices[sourceRow + x]];
+            when color.alpha == 255 {
+                let prior: PixelColor = match framebufferPixel(next, x, y) {
+                    Ok(value) => value,
+                    Err(fault) => { term Err(fault); },
+                };
+                when !samePixel(prior, color) {
+                    next = match writePixel(next, x, y, color) {
+                        Ok(value) => value,
+                        Err(fault) => { term Err(fault); },
+                    };
+                    changed = includePixel(changed, x, y);
+                };
+            };
+        };
+    };
+    term Ok(DrawResult { surface: next, changed: changed });
+};
