@@ -6,9 +6,9 @@ Run `make build` with a current Briev checkout in `../briev-lang` and its releas
 
 ## First delivery
 
-1. Academy opens on **MOV · Load the parcel count**. Tap **MOV r0, 6**, press **Step**, and choose **Check & save attempt**. All three criteria turn green, the job earns three stars, and **Double the shipment** unlocks.
+1. Academy opens on **MOV · Load the parcel count**. Choose destination `r0` and literal `6`, tap **Add MOV**, press **Step**, and choose **Check & save attempt**. All three criteria turn green, the job earns three stars, and **Double the shipment** unlocks.
 2. Select **Double the shipment**. Its six fixture supplies the live inputs, so pressing **Step** with `ADD r0, r0, r0` shows r0 change from 6 to 12. A hard-coded 12 (`MOV r0, 6` then `ADD`) fails the input-9 fixture. Solve it in one block for three stars; a two-star solution still unlocks the calculator stage.
-3. Select **Word calculator · 255 + 1**. Use **Open in Developer** to add `ADD r0, r0, r1`, then **Return to Academy** to recheck it. Pick the 16-bit and signed fixtures to see the live result change from 256 to overflowed −128 with carry and overflow flags. A three-star result unlocks **Guess · Number guessing**.
+3. Select **Word calculator · 255 + 1**. Set **Write** and **Read A** to `r0` and **Read B** to `r1`, then add **ADD** in the Academy block library. Step through the 8-bit, 16-bit and signed fixtures and compare the carry and overflow flags. A three-star result unlocks **Guess · Number guessing**.
 4. In **Guess**, build a comparison tree for a seeded secret in `r1`: return `0` for a low guess, `1` for exact and `2` for high. Replay the low, exact and high fixtures, then inspect the final branch through Graph or a breakpoint.
 5. In **Inventory**, inspect record 7, apply a watched quantity update through the 8-byte indexed layout, rewind the store with memory history, and check the 79 unrelated bytes. Out-of-range attempts explain the error and leave the saved best untouched.
 6. Saved attempts are separate copies. Reopen one, improve it, and check again: the old copy remains while the best score updates. **Fork copy** creates an independent project namespace without awarding or changing stars.
@@ -23,7 +23,7 @@ bring the full workspace back. Developer's −, percentage, and + buttons scale
 the workspace and reset it to 100%. Browser pinch and keyboard zoom are also
 available.
 
-Start the first job with **Add MOV**, edit the destination and literal, then
+Choose the destination and literal, press **Add MOV**, then
 press **Step** to inspect the register write. **Show full program editor**
 opens the shared editor. Select **Add a block** in an empty program or at its
 end, then type a mnemonic or a phrase such as `load literal` or `subtract`.

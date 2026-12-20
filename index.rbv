@@ -571,6 +571,7 @@ let hex: String = "00";
 // legacy simulator; the Developer panel can switch width/interpretation.
 let width: Int = 32;
 let signedness: Int = 1;
+let calculatorWidth: Int = 32;
 let wideBinary: String = "00000000000000000000000000000000";
 let wideHex: String = "00000000";
 let unsignedValue: String = "0";
@@ -1926,7 +1927,7 @@ txn sync_view(fullDocument: Int) [true][count >= 0] {
     graphVisible = mode == 1 && view == 1;
     listingVisible = !graphVisible;
     showListingHead = mode == 1 && !graphVisible;
-    showListingActions = mode == 1 && !graphVisible;
+    showListingActions = (mode == 1 || academyIndex <= 3) && !graphVisible;
     showAppend = count > 0 && !graphVisible;
     showListingExit = mode == 1 && !graphVisible;
     selectedHasBreakpoint = selectedId::Length > 0 && breakpointContains(breakpoints, selectedId);
@@ -3294,12 +3295,14 @@ defn flagText(defined: Bool, set: Bool) -> String {
 // execution state. Unsupported widths get an explicit placeholder and leave
 // the support sentence visible instead of inventing a 64-bit value.
 txn refresh_calculator [true][width >= 0] {
-    exportAllowed = exportableWidth(width, signedness);
-    supportText = widthSupportSummary(width, signedness);
+    let fixture: Fixture = executionFixture();
+    calculatorWidth = fixture.width;
+    exportAllowed = exportableWidth(calculatorWidth, fixture.signedness);
+    supportText = widthSupportSummary(calculatorWidth, fixture.signedness);
     when exportAllowed {
-        wideBinary = bitString(value, width);
-        wideHex = hexString(value, width);
-        unsignedValue = unsignedText(value, width);
+        wideBinary = bitString(value, calculatorWidth);
+        wideHex = hexString(value, calculatorWidth);
+        unsignedValue = unsignedText(value, calculatorWidth);
     };
     when !exportAllowed {
         wideBinary = "—";
@@ -3535,7 +3538,14 @@ defn searchableBlocks() -> List<BlockChoice> {
     ];
 };
 
-defn matchingBlocks(text: String, showArmChoice: Bool, showRvChoice: Bool) -> List<BlockChoice> {
+// Stages carry forward the instructions taught in earlier programming jobs.
+defn academyBlockAvailable(command: Int, stage: Int) -> Bool {
+    term (stage >= 0 && stage <= 3 && command == 11)
+        || (stage >= 1 && stage <= 3 && command == 12)
+        || (stage == 3 && (command == 60 || command == 61 || command == 64 || command == 66));
+};
+
+defn matchingBlocks(text: String, showArmChoice: Bool, showRvChoice: Bool, stage: Int) -> List<BlockChoice> {
     let queryText: String = to_lower_str(trim_str(text));
     let choices: List<BlockChoice> = [];
     let catalogue: List<BlockChoice> = searchableBlocks();
@@ -3545,14 +3555,16 @@ defn matchingBlocks(text: String, showArmChoice: Bool, showRvChoice: Bool) -> Li
             18 => showRvChoice,
             _ => true,
         };
-        when eligible && searchMatches(choice.id, queryText) { choices <- choice; };
+        when eligible && (stage < 0 || academyBlockAvailable(choice.command, stage))
+            && searchMatches(choice.id, queryText) { choices <- choice; };
     };
     term choices;
 };
 
 txn filter_blocks(text: String) [true][blockQuery == text] {
     blockQuery = text;
-    let choices: List<BlockChoice> = matchingBlocks(text, mode == 1 && armVisible, mode == 1 && rvVisible);
+    let stage: Int = match mode == 0 && academyIndex <= 3 { true => academyIndex, _ => -1 };
+    let choices: List<BlockChoice> = matchingBlocks(text, mode == 1 && armVisible, mode == 1 && rvVisible, stage);
     block_choices = choices;
     blockQueryEmpty = choices::Length == 0;
     term;
@@ -3565,11 +3577,11 @@ txn open_block_picker [true][slot == 0] {
 };
 
 txn insert_block_choice(command: Int) [true][count >= 0] {
-    let before: Int = count;
     choose_position(0, 0);
-    edit(command);
-    when mode == 0 && academyIndex == 0 && count > before && !academyMovEditable {
-        academyFullEditor = true;
+    when {
+        mode == 0 && academyIndex == 0 && !academyFullEditor && command == 11 => { academy_mov_add(); },
+        mode == 1 || academyIndex > 3 || academyBlockAvailable(command, academyIndex) => { edit(command); },
+        _ => {},
     };
     term;
 };
@@ -3664,7 +3676,7 @@ txn choose_position(n: Int, seam: Int) [true][slot >= 0] {
         selectedId = instructionIdAt(documents[0], n);
         inserting = seam == 1;
         let chosenKind: Int = instructionKindAt(documents[0], n);
-        editing = mode == 1 && seam != 1 && !symbolic && chosenKind != 10;
+        editing = (mode == 1 || academyIndex <= 3) && seam != 1 && !symbolic && chosenKind != 10;
         editError = "";
         typed = false;
         when editing {
@@ -3756,6 +3768,9 @@ txn open_lab(n: Int) [true][mode == n] {
         set_module_name_draft(projectModuleName);
     };
     mode = n;
+    refresh_calculator();
+    when exportAllowed { fileUrl = download_url(source); };
+    when !exportAllowed { fileUrl = "#"; };
     editing = false;
     slot = 0;
     selectedId = "";
@@ -5528,18 +5543,20 @@ txn sync_academy_mov [true][academyMovDestination >= 0 && academyMovDestination 
 };
 
 txn academy_mov_add [mode == 0 && academyIndex == 0][count >= 0] {
+    let number: Int = parse_literal(academyMovLiteral);
     when !academyMovEditable {
-        when symbolic { academyMovNotice = "Clear the symbolic example to try this job."; };
-        when !symbolic && !withinInstructionLimit(count, 1) {
-            academyMovNotice = "The program is full. Remove one block to add MOV.";
-        };
-        when !symbolic && withinInstructionLimit(count, 1) {
-            let command: EditCommand = dispatch(InsertAt(InsertGesture {
-                bodyId: documents[0].entryBodyId,
-                beforeId: instructionIdAt(documents[0], 1),
-                instruction: instructionFromOp(block(1, 0, 0, 0, 6), ""),
-            }));
-            commit_change(command, "", 0);
+        when {
+            symbolic => { academyMovNotice = "Clear the symbolic example to try this job."; },
+            !withinInstructionLimit(count, 1) => { academyMovNotice = "The program is full. Remove one block to add MOV."; },
+            number < 0 => { academyMovNotice = "Enter a whole number from 0 to 65535."; },
+            _ => {
+                let command: EditCommand = dispatch(InsertAt(InsertGesture {
+                    bodyId: documents[0].entryBodyId,
+                    beforeId: instructionIdAt(documents[0], 1),
+                    instruction: instructionFromOp(block(1, academyMovDestination, 0, 0, number), ""),
+                }));
+                commit_change(command, "", 0);
+            },
         };
     };
     term;
@@ -6874,7 +6891,7 @@ txn edit(command: Int) [true][count >= 0] {
                 },
                 _ => {
                     let active: Int = 0;
-                    when mode == 1 && slot > 0 && selectedId::Length > 0 { active = 1; };
+                    when (mode == 1 || academyIndex <= 3) && slot > 0 && selectedId::Length > 0 { active = 1; };
                     let targetId: String = selectedId;
                     let replacing: Int = 0;
                     when active == 1 && !inserting
@@ -6934,7 +6951,7 @@ txn edit(command: Int) [true][count >= 0] {
             when valid == 1 {
                 let instruction: Instruction = controlInstruction(documents[0], cmd);
                 let active: Int = 0;
-                when mode == 1 && slot > 0 && selectedId::Length > 0 { active = 1; };
+                when (mode == 1 || academyIndex <= 3) && slot > 0 && selectedId::Length > 0 { active = 1; };
                 let replacing: Int = 0;
                 when active == 1 && !inserting
                     && slotOfId(documents[0], selectedId) > 0 {
@@ -7342,7 +7359,7 @@ txn calculator_preset(kind: Int) [true][width >= 0] {
 };
 hold true { reside; };
 <view>
-<main b-class="{ 'studio': mode == 1, 'workbench': mode == 0, 'mov-job': academyIndex == 0, 'full-editor': academyFullEditor, 'theme-blueprint': workbenchTheme == 1, 'theme-digital': workbenchTheme == 2, 'panel-program': workspacePanel == 1, 'panel-blocks': workspacePanel == 2, 'panel-inspect': workspacePanel == 3 }" b-window:load="boot_project" b-window:assemblock_autosave="autosave_from_timer" b-window:assemblock_debug_tick="debug_tick" b-window:pointerup="cancel_drag" b-window:pointercancel="cancel_drag" b-window:blur="cancel_drag">
+<main b-class="{ 'studio': mode == 1, 'workbench': mode == 0, 'mov-job': academyIndex == 0, 'full-editor': academyFullEditor, 'academy-programming': academyIndex <= 3, 'calculator-job': academyIndex == 2, 'guess-job': academyIndex == 3, 'theme-blueprint': workbenchTheme == 1, 'theme-digital': workbenchTheme == 2, 'panel-program': workspacePanel == 1, 'panel-blocks': workspacePanel == 2, 'panel-inspect': workspacePanel == 3 }" b-window:load="boot_project" b-window:assemblock_autosave="autosave_from_timer" b-window:assemblock_debug_tick="debug_tick" b-window:pointerup="cancel_drag" b-window:pointercancel="cancel_drag" b-window:blur="cancel_drag">
 
 <header><div class="brand"><svg width="35" height="36" viewBox="0 0 32 32" fill="#ff8546" aria-hidden="true"><path d="M1 9L16 1L31 9L16 17Z M1 13L16 21L31 13V18L16 26L1 18Z M1 22L16 30L31 22V26L16 34L1 26Z"/></svg>Assem<b>BLOCK</b></div>
 <nav aria-label="Workspace">
@@ -7386,21 +7403,21 @@ hold true { reside; };
 <section class="movGuide" b-show="academyIndex == 0" aria-label="MOV workbench">
 <div class="movWorkflow">
 <h2>Program</h2>
-<div b-hide="academyMovEditable">
-<div class="movStart">
-<button id="academyMovAdd" type="button" class="movStep" b-on:click="academy_mov_add">Add MOV</button>
-<button id="academyBlockSearch" class="blockSlot" type="button" popovertarget="blockPicker" b-on:click="open_block_picker">Search blocks</button>
-</div>
-</div>
-<div class="movControls" b-show="academyMovEditable">
-<code b-text="academyMovInstruction"></code>
+<div class="movControls">
+<code b-show="academyMovEditable" b-text="academyMovInstruction"></code>
 <label>Destination <select id="academyMovDestination" b-bind:value="academyMovDestination">
 <option value="0">r0</option><option value="1">r1</option>
 </select></label>
 <label>Literal <input id="academyMovLiteral" type="text" inputmode="numeric" maxlength="6" b-attr="value: academyMovLiteral" b-bind:value="academyMovLiteral" /></label>
+<div class="movStart" b-hide="academyMovEditable">
+<button id="academyMovAdd" type="button" class="movStep" b-on:click="academy_mov_add">Add MOV</button>
+<button id="academyBlockSearch" class="blockSlot" type="button" popovertarget="blockPicker" b-on:click="open_block_picker">Search blocks</button>
+</div>
+<div class="movStart" b-show="academyMovEditable">
 <button id="academyMovApply" type="button" b-on:click="academy_mov_apply">Apply</button>
 <button id="academyMovStep" type="button" class="movStep" b-on:click="academy_mov_step">Step</button>
 <button id="academyMovReset" type="button" b-on:click="academy_mov_reset">Reset</button>
+</div>
 </div>
 </div>
 <div class="mov-registers" aria-label="Live registers">
@@ -7618,30 +7635,30 @@ hold true { reside; };
 </div>
 </div>
 <div class="grid" id="workspaceGrid" b-style="zoom: workspaceScale">
-<article id="blocksPanel" class="library" b-show="mode == 1">
+<article id="blocksPanel" class="library">
 <details open><summary>Block library</summary>
-<input type="search" id="search" placeholder="Search · try double" aria-label="Filter instructions" b-bind:value="query" />
+<input type="search" id="search" b-show="mode == 1" placeholder="Search · try double" aria-label="Filter instructions" b-bind:value="query" />
 <div class="operands">
 <label>Write <select id="dst" b-bind:value="destination"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option></select></label>
-<label>Read A <select id="lhs" b-bind:value="left"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option></select></label>
-<label>Read B <select id="rhs" b-bind:value="right"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option></select></label>
+<label class="readOperand">Read A <select id="lhs" b-bind:value="left"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option></select></label>
+<label class="readOperand">Read B <select id="rhs" b-bind:value="right"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option></select></label>
 <label>Literal <input type="text" inputmode="numeric" value="6" maxlength="6" id="imm" b-bind:value="literal" /></label>
 
 </div>
 <div class="palette">
-<div b-show="showMove"><button id="op11" b-on:pointerdown="pick(11)" b-on:click="edit(11)">MOV<span>Load literal</span></button></div>
-<div b-show="showAdd"><button id="op12" b-on:pointerdown="pick(12)" b-on:click="edit(12)">ADD<span>A + B</span></button></div>
-<div b-show="showSub"><button id="op13" b-on:pointerdown="pick(13)" b-on:click="edit(13)">SUB<span>A − B</span></button></div>
-<div b-show="showAnd"><button id="op14" b-on:pointerdown="pick(14)" b-on:click="edit(14)">AND<span>Mask A with B</span></button></div>
-<div b-show="showOr"><button id="op15" b-on:pointerdown="pick(15)" b-on:click="edit(15)">OR<span>A or B</span></button></div>
-<div b-show="showXor"><button id="op16" b-on:pointerdown="pick(16)" b-on:click="edit(16)">XOR<span>Toggle A with B</span></button></div>
-<div b-show="showSign"><button id="op17" b-on:pointerdown="pick(17)" b-on:click="edit(17)">SEXTH<span>Sign-extend A · 16 bits</span></button></div>
-<div b-show="armVisible"><div b-show="showArm"><button id="op28" b-on:pointerdown="pick(28)" b-on:click="edit(28)">LSL<span>AArch64 · double A</span></button></div></div>
-<div b-show="rvVisible"><div b-show="showShift"><button id="op18" b-on:pointerdown="pick(18)" b-on:click="edit(18)">SLLI<span>RV64 · double A</span></button></div></div>
-<div b-show="showSymbol"><button id="op19" b-on:pointerdown="pick(19)" b-on:click="edit(19)">cargo<span>Double literal</span></button></div>
+<div b-class="{ 'filteredBlock': showMove == false }"><button id="op11" b-on:pointerdown="pick(11)" b-on:click="edit(11)">MOV<span>Load literal</span></button></div>
+<div class="addChoice" b-class="{ 'filteredBlock': showAdd == false }"><button id="op12" b-on:pointerdown="pick(12)" b-on:click="edit(12)">ADD<span>A + B</span></button></div>
+<div b-show="mode == 1 && showSub"><button id="op13" b-on:pointerdown="pick(13)" b-on:click="edit(13)">SUB<span>A − B</span></button></div>
+<div b-show="mode == 1 && showAnd"><button id="op14" b-on:pointerdown="pick(14)" b-on:click="edit(14)">AND<span>Mask A with B</span></button></div>
+<div b-show="mode == 1 && showOr"><button id="op15" b-on:pointerdown="pick(15)" b-on:click="edit(15)">OR<span>A or B</span></button></div>
+<div b-show="mode == 1 && showXor"><button id="op16" b-on:pointerdown="pick(16)" b-on:click="edit(16)">XOR<span>Toggle A with B</span></button></div>
+<div b-show="mode == 1 && showSign"><button id="op17" b-on:pointerdown="pick(17)" b-on:click="edit(17)">SEXTH<span>Sign-extend A · 16 bits</span></button></div>
+<div b-show="armVisible"><div b-show="mode == 1 && showArm"><button id="op28" b-on:pointerdown="pick(28)" b-on:click="edit(28)">LSL<span>AArch64 · double A</span></button></div></div>
+<div b-show="rvVisible"><div b-show="mode == 1 && showShift"><button id="op18" b-on:pointerdown="pick(18)" b-on:click="edit(18)">SLLI<span>RV64 · double A</span></button></div></div>
+<div b-show="mode == 1 && showSymbol"><button id="op19" b-on:pointerdown="pick(19)" b-on:click="edit(19)">cargo<span>Double literal</span></button></div>
 </div>
-<p b-show="noResults">No matching instructions</p>
-<div class="custom">
+<p b-show="mode == 1 && noResults">No matching instructions</p>
+<div class="custom" b-show="mode == 1">
 <h2>Definitions</h2>
 <div b-show="bodySize > 0">
 <button id="call" b-on:pointerdown="pick(45)" b-on:click="edit(45)" b-text="customName"></button>
@@ -7665,7 +7682,7 @@ hold true { reside; };
 <small>Blank signature creates a reusable block. Parameters bind distinct operand values in first-seen order; call inputs are positional (r0/r1 for reg, 0–65535 for imm16). Callable routines take up to two reg parameters and run with a 16-byte ABI frame.</small>
 </div>
 </details>
-<details open class="libraryPackages">
+<details open class="libraryPackages" b-show="mode == 1">
 <summary>Library packages · <span id="libraryCount" b-text="libraryCount"></span></summary>
 <small class="libHint">Inspect versioned semantic blocks, bind the selected call's definition to a package, trace a bound call to its source, or rerun that block's fixtures.</small>
 <div class="libCatalog" aria-label="Library packages">
@@ -7704,16 +7721,16 @@ hold true { reside; };
 <div class="flowGrid">
 <button id="op60" type="button" b-on:click="edit(60)"><b>LABEL</b><span>begin block</span></button>
 <button id="op61" type="button" b-on:click="edit(61)"><b>JMP</b><span>always target</span></button>
-<button id="op62" type="button" b-on:click="edit(62)"><b>JZ</b><span>A == B</span></button>
-<button id="op63" type="button" b-on:click="edit(63)"><b>JNZ</b><span>A != B</span></button>
+<button id="op62" type="button" b-show="mode == 1" b-on:click="edit(62)"><b>JZ</b><span>A == B</span></button>
+<button id="op63" type="button" b-show="mode == 1" b-on:click="edit(63)"><b>JNZ</b><span>A != B</span></button>
 <button id="op64" type="button" b-on:click="edit(64)"><b>JLT</b><span>signed A &lt; B</span></button>
-<button id="op65" type="button" b-on:click="edit(65)"><b>JLE</b><span>signed A &lt;= B</span></button>
+<button id="op65" type="button" b-show="mode == 1" b-on:click="edit(65)"><b>JLE</b><span>signed A &lt;= B</span></button>
 <button id="op66" type="button" b-on:click="edit(66)"><b>JGT</b><span>signed A &gt; B</span></button>
-<button id="op67" type="button" b-on:click="edit(67)"><b>JGE</b><span>signed A &gt;= B</span></button>
-<button id="op68" type="button" b-on:click="edit(68)"><b>JLO</b><span>unsigned A &lt; B</span></button>
-<button id="op69" type="button" b-on:click="edit(69)"><b>JLS</b><span>unsigned A &lt;= B</span></button>
-<button id="op70" type="button" b-on:click="edit(70)"><b>JHI</b><span>unsigned A &gt; B</span></button>
-<button id="op71" type="button" b-on:click="edit(71)"><b>JHS</b><span>unsigned A &gt;= B</span></button>
+<button id="op67" type="button" b-show="mode == 1" b-on:click="edit(67)"><b>JGE</b><span>signed A &gt;= B</span></button>
+<button id="op68" type="button" b-show="mode == 1" b-on:click="edit(68)"><b>JLO</b><span>unsigned A &lt; B</span></button>
+<button id="op69" type="button" b-show="mode == 1" b-on:click="edit(69)"><b>JLS</b><span>unsigned A &lt;= B</span></button>
+<button id="op70" type="button" b-show="mode == 1" b-on:click="edit(70)"><b>JHI</b><span>unsigned A &gt; B</span></button>
+<button id="op71" type="button" b-show="mode == 1" b-on:click="edit(71)"><b>JHS</b><span>unsigned A &gt;= B</span></button>
 </div>
 <small>Select a block to replace it, or leave unselected to append. Branches compare Read A and Read B, then use the target label.</small>
 </details>
@@ -7732,9 +7749,9 @@ hold true { reside; };
 </div></div>
 <button id="returnAcademy" type="button" b-on:click="return_to_academy">← Academy</button>
 </div></div>
-<div class="label"><h2><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3H10V10H3ZM3 14H10V21H3ZM14 14H21V21H14ZM17 3V10M14 6H21"/></svg> Instructions</h2><small>Tap or drag to add</small></div>
+<div class="label" b-show="mode == 1"><h2><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3H10V10H3ZM3 14H10V21H3ZM14 14H21V21H14ZM17 3V10M14 6H21"/></svg> Instructions</h2><small>Tap or drag to add</small></div>
 <div b-show="symbolic" class="feedback">Symbolic example · Clear to resume editing.</div>
-<div class="tray">
+<div class="tray" b-show="mode == 1">
 <button id="mov" b-on:pointerdown="pick(1)" b-on:click="edit(1)">MOV <span>r0, 6</span></button>
 <button id="nine" b-on:pointerdown="pick(3)" b-on:click="edit(3)">MOV <span>r0, 9</span></button>
 <button id="add" b-on:pointerdown="pick(2)" b-on:click="edit(2)">ADD <span>r0, r0, r0</span></button>
@@ -7841,6 +7858,7 @@ hold true { reside; };
 </div>
 <div class="feedback" role="status" b-text="notice"></div>
 </section>
+<p class="academyEditNotice" role="status" b-show="mode == 0 && notice != ''" b-text="notice"></p>
 
 </article>
 <aside id="inspectPanel">
@@ -7869,8 +7887,8 @@ hold true { reside; };
 <div id="bits"><span b-text="bit7" b-class="{ 'on': bit7 == 1 }"></span><span b-text="bit6" b-class="{ 'on': bit6 == 1 }"></span><span b-text="bit5" b-class="{ 'on': bit5 == 1 }"></span><span b-text="bit4" b-class="{ 'on': bit4 == 1 }"></span><span b-text="bit3" b-class="{ 'on': bit3 == 1 }"></span><span b-text="bit2" b-class="{ 'on': bit2 == 1 }"></span><span b-text="bit1" b-class="{ 'on': bit1 == 1 }"></span><span b-text="bit0" b-class="{ 'on': bit0 == 1 }"></span></div>
 <div class="legend"><span>7</span>Low byte<span>0</span></div>
 </div>
-<section class="calculator" b-show="mode == 1" aria-label="Word calculator" aria-live="polite">
-<div class="wordControls">
+<section class="calculator" aria-label="Word calculator" aria-live="polite">
+<div class="wordControls" b-show="mode == 1">
 <div class="wordGroup" role="group" aria-label="Word width"><small>Width</small>
 <button id="width8" b-on:click="set_width(8)" b-class="{ 'chosen': width == 8 }">8</button>
 <button id="width16" b-on:click="set_width(16)" b-class="{ 'chosen': width == 16 }">16</button>
@@ -7882,7 +7900,7 @@ hold true { reside; };
 <button id="modeSigned" b-on:click="set_signedness(1)" b-class="{ 'chosen': signedness == 1 }">Signed</button>
 </div>
 </div>
-<div class="presets" aria-label="Calculator presets">
+<div class="presets" aria-label="Calculator presets" b-show="mode == 1">
 <button id="preset255x8" b-on:click="calculator_preset(0)">255 + 1 · 8</button>
 <button id="preset255x16" b-on:click="calculator_preset(1)">255 + 1 · 16</button>
 <button id="preset127x8" b-on:click="calculator_preset(2)">127 + 1 · s8</button>
@@ -7893,7 +7911,7 @@ hold true { reside; };
 <div><small>Hex</small><code id="wideHex">0x<span b-text="wideHex"></span></code></div>
 </div>
 <div class="wordBinary">
-<div class="sub"><span>Binary · <b b-text="width"></b> bits</span><span>Flags · last operation</span></div>
+<div class="sub"><span>Binary · <b b-text="calculatorWidth"></b> bits</span><span>Flags · last operation</span></div>
 <code id="wideBits" b-text="wideBinary"></code>
 </div>
 <div class="wordFlags">
@@ -9181,10 +9199,35 @@ main .themePicker select,.workbench select,.workbench input{
 .workbench button:not(:disabled):hover{filter:none;box-shadow:inset 0 0 0 1px currentColor}
 .workbench button:disabled{opacity:.55;cursor:default}
 .workbench .grid{grid-template-columns:1fr;gap:12px}
+.workbench.academy-programming .other{display:flex;align-items:center;gap:12px;padding:8px 0;font:14px var(--mono)}
 .workbench.mov-job:not(.full-editor) .grid{display:none}
 .academyEditorSwitch{display:none}
 .workbench.mov-job .academyEditorSwitch{display:block;margin:10px 0}
 .workbench #academyFullEditor{padding:5px 12px;color:var(--ink);border:1px solid var(--rule);border-radius:4px}
+.studio .palette .filteredBlock,
+.workbench:not(.academy-programming) .library,
+.workbench:not(.calculator-job) .calculator,
+.workbench:not(.guess-job) .flowLibrary,
+.workbench.mov-job :is(.readOperand,.addChoice){display:none}
+.workbench .library{padding:10px 12px}
+.workbench .library summary{color:var(--ink)}
+.workbench .library :is(label,.flowLibrary small),.workbench .academyEditNotice{color:var(--soft-ink)}
+.workbench .library :is(input,select){background:var(--paper);color:var(--ink);border-color:var(--rule)}
+.workbench .operands{grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin:8px 0}
+.workbench .palette{display:flex;flex-wrap:wrap;gap:6px}
+.workbench .palette button{margin:0;background:var(--wash);color:var(--ink);border-color:var(--rule);gap:8px}
+.workbench .palette button::after{display:none}
+.workbench .palette button span{color:var(--soft-ink)}
+.workbench .flowLibrary{margin-top:8px}
+.workbench.academy-programming .virtualSpace{margin:8px 12px 0 42px}
+.workbench.academy-programming .row{position:relative;min-height:72px;gap:6px}
+.workbench.academy-programming .rowNo{left:-32px}
+.workbench.academy-programming .row>.seam{display:inline-flex;min-height:40px;padding:0 8px;color:var(--signal)}
+.workbench.academy-programming .row>.piece{pointer-events:auto;justify-content:start;flex:1;min-height:44px}
+.workbench .fieldrow :is(label,b,strong){color:var(--signal)}
+.workbench .row.selectedRow{outline:2px solid var(--mark);outline-offset:-2px}
+.workbench .operandPanel{color:var(--ink);background:var(--wash);border-color:var(--rule)}
+.workbench .operandPanel [role=alert]{color:var(--mark)}
 .workbench .grid article{background:var(--sheet);border:1px solid var(--rule);border-radius:5px}
 .workbench :is(#drop,.movWorkflow){
     background:linear-gradient(to right,var(--grid-rule) 1px,transparent 1px) 0 0/19px 19px,
@@ -9270,6 +9313,7 @@ main .themePicker select,.workbench select,.workbench input{
 .workbench #drop .blockSlot:hover{background:var(--signal-wash)}
 @media(min-width:761px){
     .workbench .grid{grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);align-items:start}
+    .workbench .grid>.library{grid-column:1/-1}
 }
 @media(max-width:740px){
     .blockPicker{margin:auto auto 12px;max-height:62dvh}

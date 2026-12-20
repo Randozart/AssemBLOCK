@@ -247,6 +247,7 @@ async function exercise(page) {
         { timeout: 15000 }
     );
     await expectValue(0);
+    await click('dev');
     await page.dragAndDrop('#mov', '#drop');
     await page.press('#add', 'Enter');
     await click('step');
@@ -2818,6 +2819,7 @@ async function blockPicker(page) {
     await page.locator('#academyBlockSearch').tap();
     await panel.waitFor();
     assert(await query.evaluate(el => document.activeElement === el));
+    assert.equal(await panel.locator('.blockPickerResults button').count(), 1);
     await query.fill('nonsense');
     await panel.getByText('No matching blocks.').waitFor();
     await query.fill('  load literal  ');
@@ -2871,14 +2873,15 @@ async function academyWorkbench(page) {
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await guideAdd.focus();
     assert(await guideAdd.evaluate(el => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle !== 'none'));
+    await page.locator('#academyMovDestination').selectOption('1');
+    await guideLiteral.fill('8');
     await guideAdd.tap();
-    await page.waitForFunction(() => document.querySelector('#source')?.textContent.includes('mov r0, 6'));
+    await page.waitForFunction(() => document.querySelector('#source')?.textContent.includes('mov r1, 8'));
     assert.equal(await page.locator('#academyMovR0').textContent(), '0');
     await guideLiteral.fill('65536');
     await page.locator('#academyMovApply').tap();
     assert.match(await page.locator('.movOutcome').textContent(), /from 0 to 65535/);
-    assert.match(await page.locator('#source').textContent(), /mov r0, 6/);
-    await page.locator('#academyMovDestination').selectOption('1');
+    assert.match(await page.locator('#source').textContent(), /mov r1, 8/);
     await guideLiteral.fill('9');
     await page.locator('#academyMovApply').tap();
     await page.waitForFunction(() => document.querySelector('#source')?.textContent.includes('mov r1, 9'));
@@ -3044,8 +3047,9 @@ async function academyCampaign(page) {
     assert.equal(await page.locator('.attemptBtn').count(), 0);
     assert(await page.locator('#stage1').evaluate(el => el.classList.contains('locked')));
 
-    // MOV: the tray adds the first block; fixture input drives Step, and checks unlock Double.
-    await click('mov');
+    // MOV is the only Academy block at first. Fixture input drives Step.
+    assert(!(await page.locator('#op12').isVisible()));
+    await click('op11');
     await page.waitForFunction(() => (document.querySelector('.saveStrip')?.textContent || '').includes('Saved'), undefined, { timeout: 15000 });
     await waitValue(0);
     await click('step');
@@ -3079,8 +3083,12 @@ async function academyCampaign(page) {
     await waitInput('r0=6');
     await waitValue(6);
     await click('clear');
-    await click('mov');
-    await click('add');
+    await select('dst', 0);
+    await page.fill('#imm', '6');
+    await click('op11');
+    await select('lhs', 0);
+    await select('rhs', 0);
+    await click('op12');
     await click('checkAcademy');
     await waitStars('☆☆☆');
     await page.waitForFunction(
@@ -3123,7 +3131,10 @@ async function academyCampaign(page) {
     await waitNotice('Reopened attempt #1');
     assert.match(await text('#source'), /and r1, r1, r1/);
     await click('clear');
-    await click('add');
+    await select('dst', 0);
+    await select('lhs', 0);
+    await select('rhs', 0);
+    await click('op12');
     await click('checkAcademy');
     await waitStars('★★★');
     await waitBest('Best: ★★★');
@@ -3146,15 +3157,20 @@ async function academyCampaign(page) {
     assert.equal(await text('#academyBest'), bestBeforeFork);
     assert.equal(await page.locator('.attemptBtn').count(), attemptsBeforeFork);
 
-    // Calculator: build ADD r0,r0,r1 in Developer and return; width fixtures drive
-    // live values and carry/overflow flags.
+    // Calculator is playable in the Academy on a phone, including live flags.
+    await page.setViewportSize({ width: 390, height: 844 });
     await click('stage2');
     await waitTitle('Word calculator: 255 + 1');
     await waitInput('8-bit unsigned');
     assert.equal(await text('#academyBest'), 'Best: not yet');
-    await click('clear');
-    await click('openDeveloper');
-    assert.equal(await text('#academyBest'), 'Best: not yet');
+    assert(!(await page.locator('#add').isVisible()));
+    assert(!(await page.locator('#op64').isVisible()));
+    assert(!(await page.locator('#preset255x8').isVisible()));
+    // Repair the ADD carried over from Double, then verify the library can build it too.
+    await pieceAt(page, 1).tap();
+    await click('editB');
+    await click('applyEdit');
+    assert.match(await text('#source'), /add r0, r0, r1/);
     await click('clear');
     await select('dst', 0);
     await select('lhs', 0);
@@ -3162,8 +3178,12 @@ async function academyCampaign(page) {
     await click('op12');
     assert.match(await text('#source'), /add r0, r0, r1/);
     assert.equal(await page.locator('.attemptBtn').count(), 0);
-    await click('returnAcademy');
-    await waitTitle('Word calculator: 255 + 1');
+    await click('step');
+    await waitValue(0);
+    assert.equal(await text('#wideBits'), '00000000');
+    assert.match(await page.locator('#carryFlag:visible').innerText(), /1 · set/);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await click('checkAcademy');
     await waitStars('★★★');
     await waitBest('Best: ★★★');
     await waitNotice('Saved attempt #1');
@@ -3175,11 +3195,15 @@ async function academyCampaign(page) {
     await waitValue(255);
     await click('step');
     await waitValue(256);
+    assert.equal(await text('#wideBits'), '0000000100000000');
+    assert.equal(await text('#wideHex'), '0x0100');
     await page.locator('.fixtureBtn').nth(2).click();
     await waitInput('8-bit signed');
     await waitValue(127);
     await click('step');
     await waitValue(-128);
+    assert.equal(await text('#wideBits'), '10000000');
+    assert.equal(await text('#wideHex'), '0x80');
     assert.match(await text('#carryFlag'), /0 · clear/);
     assert.match(await text('#overflowFlag'), /1 · set/);
 
@@ -3206,12 +3230,6 @@ async function academyCampaign(page) {
     assert.match(guessFixtures[1], /seed 7 · exact/);
     assert.match(guessFixtures[2], /seed 7 · high/);
 
-    await click('clear');
-    await click('openDeveloper');
-    await page.waitForFunction(() => {
-        const btn = document.querySelector('#returnAcademy');
-        return btn && btn.getBoundingClientRect().width > 0;
-    }, undefined, { timeout: 15000 });
     await click('clear');
 
     // Build labels bottom-up, then handlers and the common decision block.
@@ -3265,8 +3283,7 @@ async function academyCampaign(page) {
         + '    jgt r0, r1, high\n    mov r0, 1\n    jmp done\nlow:\n    mov r0, 0\n'
         + '    jmp done\nhigh:\n    mov r0, 2\ndone:\n    ret';
     assert.equal(await text('#source'), guessSource);
-    await click('returnAcademy');
-    await waitTitle('Number guessing: higher or lower');
+    await click('checkAcademy');
     await waitStars('★★★');
     await waitBest('Best: ★★★');
     await waitNotice('Saved attempt #1');
