@@ -2981,6 +2981,7 @@ async function academyFirstActions(page) {
     assert.match(await effect.innerText(), /9 \+ 9 → r0 holds 18/);
     await tap('checkAcademy');
     await tap('nextCalc');
+    assert.equal(await page.locator('#guideR0').innerText(), '255');
     await page.selectOption('#guideB', '1');
     await run.tap();
     assert.match(await effect.innerText(), /255 \+ 1 → r0 holds 0.*Carry/);

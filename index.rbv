@@ -548,6 +548,7 @@ let workspaceScale: String = "100%";
 let guideA: Int = 0;
 let guideB: Int = 1;
 let guideReady: Bool = false;
+let guideR0: String = "0";
 let guideEffect: String = "";
 let academyFullEditor: Bool = false;
 let hand: Int = 0;
@@ -3301,6 +3302,10 @@ defn flagText(defined: Bool, set: Bool) -> String {
 txn refresh_calculator [true][width >= 0] {
     let fixture: Fixture = executionFixture();
     calculatorWidth = fixture.width;
+    guideR0 = match fixture.signedness {
+        0 => unsignedText(value, calculatorWidth),
+        _ => to_string(value),
+    };
     exportAllowed = exportableWidth(calculatorWidth, fixture.signedness);
     supportText = widthSupportSummary(calculatorWidth, fixture.signedness);
     when exportAllowed {
@@ -5563,22 +5568,26 @@ txn guide_add [mode == 0 && guideReady && (academyIndex == 1 || academyIndex == 
         commit_change(command, "", 0);
     };
     let active: Instruction = instructionAtPosition(documents[0], 1);
-    when active.kind != 2 || active.dst != 0 || active.lhs != guideA || active.rhs != guideB {
-        guideEffect = "Could not place ADD. Open the full editor to inspect your program.";
-        term;
-    };
+    let placed: Bool = active.kind == 2 && active.dst == 0 && active.lhs == guideA && active.rhs == guideB;
+    when !placed { guideEffect = "Could not place ADD. Open the full editor to inspect your program."; };
+    when placed { run_guide_sum(); };
+    term;
+};
+
+// The simulator sign-extends narrow words. Use the fixture's interpretation on both sides.
+txn run_guide_sum [true][count == 1] {
     advance(0);
-    let a: Int = match guideA { 0 => value, _ => other };
-    let b: Int = match guideB { 0 => value, _ => other };
-    let initial: Int = value;
+    let initial: String = guideR0;
+    let a: String = match guideA { 0 => initial, _ => to_string(other) };
+    let b: String = match guideB { 0 => initial, _ => to_string(other) };
     advance(1);
-    guideEffect = to_string(a) + " + " + to_string(b) + " → r0 holds " + to_string(value) + ". ";
+    guideEffect = a + " + " + b + " → r0 holds " + guideR0 + ". ";
     when {
         academyIndex == 1 && guideA == 0 && guideB == 0 => {
             guideEffect += "Both reads used the original r0. Try another input.";
         },
         academyIndex == 1 => {
-            guideEffect += "To double " + to_string(initial) + ", which register could you read twice?";
+            guideEffect += "To double " + initial + ", which register could you read twice?";
         },
         guideA == guideB => { guideEffect += "You read the same register twice. Use both registers."; },
         academyFixtureIndex == 0 => {
@@ -7512,7 +7521,7 @@ hold true { reside; };
 </div>
 <p b-hide="guideReady">Keep your existing program and work in the full editor below. The quick ADD tool needs an empty program or one plain MOV or ADD.</p>
 <div class="mov-registers">
-<div class="mov-register" b-class="{ 'written': lastWrite == 0 }"><small>r0</small><output b-text="value"></output></div>
+<div class="mov-register" b-class="{ 'written': lastWrite == 0 }"><small>r0</small><output id="guideR0" b-text="guideR0"></output></div>
 <div class="mov-register"><small>r1</small><output b-text="other"></output></div>
 </div>
 <div class="guideBits" b-show="academyIndex == 2"><span b-text="calculatorWidth"></span> bits · r0 <code b-text="wideBinary"></code> · 0x<span b-text="wideHex"></span></div>

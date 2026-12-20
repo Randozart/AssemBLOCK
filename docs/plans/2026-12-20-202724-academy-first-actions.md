@@ -77,3 +77,7 @@ The initial walkthrough caught Patch rejecting MOV → ADD. Replace retains the
 instruction identity and undo history. Confirm the committed instruction before
 describing execution. Run make test with the separately built fresh build target
 (-o build), verify its hash is unchanged, and run evidence against the commit.
+
+The compiled 8-bit unsigned walkthrough exposed sign extension in the raw
+register. Format the quick register and calculation using the selected word
+interpretation. Assert 255 before Run in addition to the resulting carry.
