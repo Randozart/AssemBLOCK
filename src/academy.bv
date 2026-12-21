@@ -55,6 +55,7 @@ import { StackMachine, newStackMachine } from "./stack.bv";
 import { AccessProfile, accessProfile } from "./profiles.bv";
 
 const ACADEMY_VERSION: Int = 1;
+const ACADEMY_FIXTURE_VERSION: Int = 1;
 const ACADEMY_ASSIGNMENT_COUNT: Int = 11;
 const UNLOCK_STARS: Int = 2;
 const MAX_ATTEMPTS: Int = 8;
@@ -162,6 +163,7 @@ struct GuessTrace {
 };
 
 defn academyVersion() -> Int { term ACADEMY_VERSION; };
+defn academyFixtureVersion() -> Int { term ACADEMY_FIXTURE_VERSION; };
 defn assignmentCount() -> Int { term ACADEMY_ASSIGNMENT_COUNT; };
 defn unlockStars() -> Int { term UNLOCK_STARS; };
 defn maxAttempts() -> Int { term MAX_ATTEMPTS; };

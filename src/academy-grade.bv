@@ -1,0 +1,310 @@
+// LEARN-003: deterministic grading boundary for Academy documents. The harness
+// executes each canonical case from its own inputs, records the observed stop
+// and machine state, and only then compares optional cost criteria. Results
+// name the program revision and fixture version so callers can discard stale
+// evidence after an edit or navigation.
+import { to_string } from "std/string";
+import { Diagnostic, Document, makeDiagnostic } from "./program.bv";
+import {
+    Fixture,
+    RunResult,
+    prepare,
+    run
+} from "./execution.bv";
+import {
+    AcademyAssignment,
+    AcademyFixture,
+    AcademyJobKey,
+    academyFixtureVersion,
+    academyLookupJob,
+    assignmentLimits,
+    fixtureAt,
+    fixtureCountAt
+} from "./academy.bv";
+
+struct AcademyCaseObservation {
+    id: String;
+    name: String;
+    fixtureVersion: Int;
+    programRevision: Int;
+    stop: String;
+    fault: String;
+    r0Before: Int;
+    r1Before: Int;
+    r0After: Int;
+    r1After: Int;
+    expectedR0: Int;
+    expectedR1: Int;
+    flagsChecked: Bool;
+    flagsMatch: Bool;
+    outputMatches: Bool;
+    preserved: Bool;
+    withinBudget: Bool;
+    steps: Int;
+    passed: Bool;
+    failedCriterion: String;
+};
+
+struct AcademyGrade {
+    assignmentId: String;
+    assignmentVersion: Int;
+    programRevision: Int;
+    fixtureVersion: Int;
+    supported: Bool;
+    valid: Bool;
+    stars: Int;
+    cases: List<AcademyCaseObservation>;
+    firstFailure: String;
+    firstFailureCase: String;
+    firstFailureCode: String;
+    fixturePassed: Int;
+    fixtureTotal: Int;
+};
+
+defn academyEmptyCaseObservation() -> AcademyCaseObservation {
+    term AcademyCaseObservation {
+        id: "", name: "", fixtureVersion: 0, programRevision: 0,
+        stop: "", fault: "", r0Before: 0, r1Before: 0, r0After: 0, r1After: 0,
+        expectedR0: 0, expectedR1: 0, flagsChecked: false, flagsMatch: false,
+        outputMatches: false, preserved: false, withinBudget: false,
+        steps: 0, passed: false, failedCriterion: "",
+    };
+};
+
+defn academyEmptyGrade(key: AcademyJobKey, fixtureVersion: Int, revision: Int) -> AcademyGrade {
+    let cases: List<AcademyCaseObservation> = [];
+    term AcademyGrade {
+        assignmentId: key.id,
+        assignmentVersion: key.version,
+        programRevision: revision,
+        fixtureVersion: fixtureVersion,
+        supported: false,
+        valid: false,
+        stars: 0,
+        cases: cases,
+        firstFailure: "",
+        firstFailureCase: "",
+        firstFailureCode: "",
+        fixturePassed: 0,
+        fixtureTotal: 0,
+    };
+};
+
+defn academyUnsupportedGrade(
+    key: AcademyJobKey,
+    fixtureVersion: Int,
+    revision: Int,
+    message: String
+) -> AcademyGrade {
+    let cases: List<AcademyCaseObservation> = [];
+    term AcademyGrade {
+        assignmentId: key.id,
+        assignmentVersion: key.version,
+        programRevision: revision,
+        fixtureVersion: fixtureVersion,
+        supported: false,
+        valid: false,
+        stars: 0,
+        cases: cases,
+        firstFailure: message,
+        firstFailureCase: "",
+        firstFailureCode: "unsupported-execution",
+        fixturePassed: 0,
+        fixtureTotal: 0,
+    };
+};
+
+defn academyCaseFailureText(observation: AcademyCaseObservation) -> String {
+    when observation.failedCriterion == "budget-exhausted" {
+        term "Ran out of execution budget before halting.";
+    };
+    when observation.failedCriterion == "execution-fault" {
+        let detail: String = observation.fault;
+        when detail::Length == 0 { detail = "unspecified fault"; };
+        term "The program faulted before halting: " + detail + ".";
+    };
+    when observation.failedCriterion == "output-mismatch" {
+        term "Expected r0=" + to_string(observation.expectedR0)
+            + ", observed r0=" + to_string(observation.r0After) + ".";
+    };
+    when observation.failedCriterion == "preserved-r1" {
+        term "r1 should stay " + to_string(observation.expectedR1)
+            + ", but ended at " + to_string(observation.r1After) + ".";
+    };
+    term "";
+};
+
+defn academyFlagsAgree(session: RunResult, fixture: AcademyFixture) -> Bool {
+    when !fixture.checkFlags { term true; };
+    let state = session.session;
+    term state.carryDefined && state.overflowDefined
+        && state.carry == fixture.expectedCarry
+        && state.overflow == fixture.expectedOverflow;
+};
+
+defn academyObserveCase(
+    key: AcademyJobKey,
+    fixtureVersion: Int,
+    document: Document,
+    assignment: AcademyAssignment,
+    fixture: AcademyFixture,
+    ordinal: Int
+) -> AcademyCaseObservation {
+    let input: Fixture = Fixture {
+        r0: fixture.r0,
+        r1: fixture.r1,
+        width: fixture.width,
+        signedness: fixture.signedness,
+    };
+    let session = prepare(document, input, assignmentLimits(key.id));
+    let result: RunResult = run(session, 0, 0);
+    let finished: Bool = result.stop == "halted" && result.session.error::Length == 0;
+    let outputMatches: Bool = finished
+        && result.session.r0 == fixture.expectedR0
+        && academyFlagsAgree(result, fixture);
+    let preserved: Bool = finished && result.session.r1 == fixture.expectedR1;
+    let withinBudget: Bool = finished && result.session.stepsExecuted <= assignment.compactSteps;
+    let failed: String = "";
+    when result.stop == "budget" { failed = "budget-exhausted"; };
+    when result.stop == "fault" || result.session.error::Length > 0 {
+        failed = "execution-fault";
+    };
+    when failed::Length == 0 && !outputMatches { failed = "output-mismatch"; };
+    when failed::Length == 0 && !preserved { failed = "preserved-r1"; };
+    term AcademyCaseObservation {
+        id: "fixture-" + to_string(ordinal),
+        name: fixture.name,
+        fixtureVersion: fixtureVersion,
+        programRevision: document.revision,
+        stop: result.stop,
+        fault: result.session.error,
+        r0Before: result.session.initialR0,
+        r1Before: result.session.initialR1,
+        r0After: result.session.r0,
+        r1After: result.session.r1,
+        expectedR0: fixture.expectedR0,
+        expectedR1: fixture.expectedR1,
+        flagsChecked: fixture.checkFlags,
+        flagsMatch: academyFlagsAgree(result, fixture),
+        outputMatches: outputMatches,
+        preserved: preserved,
+        withinBudget: withinBudget,
+        steps: result.session.stepsExecuted,
+        passed: failed::Length == 0,
+        failedCriterion: failed,
+    };
+};
+
+defn academyGradeAttempt(
+    key: AcademyJobKey,
+    fixtureVersion: Int,
+    document: Document
+) -> AcademyGrade {
+    let lookup = academyLookupJob(key.id, key.version);
+    when lookup.diagnostic.code != "" {
+        term academyUnsupportedGrade(key, fixtureVersion, document.revision, lookup.diagnostic.message);
+    };
+    when fixtureVersion != academyFixtureVersion() {
+        term academyUnsupportedGrade(
+            key, fixtureVersion, document.revision,
+            "This fixture version is not supported by the current teaching model."
+        );
+    };
+    let total: Int = fixtureCountAt(key.id, key.version);
+    when total == 0 {
+        term academyUnsupportedGrade(
+            key, fixtureVersion, document.revision,
+            "This assignment is scored through a domain lab rather than the document harness."
+        );
+    };
+    let cases: List<AcademyCaseObservation> = [];
+    let passedCount: Int = 0;
+    let allOutput: Bool = true;
+    let allPreserved: Bool = true;
+    let allBudget: Bool = true;
+    let firstFailure: String = "";
+    let firstFailureCase: String = "";
+    let firstFailureCode: String = "";
+    foreach i in 0..total {
+        let fixture: AcademyFixture = fixtureAt(key.id, key.version, i);
+        let observation: AcademyCaseObservation = academyObserveCase(
+            key, fixtureVersion, document, lookup.assignment, fixture, i
+        );
+        cases <- observation;
+        when observation.passed { passedCount += 1; };
+        when !observation.outputMatches { allOutput = false; };
+        when !observation.preserved { allPreserved = false; };
+        when !observation.withinBudget { allBudget = false; };
+        when firstFailureCode::Length == 0 && observation.failedCriterion::Length > 0 {
+            firstFailureCode = observation.failedCriterion;
+            firstFailureCase = observation.name;
+            firstFailure = observation.name + ": "
+                + academyCaseFailureText(observation);
+        };
+    };
+    let correct: Bool = allOutput;
+    let stars: Int = 0;
+    when correct {
+        stars = 1;
+        when allPreserved { stars += 1; };
+        when allBudget { stars += 1; };
+    };
+    term AcademyGrade {
+        assignmentId: key.id,
+        assignmentVersion: key.version,
+        programRevision: document.revision,
+        fixtureVersion: fixtureVersion,
+        supported: true,
+        valid: true,
+        stars: stars,
+        cases: cases,
+        firstFailure: firstFailure,
+        firstFailureCase: firstFailureCase,
+        firstFailureCode: firstFailureCode,
+        fixturePassed: passedCount,
+        fixtureTotal: total,
+    };
+};
+
+defn academyGradeStaleReason(
+    graded: AcademyGrade,
+    currentKey: AcademyJobKey,
+    document: Document,
+    fixtureVersion: Int
+) -> String {
+    when graded.assignmentId != currentKey.id
+        || graded.assignmentVersion != currentKey.version {
+        term "navigation";
+    };
+    when graded.programRevision != document.revision { term "program-changed"; };
+    when graded.fixtureVersion != fixtureVersion { term "fixture-changed"; };
+    term "";
+};
+
+defn academyVisibleGrade(
+    graded: AcademyGrade,
+    currentKey: AcademyJobKey,
+    document: Document,
+    fixtureVersion: Int
+) -> AcademyGrade {
+    let reason: String = academyGradeStaleReason(graded, currentKey, document, fixtureVersion);
+    when reason::Length == 0 { term graded; };
+    let discarded: AcademyGrade = academyEmptyGrade(
+        currentKey, fixtureVersion, document.revision
+    );
+    term AcademyGrade {
+        assignmentId: discarded.assignmentId,
+        assignmentVersion: discarded.assignmentVersion,
+        programRevision: discarded.programRevision,
+        fixtureVersion: discarded.fixtureVersion,
+        supported: discarded.supported,
+        valid: discarded.valid,
+        stars: discarded.stars,
+        cases: discarded.cases,
+        firstFailure: "A previous result was discarded because " + reason + ".",
+        firstFailureCase: "",
+        firstFailureCode: "stale-result",
+        fixturePassed: discarded.fixturePassed,
+        fixtureTotal: discarded.fixtureTotal,
+    };
+};

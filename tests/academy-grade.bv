@@ -1,0 +1,214 @@
+// LEARN-003: observable-effect grading, causal failure reporting and stale
+// result rejection for Academy documents.
+import {
+    AcademyCaseObservation,
+    AcademyGrade,
+    academyGradeAttempt,
+    academyGradeStaleReason,
+    academyVisibleGrade
+} from "../src/academy-grade.bv";
+import {
+    academyFixtureVersion,
+    currentJobKey
+} from "../src/academy.bv";
+import {
+    Body,
+    Definition,
+    Document,
+    Instruction
+} from "../src/program.bv";
+
+defn movIns(id: String, dst: Int, literal: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: 1, dst: dst, lhs: 0, rhs: 0, literal: literal,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
+defn addIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: 2, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
+defn labelIns(id: String, name: String) -> Instruction {
+    term Instruction {
+        id: id, kind: 11, dst: 0, lhs: 0, rhs: 0, literal: 0,
+        overrideMask: 0, symbol: name, authored: "",
+    };
+};
+
+defn jumpIns(id: String, targetId: String) -> Instruction {
+    term Instruction {
+        id: id, kind: 12, dst: 0, lhs: 0, rhs: 0, literal: 0,
+        overrideMask: 0, symbol: targetId, authored: "",
+    };
+};
+
+defn programAt(instructions: List<Instruction>, revision: Int) -> Document {
+    let bodies: List<Body> = [];
+    bodies <- Body {
+        id: "1", kind: "entry", name: "shipment", instructions: instructions,
+    };
+    let definitions: List<Definition> = [];
+    term Document {
+        revision: revision,
+        nextId: instructions::Length + 3,
+        entryBodyId: "1",
+        bodies: bodies,
+        definitions: definitions,
+    };
+};
+
+defn one(instruction: Instruction) -> Document {
+    let instructions: List<Instruction> = [];
+    instructions <- instruction;
+    term programAt(instructions, 0);
+};
+
+defn two(first: Instruction, second: Instruction) -> Document {
+    let instructions: List<Instruction> = [];
+    instructions <- first;
+    instructions <- second;
+    term programAt(instructions, 0);
+};
+
+defn emptyProgram() -> Document {
+    let instructions: List<Instruction> = [];
+    term programAt(instructions, 0);
+};
+
+test two_distinct_valid_sums_score_and_record_per_case_observations {
+    let key = currentJobKey("calculator");
+    let direct: AcademyGrade = academyGradeAttempt(
+        key, academyFixtureVersion(), one(addIns("2", 0, 0, 1))
+    );
+    let reversed: AcademyGrade = academyGradeAttempt(
+        key, academyFixtureVersion(), one(addIns("2", 0, 1, 0))
+    );
+    expect direct.supported && direct.valid;
+    expect direct.stars == 3;
+    expect direct.fixtureTotal == 4;
+    expect direct.fixturePassed == 4;
+    expect direct.cases::Length == 4;
+    expect direct.firstFailure == "";
+    expect direct.cases[0].name == "8-bit unsigned wrap";
+    expect direct.cases[0].programRevision == 0;
+    expect direct.cases[0].fixtureVersion == academyFixtureVersion();
+    expect direct.cases[0].stop == "halted";
+    expect direct.cases[0].outputMatches;
+    expect direct.cases[0].preserved;
+    expect direct.cases[0].withinBudget;
+    expect direct.cases[0].passed;
+    expect reversed.supported && reversed.valid;
+    expect reversed.stars == 3;
+    expect reversed.fixturePassed == 4;
+};
+
+test a_constant_answer_fails_on_the_changed_input_not_case_one {
+    let result: AcademyGrade = academyGradeAttempt(
+        currentJobKey("double"), academyFixtureVersion(),
+        one(movIns("2", 0, 12))
+    );
+    expect result.supported;
+    expect result.stars == 0;
+    expect result.fixturePassed == 1;
+    expect result.firstFailureCase == "nine";
+    expect result.firstFailureCode == "output-mismatch";
+    expect result.firstFailure != "";
+    expect result.cases[0].passed;
+    expect result.cases[1].passed == false;
+    expect result.cases[1].expectedR0 == 18;
+    expect result.cases[1].r0After == 12;
+};
+
+test clobbering_preserved_state_reports_the_right_criterion {
+    let result: AcademyGrade = academyGradeAttempt(
+        currentJobKey("double"), academyFixtureVersion(),
+        two(addIns("2", 0, 0, 0), movIns("3", 1, 0))
+    );
+    expect result.supported;
+    expect result.stars == 1;
+    expect result.firstFailureCode == "preserved-r1";
+    expect result.firstFailureCase == "six";
+    expect result.cases[0].outputMatches;
+    expect result.cases[0].preserved == false;
+    expect result.cases[0].withinBudget == false;
+    expect result.cases[0].passed == false;
+};
+
+test empty_program_and_budget_exhaustion_are_distinct_failures {
+    let empty: AcademyGrade = academyGradeAttempt(
+        currentJobKey("calculator"), academyFixtureVersion(), emptyProgram()
+    );
+    expect empty.supported;
+    expect empty.stars == 0;
+    expect empty.firstFailureCode == "output-mismatch";
+    expect empty.cases[0].stop == "halted";
+    expect empty.cases[0].passed == false;
+
+    let loopInstructions: List<Instruction> = [];
+    loopInstructions <- labelIns("2", "spin");
+    loopInstructions <- jumpIns("3", "2");
+    let looping: AcademyGrade = academyGradeAttempt(
+        currentJobKey("guess"), academyFixtureVersion(),
+        programAt(loopInstructions, 0)
+    );
+    expect looping.supported;
+    expect looping.stars == 0;
+    expect looping.firstFailureCode == "budget-exhausted";
+    expect looping.cases[0].stop == "budget";
+    expect looping.cases[0].passed == false;
+};
+
+test unsupported_execution_is_not_a_learner_failure {
+    let unknown: AcademyGrade = academyGradeAttempt(
+        currentJobKey("no-such-job"), academyFixtureVersion(), emptyProgram()
+    );
+    expect unknown.supported == false;
+    expect unknown.valid == false;
+    expect unknown.firstFailureCode == "unsupported-execution";
+    expect unknown.stars == 0;
+
+    let lab: AcademyGrade = academyGradeAttempt(
+        currentJobKey("inventory"), academyFixtureVersion(), emptyProgram()
+    );
+    expect lab.supported == false;
+    expect lab.firstFailureCode == "unsupported-execution";
+
+    let fixtureMismatch: AcademyGrade = academyGradeAttempt(
+        currentJobKey("mov"), academyFixtureVersion() + 1,
+        one(movIns("2", 0, 6))
+    );
+    expect fixtureMismatch.supported == false;
+    expect fixtureMismatch.firstFailureCode == "unsupported-execution";
+};
+
+test result_is_bound_to_revision_job_and_fixture_version {
+    let key = currentJobKey("calculator");
+    let document: Document = one(addIns("2", 0, 0, 1));
+    let graded: AcademyGrade = academyGradeAttempt(
+        key, academyFixtureVersion(), document
+    );
+    expect academyGradeStaleReason(graded, key, document, academyFixtureVersion()) == "";
+    let visible: AcademyGrade = academyVisibleGrade(
+        graded, key, document, academyFixtureVersion()
+    );
+    expect visible.stars == 3;
+
+    let edited: Document = programAt(document.bodies[0].instructions, 1);
+    expect academyGradeStaleReason(graded, key, edited, academyFixtureVersion()) == "program-changed";
+    let discarded: AcademyGrade = academyVisibleGrade(
+        graded, key, edited, academyFixtureVersion()
+    );
+    expect discarded.firstFailureCode == "stale-result";
+    expect discarded.cases::Length == 0;
+    expect discarded.stars == 0;
+
+    let moved = currentJobKey("double");
+    expect academyGradeStaleReason(graded, moved, document, academyFixtureVersion()) == "navigation";
+    expect academyGradeStaleReason(
+        graded, key, document, academyFixtureVersion() + 1
+    ) == "fixture-changed";
+};

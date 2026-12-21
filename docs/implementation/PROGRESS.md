@@ -1470,3 +1470,12 @@ Checks — Focused `tests/academy-store.bv` 5/5, type checks, format and queue c
 Evidence — portable label `learn-002-attempt-storage`; logs remain outside the checkout.
 Blockers — none.
 Next — run final validation and continue LEARN-003.
+
+## LEARN-003 · done · 2026-12-21T22:02:53+01:00 · codex
+
+Baseline and plan — `31d317e`; plan: [learn-003-grading-harness](../plans/2026-12-21-215758-learn-003-grading-harness.md).
+Scope — Add `src/academy-grade.bv` with deterministic per-case observations, stop/output/preservation/cost grading, fixture-version and revision binding, unsupported outcomes, and stale result rejection.
+Checks — Focused `tests/academy-grade.bv` 6/6, type check, format and queue checks pass. Full repository gates run on the frozen tree.
+Evidence — portable label `learn-003-grading-harness`; logs remain outside the checkout.
+Blockers — none.
+Next — run final validation and continue LEARN-004.
