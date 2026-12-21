@@ -20,6 +20,13 @@ For Academy work, follow [Academy grows into Developer](../decisions/2026-12-20-
 
 Phase numbers describe teaching progression. Only the dependency table gates engineering. A bootloader request can bypass the park branch. A park request does not require bare-metal work. Neither waits for a successful source-first migration. Until its decision gate passes, continue exporting from the structured model.
 
+## Workbench visual direction
+
+The [Light Blueprint adoption plan](../plans/2026-12-21-151545-light-blueprint-workbench.md)
+records the white frame, larger blueprint editing field, register tiles and
+staged trial of spatial control flow. It applies to the shared Academy and
+Developer workbench.
+
 ## Queue commands
 
 Run these from the repository root with Node. The checker has no third-party dependencies and never changes the queue.
