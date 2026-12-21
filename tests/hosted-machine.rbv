@@ -1,0 +1,37 @@
+import { unwrap, is_err, unwrap_err } from "std/result";
+import {
+    DeviceRange, FrameWrite, DeviceCapability, machineReadFrame, machineWriteFrame, DeviceManifest, FramebufferLayout, MachineOpen, machineDefaultLimits, openMachine
+} from "../src/machine.bv";
+
+defn fixtureMachine() -> Int {
+    let manifest: DeviceManifest = DeviceManifest {
+        schema: 1, tickHz: 60, seed: 1, input: true, audio: false, storage: false,
+        framebuffer: FramebufferLayout { format: "rgba8888", width: 4, height: 4, stride: 20 },
+    };
+    let opened: MachineOpen = unwrap(openMachine(manifest, machineDefaultLimits()));
+    let session: MachineSession = opened.session;
+    when session.randomState != 1 { term 101; };
+    let caps: List<DeviceCapability> = opened.capabilities;
+    when caps[2].id != "framebuffer" || caps[2].status != "ready" { term 102; };
+    when caps[3].id != "input" || caps[3].status != "ready" { term 103; };
+    let bytes: List<Int> = unwrap(machineReadFrame(session, DeviceRange { offset: 0, length: 4 }));
+    when bytes::Length != 4 { term 104; };
+    foreach i in 0..4 {
+        when bytes[i] != 0 { term 105; };
+    };
+    when is_err(machineWriteFrame(session, FrameWrite { offset: 76, bytes: [1, 2, 3, 4] })) { term 106; };
+    let fault: String = unwrap_err(machineWriteFrame(session, FrameWrite { offset: 80, bytes: [1] }));
+    when fault != "device-offset-out-of-range" { term 107; };
+    term session.randomState;
+};
+let machine: Int = fixtureMachine();
+let actual: Int = 0;
+txn probe [true][actual >= 0] {
+    actual = machine;
+    term;
+};
+hold true { reside; };
+<view>
+<button b-on:click="probe">Probe</button>
+<span b-text="actual"></span>
+</view>

@@ -164,23 +164,23 @@ defn ramRegionAligned(
 };
 
 // Exclusive upper limit of an address width. Addresses are nonnegative
-// unsigned values in Briev's 64-bit Int carrier; no host pointer is exposed.
-defn addressLimit(width: Int) -> Int {
+// values. Widen before computing the exclusive bound even on wasm32.
+defn addressLimit(width: Int) -> Int64 {
     term match width {
-        8 => 256,
-        16 => 65536,
-        32 => 4294967296,
-        _ => 0,
+        8 => 256 as Int64,
+        16 => 65536 as Int64,
+        32 => (65536 as Int64) * (65536 as Int64),
+        _ => 0 as Int64,
     };
 };
 
 defn addressWidthSupported(width: Int) -> Bool {
-    term addressLimit(width) > 0;
+    term addressLimit(width) > (0 as Int64);
 };
 
 defn addressFitsWidth(width: Int, address: Int) -> Bool {
-    let limit: Int = addressLimit(width);
-    term address >= 0 && address < limit;
+    let limit: Int64 = addressLimit(width);
+    term address >= 0 && (address as Int64) < limit;
 };
 
 defn unsignedLess(a: Int, b: Int) -> Bool {
@@ -230,8 +230,8 @@ defn insertSorted(regions: List<Region>, added: Region) -> List<Region> {
 };
 
 defn regionWraps(spaceWidth: Int, start: Int, length: Int) -> Bool {
-    let limit: Int = addressLimit(spaceWidth);
-    term start + length > limit;
+    let limit: Int64 = addressLimit(spaceWidth);
+    term (length as Int64) > limit - (start as Int64);
 };
 
 // Map one RAM region into a new immutable space. Every validation and overlap
@@ -357,8 +357,8 @@ defn locate(space: AddressSpace, address: Int, width: Int) -> Result<Location, L
             space.id
         ));
     };
-    let limit: Int = addressLimit(space.addressWidth);
-    when addressValue + width > limit {
+    let limit: Int64 = addressLimit(space.addressWidth);
+    when (width as Int64) > limit - (addressValue as Int64) {
         term Err(oneFault(
             "address-wrap",
             "The access would wrap past the end of the address space.",
