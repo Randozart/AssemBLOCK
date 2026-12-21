@@ -3,7 +3,24 @@
 // browser attempt store.
 import { contains } from "std/string";
 import {
+    AcademyCapability,
+    AcademyCatalog,
+    AcademyChapter,
     AcademyFixture,
+    AcademyJobDefinition,
+    AcademyJobKey,
+    AcademySkill,
+    academyCatalogue,
+    academyCatalogDiagnostic,
+    academyJobKey,
+    academyLookupCurrentJob,
+    academyLookupJob,
+    academyOrderedJobIndex,
+    academyOrderedJobKeys,
+    academyResolveJob,
+    currentJobKey,
+    makeChapter,
+    makeJobDefinition,
     AcademyResult,
     GuessTrace,
     InventoryFixture,
@@ -502,4 +519,189 @@ test inventory_fixture_rejects_bad_selection_and_operations {
     expect evaluated.valid == false;
     expect evaluated.stars == 0;
     expect contains(evaluated.firstFailure, "inventoryFixture");
+};
+
+test academy_catalogue_preserves_legacy_ids_and_versions {
+    let catalog: AcademyCatalog = academyCatalogue();
+    let problem = academyCatalogDiagnostic(catalog);
+    expect problem.code == "";
+    let ordered: List<AcademyJobKey> = academyOrderedJobKeys(catalog.chapters);
+    expect ordered::Length == 11;
+    expect ordered[0].id == "mov";
+    expect ordered[3].id == "guess";
+    expect ordered[10].id == "saves";
+    foreach i in 0..ordered::Length {
+        let key: AcademyJobKey = ordered[i];
+        let expected = assignmentAt(i);
+        let lookup = academyLookupCurrentJob(key.id);
+        expect lookup.diagnostic.code == "";
+        expect lookup.assignment.id == expected.id;
+        expect lookup.assignment.version == key.version;
+        expect assignmentById(key.id).id == key.id;
+        expect assignmentIndexById(key.id) == i;
+    };
+    let resolved = academyResolveJob(catalog, currentJobKey("guess"));
+    expect resolved.diagnostic.code == "";
+    expect resolved.assignment.id == "guess";
+};
+
+test academy_lookup_rejects_unknown_jobs_and_versions_without_mov_fallback {
+    let unknown = academyLookupJob("no-such-job", 1);
+    expect unknown.diagnostic.code == "unknown-job";
+    expect unknown.assignment.id == "";
+    expect unknown.assignment.version == 0;
+    let stale = academyLookupJob("mov", 2);
+    expect stale.diagnostic.code == "unknown-version";
+    expect stale.assignment.id == "";
+    expect stale.assignment.version == 0;
+    let current = academyLookupCurrentJob("mov");
+    expect current.diagnostic.code == "";
+    expect current.assignment.id == "mov";
+};
+
+test academy_order_can_change_without_changing_identity_or_evaluator {
+    let noPrerequisites: List<String> = [];
+    let guessChapter: AcademyChapter = makeChapter(
+        "control-flow", "Control flow", noPrerequisites,
+        [currentJobKey("guess")]
+    );
+    let basicsChapter: AcademyChapter = makeChapter(
+        "register-basics", "Register basics", [], [currentJobKey("mov")]
+    );
+    let chapters: List<AcademyChapter> = [guessChapter, basicsChapter];
+    expect academyOrderedJobKeys(chapters)[0].id == "guess";
+    expect academyOrderedJobIndex(chapters, currentJobKey("guess")) == 0;
+    expect academyOrderedJobIndex(chapters, currentJobKey("mov")) == 1;
+    expect assignmentIndexById("guess") == 3;
+
+    let skills: List<AcademySkill> = [
+        AcademySkill { id: "branching", title: "Branch" },
+        AcademySkill { id: "registers", title: "Registers" }
+    ];
+    let capabilities: List<AcademyCapability> = [
+        AcademyCapability { id: "branch", title: "Branch" },
+        AcademyCapability { id: "mov.imm", title: "MOV immediate" }
+    ];
+    let jobs: List<AcademyJobDefinition> = [
+        makeJobDefinition("guess", "control-flow", ["branching"], ["branch"]),
+        makeJobDefinition("mov", "register-basics", ["registers"], ["mov.imm"])
+    ];
+    let catalog: AcademyCatalog = AcademyCatalog {
+        chapters: chapters, jobs: jobs, skills: skills, capabilities: capabilities,
+    };
+    expect academyCatalogDiagnostic(catalog).code == "";
+    let resolved = academyResolveJob(catalog, currentJobKey("guess"));
+    expect resolved.diagnostic.code == "";
+    expect resolved.assignment.id == "guess";
+    let result: AcademyResult = evaluateAttempt("guess", 1, decisionProgram());
+    expect result.valid;
+    expect result.stars == 3;
+};
+
+test academy_catalogue_rejects_duplicates_missing_links_and_cycles {
+    let official: AcademyCatalog = academyCatalogue();
+    let duplicateChapters: List<AcademyChapter> = official.chapters;
+    duplicateChapters <- official.chapters[0];
+    let duplicateCatalog: AcademyCatalog = AcademyCatalog {
+        chapters: duplicateChapters,
+        jobs: official.jobs,
+        skills: official.skills,
+        capabilities: official.capabilities,
+    };
+    expect academyCatalogDiagnostic(duplicateCatalog).code == "duplicate-chapter";
+
+    let missingSkills: List<AcademySkill> = [];
+    let missingCapabilities: List<AcademyCapability> = [
+        AcademyCapability { id: "mov.imm", title: "MOV immediate" }
+    ];
+    let missingJobs: List<AcademyJobDefinition> = [
+        makeJobDefinition("mov", "register-basics", ["registers"], ["mov.imm"])
+    ];
+    let missingChapters: List<AcademyChapter> = [
+        makeChapter("register-basics", "Register basics", [], [currentJobKey("mov")])
+    ];
+    let missingCatalog: AcademyCatalog = AcademyCatalog {
+        chapters: missingChapters,
+        jobs: missingJobs,
+        skills: missingSkills,
+        capabilities: missingCapabilities,
+    };
+    expect academyCatalogDiagnostic(missingCatalog).code == "missing-skill";
+
+    let missingCapabilitySkills: List<AcademySkill> = [
+        AcademySkill { id: "registers", title: "Registers" }
+    ];
+    let noCapabilities: List<AcademyCapability> = [];
+    let missingCapabilityCatalog: AcademyCatalog = AcademyCatalog {
+        chapters: missingChapters,
+        jobs: missingJobs,
+        skills: missingCapabilitySkills,
+        capabilities: noCapabilities,
+    };
+    expect academyCatalogDiagnostic(missingCapabilityCatalog).code == "missing-capability";
+
+    let duplicateJobs: List<AcademyJobDefinition> = official.jobs;
+    duplicateJobs <- official.jobs[0];
+    let duplicateJobCatalog: AcademyCatalog = AcademyCatalog {
+        chapters: official.chapters,
+        jobs: duplicateJobs,
+        skills: official.skills,
+        capabilities: official.capabilities,
+    };
+    expect academyCatalogDiagnostic(duplicateJobCatalog).code == "duplicate-job";
+
+    let aRequiresB: List<String> = ["b"];
+    let bRequiresA: List<String> = ["a"];
+    let cycleChapters: List<AcademyChapter> = [
+        makeChapter("a", "A", aRequiresB, []),
+        makeChapter("b", "B", bRequiresA, [])
+    ];
+    let noJobs: List<AcademyJobDefinition> = [];
+    let noSkills: List<AcademySkill> = [];
+    let cycleCapabilities: List<AcademyCapability> = [];
+    let cycleCatalog: AcademyCatalog = AcademyCatalog {
+        chapters: cycleChapters,
+        jobs: noJobs,
+        skills: noSkills,
+        capabilities: cycleCapabilities,
+    };
+    expect academyCatalogDiagnostic(cycleCatalog).code == "chapter-cycle";
+};
+
+test academy_catalogue_accepts_a_new_job_in_the_order_without_rekeying_others {
+    let skills: List<AcademySkill> = [
+        AcademySkill { id: "registers", title: "Registers" },
+        AcademySkill { id: "branching", title: "Branch" }
+    ];
+    let capabilities: List<AcademyCapability> = [
+        AcademyCapability { id: "mov.imm", title: "MOV immediate" },
+        AcademyCapability { id: "branch", title: "Branch" }
+    ];
+    let probe: AcademyJobDefinition = makeJobDefinition(
+        "probe", "register-basics", ["registers"], ["mov.imm"]
+    );
+    let guessJob: AcademyJobDefinition = makeJobDefinition(
+        "guess", "register-basics", ["branching"], ["branch"]
+    );
+    let jobs: List<AcademyJobDefinition> = [probe, guessJob];
+    let listed: List<AcademyJobKey> = [
+        academyJobKey("probe", 1), currentJobKey("guess")
+    ];
+    let chapters: List<AcademyChapter> = [
+        makeChapter("register-basics", "Register basics", [], listed)
+    ];
+    let catalog: AcademyCatalog = AcademyCatalog {
+        chapters: chapters, jobs: jobs, skills: skills, capabilities: capabilities,
+    };
+    expect academyCatalogDiagnostic(catalog).code == "";
+    let ordered: List<AcademyJobKey> = academyOrderedJobKeys(catalog.chapters);
+    expect ordered[0].id == "probe";
+    expect ordered[1].id == "guess";
+    let guess = academyResolveJob(catalog, currentJobKey("guess"));
+    expect guess.diagnostic.code == "";
+    expect guess.assignment.id == "guess";
+    expect assignmentIndexById("guess") == 3;
+    let result: AcademyResult = evaluateAttempt("guess", 1, decisionProgram());
+    expect result.valid;
+    expect result.stars == 3;
 };

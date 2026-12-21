@@ -1443,3 +1443,21 @@ Checks — Briev exact framebuffer and changed-region tests; six native pixel ch
 Evidence — repository suites and private park validation logs.
 Blockers — Native benchmark is a pre-expanded kernel. Connecting real native measurements to portable ledger plus world checkpoint evidence and packaging them with a block remain open.
 Next — Attach native observations to the verified comparison and block export path.
+
+## LEARN-001 · active · 2026-12-21T20:42:00+01:00 · codex
+
+Baseline and plan — `6534d75a7f9e9d57bb41ee7ca28a125c9f736005`; clean tracked tree; plan: [learn-001-academy-catalogue](../plans/2026-12-21-203756-learn-001-academy-catalogue.md).
+Scope — Add a versioned Academy chapter/job/skill/capability catalogue and validation in `src/academy.bv`; preserve all legacy order, lookup, scoring and keys through adapters.
+Checks — `brievc check`, format check and focused catalogue tests run during development; full gate pending.
+Evidence — portable label `learn-001-academy-catalogue`; logs remain outside the checkout.
+Blockers — none.
+Next — complete final validation and record the completed handoff.
+
+## LEARN-001 · done · 2026-12-21T20:56:58+01:00 · codex
+
+Baseline and plan — `6534d75a7f9e9d57bb41ee7ca28a125c9f736005`; plan: [learn-001-academy-catalogue](../plans/2026-12-21-203756-learn-001-academy-catalogue.md).
+Scope — `src/academy.bv` now exposes versioned job keys, chapter/skill/capability catalogues, order-independent lookups and validated diagnostics. Legacy assignment order, evaluator, saved selection and attempts remain unchanged.
+Checks — `brievc check tests/academy.bv`, `make format-check`, focused `tests/academy.bv` (16/16) and queue self-tests pass. Full `make test` and final static checks are the freeze gate.
+Evidence — portable label `learn-001-academy-catalogue`; logs remain outside the checkout.
+Blockers — none.
+Next — run final validation on the committed tree, then start LEARN-002.

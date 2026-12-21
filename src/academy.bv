@@ -72,6 +72,49 @@ struct AcademyAssignment {
     compactSteps: Int;
 };
 
+// Stable curriculum records. Display order lives in a chapter list; a saved
+// attempt refers to a job key rather than an array position.
+struct AcademyJobKey {
+    id: String;
+    version: Int;
+};
+
+struct AcademyChapter {
+    id: String;
+    title: String;
+    prerequisites: List<String>;
+    jobs: List<AcademyJobKey>;
+};
+
+struct AcademySkill {
+    id: String;
+    title: String;
+};
+
+struct AcademyCapability {
+    id: String;
+    title: String;
+};
+
+struct AcademyJobDefinition {
+    key: AcademyJobKey;
+    chapterId: String;
+    skillIds: List<String>;
+    capabilityIds: List<String>;
+};
+
+struct AcademyLookup {
+    assignment: AcademyAssignment;
+    diagnostic: Diagnostic;
+};
+
+struct AcademyCatalog {
+    chapters: List<AcademyChapter>;
+    jobs: List<AcademyJobDefinition>;
+    skills: List<AcademySkill>;
+    capabilities: List<AcademyCapability>;
+};
+
 struct AcademyFixture {
     name: String;
     r0: Int;
@@ -324,6 +367,438 @@ defn assignmentIndexById(id: String) -> Int {
         "saves" => 10,
         _ => 0 - 1,
     };
+};
+
+defn academyJobKey(id: String, version: Int) -> AcademyJobKey {
+    term AcademyJobKey { id: id, version: version };
+};
+
+defn currentJobKey(id: String) -> AcademyJobKey {
+    term AcademyJobKey { id: id, version: ACADEMY_VERSION };
+};
+
+defn emptyAcademyChapter() -> AcademyChapter {
+    let prerequisites: List<String> = [];
+    let jobs: List<AcademyJobKey> = [];
+    term AcademyChapter {
+        id: "", title: "", prerequisites: prerequisites, jobs: jobs,
+    };
+};
+
+defn emptyAcademyJobDefinition() -> AcademyJobDefinition {
+    let skills: List<String> = [];
+    let capabilities: List<String> = [];
+    term AcademyJobDefinition {
+        key: academyJobKey("", 0),
+        chapterId: "",
+        skillIds: skills,
+        capabilityIds: capabilities,
+    };
+};
+
+defn makeJobDefinition(
+    id: String,
+    chapterId: String,
+    skillIds: List<String>,
+    capabilityIds: List<String>
+) -> AcademyJobDefinition {
+    term AcademyJobDefinition {
+        key: currentJobKey(id),
+        chapterId: chapterId,
+        skillIds: skillIds,
+        capabilityIds: capabilityIds,
+    };
+};
+
+defn makeChapter(
+    id: String,
+    title: String,
+    prerequisites: List<String>,
+    jobs: List<AcademyJobKey>
+) -> AcademyChapter {
+    term AcademyChapter {
+        id: id, title: title, prerequisites: prerequisites, jobs: jobs,
+    };
+};
+
+defn academyChapterCatalogue() -> List<AcademyChapter> {
+    let none: List<String> = [];
+    let registerJobs: List<AcademyJobKey> = [
+        currentJobKey("mov"), currentJobKey("double")
+    ];
+    let arithmeticJobs: List<AcademyJobKey> = [currentJobKey("calculator")];
+    let flowJobs: List<AcademyJobKey> = [currentJobKey("guess")];
+    let memoryJobs: List<AcademyJobKey> = [currentJobKey("inventory")];
+    let systemsJobs: List<AcademyJobKey> = [currentJobKey("tickets")];
+    let graphicsJobs: List<AcademyJobKey> = [currentJobKey("pixels")];
+    let timingJobs: List<AcademyJobKey> = [currentJobKey("arcade")];
+    let parkJobs: List<AcademyJobKey> = [
+        currentJobKey("world"), currentJobKey("crowds")
+    ];
+    let savesJobs: List<AcademyJobKey> = [currentJobKey("saves")];
+    let chapters: List<AcademyChapter> = [];
+    chapters <- makeChapter("register-basics", "Register basics", none, registerJobs);
+    chapters <- makeChapter("arithmetic", "Arithmetic and width", ["register-basics"], arithmeticJobs);
+    chapters <- makeChapter("control-flow", "Control flow", ["arithmetic"], flowJobs);
+    chapters <- makeChapter("memory", "Memory and records", ["register-basics"], memoryJobs);
+    chapters <- makeChapter("systems", "Systems and transactions", ["memory"], systemsJobs);
+    chapters <- makeChapter("graphics", "Pixels and drawing", ["register-basics"], graphicsJobs);
+    chapters <- makeChapter("timing", "Timing and replay", ["graphics"], timingJobs);
+    chapters <- makeChapter("park", "World and crowds", ["memory", "timing"], parkJobs);
+    chapters <- makeChapter("persistence", "Saves and recovery", ["park"], savesJobs);
+    term chapters;
+};
+
+defn academySkillCatalogue() -> List<AcademySkill> {
+    term [
+        AcademySkill { id: "registers", title: "Read and write named registers" },
+        AcademySkill { id: "constants", title: "Place constants and copy values" },
+        AcademySkill { id: "addition", title: "Add two register values" },
+        AcademySkill { id: "widths", title: "Reason about finite integer widths" },
+        AcademySkill { id: "flags", title: "Distinguish carry and overflow" },
+        AcademySkill { id: "branching", title: "Compare and choose a path" },
+        AcademySkill { id: "memory-layout", title: "Locate fields in a record" },
+        AcademySkill { id: "watch-history", title: "Inspect and rewind a write" },
+        AcademySkill { id: "transactions", title: "Commit or refuse a complete change" },
+        AcademySkill { id: "pixels", title: "Address and paint a framebuffer" },
+        AcademySkill { id: "timing", title: "Advance deterministic simulation ticks" },
+        AcademySkill { id: "construction", title: "Validate and build a ride" },
+        AcademySkill { id: "routing", title: "Find and repair a route" },
+        AcademySkill { id: "persistence", title: "Recover a saved generation" }
+    ];
+};
+
+defn academyCapabilityCatalogue() -> List<AcademyCapability> {
+    term [
+        AcademyCapability { id: "mov.imm", title: "MOV immediate" },
+        AcademyCapability { id: "mov.reg", title: "MOV register copy" },
+        AcademyCapability { id: "add", title: "ADD register values" },
+        AcademyCapability { id: "sub", title: "SUB register values" },
+        AcademyCapability { id: "flags", title: "Inspect width-dependent flags" },
+        AcademyCapability { id: "branch", title: "Compare and branch" },
+        AcademyCapability { id: "memory", title: "Load and store through an address" },
+        AcademyCapability { id: "watchpoint", title: "Observe a memory write" },
+        AcademyCapability { id: "rewind", title: "Restore a prior memory state" },
+        AcademyCapability { id: "transaction", title: "Commit related effects together" },
+        AcademyCapability { id: "framebuffer", title: "Paint a framebuffer" },
+        AcademyCapability { id: "clock", title: "Advance fixed simulation ticks" },
+        AcademyCapability { id: "world", title: "Inspect and edit a tile world" },
+        AcademyCapability { id: "path", title: "Inspect a route between tiles" },
+        AcademyCapability { id: "storage", title: "Recover a saved generation" }
+    ];
+};
+
+defn academyJobCatalogue() -> List<AcademyJobDefinition> {
+    let jobs: List<AcademyJobDefinition> = [];
+    jobs <- makeJobDefinition(
+        "mov", "register-basics", ["registers", "constants"], ["mov.imm"]
+    );
+    jobs <- makeJobDefinition(
+        "double", "register-basics", ["registers", "addition"], ["add"]
+    );
+    jobs <- makeJobDefinition(
+        "calculator", "arithmetic", ["widths", "flags"], ["add", "flags"]
+    );
+    jobs <- makeJobDefinition(
+        "guess", "control-flow", ["branching"], ["branch"]
+    );
+    jobs <- makeJobDefinition(
+        "inventory", "memory", ["memory-layout", "watch-history"],
+        ["memory", "watchpoint", "rewind"]
+    );
+    jobs <- makeJobDefinition(
+        "tickets", "systems", ["transactions"], ["transaction"]
+    );
+    jobs <- makeJobDefinition(
+        "pixels", "graphics", ["pixels"], ["framebuffer"]
+    );
+    jobs <- makeJobDefinition(
+        "arcade", "timing", ["timing"], ["clock"]
+    );
+    jobs <- makeJobDefinition(
+        "world", "park", ["construction"], ["world"]
+    );
+    jobs <- makeJobDefinition(
+        "crowds", "park", ["routing"], ["path"]
+    );
+    jobs <- makeJobDefinition(
+        "saves", "persistence", ["persistence"], ["storage"]
+    );
+    term jobs;
+};
+
+defn academyCatalogue() -> AcademyCatalog {
+    term AcademyCatalog {
+        chapters: academyChapterCatalogue(),
+        jobs: academyJobCatalogue(),
+        skills: academySkillCatalogue(),
+        capabilities: academyCapabilityCatalogue(),
+    };
+};
+
+defn academyContainsText(items: List<String>, value: String) -> Bool {
+    let found: Bool = false;
+    foreach item in items {
+        when item == value { found = true; };
+    };
+    term found;
+};
+
+defn academyAllTextIn(required: List<String>, available: List<String>) -> Bool {
+    let ok: Bool = true;
+    foreach item in required {
+        when !academyContainsText(available, item) { ok = false; };
+    };
+    term ok;
+};
+
+defn academyContainsJobId(jobs: List<AcademyJobKey>, id: String) -> Bool {
+    let found: Bool = false;
+    foreach job in jobs {
+        when job.id == id { found = true; };
+    };
+    term found;
+};
+
+defn academyHasDuplicateChapter(chapters: List<AcademyChapter>) -> Bool {
+    let seen: List<String> = [];
+    let duplicate: Bool = false;
+    foreach chapter in chapters {
+        when academyContainsText(seen, chapter.id) { duplicate = true; };
+        seen <- chapter.id;
+    };
+    term duplicate;
+};
+
+defn academyHasDuplicateJob(jobs: List<AcademyJobDefinition>) -> Bool {
+    let seen: List<String> = [];
+    let duplicate: Bool = false;
+    foreach job in jobs {
+        when academyContainsText(seen, job.key.id) { duplicate = true; };
+        seen <- job.key.id;
+    };
+    term duplicate;
+};
+
+defn academyHasDuplicateSkill(skills: List<AcademySkill>) -> Bool {
+    let seen: List<String> = [];
+    let duplicate: Bool = false;
+    foreach skill in skills {
+        when academyContainsText(seen, skill.id) { duplicate = true; };
+        seen <- skill.id;
+    };
+    term duplicate;
+};
+
+defn academyHasDuplicateCapability(capabilities: List<AcademyCapability>) -> Bool {
+    let seen: List<String> = [];
+    let duplicate: Bool = false;
+    foreach capability in capabilities {
+        when academyContainsText(seen, capability.id) { duplicate = true; };
+        seen <- capability.id;
+    };
+    term duplicate;
+};
+
+defn academyMissingPrerequisite(chapters: List<AcademyChapter>) -> Bool {
+    let chapterIds: List<String> = [];
+    foreach chapter in chapters { chapterIds <- chapter.id; };
+    let missing: Bool = false;
+    foreach chapter in chapters {
+        when !academyAllTextIn(chapter.prerequisites, chapterIds) { missing = true; };
+    };
+    term missing;
+};
+
+// A chapter graph is cyclic when fixed-point removal of ready chapters leaves
+// at least one node behind. The catalogue is small and bounded by its length.
+defn academyHasChapterCycle(chapters: List<AcademyChapter>) -> Bool {
+    let resolved: List<String> = [];
+    foreach pass in 0..chapters::Length {
+        foreach chapter in chapters {
+            when !academyContainsText(resolved, chapter.id)
+                && academyAllTextIn(chapter.prerequisites, resolved) {
+                resolved <- chapter.id;
+            };
+        };
+    };
+    term resolved::Length != chapters::Length;
+};
+
+defn academyJobDefinitionById(jobs: List<AcademyJobDefinition>, id: String) -> AcademyJobDefinition {
+    foreach job in jobs {
+        when job.key.id == id { term job; };
+    };
+    term emptyAcademyJobDefinition();
+};
+
+defn academyChapterByIdIn(chapters: List<AcademyChapter>, id: String) -> AcademyChapter {
+    foreach chapter in chapters {
+        when chapter.id == id { term chapter; };
+    };
+    term emptyAcademyChapter();
+};
+
+defn academyJobListedIn(chapters: List<AcademyChapter>, key: AcademyJobKey) -> Bool {
+    let listed: Bool = false;
+    foreach chapter in chapters {
+        foreach job in chapter.jobs {
+            when job.id == key.id && job.version == key.version { listed = true; };
+        };
+    };
+    term listed;
+};
+
+defn academyCatalogDiagnostic(catalog: AcademyCatalog) -> Diagnostic {
+    when catalog.chapters::Length == 0 {
+        term makeDiagnostic("empty-catalogue", "The Academy catalogue has no chapters.", "catalogue");
+    };
+    when academyHasDuplicateChapter(catalog.chapters) {
+        term makeDiagnostic("duplicate-chapter", "A chapter ID appears more than once.", "chapters");
+    };
+    when academyHasDuplicateJob(catalog.jobs) {
+        term makeDiagnostic("duplicate-job", "A job ID appears more than once.", "jobs");
+    };
+    when academyHasDuplicateSkill(catalog.skills) {
+        term makeDiagnostic("duplicate-skill", "A skill ID appears more than once.", "skills");
+    };
+    when academyHasDuplicateCapability(catalog.capabilities) {
+        term makeDiagnostic("duplicate-capability", "A capability ID appears more than once.", "capabilities");
+    };
+    when academyMissingPrerequisite(catalog.chapters) {
+        term makeDiagnostic("missing-prerequisite", "A chapter names a prerequisite that is not in the catalogue.", "chapters");
+    };
+    when academyHasChapterCycle(catalog.chapters) {
+        term makeDiagnostic("chapter-cycle", "Chapter prerequisites form a cycle.", "chapters");
+    };
+    let skillIds: List<String> = [];
+    foreach skill in catalog.skills { skillIds <- skill.id; };
+    let capabilityIds: List<String> = [];
+    foreach capability in catalog.capabilities { capabilityIds <- capability.id; };
+    foreach job in catalog.jobs {
+        when academyChapterByIdIn(catalog.chapters, job.chapterId).id == "" {
+            term makeDiagnostic(
+                "missing-chapter",
+                "A job refers to a chapter that is not in the catalogue.",
+                job.key.id
+            );
+        };
+        when !academyAllTextIn(job.skillIds, skillIds) {
+            term makeDiagnostic(
+                "missing-skill",
+                "A job refers to a skill that is not in the catalogue.",
+                job.key.id
+            );
+        };
+        when !academyAllTextIn(job.capabilityIds, capabilityIds) {
+            term makeDiagnostic(
+                "missing-capability",
+                "A job refers to a capability that is not in the catalogue.",
+                job.key.id
+            );
+        };
+        when !academyJobListedIn(catalog.chapters, job.key) {
+            term makeDiagnostic(
+                "unlisted-job",
+                "A job is not listed in its chapter in the catalogue.",
+                job.key.id
+            );
+        };
+    };
+    foreach chapter in catalog.chapters {
+        foreach key in chapter.jobs {
+            let job: AcademyJobDefinition = academyJobDefinitionById(catalog.jobs, key.id);
+            when job.key.id == "" {
+                term makeDiagnostic(
+                    "unknown-job",
+                    "A chapter refers to a job that is not in the catalogue.",
+                    key.id
+                );
+            };
+            when job.key.version != key.version {
+                term makeDiagnostic(
+                    "unknown-version",
+                    "A chapter refers to a job version that is not in the catalogue.",
+                    key.id
+                );
+            };
+            when job.chapterId != chapter.id {
+                term makeDiagnostic(
+                    "chapter-mismatch",
+                    "A job appears in a different chapter from the one it declares.",
+                    key.id
+                );
+            };
+        };
+    };
+    term emptyDiagnostic();
+};
+
+defn academyOrderedJobKeys(chapters: List<AcademyChapter>) -> List<AcademyJobKey> {
+    let keys: List<AcademyJobKey> = [];
+    foreach chapter in chapters {
+        foreach key in chapter.jobs { keys <- key; };
+    };
+    term keys;
+};
+
+defn academyOrderedJobIndex(chapters: List<AcademyChapter>, key: AcademyJobKey) -> Int {
+    let keys: List<AcademyJobKey> = academyOrderedJobKeys(chapters);
+    let found: Int = 0 - 1;
+    foreach i in 0..keys::Length {
+        when keys[i].id == key.id && keys[i].version == key.version { found = i; };
+    };
+    term found;
+};
+
+defn academyLookupJob(id: String, version: Int) -> AcademyLookup {
+    let assignment: AcademyAssignment = assignmentById(id);
+    when assignment.version == 0 {
+        term AcademyLookup {
+            assignment: emptyAssignment(),
+            diagnostic: makeDiagnostic(
+                "unknown-job",
+                "That Academy job does not exist. No assignment was substituted.",
+                id
+            ),
+        };
+    };
+    when version != assignment.version {
+        term AcademyLookup {
+            assignment: emptyAssignment(),
+            diagnostic: makeDiagnostic(
+                "unknown-version",
+                "That Academy job version is not available. No assignment was substituted.",
+                id
+            ),
+        };
+    };
+    term AcademyLookup { assignment: assignment, diagnostic: emptyDiagnostic() };
+};
+
+defn academyLookupCurrentJob(id: String) -> AcademyLookup {
+    term academyLookupJob(id, ACADEMY_VERSION);
+};
+
+defn academyResolveJob(catalog: AcademyCatalog, key: AcademyJobKey) -> AcademyLookup {
+    let catalogProblem: Diagnostic = academyCatalogDiagnostic(catalog);
+    when catalogProblem.code != "" {
+        term AcademyLookup {
+            assignment: emptyAssignment(),
+            diagnostic: catalogProblem,
+        };
+    };
+    when !academyJobListedIn(catalog.chapters, key) {
+        term AcademyLookup {
+            assignment: emptyAssignment(),
+            diagnostic: makeDiagnostic(
+                "unknown-job",
+                "That job is not listed in the ordered Academy catalogue.",
+                key.id
+            ),
+        };
+    };
+    term academyLookupJob(key.id, key.version);
 };
 
 defn makeFixture(

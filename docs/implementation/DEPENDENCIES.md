@@ -65,7 +65,7 @@ Allowed states are queued, active, review, blocked and done. Transition from que
 | BOOT-001 | XI | SYS-002 MEM-008 | done | [Board profile and image layout](packages/capstones.md#boot-001) |
 | BOOT-002 | XI | BOOT-001 ACA-003 | done | [Bootloader graduation project](packages/capstones.md#boot-002) |
 | BOOT-003 | XI | BOOT-002 GFX-001 | done | [Bootable graphical application](packages/capstones.md#boot-003) |
-| LEARN-001 | I | ACA-001 | queued | [Separate identity from display order](packages/academy-core.md#learn-001) |
+| LEARN-001 | I | ACA-001 | done | [Separate identity from display order](packages/academy-core.md#learn-001) |
 | LEARN-002 | I | LEARN-001 SAVE-002 | queued | [Protect attempts across curriculum upgrades](packages/academy-core.md#learn-002) |
 | LEARN-003 | I | LEARN-001 | queued | [Grade observable effects](packages/academy-core.md#learn-003) |
 | LEARN-004 | I | LEARN-001 UI-001 | queued | [Make the next gesture discoverable](packages/academy-core.md#learn-004) |
