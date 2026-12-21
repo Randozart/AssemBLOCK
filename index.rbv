@@ -321,6 +321,14 @@ obj BlockChoice {
     help: String;
 };
 
+obj PickerRow {
+    id: String;
+    command: Int;
+    label: String;
+    help: String;
+    unfamiliar: Bool;
+};
+
 obj EditorRow {
     id: String;
     n: Int;
@@ -656,7 +664,12 @@ let composeReplace: Bool = false;
 let composeReadA: Bool = false;
 let composeReadB: Bool = false;
 let blockQuery: String = "";
-let block_choices: List<BlockChoice> = [];
+// First-use tips are local to this session. They never affect progress or undo.
+let triedBlocks: List<String> = [];
+let blockTip: String = "";
+let showBlockTip: Bool = false;
+let checkOutcome: Int = 0;
+let block_choices: List<PickerRow> = [];
 let blockQueryEmpty: Bool = false;
 let showMove: Bool = true;
 let showAdd: Bool = true;
@@ -1927,6 +1940,7 @@ txn library_verify_selected [true][libraryProfile >= 0] {
 // re-windows the current document after scroll, selection, track or pc changes.
 txn sync_view(fullDocument: Int) [true][count >= 0] {
     when fullDocument == 1 {
+        when checkOutcome > 0 { academyNotice = ""; };
         nativeExportUrl = "#";
         let derived: DerivedView = deriveView(documents[0]);
         count = derived.count;
@@ -1945,6 +1959,7 @@ txn sync_view(fullDocument: Int) [true][count >= 0] {
         when exportAllowed { fileUrl = download_url(source); };
         when !exportAllowed { fileUrl = "#"; };
         limitCount = maxInstructions();
+        checkOutcome = 0;
         practicePassed = false;
         practiceMessage = "";
     };
@@ -3583,9 +3598,32 @@ defn academyBlockAvailable(command: Int, stage: Int) -> Bool {
         || (stage == 3 && (command == 60 || command == 61 || command == 64 || command == 66));
 };
 
-defn matchingBlocks(text: String, showArmChoice: Bool, showRvChoice: Bool, stage: Int) -> List<BlockChoice> {
+defn operandTip(cmd: Int) -> String {
+    term match cmd {
+        11 => "Choose where to write, then enter a number. For example, MOV r1, 5 replaces the old value in r1 with 5.",
+        12 => "Choose two registers to read and one to write. If A holds 3 and B holds 4, the result is 7. Both are read before the write.",
+        13 => "Subtract B from A, then write the result. If A holds 9 and B holds 4, the result is 5. Swapping them gives −5.",
+        60 => "Name a spot in your program. Place the label before the block you want to jump to. A label changes no registers.",
+        61 => "Type an existing label name. JMP skips straight to that spot, even if the next block would have changed a register.",
+        64 => "Choose A and B, then name a label. JLT jumps if A is less than B. With 2 and 5 it jumps. Otherwise execution continues below.",
+        66 => "Choose A and B, then name a label. JGT jumps if A is greater than B. With 5 and 2 it jumps. Equal values continue below.",
+        _ => "",
+    };
+};
+
+defn firstUse(cmd: Int) -> Bool {
+    term mode == 0 && academyIndex <= 3 && operandTip(cmd) != ""
+        && !stringInList(triedBlocks, to_string(cmd));
+};
+
+txn toggle_block_tip [true][composeCmd >= 0] {
+    showBlockTip = !showBlockTip;
+    term;
+};
+
+defn matchingBlocks(text: String, showArmChoice: Bool, showRvChoice: Bool, stage: Int) -> List<PickerRow> {
     let queryText: String = to_lower_str(trim_str(text));
-    let choices: List<BlockChoice> = [];
+    let choices: List<PickerRow> = [];
     let catalogue: List<BlockChoice> = searchableBlocks();
     foreach choice in catalogue {
         let eligible: Bool = match choice.command {
@@ -3594,7 +3632,12 @@ defn matchingBlocks(text: String, showArmChoice: Bool, showRvChoice: Bool, stage
             _ => true,
         };
         when eligible && (stage < 0 || academyBlockAvailable(choice.command, stage))
-            && searchMatches(choice.id, queryText) { choices <- choice; };
+            && searchMatches(choice.id, queryText) {
+            choices <- PickerRow {
+                id: choice.id, command: choice.command, label: choice.label,
+                help: choice.help, unfamiliar: firstUse(choice.command),
+            };
+        };
     };
     term choices;
 };
@@ -3602,7 +3645,7 @@ defn matchingBlocks(text: String, showArmChoice: Bool, showRvChoice: Bool, stage
 txn filter_blocks(text: String) [true][blockQuery == text] {
     blockQuery = text;
     let stage: Int = match mode == 0 && academyIndex <= 3 { true => academyIndex, _ => -1 };
-    let choices: List<BlockChoice> = matchingBlocks(text, mode == 1 && armVisible, mode == 1 && rvVisible, stage);
+    let choices: List<PickerRow> = matchingBlocks(text, mode == 1 && armVisible, mode == 1 && rvVisible, stage);
     block_choices = choices;
     blockQueryEmpty = choices::Length == 0;
     term;
@@ -3686,6 +3729,9 @@ txn compose_name(text: String) [true][composeName == text] { composeName = text;
 
 txn choose_block(cmd: Int) [true][composeCmd >= 0] {
     composeCmd = cmd;
+    blockTip = "";
+    when mode == 0 && academyIndex <= 3 { blockTip = operandTip(cmd); };
+    showBlockTip = firstUse(cmd);
     when cmd == 0 && blockQuery != "" { filter_blocks(""); };
     composeTitle = "Add a block";
     when composeReplace { composeTitle = "Replace block"; };
@@ -3768,6 +3814,11 @@ txn place_block [true][count >= 0] {
                 }));
                 commit_change(command, "", 0);
             },
+        };
+        when documentRevision() != composeRevision && firstUse(composeCmd) {
+            let tried: List<String> = triedBlocks;
+            tried <- to_string(composeCmd);
+            triedBlocks = tried;
         };
     };
     term;
@@ -5723,6 +5774,7 @@ txn open_practice(n: Int) [true][practiceStep >= 0 && practiceStep <= 3] {
     when mode == 0 && academyIndex == 0 && academyUnlocked1
         && (n == 1 || (practicePassed && n == practiceStep + 1 && n <= 3)) {
         practiceStep = n;
+        checkOutcome = 0;
         practicePassed = false;
         practiceMessage = "";
         practicePrompt = practiceGoal(n);
@@ -5746,7 +5798,7 @@ txn open_practice(n: Int) [true][practiceStep >= 0 && practiceStep <= 3] {
 txn check_practice [mode == 0 && practiceStep > 0][practiceStep <= 3] {
     let failure: String = practiceFailure(practiceStep, documents[0]);
     practicePassed = failure::Length == 0;
-    practiceMessage = failure;
+    when !practicePassed { practiceMessage = "Try again. " + failure; };
     when practicePassed {
         practiceMessage = match practiceStep {
             1 => "Passed. r0 holds 6 and r1 holds 9.",
@@ -5852,6 +5904,7 @@ txn sync_academy_stage [true][count >= 0] {
     let current: AcademyAssignment = assignmentAt(academyIndex);
     academyEyebrow = "Academy / " + to_string(academyIndex + 1) + " / " + current.category;
     academyTitle = current.title;
+    checkOutcome = 0;
     practiceStep = 0;
     practicePassed = false;
     practicePrompt = "";
@@ -5960,6 +6013,7 @@ txn choose_assignment(n: Int) [true][count >= 0] {
             academyNotice = "";
         };
         when !unlocked {
+            checkOutcome = 0;
             academyNotice = "Earn " + to_string(unlockStars())
                 + " stars in the previous job to unlock this stage.";
         };
@@ -6003,6 +6057,8 @@ txn check_academy [true][count >= 0] {
 };
 
 txn check_program_academy [true][count >= 0] {
+    // The evaluator also runs on edits. Only an explicit check publishes a verdict.
+    checkOutcome = match academyCurrentStars { 0 => 1, _ => 2 };
     let current: AcademyAssignment = assignmentAt(academyIndex);
     let projectText: String = currentProjectText();
     let savedSlot: Int = 0;
@@ -6022,17 +6078,15 @@ txn check_program_academy [true][count >= 0] {
     sync_attempt_view();
     when savedSlot > 0 {
         when alreadySaved > 0 {
-            academyNotice = "Attempt #" + to_string(savedSlot) + " already saved · "
-                + academyStarsText + " · " + academyBestText + ".";
+            academyNotice = "Attempt #" + to_string(savedSlot) + " already saved.";
         };
         when alreadySaved == 0 {
-            academyNotice = "Saved attempt #" + to_string(savedSlot) + " · "
-                + academyStarsText + " · " + academyBestText + ".";
+            academyNotice = "Saved attempt #" + to_string(savedSlot) + ".";
         };
     };
     when savedSlot == 0 {
         when academyCurrentStars == 0 {
-            academyNotice = "Not saved · fix the failing fixture and check again.";
+            academyNotice = "Not saved. Edit a block and check again.";
         };
         when academyCurrentStars > 0 {
             academyNotice = "Check passed, but attempt history is full ("
@@ -7548,7 +7602,7 @@ hold true { reside; };
 <div class="academyContent" b-show="mode == 0">
 <div class="eyebrow" b-text="academyEyebrow"></div>
 <h1 class="academyAssignment" b-text="academyTitle"></h1>
-<p class="academyPrompt" b-show="practiceStep == 0 && academyIndex == 0">A register holds a number. Tap Add a block, choose MOV, then pick where to put the number. Step runs one block. Leave r1 unchanged.</p>
+<p class="academyPrompt" b-show="practiceStep == 0 && academyIndex == 0">A register holds a number. Use MOV to change r0. Leave r1 alone.</p>
 <p class="academyPrompt" b-show="academyIndex > 0" b-text="academyPrompt"></p>
 <p id="practicePrompt" class="academyPrompt" b-show="practiceStep > 0" b-text="practicePrompt"></p>
 <p class="academyHint" b-show="academyIndex > 2" b-text="academyHint"></p>
@@ -7679,6 +7733,7 @@ hold true { reside; };
 </details>
 <details open class="flowLibrary">
 <summary>Control flow · labels &amp; branches</summary>
+<p class="branchTip" b-show="mode == 0">Place a LABEL first. Enter its name as the target. JMP always jumps there. JLT and JGT compare A with B and jump only for less than or greater than.</p>
 <div class="flowFields">
 <label>Label name <input id="labelDraft" type="text" value="loop" maxlength="32" spellcheck="false" b-bind:value="labelDraft" /></label>
 <label>Target label <input id="targetDraft" type="text" value="loop" maxlength="32" spellcheck="false" b-bind:value="targetDraft" /></label>
@@ -7722,7 +7777,12 @@ hold true { reside; };
 <div class="label"><h2><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6H21M8 12H21M8 18H21M3 6H4M3 12H4M3 18H4"/></svg> Program <small><span b-text="count"></span>/<span b-text="limitCount"></span></small></h2>
 <div class="tools"><button id="undo" b-on:click="edit(5)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5L3 11L9 17M3 11H15Q21 11 21 19"/></svg> Undo</button><button id="redo" aria-label="Redo" b-on:click="edit(6)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5L21 11L15 17M21 11H9Q3 11 3 19"/></svg></button><button id="clear" b-on:click="edit(4)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6H21M9 6V3H15V6M5 6L6 21H18L19 6M10 10V17M14 10V17"/></svg> Clear</button></div></div>
 <div class="actions" b-show="showListingActions">
-<div b-show="slot == 0">Select a block to edit it · Use + to insert</div>
+<div b-show="slot == 0">
+<span class="editHint">Select a block to edit it · Use + to insert</span>
+<span class="trackTip" b-show="count == 0">Tap Add a block to see your instructions.</span>
+<span class="trackTip" b-show="count > 0 && executed == 0">Step runs one block. Watch the registers.</span>
+<span class="trackTip" b-show="executed > 0">Tap a block to edit it. Check tests the whole program.</span>
+</div>
 <div b-show="slot > 0"><div class="tools">
 <strong><span b-show="inserting">Insert before</span><span b-hide="inserting">Block</span> #<span b-text="slot"></span></strong>
 <a id="first" class="moveLink" href="#dropTop" aria-label="Move to start" b-on:click="move_selected(2)">⤒</a>
@@ -7805,7 +7865,7 @@ hold true { reside; };
 <div b-class="{ 'written': lastWrite == 0 }">r0 <output id="academyR0" b-text="academyR0"></output></div>
 <div b-class="{ 'written': lastWrite == 1 }">r1 <output id="academyR1" b-text="academyR1"></output></div>
 </div>
-<div class="controls"><button id="back" b-on:click="advance(5)">← Back</button><button id="reset" b-on:click="advance(0)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10A8 8 0 1 1 5 17M4 4V10H10"/></svg> Reset</button><button id="step" b-on:click="advance(1)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5L15 12L5 19ZM19 5V19"/></svg> Step</button><button id="run" b-on:click="advance(4)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4L20 12L6 20Z"/></svg> Run</button></div>
+<div class="controls"><button id="back" b-on:click="advance(5)">← Back</button><button id="reset" b-on:click="advance(0)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10A8 8 0 1 1 5 17M4 4V10H10"/></svg> Reset</button><button id="step" b-class="{ 'firstStep': executed == 0 }" b-on:click="advance(1)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5L15 12L5 19ZM19 5V19"/></svg> Step</button><button id="run" b-on:click="advance(4)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4L20 12L6 20Z"/></svg> Run</button></div>
 <div class="practiceActions" b-show="mode == 0 && practiceStep > 0">
 <p role="status" id="practiceMessage" b-text="practiceMessage" b-class="{ 'passed': practicePassed }"></p>
 <button id="checkPractice" type="button" b-on:click="check_practice">Check program</button>
@@ -8004,7 +8064,9 @@ hold true { reside; };
 </div>
 <small id="academyFixtureExpected" b-text="academyFixtureExpected"></small>
 </div>
-<div class="academyResult" role="status">
+<div class="academyResult" role="status" aria-atomic="true" b-class="{ 'needsWork': checkOutcome == 1, 'checkedOk': checkOutcome == 2 }">
+<strong class="verdict" b-show="checkOutcome == 1">Try again</strong>
+<strong class="verdict" b-show="checkOutcome == 2">✓ Goal reached</strong>
 <div class="resultHead"><strong id="academyStars" b-text="academyStarsText"></strong><small id="academyBest" b-text="academyBestText"></small></div>
 <p id="academyFailure" b-show="academyFailure != ''" b-text="academyFailure"></p>
 <p id="academyNotice" b-text="academyNotice"></p>
@@ -8360,12 +8422,16 @@ hold true { reside; };
 <p role="status" b-show="blockQueryEmpty">No matching blocks.</p>
 <div class="blockPickerResults" aria-label="Matching blocks">
 <div b-each:choice="block_choices" b-key="choice.id">
-<button type="button" b-on:click="choose_block(choice.command)"><strong b-text="choice.label"></strong><span b-text="choice.help"></span></button>
+<button type="button" b-class="{ 'newChoice': choice.unfamiliar }" b-on:click="choose_block(choice.command)"><strong b-text="choice.label"></strong><span b-text="choice.help"></span><small b-show="choice.unfamiliar">New</small></button>
 </div>
 </div>
 </div>
 <div b-show="composeCmd > 0">
+<div class="tipHeading">
 <p b-text="composeHelp"></p>
+<button type="button" id="toggleBlockTip" b-show="blockTip != ''" b-attr="aria-expanded: showBlockTip" b-on:click="toggle_block_tip"><span b-show="showBlockTip">Hide tip</span><span b-hide="showBlockTip">Show tip</span></button>
+</div>
+<p id="blockTip" b-show="showBlockTip" b-text="blockTip"></p>
 <div class="composeFields">
 <label b-show="composeCmd < 60">Write to<select id="composeDst" b-bind:value="composeDst"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option></select></label>
 <label b-show="composeReadA">Read A<select id="composeA" b-bind:value="composeA"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option></select></label>
@@ -9614,5 +9680,67 @@ main :is(button,input,select,textarea,summary,a):focus-visible{outline:2px solid
     .workbench.guided-job .grid{gap:8px}
     .workbench.guided-job .controls button svg{display:none}
     .workbench.guided-job .academyLinks summary{min-height:38px;padding:8px 12px}
+}
+
+/* Put instruction help at the point of choice. Keep the program visible behind it. */
+.trackTip{display:none}
+.workbench.guided-job .editHint{display:none}
+.workbench.guided-job .trackTip{display:block;color:var(--ink);font:14px/1.35 system-ui}
+.workbench.guided-job #drop .blockSlot{width:100%;justify-content:center;min-height:44px}
+.workbench.guided-job #pickEmptyBlock,.workbench .blockPicker .newChoice,
+.workbench.guided-job .editor:has(.row) #step.firstStep{
+    background:var(--signal-wash);color:var(--signal);border:2px solid var(--signal);font-weight:700;
+}
+.workbench .blockPicker .newChoice strong,.workbench .newChoice small{color:inherit}
+.newChoice small{margin-left:auto;font:700 12px system-ui}
+.tipHeading{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.tipHeading button{flex:none}
+.workbench .tipHeading p{color:var(--soft-ink)}
+.workbench #blockTip,.workbench .branchTip{
+    margin:6px 0;padding:8px 10px;border-left:4px solid var(--signal);
+    background:var(--signal-wash);color:var(--signal);font:15px/1.38 system-ui;
+}
+.workbench .blockPicker:has(#toggleBlockTip[aria-expanded="true"]) .composeFields :is(input,select){
+    border:2px solid var(--signal);background:var(--signal-wash);color:var(--signal)
+}
+.workbench .composeFields label{display:grid;gap:4px;min-width:0}
+.workbench .composeFields :is(input,select){width:100%;min-width:0;min-height:44px}
+.workbench .composeOutput{gap:4px}
+.workbench.academy-programming .academyResult:not(.needsWork,.checkedOk) :is(.resultHead,#academyFailure){display:none}
+.workbench.academy-programming .academyResult:not(.needsWork,.checkedOk) #academyNotice{color:var(--soft-ink)}
+.workbench .academyResult:is(.checkedOk,.needsWork),.workbench #practiceMessage:not(:empty){
+    border:1px solid currentColor;border-left-width:5px;border-radius:4px;padding:10px 12px;
+    font:600 15px/1.4 system-ui;overflow-wrap:anywhere;min-width:0;
+}
+.workbench .academyResult.checkedOk,.workbench #practiceMessage.passed{background:var(--signal-wash);color:var(--signal)}
+.workbench .academyResult.needsWork,.workbench #practiceMessage:not(.passed){background:var(--fault-wash);color:var(--fault)}
+.workbench .academyResult:is(.checkedOk,.needsWork) :is(#academyNotice,#academyStars,#academyBest){color:inherit}
+.workbench .verdict{font:700 18px/1.2 system-ui}
+.workbench .academyResult p{margin:0}
+.workbench .academyResult.needsWork .resultHead{display:none}
+.workbench .academyResult.needsWork #academyFailure{font:600 15px/1.4 system-ui}
+.workbench .academyJob:has(.checkedOk) :is(#nextPractice,#nextCalc,#nextGuess){
+    border:2px solid var(--signal);background:var(--signal-wash);color:var(--signal);font-weight:700
+}
+@media(max-width:540px){
+    .workbench.guided-job .brief{padding:8px 0}
+    .workbench.guided-job .academyResult:is(.checkedOk,.needsWork){padding:8px 10px}
+    .workbench.guided-job .academyResult .resultHead{gap:4px;flex-wrap:wrap}
+    .workbench.guided-job .academyContent{gap:4px}
+    .workbench.guided-job .academyPrompt{font:15px/1.35 system-ui}
+    .workbench.guided-job .actions{padding:4px 0;line-height:1.35}
+    .workbench.guided-job .virtualSpace{margin:6px 8px 0 34px}
+    .workbench.guided-job #drop:not(:has(.row)) .virtualSpace{margin-left:8px}
+    .workbench.guided-job #drop:not(:has(.row)){min-height:88px}
+    .workbench.guided-job .academyActions button{min-height:44px;flex:auto;font-size:14px}
+    .workbench.guided-job .academyActions #checkAcademy{flex-basis:100%}
+    .workbench.guided-job .academyResult:is(.checkedOk,.needsWork){order:-4}
+    .workbench .blockPicker{padding:12px;gap:6px;max-height:92dvh;overflow:auto}
+    .workbench .composeFields{gap:6px;margin-top:8px}
+    .workbench .composeActions button{flex:auto;justify-content:center}
+    .workbench #blockPickerQuery{font-size:16px}
+    .workbench .composeFields :is(input,select){font-size:16px}
+    .workbench .composeActions{gap:6px}
+    .workbench .blockPickerResults button{min-height:50px}
 }
 </style>

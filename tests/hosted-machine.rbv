@@ -1,6 +1,7 @@
 import { unwrap, is_err, unwrap_err } from "std/result";
 import {
-    DeviceRange, FrameWrite, DeviceCapability, machineReadFrame, machineWriteFrame, DeviceManifest, FramebufferLayout, MachineOpen, machineDefaultLimits, openMachine
+    DeviceRange, FrameWrite, DeviceCapability, machineReadFrame, machineWriteFrame,
+    DeviceManifest, FramebufferLayout, MachineOpen, machineDefaultLimits, openMachine
 } from "../src/machine.bv";
 
 defn fixtureMachine() -> Int {

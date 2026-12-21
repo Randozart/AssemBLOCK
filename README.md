@@ -34,6 +34,13 @@ Use the plus beside a block to insert before it. **Add a block** opens a
 searchable picker at the end of the track. Reset restores the starting values
 without removing blocks. The Academy and Developer tabs share edits and undo.
 
+In the opening programming jobs, **New** marks instructions you have yet to
+place with the Academy picker this session. Choose one to highlight its fields
+and see a worked example. **Hide tip** and **Show tip** toggle the explanation.
+Step through the program to watch its registers change. **Check** shows the
+result for all test inputs. A failed check gives you a case to investigate.
+Editing clears the verdict and keeps your saved attempts.
+
 The three practice steps are optional and unscored. They use the normal
 project autosave, so changing a block changes the working program. Practice
 position lasts for this session. After reload, choose MOV and **Next · Two

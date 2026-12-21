@@ -2922,11 +2922,20 @@ async function blockPicker(page) {
     await panel.waitFor();
     assert(await query.evaluate(el => document.activeElement === el));
     assert.equal(await panel.locator('.blockPickerResults button').count(), 1);
+    assert.equal(await panel.locator('.newChoice strong').innerText(), 'MOV');
     await query.fill('nonsense');
     await panel.getByText('No matching blocks.').waitFor();
     await query.fill('  load literal  ');
     await result(/^MOV/).tap();
     assert(!(await page.isVisible('#composeA')));
+    assert(await page.isVisible('#blockTip'));
+    assert.match(await page.innerText('#blockTip'), /MOV r1, 5/);
+    assert.equal(await page.getAttribute('#toggleBlockTip', 'aria-expanded'), 'true');
+    assert.equal(await page.locator('#composeNumber').evaluate(el => getComputedStyle(el).borderTopWidth), '2px');
+    await page.tap('#toggleBlockTip');
+    assert(!(await page.isVisible('#blockTip')));
+    await page.tap('#toggleBlockTip');
+    assert(await page.isVisible('#blockTip'));
     for (const width of [320, 390]) {
         await page.setViewportSize({ width, height: 844 });
         assert(await panel.evaluate(el => el.scrollWidth <= el.clientWidth));
@@ -2942,6 +2951,9 @@ async function blockPicker(page) {
     assert.equal(await query.inputValue(), '');
     await result(/^MOV/).tap();
     assert.equal(await page.inputValue('#composeNumber'), '0');
+    assert(!(await page.isVisible('#blockTip')));
+    await page.tap('#toggleBlockTip');
+    assert(await page.isVisible('#blockTip'));
     await page.fill('#composeNumber', '7');
     await page.tap('#placeBlock');
     assert.deepEqual(await page.locator('.row:visible .guideEdit code').allTextContents(), ['mov r0, 7', 'mov r0, 6']);
@@ -2958,9 +2970,11 @@ async function blockPicker(page) {
     assert(!(await page.isVisible('.guideEdit')));
     await page.locator('.row .piece').first().click();
     await page.locator('#pickAppendBlock').tap();
+    assert.equal(await panel.locator('.newChoice').count(), 0);
     await query.fill('subtract');
     await result(/^SUB/).focus();
     await page.keyboard.press('Enter');
+    assert(!(await page.isVisible('#toggleBlockTip')));
     await page.click('#placeBlock');
     await panel.waitFor({ state: 'hidden' });
     assert.match(await page.locator('#source').textContent(), /mov r0, 6\s+sub r0, r0, r0/);
@@ -3006,23 +3020,36 @@ async function academyFirstActions(page) {
     await page.locator('#fieldManual summary').tap();
     await compose(page, 'MOV');
     assert.deepEqual(await lines(), ['mov r0, 0']);
+    assert(!(await page.isVisible('#academyFailure')));
+    assert(await page.isVisible('#step.firstStep'));
     await tap('checkAcademy');
     assert.equal(await page.innerText('#academyStars'), '☆☆☆');
     assert(!(await page.isVisible('#nextPractice')));
+    assert.equal(await page.innerText('.needsWork .verdict:visible'), 'Try again');
+    assert(await page.isVisible('#academyFailure'));
+    const visibleResult = () => page.locator('.academyResult').evaluate(el => {
+        const rect = el.getBoundingClientRect();
+        return rect.top >= 0 && rect.bottom <= innerHeight && rect.right <= innerWidth;
+    });
+    assert(await visibleResult(), 'Failed check must stay in the phone viewport');
     await page.locator('.guideEdit').first().tap();
     await page.fill('#composeNumber', '6');
     await tap('placeBlock');
+    assert(!(await page.isVisible('.verdict')));
+    assert(!(await page.isVisible('#academyFailure')));
     await tap('step');
     await registers(6, 0);
     assert(await page.locator('#academyR0').locator('..').evaluate(el => el.classList.contains('written')));
     await tap('checkAcademy');
+    assert.match(await page.innerText('.checkedOk .verdict:visible'), /Goal reached/);
+    assert(await visibleResult(), 'Passed check must stay in the phone viewport');
     await tap('nextPractice');
 
     assert.match(await page.innerText('#practicePrompt'), /Put 9 in r1/);
     assert.deepEqual(await lines(), ['mov r0, 6']);
     assert(!(await page.isVisible('#op12')));
     await tap('checkPractice');
-    assert.match(await page.innerText('#practiceMessage'), /needs two blocks/);
+    assert.match(await page.innerText('#practiceMessage'), /Try again.*needs two blocks/);
     assert(!(await page.isVisible('#continuePractice')));
     await compose(page, 'MOV', { Dst: 1, Number: 9 });
     const loads = ['mov r0, 6', 'mov r1, 9'];
@@ -3037,6 +3064,9 @@ async function academyFirstActions(page) {
     assert.deepEqual(await lines(), loads);
     await tap('pickAppendBlock');
     assert.deepEqual(await page.locator('.blockPickerResults strong').allTextContents(), ['MOV', 'ADD']);
+    assert.deepEqual(await page.locator('.newChoice strong').allTextContents(), ['ADD']);
+    await page.tap('.newChoice');
+    assert.match(await page.innerText('#blockTip'), /Both are read before/);
     await tap('closeBlockPicker');
     await compose(page, 'ADD', { B: 1 });
     const add = 'add r0, r0, r1';
@@ -3080,6 +3110,11 @@ async function academyFirstActions(page) {
     assert.deepEqual(await lines(), [add]);
     await advance();
     assert.equal(await page.innerText('.academyContent h1'), 'Double r0');
+    await tap('pickAppendBlock');
+    assert.deepEqual(await page.locator('.newChoice strong').allTextContents(), ['SUB']);
+    await page.tap('.newChoice');
+    assert.match(await page.innerText('#blockTip'), /Subtract B from A/);
+    await tap('closeBlockPicker');
     assert.deepEqual(await lines(), [add]);
     assert.equal(await page.innerText('#academyBest'), 'Best: not yet');
 
@@ -3486,6 +3521,14 @@ async function academyCampaign(page) {
     assert.match(guessFixtures[2], /seed 7 · high/);
 
     await click('clear');
+
+    await page.tap('#pickEmptyBlock');
+    for (const op of ['LABEL', 'JMP', 'JLT', 'JGT']) {
+        await page.locator('.newChoice').getByText(op, { exact: true }).tap();
+        assert.match(await page.innerText('#blockTip'), /label/i);
+        await page.getByRole('button', { name: 'Change instruction' }).tap();
+    }
+    await page.tap('#closeBlockPicker');
 
     // Build labels bottom-up, then handlers and the common decision block.
     await page.fill('#labelDraft', 'done');
