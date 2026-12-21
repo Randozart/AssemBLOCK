@@ -2,7 +2,7 @@
 schema: "codex-work-plan/v1"
 created_at: "2026-12-21T15:15:45+01:00"
 timezone: "Europe/Amsterdam"
-status: "planned"
+status: "active"
 baseline_commit: "87f56a859b9dab305cccd64ff8f304ed648423be"
 supersedes: []
 superseded_by: []
@@ -75,6 +75,44 @@ job uses. In Developer, provide an expanded bank for inspection.
   put extra banks behind a labeled disclosure. Allow wrapping or internal
   horizontal scrolling when values grow wide. Keep Run and Step within reach.
 
+## Compose from registers
+
+Treat the register strip as a second entry point to the existing block
+composer. In Developer, dragging a tile onto another tile opens an
+instruction menu with the source and destination filled in. Offer the same
+gesture through a tap or keyboard route that selects source and destination.
+Show operations that accept those operands under the current instruction set
+and profile. Use the existing operand validator for read-only registers,
+width, architecture requirements and alias overlap.
+
+For example, dragging `r1` onto `r0` could offer copying `r1` into `r0`,
+adding `r1` to `r0`, or subtracting `r1` from `r0`. Only surface copy
+when the profile has a modeled register-to-register form. The preview spells out
+which value is read first for operations such as subtraction. Operations
+requiring more operands or a jump label open their remaining composer
+fields. A tap or drop opens a draft. Apply inserts one block at the chosen
+seam through the usual undoable edit command.
+
+Editing a register’s displayed value uses two explicit actions.
+
+- **Set test value** changes the current Developer experiment or starting
+  input. Mark it as a manual change in the trace and define Back and Reset
+  behavior before enabling edits mid-run. Academy grading still starts each
+  official fixture from its defined inputs. A sandbox value earns no credit.
+- **Insert instruction** uses the requested result to suggest available
+  instructions. Offer a literal MOV when it fits. If current inputs make
+  an operation such as ADD produce the requested result, show the expression
+  and say it matches the current input. Let the player choose before
+  insertion. The same result can come from several instructions that behave
+  differently on other inputs or change flags.
+
+Prototype register-to-register composition first because its intent is
+explicit and it can reuse the existing composer. Add value-based suggestions
+after the tap and keyboard paths work. In Academy, introduce each shortcut
+only when the lesson needs it and filter suggestions to the unlocked
+instruction set. Keep instruction selection and scoring unchanged by
+temporary register edits.
+
 ## Adoption sequence
 
 1. **Light Blueprint theme.** Revise the existing Blueprint option as an
@@ -107,6 +145,11 @@ job uses. In Developer, provide an expanded bank for inspection.
    after the trial whether Blueprint should stay selectable or become a
    broader visual direction.
 
+6. **Register-driven composition.** Add paired-register drafts, then
+   evaluate literal edits and input-dependent suggestions in Developer.
+   Test noncommutative operations, register aliasing and read-only operands,
+   cancellation, one-step undo and unchanged grading on official fixtures.
+
 ## Implementation and acceptance
 
 Author interface behavior in RBV and reuse the shared editor commands, bounded
@@ -137,9 +180,14 @@ project exchange use the current contracts.
 
 ## Status
 
-Design and adoption plan. The concept board is a visual reference. The
-implementation phases and usability checks are pending.
+The first implementation leg covers the opt-in Blueprint palette, ordered
+blueprint field and register tiles. Canvas gestures, spatial graph layout and
+register-driven composition are planned follow-ups.
 
 ## Change history
 
 - 2026-12-21T15:15:45+01:00 — Plan created before implementation.
+
+- 2026-12-21T15:17:38+01:00 — Implementation baseline 18483d7. First leg delivers the light Blueprint palette, larger ordered program field, live register tiles and architecture metadata. Reuse workspace zoom and the existing Graph view while spatial editing remains a separate follow-up. Verify selectors, contrast, viewport and native outputs with make test and collect evidence under /tmp/ab-light-blueprint.
+
+- 2026-12-21T15:25:29+01:00 — Added register-composition design at user request. The first leg uses the existing profile mappings for labels, reference-only additional registers and last-write markers. The desktop visual review found canvas shrinkage with debugger history open, so the Blueprint field now has a reserved height. Native, browser and evidence logs are under /tmp/ab-light-blueprint.

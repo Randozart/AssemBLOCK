@@ -1985,6 +1985,9 @@ async function registerBanks(page) {
     assert.equal(await page.locator('.armBank:visible').count(), 0);
     assert.equal(await page.locator('.rvBank:visible').count(), 0);
     assert.equal(await page.locator('.bankReserved:visible').count(), 0);
+    assert(await page.isVisible('#liveRegister0'));
+    assert.equal(await page.locator('.tileAlias:visible').count(), 0);
+    assert(!(await page.isVisible('.registerExtras')));
 
     // The generated inspector highlights the logical row for the last
     // committed write: MOV r0,6 then MOV r1,6 leaves r1 highlighted.
@@ -2003,6 +2006,7 @@ async function registerBanks(page) {
     assert.equal(await page.locator('.regRow').nth(0).evaluate(el => el.classList.contains('written')), false);
     assert.equal(await page.locator('.regRow').nth(1).evaluate(el => el.classList.contains('written')), true);
     assert.equal(await page.textContent('.regRow.written .regIdentity b'), '6');
+    assert.equal(await page.textContent('.registerTile.written #liveRegister1'), '6');
 
     // AArch64: logical r0/r1 map to x0/x1 and overlapping w0/w1 aliases.
     await click('targets');
@@ -2022,6 +2026,12 @@ async function registerBanks(page) {
     await click('rvToggle');
     await waitOptions('r0 · x0 (w0) · a0 (x10)|r1 · x1 (w1) · a1 (x11)');
     assert.equal(await page.locator('.rvBank:visible').count(), 2);
+    assert.deepEqual(await page.locator('.tileAlias:visible b').allTextContents(), ['x0', 'a0', 'x1', 'a1']);
+    await page.locator('.registerExtras summary').click();
+    assert.match(await page.locator('.registerExtras').innerText(), /AArch64.*NZCV/s);
+    assert.match(await page.locator('.registerExtras').innerText(), /RV64.*ra/s);
+    await page.locator('.registerExtras summary').click();
+
     assert.deepEqual(await page.locator('.rvBank b').allTextContents(), ['a0', 'a1']);
     assert.deepEqual(await page.locator('.rvBank small').allTextContents(), [
         'x10 · 0–63 · arg 0 / ret 0 · caller',
@@ -2887,6 +2897,14 @@ async function componentThemes(page) {
         await theme.selectOption(value);
         await page.locator(selector).waitFor();
         await checkContrast(['.academyAssignment', '#step', '#academyR0', '#pickAppendBlock', '#placeBlock', '.row .guideEdit.moveBlock', '#download']);
+        if (value === '1') {
+            assert.equal(await page.locator('#drop').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(213, 235, 255)');
+            assert.equal(await academy.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(248, 250, 252)');
+            const register = await page.locator('#academyR0').boundingBox();
+            const field = await page.locator('#drop').boundingBox();
+            assert(register.y + register.height < field.y);
+        }
+
         assert.deepEqual(await colors('#op11'), await colors('.row .guideEdit.moveBlock'));
     }
 
@@ -2899,6 +2917,10 @@ async function componentThemes(page) {
     for (const [value, selector] of palettes) {
         await theme.selectOption(value);
         await page.locator(selector).waitFor();
+        if (value === '1') {
+            assert((await page.locator('#drop').boundingBox()).height >= 360);
+            assert(await page.locator('.trackRegisters').isVisible());
+        }
         await checkContrast([
             '#op11', '#op12', '#op64 b', '#mov span', '.row .piece.mathBlock', '#workspaceAll',
             '.debugBarHead strong', '#wideBits', '#carryFlag', '.inspectGuestBtn b',
