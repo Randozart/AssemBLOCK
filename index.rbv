@@ -558,6 +558,13 @@ let workspaceProgramVisible: Bool = true;
 let workspaceEmpty: Bool = false;
 let workspaceZoom: Int = 100;
 let workspaceScale: String = "100%";
+let blueprintZoom: Int = 100;
+let blueprintScale: String = "100%";
+let canvasScale: String = "100%";
+let panelScale: String = "100%";
+let zoomLabel: String = "100%";
+let debugPanelRequested: Bool = false;
+let debugPanelVisible: Bool = false;
 let hand: Int = 0;
 let dragOp: Int = 0;
 let dragId: String = "";
@@ -2006,7 +2013,9 @@ txn sync_view(fullDocument: Int) [true][count >= 0] {
     projectModuleName = moduleNameById(projectModules, projectModuleId, projectModuleName);
     debug_unresolved_text = unresolvedBreakpointText(documents[0], breakpoints);
     hasDebugTrace = debug_trace::Length > 0;
-    let win: EditorWindow = currentWindow(documents[0], scrollOffset, viewportHeight);
+    let zoom: Int = canvasZoom();
+    let win: EditorWindow = currentWindow(documents[0], scrollOffset * 100 / zoom, viewportHeight * 100 / zoom);
+    debugPanelVisible = debugPanelRequested || debug_running || debug_paused || debug_unresolved_text != "";
     visible_rows = buildEditorRows(
         documents[0], win, selectedId, slot, pc, armVisible, rvVisible, breakpoints
     );
@@ -6342,22 +6351,55 @@ txn toggle_workspace_panel(panel: Int) [panel >= 0 && panel <= 3]
     term;
 };
 
+defn canvasZoom() -> Int {
+    when mode == 1 && workbenchTheme == 1 { term blueprintZoom; };
+    term 100;
+};
+
+txn sync_zoom [true][blueprintZoom >= 50] {
+    canvasScale = "100%";
+    panelScale = workspaceScale;
+    zoomLabel = workspaceScale;
+    when workbenchTheme == 1 {
+        canvasScale = blueprintScale;
+        panelScale = "100%";
+        zoomLabel = blueprintScale;
+    };
+    term;
+};
+
 txn zoom_workspace(change: Int) [true][workspaceZoom >= 80 && workspaceZoom <= 140] {
+    let zoom: Int = workspaceZoom;
+    when workbenchTheme == 1 { zoom = blueprintZoom; };
     let next: Int = match change {
         0 => 100,
-        1 => workspaceZoom + 10,
-        2 => workspaceZoom - 10,
-        _ => workspaceZoom,
+        1 => zoom + 10,
+        2 => zoom - 10,
+        _ => zoom,
     };
-    when next >= 80 && next <= 140 {
+    when workbenchTheme == 1 && next >= 50 && next <= 200 {
+        blueprintZoom = next;
+        blueprintScale = to_string(next) + "%";
+    };
+    when workbenchTheme != 1 && next >= 80 && next <= 140 {
         workspaceZoom = next;
         workspaceScale = to_string(next) + "%";
     };
+    sync_zoom();
+    sync_view(0);
+    term;
+};
+
+txn toggle_debug_panel [true][count >= 0] {
+    debugPanelRequested = !debugPanelVisible;
+    sync_view(0);
     term;
 };
 
 txn select_workbench_theme(n: Int) [n >= 0 && n <= 2][workbenchTheme == n] {
     workbenchTheme = n;
+    sync_zoom();
+    sync_view(0);
     let choice: String = to_string(n);
     select_value("workbenchTheme", choice);
     local_set(preferencesKey("workbench-theme"), choice);
@@ -7710,7 +7752,7 @@ hold true { reside; };
 </div>
 <div class="workspaceZoom" role="group" aria-label="Workspace zoom">
 <button id="workspaceZoomOut" type="button" aria-label="Zoom out" b-on:click="zoom_workspace(2)">−</button>
-<button id="workspaceZoomReset" type="button" aria-label="Reset workspace zoom" b-on:click="zoom_workspace(0)" b-text="workspaceScale"></button>
+<button id="workspaceZoomReset" type="button" aria-label="Reset workspace zoom" b-on:click="zoom_workspace(0)" b-text="zoomLabel"></button>
 <button id="workspaceZoomIn" type="button" aria-label="Zoom in" b-on:click="zoom_workspace(1)">+</button>
 </div>
 </div>
@@ -7766,7 +7808,7 @@ hold true { reside; };
 </div>
 </div>
 </section>
-<div class="grid" id="workspaceGrid" b-style="zoom: workspaceScale">
+<div class="grid" id="workspaceGrid" b-style="zoom: panelScale">
 <p class="workspaceEmpty" b-show="mode == 1 && workspaceEmpty">Turn on a panel above or choose Show all.</p>
 <article id="blocksPanel" class="library">
 <details open><summary>Block library</summary>
@@ -7953,13 +7995,17 @@ hold true { reside; };
 <p b-show="rvVisible"><b>RV64</b> <code>sp</code> <code>ra</code></p>
 </details>
 </div>
-<section id="drop" b-on:pointerup="drop_canvas" b-on:scroll="viewport_scroll(document.getElementById('drop').scrollTop, document.getElementById('drop').clientHeight)" b-class="{ 'ready': hand > 0 }">
-<span id="dropTop" class="scrollAnchor"></span>
-<div class="programHead" b-show="mode == 1">
+<div class="canvasTools">
 <div class="viewSwitch" role="tablist" aria-label="Program view">
 <button id="viewListing" type="button" role="tab" b-class="{ 'chosen': listingVisible }" b-on:click="set_view(0)">Listing</button>
 <button id="viewGraph" type="button" role="tab" b-class="{ 'chosen': graphVisible }" b-on:click="set_view(1)">Graph</button>
 </div>
+<button id="blueprintDebug" type="button" aria-controls="debugBar" b-attr="aria-expanded: debugPanelVisible" b-on:click="toggle_debug_panel">Debug</button>
+</div>
+<section id="drop" b-on:pointerup="drop_canvas" b-on:scroll="viewport_scroll(document.getElementById('drop').scrollTop, document.getElementById('drop').clientHeight)" b-class="{ 'ready': hand > 0 }">
+<div class="canvasContents" b-style="zoom: canvasScale">
+<span id="dropTop" class="scrollAnchor"></span>
+<div class="programHead" b-show="mode == 1">
 <div class="tracks" b-show="listingVisible" b-class="{ 'has-target-tracks': showRegisterExtras }"><strong>Portable</strong><strong b-show="armVisible">AArch64</strong><strong b-show="rvVisible">RV64</strong></div>
 <div class="entry" b-show="listingVisible">◆ &nbsp; shipment</div>
 </div>
@@ -7997,6 +8043,7 @@ hold true { reside; };
 <div id="dropEnd" class="scrollAnchor" b-style="top: endOffset"></div>
 </div>
 <div class="exit" b-show="showListingExit"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5V15H4M9 10L4 15L9 20"/></svg> ret <small>Fixed exit</small></div>
+</div>
 </section>
 <div class="controls" aria-label="Execution controls"><button id="back" b-on:click="advance(5)">← Back</button><button id="reset" b-on:click="advance(0)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10A8 8 0 1 1 5 17M4 4V10H10"/></svg> Reset</button><button id="step" b-class="{ 'firstStep': executed == 0, 'tutorialTarget': tutorialAction == 3 }" b-on:click="advance(1)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5L15 12L5 19ZM19 5V19"/></svg> Step</button><button id="run" b-class="{ 'tutorialTarget': tutorialAction == 4 }" b-on:click="advance(4)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4L20 12L6 20Z"/></svg> Run</button></div>
 <div class="runFeedback" b-show="mode == 0 && checkOutcome > 0">
@@ -8011,7 +8058,7 @@ hold true { reside; };
 <p role="status" id="practiceMessage" b-text="practiceMessage" b-class="{ 'passed': practicePassed }"></p>
 <button id="continuePractice" b-class="{ 'tutorialTarget': tutorialAction == 5 }" type="button" b-show="practicePassed" b-on:click="continue_practice">Continue →</button>
 </div>
-<section class="override" b-show="mode == 1">
+<section class="override" b-show="mode == 1" b-class="{ 'debug-open': debugPanelVisible }">
 <div class="overrideHint" b-show="showRegisterExtras">Target cells toggle ADD-self overrides.</div>
 <div class="debugBar" id="debugBar" aria-label="Debug controls">
 <div class="debugBarHead"><strong><span class="debugDot" b-class="{ 'running': debug_running }"></span> Debug</strong><span class="debugStatus" id="debugStatus" b-text="debug_status_text"></span></div>
@@ -9032,7 +9079,7 @@ summary{font:650 17px var(--editorial);cursor:pointer}
 .rowNo{position:absolute;left:-44px;top:24px;color:var(--soft-ink);font:12px var(--mono);z-index:1}
 .dropEmpty{height:72px;display:flex;align-items:center;padding-left:6px;border:1px dashed var(--rule);border-radius:6px;box-sizing:border-box}
 .appendZone{position:absolute;left:0;right:0;height:72px;display:flex;align-items:center;padding-left:6px;border:1px dashed var(--rule);border-radius:6px;box-sizing:border-box;color:var(--soft-ink)}
-#drop>.exit{margin:14px 16px 16px 24px}
+#drop .canvasContents>.exit{margin:14px 16px 16px 24px}
 .actions .moveLink{display:inline-flex;align-items:center;justify-content:center;min-width:32px;min-height:32px;padding:4px 10px;border-radius:8px;background:var(--sheet);color:var(--ink);text-decoration:none;font:600 14px system-ui}
 .actions .moveLink:hover{filter:brightness(1.2)}
 .actions .moveLink:focus-visible{outline:2px solid var(--signal);outline-offset:2px}
@@ -9054,7 +9101,7 @@ summary{font:650 17px var(--editorial);cursor:pointer}
 .studio .row.next>.piece{box-shadow:inset 4px 0 var(--accent)}
 .studio .row.next:after{left:-28px;top:26px}
 .studio .dropEmpty{width:auto;margin:0;background:var(--paper)}
-.studio #drop>.exit{margin:18px 26px 28px 58px}
+.studio #drop .canvasContents>.exit{margin:18px 26px 28px 58px}
 @media(max-width:740px){
 #drop{min-height:260px;max-height:60dvh}
 .studio #drop{min-height:310px;max-height:60dvh}
@@ -9065,7 +9112,7 @@ summary{font:650 17px var(--editorial);cursor:pointer}
 .studio .rowNo{left:-26px;top:26px;font-size:10px}
 .studio .seam{left:-18px;width:calc(100% + 18px)}
 .studio .row.next:after{left:-18px;top:26px}
-.studio #drop>.exit{margin:12px 12px 20px 28px}
+.studio #drop .canvasContents>.exit{margin:12px 12px 20px 28px}
 }
 
 /* ISA-002 word-aware calculator */
@@ -9986,7 +10033,6 @@ main.theme-blueprint #drop :is(.guideEdit,.piece,.graphBlock) code{overflow-wrap
 .studio.theme-blueprint :is(.workspaceChrome button,.quickBlocks button,.editor button){transition:filter .15s}
 .studio.theme-blueprint .editor>.controls{padding:4px 8px;border:0;gap:4px}
 .studio.theme-blueprint .editor>.controls button{min-height:44px;padding-inline:5px}
-.studio.theme-blueprint #drop{min-height:310px;max-height:none;height:clamp(310px,56dvh,720px)}
 .studio.theme-blueprint .override{padding:4px 8px}
 .studio.theme-blueprint .overrideHint{display:none}
 .studio.theme-blueprint .debugBar{display:flex;flex-wrap:wrap;align-items:center;margin:0;padding:4px 6px}
@@ -10006,13 +10052,6 @@ main.theme-blueprint #drop :is(.guideEdit,.piece,.graphBlock) code{overflow-wrap
     .studio.theme-blueprint .editor>.controls{
         grid-column:2;grid-row:2;align-self:center;
     }
-    .studio.theme-blueprint .editor>.trackRegisters{grid-column:1;grid-row:2}
-    .studio.theme-blueprint .editor>.programActions{grid-row:3}
-    .studio.theme-blueprint .editor>.graphActions{grid-row:3}
-    .studio.theme-blueprint .editor>.operandPanel{grid-row:4}
-    .studio.theme-blueprint .editor>.feedback{grid-row:5}
-    .studio.theme-blueprint #drop{grid-row:6}
-    .studio.theme-blueprint .editor>.override{grid-row:7}
 }
 @media(max-width:740px){
     .studio.theme-blueprint #programPanel{order:-1}
@@ -10020,5 +10059,50 @@ main.theme-blueprint #drop :is(.guideEdit,.piece,.graphBlock) code{overflow-wrap
     .studio.theme-blueprint .programTools h2 small{display:none}
     .studio.theme-blueprint .programTools button svg{display:none}
     .studio.theme-blueprint .programTargets #targets{font-size:12px;padding:5px}
+}
+#blueprintDebug,#viewportResize{display:none}
+.studio .canvasTools{display:flex;align-items:center;gap:6px;padding:3px 8px}
+.workbench .canvasTools{display:none}
+.studio.theme-blueprint{
+    height:100dvh;min-height:0;
+}
+.studio.theme-blueprint .workspaceChrome{flex:none}
+.studio.theme-blueprint .grid{flex:1 1 0;min-height:0;grid-template-rows:minmax(0,1fr)}
+.studio.theme-blueprint .grid>.editor{
+    height:100%;min-height:0;align-content:stretch;
+    grid-template-rows:auto auto auto auto auto auto minmax(140px,1fr) auto auto;
+}
+.studio.theme-blueprint .editor>.trackRegisters{grid-column:1;grid-row:2}
+.studio.theme-blueprint .editor>.programActions,.studio.theme-blueprint .editor>.graphActions{grid-row:3}
+.studio.theme-blueprint .editor>.operandPanel{grid-row:4}
+.studio.theme-blueprint .editor>.feedback{grid-row:5}
+.studio.theme-blueprint .editor>.canvasTools{grid-row:6;justify-content:space-between}
+.studio.theme-blueprint .canvasTools .viewSwitch{margin:0}
+.studio.theme-blueprint #drop{
+    grid-row:7;min-height:0;max-height:none;height:auto;border-radius:4px;
+    overscroll-behavior:contain;
+}
+.studio.theme-blueprint .canvasContents{min-inline-size:280px}
+.studio.theme-blueprint .programHead:not(:has(.has-target-tracks)){display:none}
+.studio.theme-blueprint #blueprintDebug{
+    display:inline-flex;min-height:36px;padding:4px 10px;
+    background:var(--sheet);color:var(--ink);border:1px solid var(--rule);border-radius:4px;
+}
+.studio.theme-blueprint #blueprintDebug[aria-expanded="true"]{background:var(--signal-wash)}
+.studio.theme-blueprint .editor>.override{grid-row:9;padding-block:0;max-height:24dvh;overflow:auto}
+.studio.theme-blueprint .override:not(.debug-open) #debugBar{display:none}
+@media(min-width:741px){
+    .studio.theme-blueprint .grid> :is(.library,aside){max-height:100%}
+}
+@media(min-width:741px) and (max-width:1050px){
+    .studio.theme-blueprint:not(.hide-inspect,.hide-program,.hide-blocks) .grid{
+        grid-template-rows:100% auto;
+    }
+    .studio.theme-blueprint:not(.hide-inspect,.hide-program,.hide-blocks) .grid>aside{max-height:none}
+}
+@media(max-width:740px){
+    .studio.theme-blueprint .grid>.editor{flex:0 0 100%}
+    .studio.theme-blueprint .editor>.trackRegisters{grid-column:1/-1}
+    .studio.theme-blueprint .editor>.controls{grid-row:8}
 }
 </style>

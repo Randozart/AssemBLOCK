@@ -2854,6 +2854,44 @@ async function compose(page, name, fields = {}, before = 0) {
     await page.tap('#placeBlock');
 }
 
+async function blueprintZoom(page) {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await freshPage(page);
+    await page.click('#dev');
+    await page.selectOption('#workbenchTheme', '1');
+    await page.locator('main.studio.theme-blueprint').waitFor();
+    await page.evaluate(() => {
+        for (let i = 0; i < 40; i++) document.getElementById('mov').click();
+    });
+    const field = page.locator('#drop');
+    const run = page.locator('#run');
+    const geometry = async () => ({ field: await field.boundingBox(), run: await run.boundingBox() });
+    const before = await geometry();
+    const source = await page.locator('#source').textContent();
+    for (const [button, presses, target] of [
+        ['#workspaceZoomOut', 5, '50%'],
+        ['#workspaceZoomIn', 15, '200%'],
+    ]) {
+        for (let i = 0; i < presses; i++) await page.locator(button).press('Enter');
+        await page.waitForFunction(label => document.querySelector('#workspaceZoomReset').textContent === label, target);
+        const zoom = await page.locator('.canvasContents').evaluate(el => getComputedStyle(el).zoom);
+        assert.equal(Number(zoom), parseInt(target, 10) / 100);
+        assert.deepEqual(await geometry(), before);
+        await field.evaluate(el => { el.scrollTop = el.scrollHeight; });
+        await page.locator('.rowNo').filter({ hasText: /^40$/ }).waitFor();
+        assert.equal(await page.locator('#source').textContent(), source);
+    }
+    await page.locator('#workspaceZoomReset').press('Enter');
+    assert.equal(await page.locator('#workspaceZoomReset').textContent(), '100%');
+    await page.setViewportSize({ width: 320, height: 780 });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    const mobile = await geometry();
+    assert(mobile.field.height > 300);
+    assert(Math.abs(mobile.run.y + mobile.run.height - 780) <= 6);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    console.log('Passed canvas-only zoom, virtual rows and Blueprint viewport fit');
+}
+
 async function componentThemes(page) {
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.setViewportSize({ width: 390, height: 844 });
@@ -2935,8 +2973,13 @@ async function componentThemes(page) {
             assert(chrome.height <= 82, 'app and workspace controls should share the top band');
             assert(field.y < 225, 'canvas should begin near the top of the desktop workspace');
             assert(run.y + run.height <= field.y, 'desktop Run belongs above the editing field');
-            const debuggerPanel = await page.locator('#debugBar').boundingBox();
-            assert(debuggerPanel.y >= field.y + field.height, 'debugger belongs below the canvas');
+            assert(Math.abs(field.y + field.height - 900) <= 2, 'the idle desktop canvas fills the viewport');
+            assert(!(await page.locator('#debugBar').isVisible()));
+            await page.locator('#blueprintDebug').click();
+            assert(await page.locator('#toggleBreakpoint').isVisible());
+            assert.equal(await page.locator('#blueprintDebug').getAttribute('aria-expanded'), 'true');
+            await page.locator('#blueprintDebug').click();
+            assert(!(await page.locator('#debugBar').isVisible()));
             assert.equal(await page.locator('.programActions').isVisible(), false);
             await page.setViewportSize({ width: 390, height: 844 });
             const fieldPortrait = await page.locator('#drop').boundingBox();
@@ -4682,6 +4725,7 @@ async function main() {
         await debugBreakpoints(page);
         await workspacePanels(page);
         await componentThemes(page);
+        await blueprintZoom(page);
         await blockPicker(page);
         await academyFirstActions(page);
         await academyWorkbench(page);

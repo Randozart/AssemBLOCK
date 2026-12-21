@@ -27,11 +27,13 @@ on the portable tiles and opens access to a labeled register reference.
 The reference lists names without live values. In Blueprint Developer, workspace tools share
 the top bar on desktop. Run and Step sit beside the register strip on wide
 screens and just below the canvas on phones. Quick blocks live in the
-library, and **Execution trace** expands below the debugger when events exist.
+library, and the canvas grows to the available viewport. The Blueprint
+zoom buttons scale only the canvas from 50% to 200%. Click the percentage
+to reset. Open **Debug** for breakpoints and the execution trace. The panel
+also appears during active runs, pauses and unresolved breakpoints.
 
 Toggle **Program**, **Blocks**, and **Inspect** independently. Choose **Show all**
-to bring the full workspace back. Developer's −, percentage, and + buttons scale
-the workspace and reset it to 100%. Browser pinch and keyboard zoom are also
+to bring the full workspace back. Developer's −, percentage, and + buttons control zoom and reset it to 100%. Browser pinch and keyboard zoom are also
 available.
 
 The program track opens immediately. Tap a placed block to edit its operands,
