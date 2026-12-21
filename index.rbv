@@ -551,6 +551,7 @@ let finished: Bool = false;
 // the full ordered program, not a fixed visual slot.
 let mode: Int = 0;
 let workbenchTheme: Int = 0;
+let tutorialMotion: Int = 0;
 let workspaceInspectVisible: Bool = true;
 let workspaceBlocksVisible: Bool = true;
 let workspaceProgramVisible: Bool = true;
@@ -1947,7 +1948,10 @@ defn nextTutorialAction() -> Int {
     when checkOutcome == 2 && academyCurrentStars >= unlockStars() { term 6; };
     when count == 0 { term 1; };
     when (practiceStep == 1 && count < 2) || (practiceStep == 2 && count < 3) { term 2; };
-    when checkOutcome == 1 || practiceMessage != "" { term 0; };
+    when checkOutcome == 1 || practiceMessage != "" {
+        when count == 1 { term 7; };
+        term 0;
+    };
     when academyIndex == 3 && count == 1 && instructionKindAt(documents[0], 1) == 11 { term 2; };
     when academyIndex == 0 && practiceStep == 0 && executed == 0 { term 3; };
     term 4;
@@ -6356,7 +6360,20 @@ txn select_workbench_theme(n: Int) [n >= 0 && n <= 2][workbenchTheme == n] {
     term;
 };
 
+txn select_tutorial_motion(n: Int) [n >= 0 && n <= 2][tutorialMotion == n] {
+    tutorialMotion = n;
+    let choice: String = to_string(n);
+    select_value("tutorialMotion", choice);
+    local_set(preferencesKey("tutorial-motion"), choice);
+    term;
+};
+
 txn boot_project [true][count >= 0] {
+    match local_get(preferencesKey("tutorial-motion"), "") {
+        "1" => { select_tutorial_motion(1); },
+        "2" => { select_tutorial_motion(2); },
+        _ => {},
+    };
     let savedTheme: String = local_get(preferencesKey("workbench-theme"), "");
     match savedTheme {
         "1" => { select_workbench_theme(1); },
@@ -7664,7 +7681,7 @@ txn calculator_preset(kind: Int) [true][width >= 0] {
 };
 hold true { reside; };
 <view>
-<main b-class="{ 'suggest-next': tutorialAction == 6, 'studio': mode == 1, 'workbench': mode == 0, 'mov-job': academyIndex == 0, 'practice': practiceStep > 0, 'arithmetic': practiceStep >= 2, 'academy-programming': academyIndex <= 3, 'calculator-job': academyIndex == 2, 'guess-job': academyIndex == 3, 'theme-blueprint': workbenchTheme == 1, 'theme-digital': workbenchTheme == 2, 'hide-program': workspaceProgramVisible == false, 'hide-blocks': workspaceBlocksVisible == false, 'hide-inspect': workspaceInspectVisible == false }" b-window:load="boot_project" b-window:assemblock_autosave="autosave_from_timer" b-window:assemblock_debug_tick="debug_tick" b-window:pointerup="cancel_drag" b-window:pointercancel="cancel_drag" b-window:blur="cancel_drag">
+<main b-class="{ 'pulse-on': tutorialMotion == 1, 'pulse-off': tutorialMotion == 2, 'suggest-edit': tutorialAction == 7, 'suggest-next': tutorialAction == 6, 'studio': mode == 1, 'workbench': mode == 0, 'mov-job': academyIndex == 0, 'practice': practiceStep > 0, 'arithmetic': practiceStep >= 2, 'academy-programming': academyIndex <= 3, 'calculator-job': academyIndex == 2, 'guess-job': academyIndex == 3, 'theme-blueprint': workbenchTheme == 1, 'theme-digital': workbenchTheme == 2, 'hide-program': workspaceProgramVisible == false, 'hide-blocks': workspaceBlocksVisible == false, 'hide-inspect': workspaceInspectVisible == false }" b-window:load="boot_project" b-window:assemblock_autosave="autosave_from_timer" b-window:assemblock_debug_tick="debug_tick" b-window:pointerup="cancel_drag" b-window:pointercancel="cancel_drag" b-window:blur="cancel_drag">
 
 <header><div class="brand"><svg width="35" height="36" viewBox="0 0 32 32" fill="#ff8546" aria-hidden="true"><path d="M1 9L16 1L31 9L16 17Z M1 13L16 21L31 13V18L16 26L1 18Z M1 22L16 30L31 22V26L16 34L1 26Z"/></svg>Assem<b>BLOCK</b></div>
 <nav aria-label="Workspace">
@@ -7691,6 +7708,13 @@ hold true { reside; };
 <details id="fieldManual" class="academyDisclosure" b-show="academyIndex <= 3">
 <summary>Field manual</summary>
 <div class="manualBody">
+<label class="motionChoice">Tutorial glow
+<select id="tutorialMotion" b-bind:value="tutorialMotion">
+<option value="0">Follow device</option>
+<option value="1">Pulse</option>
+<option value="2">Steady</option>
+</select>
+</label>
 <p><code>MOV r1, 5</code> puts 5 in r1. The first register is where the result goes.</p>
 <p class="addChoice"><code>ADD r1, r1, r0</code> reads A and B before writing their sum. With 3 in r1 and 8 in r0, r1 becomes 11.</p>
 <p class="subChoice"><code>SUB r1, r0, r1</code> subtracts B from A. With 8 in r0 and 3 in r1, r1 becomes 5.</p>
@@ -9841,11 +9865,23 @@ main :is(button,input,select,textarea,summary,a):focus-visible{outline:2px solid
 .labelTargets{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
 .labelTargets button{min-height:44px;overflow-wrap:anywhere;max-width:100%}
 .labelTargets>div{min-width:0}
-/* The inset halo stays visible even when the track clips the outer glow. */
+.motionChoice{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.motionChoice select{font:inherit;min-height:44px;background:var(--sheet);color:var(--ink);border:1px solid var(--rule);border-radius:4px;padding:4px 8px}
+/* Keep the entire cue inside the hit area when the scrollport clips the halo. */
+.workbench{--cue-low:#fff9db;--cue-high:#ffb129;--cue-edge:#974400;--cue-halo:#ff9500;--cue-ink:#321e05}
+.workbench.theme-blueprint{--cue-low:#e0f9ff;--cue-high:#20e5eb;--cue-edge:#00616e;--cue-halo:#32eeff;--cue-ink:#072536}
+.workbench.theme-digital{--cue-low:#f0fff2;--cue-high:#47e5ac;--cue-edge:#006049;--cue-halo:#13ce97;--cue-ink:#092b26}
 @keyframes tutorialGlow{
-    0%,100%{box-shadow:inset 0 0 0 0 transparent,0 0 0 0 transparent}
-    50%{box-shadow:inset 0 0 0 3px var(--signal),0 0 14px 4px var(--signal)}
+    0%,100%{
+        background-color:var(--cue-low);
+        box-shadow:inset 0 0 0 1px var(--cue-edge),0 0 0 0 transparent;
+    }
+    48%,54%{
+        background-color:var(--cue-high);
+        box-shadow:inset 0 0 0 4px var(--cue-edge),0 0 15px 4px var(--cue-halo);
+    }
 }
+.workbench.academy-programming.suggest-edit:not(:has(#blockPicker:popover-open)) .guideEdit,
 .workbench.academy-programming:not(:has(#blockPicker:popover-open)) .tutorialTarget,
 .workbench.academy-programming.suggest-next:not(:has(#blockPicker:popover-open)).mov-job #nextPractice,
 .workbench.academy-programming.suggest-next:not(:has(#blockPicker:popover-open)):not(.mov-job,.calculator-job,.guess-job) #nextCalc,
@@ -9853,11 +9889,14 @@ main :is(button,input,select,textarea,summary,a):focus-visible{outline:2px solid
 .workbench.academy-programming.suggest-next.calculator-job:not(:has(#blockPicker:popover-open)) #nextGuess,
 .workbench.academy-programming #blockPicker:popover-open .blockPickerResults>div:nth-child(1 of :has(.newChoice)) .newChoice,
 .workbench.academy-programming #blockPicker:popover-open #placeBlock{
-    outline:2px solid var(--signal);outline-offset:2px;
-    animation:tutorialGlow 1.8s ease-in-out infinite;
+    outline:2px solid var(--cue-edge);outline-offset:1px;
+    color:var(--cue-ink);background:var(--cue-high);border-color:var(--cue-edge);
+    transition:none;
+    animation:tutorialGlow 1.35s ease-in-out infinite;
 }
 .workbench.academy-programming .blockPickerResults{padding:5px}
+.workbench.academy-programming.pulse-off :is(button,a){animation:none!important}
 @media(prefers-reduced-motion:reduce){
-    .workbench.academy-programming :is(button,a){animation:none!important}
+    .workbench.academy-programming:not(.pulse-on) :is(button,a){animation:none!important}
 }
 </style>

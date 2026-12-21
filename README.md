@@ -38,8 +38,10 @@ without removing blocks. The Academy and Developer tabs share edits and undo.
 In the opening programming jobs, **New** marks instructions you have yet to
 place with the Academy picker this session. Choose one to highlight its fields
 and see a worked example. **Hide tip** and **Show tip** toggle the explanation.
-A pulsing glow stays on the suggested action while you read. With reduced motion, a steady outline
-marks it instead. **Step** lets you explore without submitting. **Run** starts
+The suggested action pulses across its entire surface. After a failed
+one-block attempt, the block itself lights up for editing. **Field manual →
+Tutorial glow** lets you choose Pulse or Steady on this device. Follow device
+uses a steady highlight when reduced motion is enabled. **Step** lets you explore without submitting. **Run** starts
 from the selected input even after stepping. Registers show that run, while
 the result below the controls explains the first failing input across the job.
 Running the same successful program again reuses its saved attempt.

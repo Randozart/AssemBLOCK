@@ -3025,19 +3025,40 @@ async function academyFirstActions(page) {
     assert(await page.isVisible('#pickEmptyBlock'));
     assert(!(await page.isVisible('#checkAcademy')));
     await glow('pickEmptyBlock');
-    const pulse = await page.locator('#pickEmptyBlock').evaluate(el => {
-        const animation = el.getAnimations().find(a => a.animationName === 'tutorialGlow');
-        const { duration, iterations } = animation.effect.getTiming();
-        animation.currentTime = duration * 4;
-        const low = getComputedStyle(el).boxShadow;
-        animation.currentTime = duration * 4.5;
-        return iterations === Infinity && low !== getComputedStyle(el).boxShadow;
-    });
-    assert(pulse, 'The glow must still visibly pulse after reading the assignment');
+    const empty = page.locator('#pickEmptyBlock');
+    for (const theme of ['1', '2', '0']) {
+        await page.selectOption('#workbenchTheme', theme);
+        const pulse = await empty.evaluate(el => {
+            const animation = el.getAnimations().find(a => a.animationName === 'tutorialGlow');
+            const { duration, iterations } = animation.effect.getTiming();
+            const surface = () => getComputedStyle(el).backgroundColor.match(/[0-9]+/g).map(Number);
+            animation.currentTime = duration * 4;
+            const low = surface();
+            const shadow = getComputedStyle(el).boxShadow;
+            animation.currentTime = duration * 4.5;
+            const high = surface();
+            return iterations === Infinity && animation.playState === 'running'
+                && shadow !== getComputedStyle(el).boxShadow
+                && low.some((channel, i) => Math.abs(channel - high[i]) >= 100);
+        });
+        assert(pulse, 'The entire control should visibly pulse after four cycles in theme ' + theme);
+    }
     await page.emulateMedia({ reducedMotion: 'reduce' });
     assert.equal(await page.locator('#pickEmptyBlock').evaluate(el => getComputedStyle(el).animationName), 'none');
     assert.equal(await page.locator('#pickEmptyBlock').evaluate(el => getComputedStyle(el).outlineStyle), 'solid');
+    await page.locator('#fieldManual summary').tap();
+    await page.selectOption('#tutorialMotion', '1');
+    await glow('pickEmptyBlock');
+    await reloadPage(page);
+    assert.equal(await page.inputValue('#tutorialMotion'), '1');
+    await glow('pickEmptyBlock');
+    if (!(await page.locator('#fieldManual').evaluate(el => el.open))) await page.locator('#fieldManual summary').tap();
+    await page.selectOption('#tutorialMotion', '2');
     await page.emulateMedia({ reducedMotion: 'no-preference' });
+    assert.equal(await empty.evaluate(el => getComputedStyle(el).animationName), 'none');
+    await page.selectOption('#tutorialMotion', '0');
+    await page.locator('#fieldManual summary').tap();
+    await glow('pickEmptyBlock');
     assert(!(await page.isVisible('#op12')));
     assert.equal(await page.locator('#fieldManual').evaluate(el => el.open), false);
     await page.locator('#fieldManual summary').tap();
@@ -3064,6 +3085,7 @@ async function academyFirstActions(page) {
         return rect.top >= 0 && rect.bottom <= innerHeight && rect.right <= innerWidth;
     });
     assert(await visibleResult(), 'Failed check must stay in the phone viewport');
+    assert.equal(await page.locator('.guideEdit').first().evaluate(el => getComputedStyle(el).animationName), 'tutorialGlow');
     await page.locator('.guideEdit').first().tap();
     await page.fill('#composeNumber', '6');
     await tap('placeBlock');
