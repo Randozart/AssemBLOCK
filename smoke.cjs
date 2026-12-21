@@ -2668,6 +2668,8 @@ async function debugBreakpoints(page) {
     assert.match(await page.locator('.status').innerText(), /Executed 4 \/ 6/);
     assert.equal(await page.textContent('#value'), '2');
     assert.match(await page.textContent('#debugNotice'), /Step once/);
+    assert(!(await page.locator('#debugTrace').evaluate(el => el.open)));
+    await page.locator('#debugTrace summary').click();
     assert.equal(await page.locator('.traceList li').count(), 4);
     assert.match(await page.locator('.traceList li').first().innerText(), /^unit 1 · rev \d+ · \d+ · r0 0→3/);
 
@@ -2927,6 +2929,23 @@ async function componentThemes(page) {
             assert(!(await page.locator('#drop .exit').isVisible()));
             assert(await page.locator('#targets').isVisible());
             assert(await page.locator('#academy').isVisible());
+            const chrome = await page.locator('.workspaceChrome').boundingBox();
+            const field = await page.locator('#drop').boundingBox();
+            const run = await page.locator('#run').boundingBox();
+            assert(chrome.height <= 82, 'app and workspace controls should share the top band');
+            assert(field.y < 225, 'canvas should begin near the top of the desktop workspace');
+            assert(run.y + run.height <= field.y, 'desktop Run belongs above the editing field');
+            const debuggerPanel = await page.locator('#debugBar').boundingBox();
+            assert(debuggerPanel.y >= field.y + field.height, 'debugger belongs below the canvas');
+            assert.equal(await page.locator('.programActions').isVisible(), false);
+            await page.setViewportSize({ width: 390, height: 844 });
+            const fieldPortrait = await page.locator('#drop').boundingBox();
+            const libraryPortrait = await page.locator('#blocksPanel').boundingBox();
+            const runPortrait = await page.locator('#run').boundingBox();
+            assert(fieldPortrait.y < 330 && fieldPortrait.y < libraryPortrait.y);
+            assert(runPortrait.y > fieldPortrait.y && runPortrait.y + runPortrait.height <= 844);
+            assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+            await page.setViewportSize({ width: 1280, height: 900 });
         }
         await checkContrast([
             '#op11', '#op12', '#op64 b', '#mov span', '.row .piece.mathBlock', '#workspaceAll',

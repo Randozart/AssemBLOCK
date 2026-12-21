@@ -24,7 +24,10 @@ Blueprint uses a light workbench with a blue grid inside the editing field.
 The live register tiles sit above the program. An inset marker identifies
 the last write. In Developer, adding an architecture shows its aliases
 on the portable tiles and opens access to a labeled register reference.
-The reference lists names without live values.
+The reference lists names without live values. In Blueprint Developer, workspace tools share
+the top bar on desktop. Run and Step sit beside the register strip on wide
+screens and just below the canvas on phones. Quick blocks live in the
+library, and **Execution trace** expands below the debugger when events exist.
 
 Toggle **Program**, **Blocks**, and **Inspect** independently. Choose **Show all**
 to bring the full workspace back. Developer's −, percentage, and + buttons scale
