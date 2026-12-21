@@ -1,0 +1,148 @@
+// LEARN-004: one explainable next gesture for Academy. The guide depends on
+// job capabilities and the actual editor state, never on a prescribed operand
+// answer. Rendering binds its target to the real control or picker result.
+import { unlockStars } from "./academy.bv";
+
+struct AcademyGuideState {
+    mode: Int;
+    jobId: String;
+    stage: Int;
+    count: Int;
+    practiceStep: Int;
+    practicePassed: Bool;
+    practiceFailed: Bool;
+    checkOutcome: Int;
+    currentStars: Int;
+    executed: Int;
+    pickerOpen: Bool;
+    composeCmd: Int;
+    composeError: String;
+};
+
+struct AcademyGuide {
+    action: Int;
+    target: String;
+    text: String;
+    recommendedCommand: Int;
+};
+
+defn academyGuideAllows(command: Int, stage: Int, practiceStep: Int) -> Bool {
+    term (stage >= 0 && stage <= 3 && command == 11)
+        || (stage == 0 && practiceStep >= 2 && command == 12)
+        || (stage >= 1 && stage <= 3 && (command == 12 || command == 13))
+        || (stage == 3 && (command == 60 || command == 61 || command == 64 || command == 66));
+};
+
+defn academyGuideAvailableCommands(stage: Int, practiceStep: Int) -> List<Int> {
+    let commands: List<Int> = [];
+    let candidates: List<Int> = [11, 12, 13, 60, 61, 64, 66];
+    foreach command in candidates {
+        when academyGuideAllows(command, stage, practiceStep) {
+            commands <- command;
+        };
+    };
+    term commands;
+};
+
+defn academyGuideRecommendedCommand(jobId: String) -> Int {
+    term match jobId {
+        "mov" => 11,
+        "double" => 12,
+        "calculator" => 12,
+        "guess" => 60,
+        _ => 0,
+    };
+};
+
+defn academyGuideTarget(
+    action: Int,
+    pickerOpen: Bool,
+    composeCmd: Int,
+    composeError: String
+) -> String {
+    when pickerOpen && action == 8 { term "picker-choice"; };
+    when pickerOpen && action == 9 {
+        when composeError::Length > 0 {
+            when composeCmd == 11 { term "compose-number"; };
+            when composeCmd >= 60 { term "compose-name"; };
+            term "compose-fields";
+        };
+        term "place";
+    };
+    term match action {
+        1 => "add-empty",
+        2 => "add-append",
+        3 => "step",
+        4 => "run",
+        5 => "continue",
+        6 => "next",
+        7 => "edit",
+        _ => "",
+    };
+};
+
+defn academyGuideText(action: Int, target: String) -> String {
+    when action == 8 {
+        term "Choose an instruction. Type to narrow the list.";
+    };
+    when target == "compose-number" {
+        term "Enter a whole number, then check the preview.";
+    };
+    when target == "compose-name" {
+        term "Enter or choose a label name.";
+    };
+    when target == "compose-fields" {
+        term "Fix the form issue, then place the block.";
+    };
+    when action == 9 {
+        term "Set the operands, then place the block.";
+    };
+    term match action {
+        1 => "Open Add a block to choose an instruction.";
+        2 => "Add the next block with plus beside or below it.";
+        3 => "Press Step to run one block and inspect the registers.";
+        4 => "Press Run to check every test input.";
+        5 => "This task is complete. Continue when ready.";
+        6 => "The next stage is unlocked. Open it when ready.";
+        7 => "Edit the block's operands. Cancel changes nothing.";
+        _ => "",
+    };
+};
+
+defn academyGuideFor(state: AcademyGuideState) -> AcademyGuide {
+    let action: Int = 0;
+    when state.mode == 0 && state.stage >= 0 && state.stage <= 3 {
+        when state.pickerOpen {
+            when state.composeCmd == 0 { action = 8; };
+            when state.composeCmd > 0 { action = 9; };
+        };
+        when !state.pickerOpen {
+            when state.practicePassed { action = 5; };
+            when action == 0 && state.checkOutcome == 2 && state.currentStars >= unlockStars() {
+                action = 6;
+            };
+            when action == 0 && state.count == 0 { action = 1; };
+            when action == 0 && ((state.practiceStep == 1 && state.count < 2)
+                || (state.practiceStep == 2 && state.count < 3)) {
+                action = 2;
+            };
+            when action == 0 && (state.checkOutcome == 1 || state.practiceFailed) {
+                when state.count == 1 { action = 7; };
+            };
+            when action == 0 && state.stage == 0 && state.practiceStep == 0
+                && state.executed == 0 {
+                action = 3;
+            };
+            when action == 0 { action = 4; };
+        };
+    };
+    let target: String = academyGuideTarget(
+        action, state.pickerOpen, state.composeCmd, state.composeError
+    );
+    term AcademyGuide {
+        action: action,
+        target: target,
+        text: academyGuideText(action, target),
+        recommendedCommand: academyGuideRecommendedCommand(state.jobId),
+    };
+};

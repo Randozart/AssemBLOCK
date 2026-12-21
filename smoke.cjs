@@ -3134,21 +3134,24 @@ async function academyFirstActions(page) {
         });
         assert(pulse, 'The entire control should visibly pulse after four cycles in theme ' + theme);
     }
+    assert(await page.isVisible('#tutorialCue'));
+    assert.match(await page.innerText('#tutorialCueText'), /Open Add a block/);
+    assert.equal(await page.locator('#fieldManual').evaluate(el => el.open), false);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     assert.equal(await page.locator('#pickEmptyBlock').evaluate(el => getComputedStyle(el).animationName), 'none');
     assert.equal(await page.locator('#pickEmptyBlock').evaluate(el => getComputedStyle(el).outlineStyle), 'solid');
-    await page.locator('#fieldManual summary').tap();
-    await page.selectOption('#tutorialMotion', '1');
+    assert.match(await page.innerText('#tutorialCueText'), /Open Add a block/);
+    await page.selectOption('#tutorialMotionCue', '1');
     await glow('pickEmptyBlock');
     await reloadPage(page);
-    assert.equal(await page.inputValue('#tutorialMotion'), '1');
+    assert.equal(await page.inputValue('#tutorialMotionCue'), '1');
     await glow('pickEmptyBlock');
-    if (!(await page.locator('#fieldManual').evaluate(el => el.open))) await page.locator('#fieldManual summary').tap();
-    await page.selectOption('#tutorialMotion', '2');
+    await page.selectOption('#tutorialMotionCue', '2');
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     assert.equal(await empty.evaluate(el => getComputedStyle(el).animationName), 'none');
-    await page.selectOption('#tutorialMotion', '0');
-    await page.locator('#fieldManual summary').tap();
+    assert.equal(await empty.evaluate(el => getComputedStyle(el).outlineStyle), 'solid');
+    assert.match(await page.innerText('#tutorialCueText'), /Open Add a block/);
+    await page.selectOption('#tutorialMotionCue', '0');
     await glow('pickEmptyBlock');
     assert(!(await page.isVisible('#op12')));
     assert.equal(await page.locator('#fieldManual').evaluate(el => el.open), false);
@@ -3157,8 +3160,27 @@ async function academyFirstActions(page) {
     await page.locator('#fieldManual summary').tap();
     await tap('pickEmptyBlock');
     await glow('MOV');
+    assert.match(await page.innerText('#tutorialCueText'), /Choose an instruction/);
+    await tap('closeBlockPicker');
+    await page.locator('#blockPicker').waitFor({ state: 'hidden' });
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'pickEmptyBlock');
+    await page.waitForFunction(() => document.querySelector('#tutorialCueText')?.textContent.includes('Open Add a block'));
+    await glow('pickEmptyBlock');
+    await page.locator('#pickEmptyBlock').focus();
+    await page.keyboard.press('Enter');
+    await page.locator('#blockPicker').waitFor();
+    await glow('MOV');
+    await page.keyboard.press('Escape');
+    await page.locator('#blockPicker').waitFor({ state: 'hidden' });
+    assert.equal(await page.evaluate(() => document.activeElement?.id), 'pickEmptyBlock');
+    await page.waitForFunction(() => document.querySelector('#tutorialCueText')?.textContent.includes('Open Add a block'));
+    await glow('pickEmptyBlock');
+    await tap('pickEmptyBlock');
+    await glow('MOV');
     await page.tap('.newChoice');
     await glow('placeBlock');
+    assert.match(await page.innerText('#tutorialCueText'), /Set the operands/);
+    assert.equal(await page.isVisible('#composeNumber'), true);
     await tap('placeBlock');
     await glow('step');
     assert.deepEqual(await lines(), ['mov r0, 0']);
@@ -3299,6 +3321,52 @@ async function academyFirstActions(page) {
     assert.equal(await page.locator('.attemptBtn').count(), 1);
     assert.equal(await page.innerText('#academyBest'), 'Best: ★★★');
     console.log('Passed portrait Academy track, edits, practice feedback, mode switch and reuse');
+}
+
+async function academyGuidanceKeyboard(page) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await freshPage(page);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const panel = page.locator('#blockPicker');
+    const glow = async selector => {
+        await page.waitForFunction(name => {
+            const target = document.getElementById(name);
+            return target && getComputedStyle(target).animationName === 'tutorialGlow';
+        }, selector);
+    };
+    assert.equal(await page.locator('#fieldManual').evaluate(el => el.open), false);
+    const add = page.locator('#pickEmptyBlock');
+    await add.focus();
+    await glow('pickEmptyBlock');
+    await page.keyboard.press('Enter');
+    await panel.waitFor();
+    assert(await page.locator('#blockPickerQuery').evaluate(el => document.activeElement === el));
+    await page.keyboard.type('MOV');
+    assert.equal(await panel.locator('.blockPickerResults button').count(), 1);
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Enter');
+    await glow('placeBlock');
+    assert.match(await page.innerText('#tutorialCueText'), /Set the operands/);
+    await page.locator('#composeNumber').focus();
+    await page.keyboard.press('Control+A');
+    await page.keyboard.type('6');
+    await page.locator('#placeBlock').focus();
+    await page.keyboard.press('Enter');
+    await panel.waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => document.querySelector('#source')?.textContent.includes('mov r0, 6'));
+    await page.locator('#run').focus();
+    await page.keyboard.press('Enter');
+    await page.waitForFunction(() => document.querySelector('.academyResult')?.classList.contains('checkedOk'));
+    await glow('nextPractice');
+    const edit = page.locator('.guideEdit').first();
+    await edit.focus();
+    await page.keyboard.press('Enter');
+    await panel.waitFor();
+    await page.keyboard.press('Escape');
+    await panel.waitFor({ state: 'hidden' });
+    assert(await edit.evaluate(el => document.activeElement === el));
+    await page.waitForFunction(() => document.querySelector('#tutorialCueText')?.textContent.includes('next stage'));
+    console.log('Passed keyboard Academy Add, choose, operand edit, place, Run and cancel focus');
 }
 
 async function academyWorkbench(page) {
@@ -4728,6 +4796,7 @@ async function main() {
         await blueprintZoom(page);
         await blockPicker(page);
         await academyFirstActions(page);
+        await academyGuidanceKeyboard(page);
         await academyWorkbench(page);
         await academyCampaign(page);
         await pixelWorkbench(page);

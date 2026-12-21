@@ -31,6 +31,7 @@ test: build format-check
 	$(BRIEVC) test $(CURDIR)/tests/academy.bv
 	$(BRIEVC) test $(CURDIR)/tests/academy-store.bv
 	$(BRIEVC) test $(CURDIR)/tests/academy-grade.bv
+	$(BRIEVC) test $(CURDIR)/tests/academy-guide.bv
 	$(BRIEVC) test $(CURDIR)/tests/tickets.bv
 	$(BRIEVC) test $(CURDIR)/tests/memory/address-space.bv
 	$(BRIEVC) test $(CURDIR)/tests/memory/typed-access.bv

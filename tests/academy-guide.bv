@@ -1,0 +1,128 @@
+// LEARN-004: capabilities and one next gesture for every Academy editor state.
+import {
+    AcademyGuide,
+    AcademyGuideState,
+    academyGuideAllows,
+    academyGuideAvailableCommands,
+    academyGuideFor,
+    academyGuideRecommendedCommand
+} from "../src/academy-guide.bv";
+
+defn guideState(
+    mode: Int,
+    jobId: String,
+    stage: Int,
+    count: Int,
+    practiceStep: Int,
+    practicePassed: Bool,
+    practiceFailed: Bool,
+    checkOutcome: Int,
+    currentStars: Int,
+    executed: Int,
+    pickerOpen: Bool,
+    composeCmd: Int,
+    composeError: String
+) -> AcademyGuideState {
+    term AcademyGuideState {
+        mode: mode, jobId: jobId, stage: stage, count: count,
+        practiceStep: practiceStep, practicePassed: practicePassed,
+        practiceFailed: practiceFailed, checkOutcome: checkOutcome,
+        currentStars: currentStars, executed: executed,
+        pickerOpen: pickerOpen, composeCmd: composeCmd,
+        composeError: composeError,
+    };
+};
+
+test capabilities_expand_only_when_the_lesson_has_earned_them {
+    expect academyGuideAllows(11, 0, 0);
+    expect academyGuideAllows(12, 0, 0) == false;
+    expect academyGuideAllows(12, 0, 2);
+    expect academyGuideAllows(13, 1, 0);
+    expect academyGuideAllows(60, 3, 0);
+    expect academyGuideAllows(61, 3, 0);
+    expect academyGuideAllows(64, 3, 0);
+    expect academyGuideAllows(66, 3, 0);
+    expect academyGuideAllows(14, 3, 0) == false;
+    let early: List<Int> = academyGuideAvailableCommands(0, 0);
+    expect early::Length == 1 && early[0] == 11;
+    let later: List<Int> = academyGuideAvailableCommands(3, 0);
+    expect later::Length == 7;
+    expect academyGuideRecommendedCommand("mov") == 11;
+    expect academyGuideRecommendedCommand("double") == 12;
+    expect academyGuideRecommendedCommand("calculator") == 12;
+    expect academyGuideRecommendedCommand("guess") == 60;
+    expect academyGuideAllows(academyGuideRecommendedCommand("guess"), 3, 0);
+};
+
+test guide_offers_one_target_without_prescribing_operands {
+    let fresh: AcademyGuide = academyGuideFor(guideState(
+        0, "mov", 0, 0, 0, false, false, 0, 0, 0, false, 0, ""
+    ));
+    expect fresh.action == 1;
+    expect fresh.target == "add-empty";
+    expect fresh.text != "";
+    expect fresh.recommendedCommand == 11;
+
+    let picking: AcademyGuide = academyGuideFor(guideState(
+        0, "mov", 0, 0, 0, false, false, 0, 0, 0, true, 0, ""
+    ));
+    expect picking.action == 8;
+    expect picking.target == "picker-choice";
+    expect picking.text != "";
+    expect picking.text != fresh.text;
+
+    let badNumber: AcademyGuide = academyGuideFor(guideState(
+        0, "mov", 0, 0, 0, false, false, 0, 0, 0, true, 11, "Enter a number"
+    ));
+    expect badNumber.action == 9;
+    expect badNumber.target == "compose-number";
+    expect badNumber.text != "";
+
+    let readyForm: AcademyGuide = academyGuideFor(guideState(
+        0, "mov", 0, 0, 0, false, false, 0, 0, 0, true, 11, ""
+    ));
+    expect readyForm.action == 9;
+    expect readyForm.target == "place";
+    expect readyForm.text != "";
+    expect readyForm.text != badNumber.text;
+};
+
+test guide_advances_through_step_edit_practice_and_next_stage {
+    let afterPlace: AcademyGuide = academyGuideFor(guideState(
+        0, "mov", 0, 1, 0, false, false, 0, 0, 0, false, 0, ""
+    ));
+    expect afterPlace.action == 3;
+    expect afterPlace.target == "step";
+
+    let editAfterFailure: AcademyGuide = academyGuideFor(guideState(
+        0, "mov", 0, 1, 0, false, false, 1, 0, 1, false, 0, ""
+    ));
+    expect editAfterFailure.action == 7;
+    expect editAfterFailure.target == "edit";
+    expect editAfterFailure.text != "";
+
+    let practiceContinue: AcademyGuide = academyGuideFor(guideState(
+        0, "mov", 0, 1, 1, true, false, 2, 3, 1, false, 0, ""
+    ));
+    expect practiceContinue.action == 5;
+    expect practiceContinue.target == "continue";
+
+    let nextUnlocked: AcademyGuide = academyGuideFor(guideState(
+        0, "mov", 0, 1, 0, false, false, 2, 2, 1, false, 0, ""
+    ));
+    expect nextUnlocked.action == 6;
+    expect nextUnlocked.target == "next";
+
+    let appendPractice: AcademyGuide = academyGuideFor(guideState(
+        0, "mov", 0, 1, 1, false, false, 0, 0, 0, false, 0, ""
+    ));
+    expect appendPractice.action == 2;
+    expect appendPractice.target == "add-append";
+
+    let developer: AcademyGuide = academyGuideFor(guideState(
+        1, "mov", 0, 0, 0, false, false, 0, 0, 0, false, 0, ""
+    ));
+    expect developer.action == 0;
+    expect developer.target == "";
+    expect developer.text == "";
+};

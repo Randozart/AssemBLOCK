@@ -1479,3 +1479,12 @@ Checks — Focused `tests/academy-grade.bv` 6/6, type check, format and queue ch
 Evidence — portable label `learn-003-grading-harness`; logs remain outside the checkout.
 Blockers — none.
 Next — run final validation and continue LEARN-004.
+
+## LEARN-004 · done · 2026-12-21T23:11:59+01:00 · codex
+
+Baseline and plan — `dd8a5fdfb216aacce148208761b6fb79a286ae86`; plan: [learn-004-discoverable-guidance](../plans/2026-12-21-223159-learn-004-discoverable-guidance.md).
+Scope — Add `src/academy-guide.bv` and a visible Academy cue with on-cue motion control; bind one exact available editor/picker target and preserve focus after cancellation.
+Checks — Focused guide tests, `make build`, format check and browser smoke pass. Full repository gates run on the frozen tree.
+Evidence — portable label `learn-004-discoverable-guidance`; logs remain outside the checkout.
+Blockers — none.
+Next — run final validation and continue LEARN-005.
