@@ -18,7 +18,7 @@ For Academy work, follow [Academy grows into Developer](../decisions/2026-12-20-
 | X | [Native and park](packages/capstones.md) | PARK-001 ships a reproducible original simulation. UX-001 tests productivity separately. |
 | XI | [Boot](packages/capstones.md) | BOOT-002 transfers control to a second stage. BOOT-003 adds graphics. |
 
-Phase numbers describe teaching progression. Only the dependency table gates engineering. A bootloader request can bypass the park branch. A park request does not require bare-metal work. Neither waits for a successful source-first migration. Until its decision gate passes, continue exporting from the structured model.
+Use the [Academy curriculum](../academy-curriculum.md) for proposed learner order and placement. Phase numbers group delivery milestones. Only the dependency table gates engineering. A bootloader request can bypass the park branch. A park request does not require bare-metal work. Neither waits for a successful source-first migration. Until its decision gate passes, continue exporting from the structured model.
 
 ## Workbench visual direction
 
