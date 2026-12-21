@@ -18,11 +18,11 @@ shipment:
 With both overrides, replace only the ADD line with this region.
 
 ```asm
-    site
+    targ
     add r0, r0, r0
     aarch64 => lsl r0, r0, #1
     riscv64 => slli r0, r0, 1
-    end site
+    end targ
 ```
 
 Hiding a track preserves its authored alternative. Removing an alternative keeps the others. Drop the wrapper only when the last alternative is removed. New target requirements must fail explicitly on unsupported profiles. Validate live effects, including flags and clobbers, before claiming a substitute. Retain the existing symbolic sample and inline definition output, including its current trailing newline. Capture them as fixtures before refactoring.
@@ -127,7 +127,7 @@ Portable output keeps callable routines as real labels named
 renders argument staging plus `call assemblock_abi_<id>`; the entry body gets a
 frame prologue/epilogue when it calls a callable routine. Because the released
 compiler has no portable link-register name, the portable source uses typed
-`site` rows to save and restore AArch64 `x30` and RV64 `ra`; frame arithmetic
+`targ` rows to save and restore AArch64 `x30` and RV64 `ra`; frame arithmetic
 uses `sub`/`add` and is lowered per target. Target profile sources render the
 same structure as direct `bl`/`call`, `sub`/`addi` stack adjustments and link
 save/restore instructions. Nested routines preserve their caller's link

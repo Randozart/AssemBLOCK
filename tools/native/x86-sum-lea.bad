@@ -3,8 +3,8 @@ global shipment
 shipment:
     arg r0, 1
     arg r1, 2
-    site
+    targ
     add r0, r0, r1
     x86_64 => leaq (r0,r1), r0
-    end site
+    end targ
     ret

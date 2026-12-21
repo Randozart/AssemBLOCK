@@ -12,7 +12,7 @@ Run `make build` with a current Briev checkout in `../briev-lang` and its releas
 4. In **Guess**, build a comparison tree for a seeded secret in `r1`: return `0` for a low guess, `1` for exact and `2` for high. Replay the low, exact and high fixtures, then inspect the final branch through Graph or a breakpoint.
 5. In **Inventory**, inspect record 7, apply a watched quantity update through the 8-byte indexed layout, rewind the store with memory history, and check the 79 unrelated bytes. Out-of-range attempts explain the error and leave the saved best untouched.
 6. Saved attempts are separate copies. Reopen one, improve it, and run again. The old copy remains while the best score updates. **Fork copy** creates an independent project namespace without awarding or changing stars.
-7. In **Developer**, use **＋ Architecture** to add AArch64, RV64 or both. Click an ADD block, then toggle its target cells (they are only shown while that architecture is enabled). The portable ADD remains visible while LSL or SLLI replaces the corresponding target instruction. Inspect the generated `site` in the source panel. Toggle again to restore automatic selection. Removing a track hides its preview and controls while preserving explicit overrides in the source.
+7. In **Developer**, use **＋ Architecture** to add AArch64, RV64 or both. Click an ADD block, then toggle its target cells (they are only shown while that architecture is enabled). The portable ADD remains visible while LSL or SLLI replaces the corresponding target instruction. Inspect the generated `targ { … }` block in the source panel. Toggle again to restore automatic selection. Removing a track hides its preview and controls while preserving explicit overrides in the source.
 
 ## Academy campaign (ACA-001)
 
@@ -259,13 +259,13 @@ shows a recovery notice and offers **Export copy**.
 active project store. `importSource(bytes)` keeps the original bytes and
 classifies every physical line into owned indentation, body and line-ending
 ranges. Known headers, labels, instructions, declared calls, definitions,
-comments and `site` rows remain structured; macro, raw and unknown constructs stay editable
+comments and target rows (`targ { … }` and `targ … end targ`) remain structured; macro, raw and unknown constructs stay editable
 as opaque source and set `simulationEnabled=false` across unknown effects.
 
 `patch(originalBytes, expectedDigest, ownedRanges, edits)` applies edits only
 when each range id is unique, ranges are sorted and non-overlapping, and the
 exact expected bytes match. Untouched slices are copied verbatim, so CRLF,
-comments, spacing, macros, raw code and site rows survive isolated edits
+comments, spacing, macros, raw code and target rows survive isolated edits
 byte-for-byte. A digest mismatch returns both the current external bytes and a
 tentative local candidate instead of overwriting either copy. The interface
 takes no editor layout, selection, scroll or open-track state.

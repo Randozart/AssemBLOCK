@@ -516,10 +516,10 @@ defn abiPrologue(profile: Int) -> String {
     when profile == 2 {
         term "    addi sp, sp, -16\n    sd ra, 0(sp)\n";
     };
-    term "    sub sp, sp, 16\n    site\n    default => nop\n"
-        + "    aarch64 => str x30, [sp]\n"
-        + "    riscv64 => sd ra, 0(sp)\n"
-        + "    end site\n";
+    term "    sub sp, sp, 16\n    targ {\n        default => nop\n"
+        + "        aarch64 => str x30, [sp]\n"
+        + "        riscv64 => sd ra, 0(sp)\n"
+        + "    }\n";
 };
 
 defn abiEpilogue(profile: Int) -> String {
@@ -529,10 +529,10 @@ defn abiEpilogue(profile: Int) -> String {
     when profile == 2 {
         term "    ld ra, 0(sp)\n    addi sp, sp, 16\n";
     };
-    term "    site\n    default => nop\n"
-        + "    aarch64 => ldr x30, [sp]\n"
-        + "    riscv64 => ld ra, 0(sp)\n"
-        + "    end site\n"
+    term "    targ {\n        default => nop\n"
+        + "        aarch64 => ldr x30, [sp]\n"
+        + "        riscv64 => ld ra, 0(sp)\n"
+        + "    }\n"
         + "    add sp, sp, 16\n";
 };
 
@@ -669,11 +669,11 @@ defn portableFragment(document: Document, instruction: Instruction, callPath: St
         let dst: String = registerName(0, encoded / 10 % 10);
         let lhs: String = registerName(0, encoded / 100 % 10);
         let args: String = dst + ", " + lhs;
-        let siteLead: String = "    site\n";
-        let head: String = siteLead + "    " + line + "\n";
-        let altA: String = maybeText(mask >= 2, "    aarch64 => lsl " + args + ", #1\n");
-        let altR: String = maybeText(mask % 2 == 1, "    riscv64 => slli " + args + ", 1\n");
-        let tail: String = "    end site\n";
+        let siteLead: String = "    targ {\n";
+        let head: String = siteLead + "        " + line + "\n";
+        let altA: String = maybeText(mask >= 2, "        aarch64 => lsl " + args + ", #1\n");
+        let altR: String = maybeText(mask % 2 == 1, "        riscv64 => slli " + args + ", 1\n");
+        let tail: String = "    }\n";
         let text: String = head + altA + altR + tail;
         let instrStart: Int = offset + siteLead::Length;
         let afterInstr: Int = offset + head::Length;

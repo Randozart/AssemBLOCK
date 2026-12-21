@@ -4,7 +4,7 @@
 independent of native filesystem assumptions. The fixtures cover:
 
 - Canonical LF source with no final newline and an exact no-edit parity check.
-- A CRLF-heavy source with comments, blank lines, target `site` rows, an opaque
+- A CRLF-heavy source with comments, blank lines, target `targ` rows, an opaque
   macro block and an opaque `raw` block; all 19 lines and 18 CRLF terminators
   must round-trip exactly.
 - Isolated edits to instructions, comments, labels, site rows, macro lines and

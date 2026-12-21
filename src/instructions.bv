@@ -863,9 +863,9 @@ defn emitEncoded(op: Int, name: String) -> String {
         let args: String = registerName(0, op / 10 % 10) + ", " + registerName(0, op / 100 % 10);
         let mask: Int = overrideMask(op);
         let rows: String = "";
-        when mask >= 2 { rows = "    aarch64 => lsl " + args + ", #1\n"; };
-        when mask % 2 == 1 { rows = rows + "    riscv64 => slli " + args + ", 1\n"; };
-        term "    site\n    " + line + "\n" + rows + "    end site\n";
+        when mask >= 2 { rows = "        aarch64 => lsl " + args + ", #1\n"; };
+        when mask % 2 == 1 { rows = rows + "        riscv64 => slli " + args + ", 1\n"; };
+        term "    targ {\n        " + line + "\n" + rows + "    }\n";
     };
     term "    " + line + "\n";
 };

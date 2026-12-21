@@ -177,8 +177,8 @@ test emission_matches_core_001_forms {
     expect listingEncoded(10008, 2) == "slli a0, a0, 1";
     expect listingEncoded(30008, 1) == "lsl x0, x0, #1";
     expect listingEncoded(30008, 2) == "slli a0, a0, 1";
-    expect emitEncoded(20008, "") == "    site\n    add r0, r0, r0\n    aarch64 => lsl r0, r0, #1\n    end site\n";
-    expect emitEncoded(30008, "") == "    site\n    add r0, r0, r0\n    aarch64 => lsl r0, r0, #1\n    riscv64 => slli r0, r0, 1\n    end site\n";
+    expect emitEncoded(20008, "") == "    targ {\n        add r0, r0, r0\n        aarch64 => lsl r0, r0, #1\n    }\n";
+    expect emitEncoded(30008, "") == "    targ {\n        add r0, r0, r0\n        aarch64 => lsl r0, r0, #1\n        riscv64 => slli r0, r0, 1\n    }\n";
     expect emitEncoded(10, "BlockTwice") == "    BlockTwice\n";
 };
 

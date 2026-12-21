@@ -156,13 +156,13 @@ test golden_bytes_and_target_alternatives {
     overrideIns <- movIns("2", 0, 6);
     overrideIns <- overrideAddIns("3", 3);
     let both: EmitResult = emit(entryDocument(overrideIns), profiles);
-    expect both.source == "section .text\nglobal shipment\nshipment:\n    mov r0, 6\n    site\n    add r0, r0, r0\n    aarch64 => lsl r0, r0, #1\n    riscv64 => slli r0, r0, 1\n    end site\n    ret";
+    expect both.source == "section .text\nglobal shipment\nshipment:\n    mov r0, 6\n    targ {\n        add r0, r0, r0\n        aarch64 => lsl r0, r0, #1\n        riscv64 => slli r0, r0, 1\n    }\n    ret";
     expect spansWithin(both.source, both.spans);
     expect spanCount(both.spans, "3", "aarch64") == 1;
     expect spanCount(both.spans, "3", "riscv64") == 1;
     expect spanCount(both.spans, "3", "site") == 1;
-    expect spanText(both.source, findSpan(both.spans, "3", "aarch64")) == "    aarch64 => lsl r0, r0, #1\n";
-    expect spanText(both.source, findSpan(both.spans, "3", "riscv64")) == "    riscv64 => slli r0, r0, 1\n";
+    expect spanText(both.source, findSpan(both.spans, "3", "aarch64")) == "        aarch64 => lsl r0, r0, #1\n";
+    expect spanText(both.source, findSpan(both.spans, "3", "riscv64")) == "        riscv64 => slli r0, r0, 1\n";
     let bothArm: ProfileSource = profileNamed(both, "aarch64");
     let bothRv: ProfileSource = profileNamed(both, "riscv64");
     expect bothArm.source == "section .text\nglobal shipment\nshipment:\n    ldr x0, =6\n    lsl x0, x0, #1\n    ret";

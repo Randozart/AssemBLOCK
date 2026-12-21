@@ -71,53 +71,53 @@ const ABI_NESTED_SOURCE = `section .text
 global shipment
 shipment:
     sub sp, sp, 16
-    site
-    default => nop
-    aarch64 => str x30, [sp]
-    riscv64 => sd ra, 0(sp)
-    end site
+    targ {
+        default => nop
+        aarch64 => str x30, [sp]
+        riscv64 => sd ra, 0(sp)
+    }
     mov r0, 2
     mov r1, 3
     call assemblock_abi_5
-    site
-    default => nop
-    aarch64 => ldr x30, [sp]
-    riscv64 => ld ra, 0(sp)
-    end site
+    targ {
+        default => nop
+        aarch64 => ldr x30, [sp]
+        riscv64 => ld ra, 0(sp)
+    }
     add sp, sp, 16
     ret
 
 assemblock_abi_5:
     sub sp, sp, 16
-    site
-    default => nop
-    aarch64 => str x30, [sp]
-    riscv64 => sd ra, 0(sp)
-    end site
+    targ {
+        default => nop
+        aarch64 => str x30, [sp]
+        riscv64 => sd ra, 0(sp)
+    }
     add r0, r0, r1
     call assemblock_abi_7
     add r0, r0, r1
-    site
-    default => nop
-    aarch64 => ldr x30, [sp]
-    riscv64 => ld ra, 0(sp)
-    end site
+    targ {
+        default => nop
+        aarch64 => ldr x30, [sp]
+        riscv64 => ld ra, 0(sp)
+    }
     add sp, sp, 16
     ret
 
 assemblock_abi_7:
     sub sp, sp, 16
-    site
-    default => nop
-    aarch64 => str x30, [sp]
-    riscv64 => sd ra, 0(sp)
-    end site
+    targ {
+        default => nop
+        aarch64 => str x30, [sp]
+        riscv64 => sd ra, 0(sp)
+    }
     add r0, r0, r0
-    site
-    default => nop
-    aarch64 => ldr x30, [sp]
-    riscv64 => ld ra, 0(sp)
-    end site
+    targ {
+        default => nop
+        aarch64 => ldr x30, [sp]
+        riscv64 => ld ra, 0(sp)
+    }
     add sp, sp, 16
     ret`;
 
@@ -1518,7 +1518,7 @@ async function developer(page) {
     assert.doesNotMatch(await page.textContent('#source'), /riscv64/);
     await compareTracks(page, 65538);
     await armAt(page, 2).click();
-    assert.doesNotMatch(await page.textContent('#source'), /site/);
+    assert.doesNotMatch(await page.textContent('#source'), /site|targ \{/);
     await compareTracks(page, 65538);
     await select('rhs', 0);
     for (const [id, expected] of [['op13',32769], ['op14',0], ['op15',32769], ['op16',32769]]) {

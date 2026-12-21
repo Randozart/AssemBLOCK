@@ -78,7 +78,7 @@ struct LineClass {
     opaque: Bool;
     inRaw: Bool;
     inMacro: Bool;
-    inSite: Bool;
+    targetCloser: String;
 };
 
 struct LineBounds {
@@ -309,14 +309,14 @@ defn importLineBounds(original: String, lineStart: Int, contentEnd: Int) -> Line
     term LineBounds { indentEnd: indentEnd, bodyEnd: bodyEnd };
 };
 
-defn importNormalClass(kind: String, structured: Bool, opaque: Bool, site: Bool) -> LineClass {
+defn importNormalClass(kind: String, structured: Bool, opaque: Bool, closer: String) -> LineClass {
     term LineClass {
         kind: kind,
         structured: structured,
         opaque: opaque,
         inRaw: false,
         inMacro: false,
-        inSite: site,
+        targetCloser: closer,
     };
 };
 
@@ -325,7 +325,7 @@ defn importClassifyBody(
     body: String,
     inRaw: Bool,
     inMacro: Bool,
-    inSite: Bool
+    targetCloser: String
 ) -> LineClass {
     when inRaw || inMacro {
         let kind: String = "raw";
@@ -336,53 +336,55 @@ defn importClassifyBody(
             opaque: true,
             inRaw: inRaw && body != "end",
             inMacro: inMacro && body != ".endm" && body != "endm",
-            inSite: inSite,
+            targetCloser: targetCloser,
         };
     };
     when importIsComment(body) {
-        term importNormalClass("comment", false, false, inSite);
+        term importNormalClass("comment", false, false, targetCloser);
     };
-    when body == "site" {
-        term LineClass {
-            kind: "site-open", structured: true, opaque: false,
-            inRaw: false, inMacro: false, inSite: true,
+    when targetCloser == "" {
+        when body == "targ {" || body == "targ{" {
+            term importNormalClass("site-open", true, false, "}");
+        };
+        when body == "targ" || (starts_with(body, "targ ") && contains(body, "=>")) {
+            term importNormalClass("site-open", true, false, "end targ");
         };
     };
-    when inSite && body == "end site" {
-        term importNormalClass("site-close", true, false, false);
+    when targetCloser != "" && body == targetCloser {
+        term importNormalClass("site-close", true, false, "");
     };
-    when inSite && contains(body, " => ") {
-        term importNormalClass("site-row", true, false, true);
+    when targetCloser != "" && contains(body, "=>") {
+        term importNormalClass("site-row", true, false, targetCloser);
     };
     when importIsRawStart(body) {
         term LineClass {
             kind: "raw", structured: false, opaque: true,
-            inRaw: true, inMacro: false, inSite: inSite,
+            inRaw: true, inMacro: false, targetCloser: targetCloser,
         };
     };
     when importIsMacroStart(body) {
         term LineClass {
             kind: "macro", structured: false, opaque: true,
-            inRaw: false, inMacro: true, inSite: inSite,
+            inRaw: false, inMacro: true, targetCloser: targetCloser,
         };
     };
     when importIsHeader(body) {
-        term importNormalClass("header", true, false, inSite);
+        term importNormalClass("header", true, false, targetCloser);
     };
     when importIsLabel(body) {
-        term importNormalClass("label", true, false, inSite);
+        term importNormalClass("label", true, false, targetCloser);
     };
     when body == "defn" || starts_with(body, "defn ") {
-        term importNormalClass("definition", true, false, inSite);
+        term importNormalClass("definition", true, false, targetCloser);
     };
     when importKnownInstruction(importToken(body)) {
-        term importNormalClass("instruction", true, false, inSite);
+        term importNormalClass("instruction", true, false, targetCloser);
     };
     when importLooksLikeCall(body)
         && importDeclaresDefinition(originalBytes, importToken(body)) {
-        term importNormalClass("call", true, false, inSite);
+        term importNormalClass("call", true, false, targetCloser);
     };
-    term importNormalClass("opaque", false, true, inSite);
+    term importNormalClass("opaque", false, true, targetCloser);
 };
 
 defn importLineEnding(crlfCount: Int, lfCount: Int, crCount: Int) -> String {
@@ -415,7 +417,7 @@ defn importSource(originalBytes: String) -> ImportedSource {
     let nextScan: Int = 0;
     let inRaw: Bool = false;
     let inMacro: Bool = false;
-    let inSite: Bool = false;
+    let targetCloser: String = "";
     let crlfCount: Int = 0;
     let lfCount: Int = 0;
     let crCount: Int = 0;
@@ -450,11 +452,11 @@ defn importSource(originalBytes: String) -> ImportedSource {
                 when bounds.bodyEnd > bounds.indentEnd {
                     let body: String = originalBytes[bounds.indentEnd:bounds.bodyEnd];
                     let classified: LineClass = importClassifyBody(
-                        originalBytes, body, inRaw, inMacro, inSite
+                        originalBytes, body, inRaw, inMacro, targetCloser
                     );
                     inRaw = classified.inRaw;
                     inMacro = classified.inMacro;
-                    inSite = classified.inSite;
+                    targetCloser = classified.targetCloser;
                     ranges <- SourceRange {
                         id: lineId + "-body", kind: classified.kind,
                         start: bounds.indentEnd, end: bounds.bodyEnd,

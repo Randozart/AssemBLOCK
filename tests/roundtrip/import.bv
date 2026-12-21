@@ -137,10 +137,10 @@ defn mixedCrlfSource() -> String {
         + "    add r0, r0, r0\r\n"
         + "    ret\r\n"
         + "\r\n"
-        + "    site\r\n"
+        + "    targ\r\n"
         + "    aarch64 => lsl r0, r0, #1\r\n"
         + "    riscv64 => slli r0, r0, 1\r\n"
-        + "    end site\r\n"
+        + "    end targ\r\n"
         + ".macro RESET reg\r\n"
         + "    mov r0, 0\r\n"
         + ".endm\r\n"
@@ -215,9 +215,9 @@ test mixed_crlf_trivia_macros_raw_sites_and_opaque_import {
     expect imported.diagnostics::Length == 6;
     expect opaqueRanges(imported)::Length == 6;
     expect rangeWithText(source, imported.ranges, "; keep this comment").kind == "comment";
-    expect rangeWithText(source, imported.ranges, "site").kind == "site-open";
+    expect rangeWithText(source, imported.ranges, "targ").kind == "site-open";
     expect rangeWithText(source, imported.ranges, "aarch64 => lsl r0, r0, #1").kind == "site-row";
-    expect rangeWithText(source, imported.ranges, "end site").kind == "site-close";
+    expect rangeWithText(source, imported.ranges, "end targ").kind == "site-close";
     expect rangeWithText(source, imported.ranges, ".macro RESET reg").kind == "macro";
     expect rangeWithText(source, imported.ranges, "raw aarch64").kind == "raw";
     expect rangeWithText(source, imported.ranges, "end").kind == "raw";
@@ -480,8 +480,8 @@ test hash_and_slash_comments_are_preserved_trivia {
 };
 
 test comments_inside_site_groups_stay_trivia {
-    let source: String = "section .text\n    site\n    ; keep => note\n"
-        + "    aarch64 => nop\n    end site\n    ret";
+    let source: String = "section .text\n    targ\n    ; keep => note\n"
+        + "    aarch64 => nop\n    end targ\n    ret";
     let imported: ImportedSource = importSource(source);
     expect imported.summary.comments == 1;
     expect imported.summary.siteRows == 1;
@@ -489,6 +489,22 @@ test comments_inside_site_groups_stay_trivia {
     expect imported.summary.opaqueLines == 0;
     expect imported.summary.simulationEnabled;
     expect rangeWithText(source, imported.ranges, "; keep => note").kind == "comment";
-    expect rangeWithText(source, imported.ranges, "end site").kind == "site-close";
+    expect rangeWithText(source, imported.ranges, "end targ").kind == "site-close";
     expect isolatedEditMatches(source, imported, "; keep => note", "; edited note");
+};
+
+test target_blocks_preserve_bytes_and_match_their_closer {
+    let source: String = "f:\n    targ {\n        add r0, r0, r0\n        aarch64 => nop\n    }\n"
+        + "    targ\n        default => nop\n    end targ\n    ret";
+    let imported: ImportedSource = importSource(source);
+    expect imported.summary.siteRows == 2;
+    expect imported.summary.opaqueLines == 0;
+    expect rangeWithText(source, imported.ranges, "targ {").kind == "site-open";
+    expect rangeWithText(source, imported.ranges, "}").kind == "site-close";
+    expect rangeWithText(source, imported.ranges, "end targ").kind == "site-close";
+    expect isolatedEditMatches(source, imported, "aarch64 => nop", "aarch64 => ret");
+    let crossed: String = "f:\ntarg {\nend targ\n}";
+    let invalid: ImportedSource = importSource(crossed);
+    expect rangeWithText(crossed, invalid.ranges, "end targ").opaque;
+    expect rangeWithText(crossed, invalid.ranges, "}").kind == "site-close";
 };
