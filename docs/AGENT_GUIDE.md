@@ -1,5 +1,7 @@
 # Implementing AssemBLOCK
 
+For Academy work use the [Academy handoff](implementation/ACADEMY.md) and its goal-specific checker commands before selecting a package.
+
 Start here from a fresh checkout. The default assignment is **one verified package**. This guide applies equally to DeepSeek and a human contributor. The user’s requested package or scope takes priority. Follow the workspace and repository instructions.
 
 > Read docs/AGENT_GUIDE.md. Select the next eligible package, implement it, verify it, and record a handoff. Keep the work local.

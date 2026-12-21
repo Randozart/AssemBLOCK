@@ -1,5 +1,7 @@
 # Academy · From one register to a working machine
 
+[Implementation roadmap and DeepSeek handoff](implementation/ACADEMY.md) · [Checked package queue](implementation/DEPENDENCIES.md)
+
 Proposed teaching sequence, 21 December 2026. [Design plan](plans/2026-12-21-201915-academy-curriculum.md) · [One editor](decisions/2026-12-20-academy-one-editor.md) · [Engineering milestones](implementation/ROADMAP.md)
 
 **A graduate can predict what the machine will do next, write a program to change it, and explain why the same work can look different on another processor.** Both graduation projects start with the same small computer. A learner can pursue either or both.
