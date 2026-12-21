@@ -7751,8 +7751,6 @@ hold true { reside; };
 </div>
 </div>
 </section>
-<div class="compact" b-show="mode == 1"><div><b>r0</b> <span b-text="value"></span><small><span b-show="armVisible" b-text="armReg0"></span><span b-show="armVisible"> </span><span b-show="rvVisible" b-text="rvReg0"></span></small></div>
-<div><b>r1</b> <span b-text="other"></span><small><span b-show="armVisible" b-text="armReg1"></span><span b-show="armVisible"> </span><span b-show="rvVisible" b-text="rvReg1"></span></small></div><small>Step <span b-text="pc"></span> / <span b-text="count"></span></small></div>
 <div class="workspaceTools" b-show="mode == 1">
 <div class="workspaceTabs" role="group" aria-label="Workspace panels">
 <button id="workspaceAll" type="button" aria-controls="workspaceGrid" b-on:click="toggle_workspace_panel(0)">Show all</button>
@@ -7881,7 +7879,6 @@ hold true { reside; };
 </div></div>
 <button id="returnAcademy" type="button" b-on:click="return_to_academy">← Academy</button>
 </div>
-<div class="label" b-show="mode == 1"><h2><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3H10V10H3ZM3 14H10V21H3ZM14 14H21V21H14ZM17 3V10M14 6H21"/></svg> Instructions</h2><small>Tap or drag to add</small></div>
 <div b-show="symbolic" class="feedback">Symbolic example · Clear to resume editing.</div>
 <div class="tray" b-show="mode == 1">
 <button id="mov" b-on:pointerdown="pick(1)" b-on:click="edit(1)">MOV <span>r0, 6</span></button>
@@ -7961,7 +7958,7 @@ hold true { reside; };
 <button id="viewListing" type="button" role="tab" b-class="{ 'chosen': listingVisible }" b-on:click="set_view(0)">Listing</button>
 <button id="viewGraph" type="button" role="tab" b-class="{ 'chosen': graphVisible }" b-on:click="set_view(1)">Graph</button>
 </div>
-<div class="tracks" b-show="listingVisible"><strong>Portable</strong><strong b-show="armVisible">AArch64</strong><strong b-show="rvVisible">RV64</strong></div>
+<div class="tracks" b-show="listingVisible" b-class="{ 'has-target-tracks': showRegisterExtras }"><strong>Portable</strong><strong b-show="armVisible">AArch64</strong><strong b-show="rvVisible">RV64</strong></div>
 <div class="entry" b-show="listingVisible">◆ &nbsp; shipment</div>
 </div>
 <section id="graphCanvas" class="graphCanvas" b-show="graphVisible" aria-label="Control-flow graph">
@@ -8245,7 +8242,6 @@ hold true { reside; };
 <p class="bankReserved" b-show="armVisible" b-text="armReservedText"></p>
 <p class="bankReserved" b-show="rvVisible" b-text="rvReservedText"></p>
 <div class="bankrow roles" b-show="editing"><small>Draft</small><strong b-text="role0"></strong><strong b-text="role1"></strong></div>
-<div class="key" b-show="lastWrite >= 0">Last write → r<span b-text="lastWrite"></span></div>
 </div>
 <div class="display" aria-live="polite">
 <div class="read"><b>r0</b><strong id="value" b-text="value"></strong><span>0x<span b-text="hex"></span></span></div>
@@ -8810,7 +8806,7 @@ article{padding:16px}
 .academyJob{padding:8px}
 }
 @media(prefers-reduced-motion:reduce){button{transition:none}}
-.native,.other,.compact,.seam,.studio .brief,.studio .editor>.label:first-of-type,.studio .editor>.label:nth-child(2){display:none}
+.native,.other,.seam,.studio .brief,.studio .editor>.label:first-of-type,.studio .editor>.label:nth-child(2){display:none}
 .piece{color:inherit;font:inherit;min-height:0;padding:0}
 main:not(.studio) .piece{pointer-events:none}
 main:not(.studio) .stack{display:contents}
@@ -8949,13 +8945,6 @@ summary{font:650 17px var(--editorial);cursor:pointer}
 .operands label{font-size:11px}
 .operands select,.operands input{padding:8px 3px}
 .studio .editor{height:auto;min-height:0}
-.studio .compact{position:sticky;top:0;display:flex;gap:10px;align-items:center;font:14px var(--mono);z-index:6;background:var(--sheet);padding:12px;border-bottom:1px solid var(--line)}
-.compact b{color:var(--mint)}
-.compact>div:nth-child(2) b{color:var(--flow)}
-.compact>div small{display:block;color:inherit;opacity:.8}
-.compact>div{min-width:0;overflow-wrap:anywhere}
-.compact>small{flex:none}
-.compact small{margin-left:auto}
 .studio .bar,.studio .editor>.label,.studio .actions,.studio .controls,.studio .tray,.override{padding-inline:10px}
 .studio .tray button{flex:1;padding:5px 3px;flex-direction:column;gap:1px}
 .studio .tray span{font-size:11px}
@@ -9504,9 +9493,9 @@ body:has(main.theme-blueprint){background:#edf1f5}
 body:has(main.theme-digital){background:#dad8d3}
 main.theme-blueprint{
     --paper:#f8fafc;--sheet:#ffffff;--ink:#172839;--soft-ink:#42566a;
-    --rule:#a8b8c8;--mark:#9a420e;--marked:#fffaf4;--wash:#fff0df;
+    --rule:#a8b8c8;--mark:#8c400e;--marked:#fffaf4;--wash:#eaf1f8;
     --signal:#125066;--signal-wash:#dceffc;--grid-rule:#3674a829;
-    --flow:#284979;--flow-wash:#e5edfc;--note:#79471e;--note-wash:#fff0d9;
+    --flow:#284979;--flow-wash:#e8eefb;--note:#41576b;--note-wash:#edf2f7;
     --fault:#932b25;--fault-wash:#ffe9e7;
     --editorial:system-ui,sans-serif;
     --blueprint-field:#d5ebff;
@@ -9706,7 +9695,7 @@ main button:disabled{opacity:.55;cursor:default}
 }
 .studio :is(header nav,.workspaceTools) button.chosen{color:var(--marked);background:var(--mark);border-color:var(--mark)}
 .studio .grid{min-height:0}
-.studio :is(.library,aside,article,.editor,.programHead,.compact){
+.studio :is(.library,aside,article,.editor,.programHead){
     color:var(--ink);background:var(--sheet);
 }
 .studio :is(header nav,.bar,.label,.controls,.source,.library,aside){border-color:var(--rule)}
@@ -9722,7 +9711,6 @@ main :is(input,textarea)::placeholder{color:var(--soft-ink);opacity:1}
 .studio :is(.entry,.exit,.dropEmpty,.appendZone){
     color:var(--ink);background:var(--wash);border-color:var(--rule);
 }
-.studio .compact :is(b,small){color:var(--signal)}
 .studio .next:after{color:var(--mark)}
 .studio .next:after{background:var(--paper)}
 .studio :is(.library,.editor,.register,.source) :is(input,select,textarea){
@@ -9764,7 +9752,6 @@ main :is(button,input,select,textarea,summary,a):focus-visible{outline:2px solid
 @media(max-width:740px){
     .studio header nav button{padding-inline:6px}
     .studio .themePicker{width:100%;margin:0}
-    .studio .compact{position:static}
     .studio .workspaceTools{position:sticky;top:0;z-index:7}
     .studio .workspaceTabs button,.studio .workspaceZoom button{min-height:38px;font-size:12px;padding:4px 7px}
 }
@@ -9950,7 +9937,21 @@ main.theme-blueprint #drop{
         var(--blueprint-field);
     border:1px solid #769fbe;border-radius:5px;
 }
-.studio.theme-blueprint .programHead{background:transparent}
+main.theme-blueprint :is(.workspaceTools,.bar,.programHead){background:var(--sheet)}
+main.theme-blueprint .workspaceTools button.chosen{color:var(--ink);background:var(--signal-wash);border-color:var(--rule)}
+.studio.theme-blueprint :is(#returnAcademy,.entry,.exit,.tracks:not(.has-target-tracks)){display:none}
+.studio.theme-blueprint .bar{justify-content:start;padding-block:2px;min-height:0}
+.studio.theme-blueprint .programHead{background:transparent;padding-top:12px}
+.studio.theme-blueprint .programHead .tracks{margin:8px 0 2px}
+.studio.theme-blueprint .regRow.written{
+    border-color:var(--signal);background:var(--signal-wash);box-shadow:inset 3px 0 var(--signal);
+}
+.studio.theme-blueprint .regIdentity b{display:none}
+.studio.theme-blueprint .regIdentity small{text-transform:none;font-family:var(--mono)}
+.studio.theme-blueprint .register .label small{display:none}
+main.theme-blueprint :is(#add,#op12,#op13,.mathBlock){
+    --block-fill:#fff3dd;--block-ink:#74390d;--block-edge:#a65c29;
+}
 main.theme-blueprint #drop .row{background:transparent}
 main.theme-blueprint #drop .row.next{background:#edf7ff}
 main.theme-blueprint #drop :is(.guideEdit,.piece){box-shadow:0 2px 0 var(--block-edge,var(--flow))}

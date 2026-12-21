@@ -2041,7 +2041,7 @@ async function registerBanks(page) {
     assert.equal(reserved.length, 2);
     assert(reserved.some(text => text.includes('AArch64 · AAPCS64 · reserved: x18, sp, xzr, pc')));
     assert(reserved.some(text => text.includes('RV64 · LP64 · reserved: zero, sp, gp, tp, pc')));
-    assert.match(await page.locator('.compact').innerText(), /x0[\s\S]*a0/);
+    assert.match(await page.locator('.registerTile').first().innerText(), /x0[\s\S]*a0/);
 
     // Portrait and desktop keep generated chips inside the inspector without
     // document overflow.
@@ -2920,6 +2920,13 @@ async function componentThemes(page) {
         if (value === '1') {
             assert((await page.locator('#drop').boundingBox()).height >= 360);
             assert(await page.locator('.trackRegisters').isVisible());
+            assert.equal(await page.locator('.compact').count(), 0);
+            assert(!(await page.locator('#returnAcademy').isVisible()));
+            assert(!(await page.locator('#drop .tracks').isVisible()));
+            assert(!(await page.locator('#drop .entry').isVisible()));
+            assert(!(await page.locator('#drop .exit').isVisible()));
+            assert(await page.locator('#targets').isVisible());
+            assert(await page.locator('#academy').isVisible());
         }
         await checkContrast([
             '#op11', '#op12', '#op64 b', '#mov span', '.row .piece.mathBlock', '#workspaceAll',
