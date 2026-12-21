@@ -591,6 +591,26 @@ defn actualEffectText(outcome: RunResult, f: AcademyFixture) -> String {
     term text;
 };
 
+// Explain the failing input, which can differ from the one on the live track.
+defn explainMismatch(job: String, f: AcademyFixture, outcome: RunResult) -> String {
+    let inputs: String = fixtureInputSummary(f);
+    let actual: String = actualEffectText(outcome, f);
+    when outcome.session.error != "" || outcome.stop != "halted" {
+        term "Starting with " + inputs + ", the program stopped (" + actual + ").";
+    };
+    let got: String = displayValue(outcome.session.r0, f.width, f.signedness);
+    let goal: String = displayValue(f.expectedR0, f.width, f.signedness);
+    when job == "mov" {
+        term "The goal was to put " + goal + " in r0. Your program left " + got + " in r0.";
+    };
+    when job == "double" {
+        term "Starting with " + to_string(f.r0) + " in r0, doubling it should give "
+            + goal + ". Your program produced " + got + ".";
+    };
+    term "Starting with " + inputs + ", the goal was " + expectedEffectText(f)
+        + ". Your program produced " + actual + ".";
+};
+
 defn emptyCriterion(id: String, label: String, earned: Bool, detail: String) -> AcademyCriterion {
     term AcademyCriterion { id: id, label: label, earned: earned, detail: detail };
 };
@@ -699,8 +719,7 @@ defn evaluateAttempt(
             failureName = f.name;
             failureExpected = expected;
             failureActual = actual;
-            firstFailure = f.name + " (" + fixtureInputSummary(f) + "): expected "
-                + expected + "; got " + actual;
+            firstFailure = explainMismatch(assignmentId, f, outcome);
         };
         when outcome.session.error::Length == 0 && outcome.stop == "halted" {
             when outcome.session.r1 != f.expectedR1 {

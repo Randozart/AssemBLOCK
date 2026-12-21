@@ -3006,27 +3006,47 @@ async function academyFirstActions(page) {
         assert.equal(await page.innerText('#academyR0'), String(r0));
         assert.equal(await page.innerText('#academyR1'), String(r1));
     };
+    const glow = async selector => {
+        const targets = await page.locator('button:visible').evaluateAll(buttons =>
+            buttons.filter(el => getComputedStyle(el).animationName === 'tutorialGlow')
+                .map(el => el.id || el.querySelector('strong')?.textContent));
+        assert.deepEqual(targets, [selector]);
+    };
     const advance = async () => {
-        await tap('checkPractice');
+        await tap('run');
+        await glow('continuePractice');
         await tap('continuePractice');
     };
 
     assert.deepEqual(await lines(), []);
     assert(await page.isVisible('#pickEmptyBlock'));
+    assert(!(await page.isVisible('#checkAcademy')));
+    await glow('pickEmptyBlock');
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    assert.equal(await page.locator('#pickEmptyBlock').evaluate(el => getComputedStyle(el).animationName), 'none');
+    assert.equal(await page.locator('#pickEmptyBlock').evaluate(el => getComputedStyle(el).outlineStyle), 'solid');
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
     assert(!(await page.isVisible('#op12')));
     assert.equal(await page.locator('#fieldManual').evaluate(el => el.open), false);
     await page.locator('#fieldManual summary').tap();
     assert.match(await page.innerText('#fieldManual'), /MOV/);
     await page.locator('#fieldManual summary').tap();
-    await compose(page, 'MOV');
+    await tap('pickEmptyBlock');
+    await glow('MOV');
+    await page.tap('.newChoice');
+    await glow('placeBlock');
+    await tap('placeBlock');
+    await glow('step');
     assert.deepEqual(await lines(), ['mov r0, 0']);
-    assert(!(await page.isVisible('#academyFailure')));
+    assert(!(await page.isVisible('#runSummary')));
     assert(await page.isVisible('#step.firstStep'));
-    await tap('checkAcademy');
+    await tap('run');
     assert.equal(await page.innerText('#academyStars'), '☆☆☆');
     assert(!(await page.isVisible('#nextPractice')));
     assert.equal(await page.innerText('.needsWork .verdict:visible'), 'Try again');
-    assert(await page.isVisible('#academyFailure'));
+    assert(await page.isVisible('#runSummary'));
+    assert.match(await page.innerText('#runSummary'), /put 6 in r0.*left 0 in r0/);
+    assert.equal(await page.locator('.attemptBtn').count(), 0);
     const visibleResult = () => page.locator('.academyResult').evaluate(el => {
         const rect = el.getBoundingClientRect();
         return rect.top >= 0 && rect.bottom <= innerHeight && rect.right <= innerWidth;
@@ -3036,19 +3056,27 @@ async function academyFirstActions(page) {
     await page.fill('#composeNumber', '6');
     await tap('placeBlock');
     assert(!(await page.isVisible('.verdict')));
-    assert(!(await page.isVisible('#academyFailure')));
+    assert(!(await page.isVisible('#runSummary')));
     await tap('step');
     await registers(6, 0);
+    await glow('run');
+    assert(!(await page.isVisible('#runSummary')));
+    assert.equal(await page.locator('.attemptBtn').count(), 0);
     assert(await page.locator('#academyR0').locator('..').evaluate(el => el.classList.contains('written')));
-    await tap('checkAcademy');
+    await tap('run');
     assert.match(await page.innerText('.checkedOk .verdict:visible'), /Goal reached/);
     assert(await visibleResult(), 'Passed check must stay in the phone viewport');
+    await glow('nextPractice');
+    await tap('run');
+    assert.equal(await page.locator('.attemptBtn').count(), 1);
+    assert.match(await page.innerText('.runFeedback'), /already saved/);
     await tap('nextPractice');
+    await glow('pickAppendBlock');
 
     assert.match(await page.innerText('#practicePrompt'), /Put 9 in r1/);
     assert.deepEqual(await lines(), ['mov r0, 6']);
     assert(!(await page.isVisible('#op12')));
-    await tap('checkPractice');
+    await tap('run');
     assert.match(await page.innerText('#practiceMessage'), /Try again.*needs two blocks/);
     assert(!(await page.isVisible('#continuePractice')));
     await compose(page, 'MOV', { Dst: 1, Number: 9 });
@@ -3082,7 +3110,7 @@ async function academyFirstActions(page) {
     // A constant result fails the new inputs. Keep the actual ADD and its identity.
     assert.match(await page.innerText('#practicePrompt'), /any two starting numbers/);
     await registers(4, 7);
-    await tap('checkPractice');
+    await tap('run');
     assert.match(await page.innerText('#practiceMessage'), /r0=15, r1=9.*r0=11, r1=7/);
     assert(!(await page.isVisible('#continuePractice')));
     await page.locator('.guideEdit').first().tap();
@@ -3124,6 +3152,7 @@ async function academyFirstActions(page) {
     await page.locator('#fieldManual summary').tap();
     await tap('run');
     await registers(10, 4);
+    assert.match(await page.innerText('#runSummary'), /doubling it should give 12.*produced 10/);
     await page.locator('.guideEdit').first().tap();
     assert.equal(await page.inputValue('#composeB'), '1');
     await page.getByRole('button', { name: 'Change instruction' }).click();
@@ -3142,7 +3171,7 @@ async function academyFirstActions(page) {
     await registers(9, 2);
     await tap('run');
     await registers(18, 2);
-    await tap('checkAcademy');
+    assert.equal(await page.locator('.attemptBtn').count(), 1);
     assert.equal(await page.innerText('#academyBest'), 'Best: ★★★');
     console.log('Passed portrait Academy track, edits, practice feedback, mode switch and reuse');
 }
@@ -3341,7 +3370,7 @@ async function academyCampaign(page) {
     assert(await page.locator('#stage1').evaluate(el => el.classList.contains('locked')));
 
     // A failing check is visible and does not save, award or unlock.
-    await click('checkAcademy');
+    await click('run');
     await waitNotice('Not saved');
     assert.equal(await text('#academyStars'), '☆☆☆');
     assert.equal(await page.locator('.attemptBtn').count(), 0);
@@ -3355,7 +3384,7 @@ async function academyCampaign(page) {
     await click('step');
     await waitValue(6);
     assert.match((await page.innerText('.status')).replace(/\s+/g, ' '), /Executed 1 \/ 1/);
-    await click('checkAcademy');
+    await click('run');
     await waitStars('★★★');
     await waitBest('Best: ★★★');
     await waitNotice('Saved attempt #1');
@@ -3385,14 +3414,14 @@ async function academyCampaign(page) {
     await click('clear');
     await compose(page, 'MOV', { Number: 6 });
     await compose(page, 'ADD', { B: 0 });
-    await click('checkAcademy');
+    await click('run');
     await waitStars('☆☆☆');
     await page.waitForFunction(
-        () => (document.querySelector('#academyFailure')?.textContent || '').includes('nine'),
+        () => (document.querySelector('#runSummary')?.textContent || '').includes('Starting with 9'),
         undefined,
         { timeout: 15000 }
     );
-    assert.match(await text('#academyFailure'), /expected r0=18; got r0=12/);
+    assert.match(await text('#runSummary'), /Starting with 9.*should give 18.*produced 12/);
     assert.equal(await page.locator('.attemptBtn').count(), 0);
     assert(await page.locator('#stage2').evaluate(el => el.classList.contains('locked')));
 
@@ -3428,7 +3457,7 @@ async function academyCampaign(page) {
     assert.match(await text('#source'), /and r1, r1, r1/);
     await click('clear');
     await compose(page, 'ADD', { B: 0 });
-    await click('checkAcademy');
+    await click('run');
     await waitStars('★★★');
     await waitBest('Best: ★★★');
     await waitNotice('Saved attempt #2');
@@ -3473,7 +3502,7 @@ async function academyCampaign(page) {
     assert.equal(await text('#wideBits'), '00000000');
     assert.match(await page.locator('#carryFlag:visible').innerText(), /1 · set/);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
-    await click('checkAcademy');
+    await click('run');
     await waitStars('★★★');
     await waitBest('Best: ★★★');
     await waitNotice('Saved attempt #1');
@@ -3581,7 +3610,7 @@ async function academyCampaign(page) {
         + '    jgt r0, r1, high\n    mov r0, 1\n    jmp done\nlow:\n    mov r0, 0\n'
         + '    jmp done\nhigh:\n    mov r0, 2\ndone:\n    ret';
     assert.equal(await text('#source'), guessSource);
-    await click('checkAcademy');
+    await click('run');
     await waitStars('★★★');
     await waitBest('Best: ★★★');
     await waitNotice('Saved attempt #1');
@@ -3619,9 +3648,12 @@ async function academyCampaign(page) {
         { timeout: 5000 }
     );
     await click('returnAcademy');
+    await click('reset');
+    assert(!(await page.isVisible('#runSummary')));
+    await click('run');
     await waitNotice('Not saved');
     await page.waitForFunction(
-        () => (document.querySelector('#academyFailure')?.textContent || '').includes('timeout'),
+        () => (document.querySelector('#runSummary')?.textContent || '').includes('timeout'),
         undefined,
         { timeout: 15000 }
     );

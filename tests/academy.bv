@@ -225,7 +225,7 @@ test mov_assignment_uses_all_three_criteria {
 
     let wrong: AcademyResult = evaluateAttempt("mov", 1, one(movIns("2", 0, 9)));
     expect wrong.stars == 0;
-    expect wrong.firstFailure != "";
+    expect wrong.firstFailure == "The goal was to put 6 in r0. Your program left 9 in r0.";
     expect wrong.fixtureName == "fresh registers";
     expect wrong.expected == "r0=6";
     expect wrong.actual == "r0=9";
@@ -265,7 +265,7 @@ test double_assignment_varies_inputs_and_rejects_constant_twelve {
     expect hardcoded.fixtureName == "nine";
     expect hardcoded.expected == "r0=18";
     expect hardcoded.actual == "r0=12";
-    expect hardcoded.firstFailure != "";
+    expect contains(hardcoded.firstFailure, "Starting with 9 in r0, doubling it should give 18");
 
     let noOp: AcademyResult = evaluateAttempt(
         "double", 1, two(andIns("2", 1, 1, 1), addIns("3", 0, 0, 0))

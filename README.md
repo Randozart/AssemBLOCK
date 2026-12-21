@@ -6,12 +6,12 @@ Run `make build` with a current Briev checkout in `../briev-lang` and its releas
 
 ## First delivery
 
-1. In **Put 6 in r0**, tap **Add a block** and choose **MOV**. Choose a destination register, enter a number and check the preview. Tap **Place block**. **Step** runs one block and highlights its destination. **Check & save attempt** tests every starting input.
-2. **Next · Two registers** starts three practice steps on that same track. Add another number, combine the two values, then adapt your program to starting values supplied by the machine. Use **Check program** and **Continue**. The resulting block carries into **Double r0**.
+1. In **Put 6 in r0**, tap **Add a block** and choose **MOV**. Choose a destination register, enter a number and check the preview. Tap **Place block**. **Step** runs one block and highlights its destination. **Run** starts from the selected input, tests the program on every starting input and saves successful attempts automatically.
+2. **Next · Two registers** starts three practice steps on that same track. Add another number, combine the two values, then adapt your program to starting values supplied by the machine. Use **Run** and **Continue**. The resulting block carries into **Double r0**.
 3. In **Add at different widths**, compare the same inputs on counters of different widths. The field manual explains the instructions and flags with independent examples.
 4. In **Guess**, build a comparison tree for a seeded secret in `r1`: return `0` for a low guess, `1` for exact and `2` for high. Replay the low, exact and high fixtures, then inspect the final branch through Graph or a breakpoint.
 5. In **Inventory**, inspect record 7, apply a watched quantity update through the 8-byte indexed layout, rewind the store with memory history, and check the 79 unrelated bytes. Out-of-range attempts explain the error and leave the saved best untouched.
-6. Saved attempts are separate copies. Reopen one, improve it, and check again: the old copy remains while the best score updates. **Fork copy** creates an independent project namespace without awarding or changing stars.
+6. Saved attempts are separate copies. Reopen one, improve it, and run again. The old copy remains while the best score updates. **Fork copy** creates an independent project namespace without awarding or changing stars.
 7. In **Developer**, use **＋ Architecture** to add AArch64, RV64 or both. Click an ADD block, then toggle its target cells (they are only shown while that architecture is enabled). The portable ADD remains visible while LSL or SLLI replaces the corresponding target instruction. Inspect the generated `site` in the source panel. Toggle again to restore automatic selection. Removing a track hides its preview and controls while preserving explicit overrides in the source.
 
 ## Academy campaign (ACA-001)
@@ -37,8 +37,11 @@ without removing blocks. The Academy and Developer tabs share edits and undo.
 In the opening programming jobs, **New** marks instructions you have yet to
 place with the Academy picker this session. Choose one to highlight its fields
 and see a worked example. **Hide tip** and **Show tip** toggle the explanation.
-Step through the program to watch its registers change. **Check** shows the
-result for all test inputs. A failed check gives you a case to investigate.
+A short glow suggests the next action. With reduced motion, a steady outline
+marks it instead. **Step** lets you explore without submitting. **Run** starts
+from the selected input even after stepping. Registers show that run, while
+the result below the controls explains the first failing input across the job.
+Running the same successful program again reuses its saved attempt.
 Editing clears the verdict and keeps your saved attempts.
 
 The three practice steps are optional and unscored. They use the normal
@@ -69,7 +72,7 @@ Academy uses the same typed `Document`, editor commands, source emitter and exec
 
 Every check shows the current stars and best score. The first star requires every correctness fixture to pass; the second and third require correctness plus the job's remaining criteria. The first failing fixture shows its input, expected effect and actual effect. Two stars unlock the next stage, so a perfect score is not required to proceed and older jobs remain worth revisiting.
 
-The selected fixture drives Academy's live Step/Run inputs and flags. At most eight credited attempts per assignment/version are stored under separate `assemblock:v1:academy:<id>:v<version>:attempt:<slot>` keys. Program assignments store canonical project snapshots and re-evaluate them on listing/load; Inventory stores its compact 1–3 star result because its artifact is a lab operation. Imported projects and fake progress keys cannot award stars or unlock stages; only an Academy check/return records a credited attempt. For scored jobs, returning from Developer re-runs the evaluator on the shared program. Practice steps require an explicit check. Developer tools remain unrestricted and zero-initialised for its own word calculator.
+The selected fixture drives Academy's live Step/Run inputs and flags. At most eight credited attempts per assignment/version are stored under separate `assemblock:v1:academy:<id>:v<version>:attempt:<slot>` keys. Program assignments store canonical project snapshots and re-evaluate them on listing/load; Inventory stores its compact 1–3 star result because its artifact is a lab operation. Imported projects and fake progress keys cannot award stars or unlock stages; only Academy Run, returning from Developer or a lab check records a credited attempt. For scored jobs, returning from Developer re-runs the evaluator on the shared program. Practice runs give feedback without recording stars. Labs without a program track retain their own check button. Developer tools remain unrestricted and zero-initialised for its own word calculator.
 
 ### Number guessing (ACA-002)
 
