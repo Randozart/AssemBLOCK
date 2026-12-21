@@ -1,0 +1,834 @@
+// LEARN-002: versioned Academy attempt storage. Legacy professor keys stay
+// readable forever; new writes use envelopes that name their job, version,
+// seat, kind and payload. Lab proof strings and executable documents never
+// share a kind, and scores are recomputed instead of being trusted.
+import { byte_at, to_string } from "std/string";
+import { json_parse, JsonValue } from "std/json.bv";
+import {
+    Diagnostic,
+    Document,
+    makeDiagnostic
+} from "./program.bv";
+import {
+    Project,
+    decode,
+    defaultProjectLimits,
+    projectToDocument
+} from "./project.bv";
+import {
+    StorageEntry,
+    StorageState,
+    checkStorageObject,
+    requiredStorageInt,
+    requiredStorageString,
+    storageGet,
+    storageQuote,
+    storageSet
+} from "./storage.bv";
+import {
+    restoreTicketLab,
+    ticketLabScore
+} from "../lessons/tickets/lesson.bv";
+import {
+    pixelLessonScore,
+    replayedAttempt,
+    restorePixelAttempt
+} from "../lessons/pixels/lesson.bv";
+import { arcadeSavedScore } from "../lessons/arcade/match.bv";
+import {
+    worldReplayed,
+    worldRestore,
+    worldScore
+} from "../lessons/world/lesson.bv";
+import { recoveryExport } from "../lessons/saves/lesson.bv";
+import {
+    AcademyAssignment,
+    AcademyJobKey,
+    AcademyResult,
+    academyChapterCatalogue,
+    academyLabAssignment,
+    academyLookupJob,
+    academyOrderedJobKeys,
+    evaluateAttempt,
+    maxAttempts
+} from "./academy.bv";
+
+const ACADEMY_ATTEMPT_SCHEMA: Int = 2;
+const ATTEMPT_DOCUMENT: Int = 1;
+const ATTEMPT_LAB: Int = 2;
+const LEGACY_ATTEMPT_PREFIX: String = "assemblock:v1:academy:";
+const STORED_ATTEMPT_PREFIX: String = "assemblock:v2:academy:";
+
+struct AcademyStoredAttempt {
+    key: AcademyJobKey;
+    slot: Int;
+    kind: Int;
+    revision: Int;
+    payload: String;
+};
+
+struct AcademyStoredDraft {
+    key: AcademyJobKey;
+    kind: Int;
+    payload: String;
+};
+
+struct AcademyAttemptRead {
+    ok: Bool;
+    attempt: AcademyStoredAttempt;
+    recovered: Bool;
+    diagnostic: Diagnostic;
+};
+
+struct AcademyStoreOutcome {
+    ok: Bool;
+    state: StorageState;
+    diagnostic: Diagnostic;
+};
+
+struct AcademyForkOutcome {
+    ok: Bool;
+    state: StorageState;
+    targetSlot: Int;
+    diagnostic: Diagnostic;
+};
+
+struct AcademyMigrationOutcome {
+    ok: Bool;
+    migrated: Int;
+    state: StorageState;
+    diagnostic: Diagnostic;
+};
+
+struct AcademyEvidence {
+    found: Bool;
+    slot: Int;
+    kind: Int;
+    stars: Int;
+    diagnostic: Diagnostic;
+};
+
+defn academyEmptyAttempt() -> AcademyStoredAttempt {
+    term AcademyStoredAttempt {
+        key: AcademyJobKey { id: "", version: 0 },
+        slot: 0,
+        kind: 0,
+        revision: 0,
+        payload: "",
+    };
+};
+
+defn academyEmptyDiagnostic() -> Diagnostic {
+    term makeDiagnostic("", "", "");
+};
+
+defn academyStorageDiagnostic(code: String, message: String, subject: String) -> Diagnostic {
+    term makeDiagnostic(code, message, subject);
+};
+
+defn academyAttemptKind(id: String) -> Int {
+    when academyLabAssignment(id) { term ATTEMPT_LAB; };
+    term ATTEMPT_DOCUMENT;
+};
+
+defn academyLegacyStorageKey(key: AcademyJobKey, slot: Int) -> String {
+    term LEGACY_ATTEMPT_PREFIX + key.id + ":v" + to_string(key.version)
+        + ":attempt:" + to_string(slot);
+};
+
+defn academyAttemptStorageKey(key: AcademyJobKey, slot: Int) -> String {
+    term STORED_ATTEMPT_PREFIX + key.id + ":v" + to_string(key.version)
+        + ":attempt:" + to_string(slot);
+};
+
+defn academyDraftStorageKey(key: AcademyJobKey) -> String {
+    term STORED_ATTEMPT_PREFIX + key.id + ":v" + to_string(key.version) + ":draft";
+};
+
+defn academyInventoryProofStars(text: String) -> Int {
+    when text::Length != 1 { term 0; };
+    let code: Int = byte_at(text, 0);
+    when code < 49 || code > 51 { term 0; };
+    term code - 48;
+};
+
+defn academyCrowdProofStars(text: String) -> Int {
+    term match text {
+        "inspect" => 1,
+        "inspect,repair" => 2,
+        "inspect,repair,5" => 2,
+        "inspect,repair,replay" => 3,
+        "inspect,repair,5,replay" => 3,
+        _ => 0,
+    };
+};
+
+defn academyRecoveryProofTile(record: String) -> Int {
+    when record::Length < 3 || record::Length > 8195 { term 0 - 1; };
+    when record[1:3] != ":\n" { term 0 - 1; };
+    let tile: Int = byte_at(record, 0) - 48;
+    when tile != 1 && tile != 2 { term 0 - 1; };
+    term tile;
+};
+
+defn academyRecoveryProofStars(record: String) -> Int {
+    let tile: Int = academyRecoveryProofTile(record);
+    when tile < 0 { term 0; };
+    let expected: String = match recoveryExport(tile, 1) {
+        Ok(bytes) => bytes,
+        Err(_) => "",
+    };
+    when expected::Length == 0 || expected != record[3:record::Length] { term 0; };
+    term 3;
+};
+
+// Lab proofs have their own evaluators. A valid saved proof must still earn at
+// least one star; storing an empty or unrelated string cannot become evidence.
+defn academyLabStars(id: String, payload: String) -> Int {
+    term match id {
+        "inventory" => academyInventoryProofStars(payload),
+        "tickets" => ticketLabScore(restoreTicketLab(payload)),
+        "pixels" => pixelLessonScore(restorePixelAttempt(payload), replayedAttempt(payload)),
+        "arcade" => arcadeSavedScore(payload),
+        "world" => worldScore(worldRestore(payload), worldReplayed(payload)),
+        "crowds" => academyCrowdProofStars(payload),
+        "saves" => academyRecoveryProofStars(payload),
+        _ => 0,
+    };
+};
+
+defn academyDocumentPayloadProblem(text: String) -> Diagnostic {
+    when text::Length == 0 {
+        term academyStorageDiagnostic(
+            "attempt-payload-empty", "A document attempt needs a project payload.", "attempt"
+        );
+    };
+    let decoded: Result<Project, List<Diagnostic>> = decode(text, defaultProjectLimits());
+    let project: Project = match decoded {
+        Ok(value) => value,
+        Err(_) => {
+            term academyStorageDiagnostic(
+                "attempt-payload-corrupt", "The project payload cannot be decoded.", "attempt"
+            );
+        },
+    };
+    let converted: Result<Document, List<Diagnostic>> = projectToDocument(project);
+    term match converted {
+        Ok(_) => academyEmptyDiagnostic(),
+        Err(_) => academyStorageDiagnostic(
+            "attempt-payload-corrupt", "The project payload cannot load as a document.", "attempt"
+        ),
+    };
+};
+
+defn academyAttemptPayloadProblem(id: String, kind: Int, payload: String) -> Diagnostic {
+    when kind == ATTEMPT_DOCUMENT { term academyDocumentPayloadProblem(payload); };
+    when kind == ATTEMPT_LAB {
+        when payload::Length == 0 {
+            term academyStorageDiagnostic(
+                "attempt-payload-empty", "A lab attempt needs a proof payload.", "attempt"
+            );
+        };
+        when payload::Length > 65536 {
+            term academyStorageDiagnostic(
+                "attempt-payload-large", "The lab attempt proof exceeds its limit.", "attempt"
+            );
+        };
+        when academyLabStars(id, payload) <= 0 {
+            term academyStorageDiagnostic(
+                "attempt-payload-corrupt", "The lab attempt proof cannot be replayed as saved work.", id
+            );
+        };
+        term academyEmptyDiagnostic();
+    };
+    term academyStorageDiagnostic(
+        "attempt-kind-unknown", "The attempt kind is not recognized.", "attempt"
+    );
+};
+
+defn academyAttemptProblem(
+    key: AcademyJobKey,
+    slot: Int,
+    kind: Int,
+    revision: Int,
+    payload: String
+) -> Diagnostic {
+    let lookup = academyLookupJob(key.id, key.version);
+    when lookup.diagnostic.code != "" { term lookup.diagnostic; };
+    when slot < 1 || slot > maxAttempts() {
+        term academyStorageDiagnostic(
+            "attempt-slot-invalid", "The attempt seat is outside the supported range.", key.id
+        );
+    };
+    when revision < 0 {
+        term academyStorageDiagnostic(
+            "attempt-revision-invalid", "Attempt revision cannot be negative.", key.id
+        );
+    };
+    let expected: Int = academyAttemptKind(key.id);
+    when kind != expected {
+        term academyStorageDiagnostic(
+            "attempt-kind-mismatch", "The stored kind does not match the job type.", key.id
+        );
+    };
+    term academyAttemptPayloadProblem(key.id, kind, payload);
+};
+
+defn academyEncodeAttempt(attempt: AcademyStoredAttempt) -> Result<String, Diagnostic> {
+    let problem: Diagnostic = academyAttemptProblem(
+        attempt.key, attempt.slot, attempt.kind, attempt.revision, attempt.payload
+    );
+    when problem.code != "" { term Err(problem); };
+    term Ok("{\"schema\":" + to_string(ACADEMY_ATTEMPT_SCHEMA)
+        + ",\"jobId\":" + storageQuote(attempt.key.id)
+        + ",\"version\":" + to_string(attempt.key.version)
+        + ",\"slot\":" + to_string(attempt.slot)
+        + ",\"kind\":" + to_string(attempt.kind)
+        + ",\"revision\":" + to_string(attempt.revision)
+        + ",\"payload\":" + storageQuote(attempt.payload) + "}");
+};
+
+defn academyDecodeAttempt(
+    text: String,
+    expectedKey: AcademyJobKey,
+    expectedSlot: Int
+) -> Result<AcademyStoredAttempt, Diagnostic> {
+    when text::Length == 0 {
+        term Err(academyStorageDiagnostic(
+            "attempt-missing", "No stored attempt exists in this seat.", expectedKey.id
+        ));
+    };
+    let parsed: Result<JsonValue, String> = json_parse(text);
+    let value: JsonValue = match parsed {
+        Ok(inner) => inner,
+        Err(_) => {
+            term Err(academyStorageDiagnostic(
+                "attempt-corrupt", "The stored attempt is not valid JSON.", expectedKey.id
+            ));
+        },
+    };
+    let shape: Result<List<(String, JsonValue)>, Diagnostic> =
+        checkStorageObject(value, ["schema", "jobId", "version", "slot", "kind", "revision", "payload"]);
+    let fields: List<(String, JsonValue)> = match shape {
+        Ok(inner) => inner,
+        Err(error) => { term Err(error); },
+    };
+    let schema: Int = match requiredStorageInt(fields, "schema") {
+        Ok(inner) => inner,
+        Err(error) => { term Err(error); },
+    };
+    when schema > ACADEMY_ATTEMPT_SCHEMA {
+        term Err(academyStorageDiagnostic(
+            "attempt-version-future", "This attempt uses a newer storage schema.", expectedKey.id
+        ));
+    };
+    when schema != ACADEMY_ATTEMPT_SCHEMA {
+        term Err(academyStorageDiagnostic(
+            "attempt-version-unknown", "This attempt uses an unsupported storage schema.", expectedKey.id
+        ));
+    };
+    let jobId: String = match requiredStorageString(fields, "jobId") {
+        Ok(inner) => inner,
+        Err(error) => { term Err(error); },
+    };
+    let version: Int = match requiredStorageInt(fields, "version") {
+        Ok(inner) => inner,
+        Err(error) => { term Err(error); },
+    };
+    let slot: Int = match requiredStorageInt(fields, "slot") {
+        Ok(inner) => inner,
+        Err(error) => { term Err(error); },
+    };
+    let kind: Int = match requiredStorageInt(fields, "kind") {
+        Ok(inner) => inner,
+        Err(error) => { term Err(error); },
+    };
+    let revision: Int = match requiredStorageInt(fields, "revision") {
+        Ok(inner) => inner,
+        Err(error) => { term Err(error); },
+    };
+    let payload: String = match requiredStorageString(fields, "payload") {
+        Ok(inner) => inner,
+        Err(error) => { term Err(error); },
+    };
+    when jobId != expectedKey.id || version != expectedKey.version {
+        term Err(academyStorageDiagnostic(
+            "attempt-key-mismatch", "The stored attempt belongs to another job or version.", expectedKey.id
+        ));
+    };
+    when slot != expectedSlot {
+        term Err(academyStorageDiagnostic(
+            "attempt-slot-mismatch", "The stored attempt seat does not match its key.", expectedKey.id
+        ));
+    };
+    let problem: Diagnostic = academyAttemptProblem(expectedKey, slot, kind, revision, payload);
+    when problem.code != "" { term Err(problem); };
+    term Ok(AcademyStoredAttempt {
+        key: expectedKey,
+        slot: slot,
+        kind: kind,
+        revision: revision,
+        payload: payload,
+    });
+};
+
+defn academyReadAttempt(state: StorageState, key: AcademyJobKey, slot: Int) -> AcademyAttemptRead {
+    let storedKey: String = academyAttemptStorageKey(key, slot);
+    let raw: String = storageGet(state, storedKey, "");
+    let firstProblem: Diagnostic = academyEmptyDiagnostic();
+    when raw::Length > 0 {
+        let decoded: Result<AcademyStoredAttempt, Diagnostic> =
+            academyDecodeAttempt(raw, key, slot);
+        match decoded {
+            Ok(attempt) => {
+                term AcademyAttemptRead {
+                    ok: true, attempt: attempt, recovered: false,
+                    diagnostic: academyEmptyDiagnostic(),
+                };
+            },
+            Err(error) => { firstProblem = error; },
+        };
+    };
+    let legacyRaw: String = storageGet(state, academyLegacyStorageKey(key, slot), "");
+    when legacyRaw::Length == 0 {
+        when firstProblem.code == "" {
+            firstProblem = academyStorageDiagnostic(
+                "attempt-missing", "No attempt exists in this seat.", key.id
+            );
+        };
+        term AcademyAttemptRead {
+            ok: false, attempt: academyEmptyAttempt(), recovered: false,
+            diagnostic: firstProblem,
+        };
+    };
+    let kind: Int = academyAttemptKind(key.id);
+    let legacyProblem: Diagnostic = academyAttemptPayloadProblem(key.id, kind, legacyRaw);
+    when legacyProblem.code != "" {
+        term AcademyAttemptRead {
+            ok: false, attempt: academyEmptyAttempt(), recovered: false,
+            diagnostic: legacyProblem,
+        };
+    };
+    term AcademyAttemptRead {
+        ok: true,
+        attempt: AcademyStoredAttempt {
+            key: key, slot: slot, kind: kind, revision: 0, payload: legacyRaw,
+        },
+        recovered: firstProblem.code != "",
+        diagnostic: firstProblem,
+    };
+};
+
+defn academyWriteAttemptInternal(
+    state: StorageState,
+    key: AcademyJobKey,
+    slot: Int,
+    kind: Int,
+    revision: Int,
+    payload: String,
+    requireEmpty: Bool
+) -> AcademyStoreOutcome {
+    let problem: Diagnostic = academyAttemptProblem(key, slot, kind, revision, payload);
+    when problem.code != "" {
+        term AcademyStoreOutcome { ok: false, state: state, diagnostic: problem };
+    };
+    let storedKey: String = academyAttemptStorageKey(key, slot);
+    when requireEmpty {
+        let newRaw: String = storageGet(state, storedKey, "");
+        let oldRaw: String = storageGet(state, academyLegacyStorageKey(key, slot), "");
+        when newRaw::Length > 0 || oldRaw::Length > 0 {
+            term AcademyStoreOutcome {
+                ok: false,
+                state: state,
+                diagnostic: academyStorageDiagnostic(
+                    "attempt-slot-occupied",
+                    "That attempt seat already holds saved work. Fork it into a free seat.",
+                    key.id
+                ),
+            };
+        };
+    };
+    let encoded: Result<String, Diagnostic> = academyEncodeAttempt(AcademyStoredAttempt {
+        key: key, slot: slot, kind: kind, revision: revision, payload: payload,
+    });
+    let text: String = match encoded {
+        Ok(inner) => inner,
+        Err(error) => {
+            term AcademyStoreOutcome { ok: false, state: state, diagnostic: error };
+        },
+    };
+    let written: Result<StorageState, String> = storageSet(state, storedKey, text);
+    let next: StorageState = match written {
+        Ok(inner) => inner,
+        Err(fault) => {
+            let code: String = match fault { "quota-exceeded" => "storage-quota", _ => "storage-failed" };
+            term AcademyStoreOutcome {
+                ok: false,
+                state: state,
+                diagnostic: academyStorageDiagnostic(
+                    code, "The attempt could not be stored; the previous bytes remain intact.", key.id
+                ),
+            };
+        },
+    };
+    when storageGet(next, storedKey, "") != text {
+        term AcademyStoreOutcome {
+            ok: false,
+            state: state,
+            diagnostic: academyStorageDiagnostic(
+                "storage-readback", "The attempt did not read back identically.", key.id
+            ),
+        };
+    };
+    let checked: Result<AcademyStoredAttempt, Diagnostic> = academyDecodeAttempt(text, key, slot);
+    term match checked {
+        Ok(_) => AcademyStoreOutcome {
+            ok: true, state: next, diagnostic: academyEmptyDiagnostic(),
+        },
+        Err(error) => AcademyStoreOutcome { ok: false, state: state, diagnostic: error },
+    };
+};
+
+defn academySaveAttempt(
+    state: StorageState,
+    key: AcademyJobKey,
+    slot: Int,
+    kind: Int,
+    payload: String
+) -> AcademyStoreOutcome {
+    term academyWriteAttemptInternal(state, key, slot, kind, 0, payload, true);
+};
+
+defn academyEncodeDraft(key: AcademyJobKey, kind: Int, payload: String) -> Result<String, Diagnostic> {
+    let lookup = academyLookupJob(key.id, key.version);
+    when lookup.diagnostic.code != "" { term Err(lookup.diagnostic); };
+    let expected: Int = academyAttemptKind(key.id);
+    when kind != expected {
+        term Err(academyStorageDiagnostic(
+            "attempt-kind-mismatch", "The draft kind does not match the job type.", key.id
+        ));
+    };
+    let problem: Diagnostic = academyAttemptPayloadProblem(key.id, kind, payload);
+    when problem.code != "" { term Err(problem); };
+    term Ok("{\"schema\":" + to_string(ACADEMY_ATTEMPT_SCHEMA)
+        + ",\"jobId\":" + storageQuote(key.id)
+        + ",\"version\":" + to_string(key.version)
+        + ",\"kind\":" + to_string(kind)
+        + ",\"payload\":" + storageQuote(payload) + "}");
+};
+
+defn academyDecodeDraft(text: String, key: AcademyJobKey) -> Result<AcademyStoredDraft, Diagnostic> {
+    when text::Length == 0 {
+        term Err(academyStorageDiagnostic(
+            "draft-missing", "No draft is stored for this job.", key.id
+        ));
+    };
+    let parsed: Result<JsonValue, String> = json_parse(text);
+    let value: JsonValue = match parsed {
+        Ok(inner) => inner,
+        Err(_) => {
+            term Err(academyStorageDiagnostic(
+                "draft-corrupt", "The stored draft is not valid JSON.", key.id
+            ));
+        },
+    };
+    let shape: Result<List<(String, JsonValue)>, Diagnostic> =
+        checkStorageObject(value, ["schema", "jobId", "version", "kind", "payload"]);
+    let fields: List<(String, JsonValue)> = match shape {
+        Ok(inner) => inner,
+        Err(error) => { term Err(error); },
+    };
+    let schema: Int = match requiredStorageInt(fields, "schema") {
+        Ok(inner) => inner,
+        Err(error) => { term Err(error); },
+    };
+    when schema > ACADEMY_ATTEMPT_SCHEMA {
+        term Err(academyStorageDiagnostic(
+            "draft-version-future", "This draft uses a newer storage schema.", key.id
+        ));
+    };
+    when schema != ACADEMY_ATTEMPT_SCHEMA {
+        term Err(academyStorageDiagnostic(
+            "draft-version-unknown", "This draft uses an unsupported storage schema.", key.id
+        ));
+    };
+    let jobId: String = match requiredStorageString(fields, "jobId") {
+        Ok(inner) => inner,
+        Err(error) => { term Err(error); },
+    };
+    let version: Int = match requiredStorageInt(fields, "version") {
+        Ok(inner) => inner,
+        Err(error) => { term Err(error); },
+    };
+    let kind: Int = match requiredStorageInt(fields, "kind") {
+        Ok(inner) => inner,
+        Err(error) => { term Err(error); },
+    };
+    let payload: String = match requiredStorageString(fields, "payload") {
+        Ok(inner) => inner,
+        Err(error) => { term Err(error); },
+    };
+    when jobId != key.id || version != key.version {
+        term Err(academyStorageDiagnostic(
+            "draft-key-mismatch", "The stored draft belongs to another job or version.", key.id
+        ));
+    };
+    let expected: Int = academyAttemptKind(key.id);
+    when kind != expected {
+        term Err(academyStorageDiagnostic(
+            "attempt-kind-mismatch", "The draft kind does not match the job type.", key.id
+        ));
+    };
+    let problem: Diagnostic = academyAttemptPayloadProblem(key.id, kind, payload);
+    when problem.code != "" { term Err(problem); };
+    term Ok(AcademyStoredDraft { key: key, kind: kind, payload: payload });
+};
+
+defn academyReadDraft(state: StorageState, key: AcademyJobKey) -> Result<AcademyStoredDraft, Diagnostic> {
+    let raw: String = storageGet(state, academyDraftStorageKey(key), "");
+    term academyDecodeDraft(raw, key);
+};
+
+defn academySaveDraft(
+    state: StorageState,
+    key: AcademyJobKey,
+    kind: Int,
+    payload: String
+) -> AcademyStoreOutcome {
+    let encoded: Result<String, Diagnostic> = academyEncodeDraft(key, kind, payload);
+    let text: String = match encoded {
+        Ok(inner) => inner,
+        Err(error) => {
+            term AcademyStoreOutcome { ok: false, state: state, diagnostic: error };
+        },
+    };
+    let written: Result<StorageState, String> =
+        storageSet(state, academyDraftStorageKey(key), text);
+    let next: StorageState = match written {
+        Ok(inner) => inner,
+        Err(fault) => {
+            let code: String = match fault { "quota-exceeded" => "storage-quota", _ => "storage-failed" };
+            term AcademyStoreOutcome {
+                ok: false,
+                state: state,
+                diagnostic: academyStorageDiagnostic(
+                    code, "The draft could not be stored; the previous draft remains intact.", key.id
+                ),
+            };
+        },
+    };
+    when storageGet(next, academyDraftStorageKey(key), "") != text {
+        term AcademyStoreOutcome {
+            ok: false,
+            state: state,
+            diagnostic: academyStorageDiagnostic(
+                "storage-readback", "The draft did not read back identically.", key.id
+            ),
+        };
+    };
+    term AcademyStoreOutcome { ok: true, state: next, diagnostic: academyEmptyDiagnostic() };
+};
+
+defn academyDraftFromAttempt(
+    state: StorageState,
+    key: AcademyJobKey,
+    sourceSlot: Int
+) -> AcademyStoreOutcome {
+    let read: AcademyAttemptRead = academyReadAttempt(state, key, sourceSlot);
+    when !read.ok {
+        term AcademyStoreOutcome { ok: false, state: state, diagnostic: read.diagnostic };
+    };
+    term academySaveDraft(
+        state, key, read.attempt.kind, read.attempt.payload
+    );
+};
+
+defn academyFindFreeSlot(state: StorageState, key: AcademyJobKey) -> Int {
+    foreach seat in 1..(maxAttempts() + 1) {
+        let stored: String = storageGet(state, academyAttemptStorageKey(key, seat), "");
+        let legacy: String = storageGet(state, academyLegacyStorageKey(key, seat), "");
+        when stored::Length == 0 && legacy::Length == 0 { term seat; };
+    };
+    term 0 - 1;
+};
+
+defn academyForkAttempt(
+    state: StorageState,
+    key: AcademyJobKey,
+    sourceSlot: Int
+) -> AcademyForkOutcome {
+    let read: AcademyAttemptRead = academyReadAttempt(state, key, sourceSlot);
+    when !read.ok {
+        term AcademyForkOutcome {
+            ok: false, state: state, targetSlot: 0, diagnostic: read.diagnostic,
+        };
+    };
+    let target: Int = academyFindFreeSlot(state, key);
+    when target < 0 {
+        term AcademyForkOutcome {
+            ok: false,
+            state: state,
+            targetSlot: 0,
+            diagnostic: academyStorageDiagnostic(
+                "attempt-no-free-slot", "All eight saved seats are occupied.", key.id
+            ),
+        };
+    };
+    let written: AcademyStoreOutcome = academyWriteAttemptInternal(
+        state, key, target, read.attempt.kind, read.attempt.revision + 1,
+        read.attempt.payload, true
+    );
+    term match written.ok {
+        true => AcademyForkOutcome {
+            ok: true, state: written.state, targetSlot: target,
+            diagnostic: academyEmptyDiagnostic(),
+        },
+        false => AcademyForkOutcome {
+            ok: false, state: state, targetSlot: 0, diagnostic: written.diagnostic,
+        },
+    };
+};
+
+defn academyAttemptStars(attempt: AcademyStoredAttempt) -> Result<Int, Diagnostic> {
+    when attempt.kind == ATTEMPT_LAB {
+        let score: Int = academyLabStars(attempt.key.id, attempt.payload);
+        when score <= 0 {
+            term Err(academyStorageDiagnostic(
+                "attempt-payload-corrupt",
+                "The stored lab proof cannot be replayed as saved work.",
+                attempt.key.id
+            ));
+        };
+        term Ok(score);
+    };
+    when attempt.kind != ATTEMPT_DOCUMENT {
+        term Err(academyStorageDiagnostic(
+            "attempt-kind-unknown", "The stored attempt kind is not recognized.", attempt.key.id
+        ));
+    };
+    let decoded: Result<Project, List<Diagnostic>> =
+        decode(attempt.payload, defaultProjectLimits());
+    let project: Project = match decoded {
+        Ok(value) => value,
+        Err(_) => {
+            term Err(academyStorageDiagnostic(
+                "attempt-payload-corrupt", "The stored project cannot be decoded.", attempt.key.id
+            ));
+        },
+    };
+    let converted: Result<Document, List<Diagnostic>> = projectToDocument(project);
+    let document: Document = match converted {
+        Ok(value) => value,
+        Err(_) => {
+            term Err(academyStorageDiagnostic(
+                "attempt-payload-corrupt", "The stored project cannot load as a document.", attempt.key.id
+            ));
+        },
+    };
+    let result: AcademyResult = evaluateAttempt(
+        attempt.key.id, attempt.key.version, document
+    );
+    when !result.valid {
+        term Err(academyStorageDiagnostic(
+            "attempt-unscorable", "The stored document does not match an available assignment.", attempt.key.id
+        ));
+    };
+    term Ok(result.stars);
+};
+
+defn academyBestEvidence(
+    state: StorageState,
+    key: AcademyJobKey
+) -> AcademyEvidence {
+    let lookup = academyLookupJob(key.id, key.version);
+    when lookup.diagnostic.code != "" {
+        term AcademyEvidence {
+            found: false, slot: 0, kind: 0, stars: 0, diagnostic: lookup.diagnostic,
+        };
+    };
+    let kind: Int = academyAttemptKind(key.id);
+    let found: Bool = false;
+    let bestSlot: Int = 0;
+    let bestStars: Int = 0 - 1;
+    let issue: Diagnostic = academyEmptyDiagnostic();
+    foreach seat in 1..(maxAttempts() + 1) {
+        let read: AcademyAttemptRead = academyReadAttempt(state, key, seat);
+        when read.ok && read.recovered && issue.code == "" { issue = read.diagnostic; };
+        when read.ok && read.attempt.kind == kind {
+            let candidate: Int = 0;
+            let usable: Bool = true;
+            let rescored: Result<Int, Diagnostic> = academyAttemptStars(read.attempt);
+            match rescored {
+                Ok(stars) => { candidate = stars; },
+                Err(error) => { usable = false; when issue.code == "" { issue = error; }; },
+            };
+            when usable && (!found || candidate > bestStars) {
+                found = true;
+                bestSlot = seat;
+                bestStars = candidate;
+            };
+        };
+    };
+    when !found {
+        when issue.code == "" {
+            issue = academyStorageDiagnostic(
+                "attempt-missing", "No readable attempt is stored for this job.", key.id
+            );
+        };
+        term AcademyEvidence {
+            found: false, slot: 0, kind: kind, stars: 0, diagnostic: issue,
+        };
+    };
+    term AcademyEvidence {
+        found: true, slot: bestSlot, kind: kind, stars: bestStars, diagnostic: issue,
+    };
+};
+
+defn academyMigrateLegacy(state: StorageState) -> AcademyMigrationOutcome {
+    let current: StorageState = state;
+    let migrated: Int = 0;
+    let firstProblem: Diagnostic = academyEmptyDiagnostic();
+    let stopped: Bool = false;
+    let keys: List<AcademyJobKey> = academyOrderedJobKeys(academyChapterCatalogue());
+    foreach key in keys {
+        let kind: Int = academyAttemptKind(key.id);
+        foreach seat in 1..(maxAttempts() + 1) {
+            when !stopped {
+                let storedKey: String = academyAttemptStorageKey(key, seat);
+                let existing: String = storageGet(current, storedKey, "");
+                let legacy: String = storageGet(
+                    current, academyLegacyStorageKey(key, seat), ""
+                );
+                when existing::Length > 0 {
+                    let checked: Result<AcademyStoredAttempt, Diagnostic> =
+                        academyDecodeAttempt(existing, key, seat);
+                    match checked {
+                        Ok(_) => {},
+                        Err(error) => {
+                            when firstProblem.code == "" { firstProblem = error; };
+                        },
+                    };
+                };
+                when existing::Length == 0 && legacy::Length > 0 {
+                    let written: AcademyStoreOutcome = academyWriteAttemptInternal(
+                        current, key, seat, kind, 0, legacy, false
+                    );
+                    when written.ok {
+                        current = written.state;
+                        migrated += 1;
+                    };
+                    when !written.ok {
+                        when firstProblem.code == "" { firstProblem = written.diagnostic; };
+                        when written.diagnostic.code == "storage-quota" { stopped = true; };
+                    };
+                };
+            };
+        };
+    };
+    term AcademyMigrationOutcome {
+        ok: firstProblem.code == "",
+        migrated: migrated,
+        state: current,
+        diagnostic: firstProblem,
+    };
+};

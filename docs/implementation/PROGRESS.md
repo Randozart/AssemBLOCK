@@ -1461,3 +1461,12 @@ Checks — `brievc check tests/academy.bv`, `make format-check`, focused `tests/
 Evidence — portable label `learn-001-academy-catalogue`; logs remain outside the checkout.
 Blockers — none.
 Next — run final validation on the committed tree, then start LEARN-002.
+
+## LEARN-002 · done · 2026-12-21T21:38:14+01:00 · codex
+
+Baseline and plan — `d8719c4f336607c187a403cf59e664df88379065`; plan: [learn-002-attempt-storage](../plans/2026-12-21-212351-learn-002-attempt-storage.md).
+Scope — Add `src/academy-store.bv` with versioned envelopes, legacy read/migration, draft isolation, fork, and rescored best evidence for all eleven routes; preserve old keys.
+Checks — Focused `tests/academy-store.bv` 5/5, type checks, format and queue checks pass. Full repository gate runs on the frozen tree.
+Evidence — portable label `learn-002-attempt-storage`; logs remain outside the checkout.
+Blockers — none.
+Next — run final validation and continue LEARN-003.

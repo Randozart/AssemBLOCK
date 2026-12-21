@@ -376,6 +376,12 @@ defn academyJobKey(id: String, version: Int) -> AcademyJobKey {
 defn currentJobKey(id: String) -> AcademyJobKey {
     term AcademyJobKey { id: id, version: ACADEMY_VERSION };
 };
+// Legacy lab jobs use compact proof strings rather than executable documents.
+// The storage boundary must preserve that distinction when it migrates data.
+defn academyLabAssignment(id: String) -> Bool {
+    term id == "inventory" || id == "tickets" || id == "pixels"
+        || id == "arcade" || id == "world" || id == "crowds" || id == "saves";
+};
 
 defn emptyAcademyChapter() -> AcademyChapter {
     let prerequisites: List<String> = [];
