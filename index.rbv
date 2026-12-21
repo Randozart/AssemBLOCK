@@ -82,6 +82,7 @@ import {
     fallthroughDescription,
     graphSuccessorText,
     labelIdForName,
+    labelNameInBody,
     moveBlockInstructions,
     resolveLabels,
     validLabelName
@@ -655,6 +656,7 @@ let composeB: Int = 0;
 let composeRevision: Int = 0;
 let composeId: String = "";
 let composeName: String = "";
+let compose_labels: List<LabelBoundary> = [];
 let composeNumber: String = "";
 let composeTitle: String = "";
 let composeHelp: String = "";
@@ -1940,12 +1942,13 @@ txn library_verify_selected [true][libraryProfile >= 0] {
 
 // Suggest one action without requiring a particular solution or blocking Step.
 defn nextTutorialAction() -> Int {
-    when mode != 0 || academyIndex > 2 { term 0; };
+    when mode != 0 || academyIndex > 3 { term 0; };
     when practicePassed { term 5; };
     when checkOutcome == 2 && academyCurrentStars >= unlockStars() { term 6; };
     when count == 0 { term 1; };
     when (practiceStep == 1 && count < 2) || (practiceStep == 2 && count < 3) { term 2; };
     when checkOutcome == 1 || practiceMessage != "" { term 0; };
+    when academyIndex == 3 && count == 1 && instructionKindAt(documents[0], 1) == 11 { term 2; };
     when academyIndex == 0 && practiceStep == 0 && executed == 0 { term 3; };
     term 4;
 };
@@ -3690,7 +3693,7 @@ defn draftProblem() -> String {
     };
     when composeReplace {
         let old: Instruction = instructionById(documents[0], composeId);
-        when old.overrideMask != 0 || old.authored != "" || old.kind > 7 {
+        when old.overrideMask != 0 || old.authored != "" || (old.kind > 7 && (old.kind < 11 || old.kind > 22)) {
             term "Use Developer to edit this custom block.";
         };
     };
@@ -3699,10 +3702,11 @@ defn draftProblem() -> String {
     when composeCmd == 11 && parse_literal(composeNumber) < 0 { term "Enter a whole number from 0 to 65535."; };
     when composeCmd == 60 {
         when !validLabelName(composeName) { term "Use 1–32 letters, digits or underscores."; };
-        when labelIdForName(entryBodyOf(documents[0]), composeName) != "" { term "That label already exists."; };
+        let existing: String = labelIdForName(entryBodyOf(documents[0]), composeName);
+        when existing != "" && (!composeReplace || existing != composeId) { term "That label already exists."; };
     };
     when composeCmd > 60 && labelIdForName(entryBodyOf(documents[0]), composeName) == "" {
-        term "Enter the name of an existing label.";
+        term "Choose a target below or place a LABEL first.";
     };
     term "";
 };
@@ -3721,6 +3725,10 @@ defn draftEffect() -> String {
         17 => dst + "sign-extend the low 16 bits of " + a,
         18 => dst + a + " × 2 · RV64 SLLI",
         28 => dst + a + " × 2 · AArch64 LSL",
+        60 => "Mark this point without changing the registers.",
+        61 => "Jump to " + composeName + ".",
+        64 => "Jump to " + composeName + " if " + a + " < " + b + ". Otherwise continue.",
+        66 => "Jump to " + composeName + " if " + a + " > " + b + ". Otherwise continue.",
         _ => composeHelp,
     };
 };
@@ -3765,9 +3773,25 @@ txn choose_block(cmd: Int) [true][composeCmd >= 0] {
     term;
 };
 
+defn pickerLabels(document: Document) -> List<LabelBoundary> {
+    let labels: List<LabelBoundary> = [];
+    match resolveLabels(entryBodyOf(document)) {
+        Ok(map) => { labels = map.labels; },
+        Err(_) => {},
+    };
+    term labels;
+};
+
+defn flowOperandAt(document: Document, n: Int) -> String {
+    let instruction: Instruction = instructionAtPosition(document, n);
+    when instruction.kind == 11 { term instruction.symbol; };
+    term labelNameInBody(entryBodyOf(document), instruction.symbol);
+};
+
 txn begin_block(n: Int, replace: Bool) [true][composeCmd >= 0] {
     filter_blocks("");
     composeRevision = documentRevision();
+    compose_labels = pickerLabels(documents[0]);
     composeId = "";
     composeReplace = replace;
     when n > 0 { composeId = instructionIdAt(documents[0], n); };
@@ -3785,6 +3809,10 @@ txn begin_block(n: Int, replace: Bool) [true][composeCmd >= 0] {
     when replace {
         let kind: Int = instructionKindAt(documents[0], n);
         when kind >= 1 && kind <= 7 && composeAllowed(kind + 10) { cmd = kind + 10; };
+        when kind >= 11 && kind <= 22 && composeAllowed(kind + 49) {
+            cmd = kind + 49;
+            compose_name(flowOperandAt(documents[0], n));
+        };
     };
     choose_block(cmd);
     term;
@@ -7636,7 +7664,7 @@ txn calculator_preset(kind: Int) [true][width >= 0] {
 };
 hold true { reside; };
 <view>
-<main b-class="{ 'suggest-next': tutorialAction == 6, 'studio': mode == 1, 'workbench': mode == 0, 'mov-job': academyIndex == 0, 'guided-job': academyIndex <= 2, 'practice': practiceStep > 0, 'arithmetic': practiceStep >= 2, 'academy-programming': academyIndex <= 3, 'calculator-job': academyIndex == 2, 'guess-job': academyIndex == 3, 'theme-blueprint': workbenchTheme == 1, 'theme-digital': workbenchTheme == 2, 'hide-program': workspaceProgramVisible == false, 'hide-blocks': workspaceBlocksVisible == false, 'hide-inspect': workspaceInspectVisible == false }" b-window:load="boot_project" b-window:assemblock_autosave="autosave_from_timer" b-window:assemblock_debug_tick="debug_tick" b-window:pointerup="cancel_drag" b-window:pointercancel="cancel_drag" b-window:blur="cancel_drag">
+<main b-class="{ 'suggest-next': tutorialAction == 6, 'studio': mode == 1, 'workbench': mode == 0, 'mov-job': academyIndex == 0, 'practice': practiceStep > 0, 'arithmetic': practiceStep >= 2, 'academy-programming': academyIndex <= 3, 'calculator-job': academyIndex == 2, 'guess-job': academyIndex == 3, 'theme-blueprint': workbenchTheme == 1, 'theme-digital': workbenchTheme == 2, 'hide-program': workspaceProgramVisible == false, 'hide-blocks': workspaceBlocksVisible == false, 'hide-inspect': workspaceInspectVisible == false }" b-window:load="boot_project" b-window:assemblock_autosave="autosave_from_timer" b-window:assemblock_debug_tick="debug_tick" b-window:pointerup="cancel_drag" b-window:pointercancel="cancel_drag" b-window:blur="cancel_drag">
 
 <header><div class="brand"><svg width="35" height="36" viewBox="0 0 32 32" fill="#ff8546" aria-hidden="true"><path d="M1 9L16 1L31 9L16 17Z M1 13L16 21L31 13V18L16 26L1 18Z M1 22L16 30L31 22V26L16 34L1 26Z"/></svg>Assem<b>BLOCK</b></div>
 <nav aria-label="Workspace">
@@ -7654,13 +7682,13 @@ hold true { reside; };
 <section class="brief">
 <div class="academyContent" b-show="mode == 0">
 <div class="eyebrow" b-text="academyEyebrow"></div>
-<h1 class="academyAssignment" b-text="academyTitle"></h1>
+<h1 id="assignmentTitle" class="academyAssignment" b-text="academyTitle"></h1>
 <p class="academyPrompt" b-show="practiceStep == 0 && academyIndex == 0">A register holds a number. Use MOV to change r0. Leave r1 alone.</p>
 <p class="academyPrompt" b-show="academyIndex > 0" b-text="academyPrompt"></p>
 <p id="practicePrompt" class="academyPrompt" b-show="practiceStep > 0" b-text="practicePrompt"></p>
-<p class="academyHint" b-show="academyIndex > 2" b-text="academyHint"></p>
+<p class="academyHint" b-show="academyIndex > 3" b-text="academyHint"></p>
 <div class="academyLinks">
-<details id="fieldManual" class="academyDisclosure" b-show="academyIndex <= 2">
+<details id="fieldManual" class="academyDisclosure" b-show="academyIndex <= 3">
 <summary>Field manual</summary>
 <div class="manualBody">
 <p><code>MOV r1, 5</code> puts 5 in r1. The first register is where the result goes.</p>
@@ -7668,6 +7696,11 @@ hold true { reside; };
 <p class="subChoice"><code>SUB r1, r0, r1</code> subtracts B from A. With 8 in r0 and 3 in r1, r1 becomes 5.</p>
 <p b-show="academyIndex == 2">Eight bits hold 0 to 255 unsigned or −128 to 127 signed. The bits 11111110 mean 254 unsigned or −2 signed.</p>
 <p b-show="academyIndex == 2">Carry signals an extra unsigned bit on addition or a borrow on subtraction. Overflow signals that a signed result fell outside the signed range.</p>
+<div b-show="academyIndex == 3" class="flowManual">
+<p><code>LABEL start</code> names a place. Add it first, then use + beside it to insert blocks before it.</p>
+<p><code>JLT r0, r1, start</code> jumps to start if r0 is smaller than r1. <code>JGT</code> jumps if it’s larger. If the test fails, the next block runs.</p>
+<p><code>JMP start</code> always jumps. Step through your program and watch which block runs next.</p>
+</div>
 <p>Tap a block on the track to change its values. Use + to insert before it. Reset restores the starting numbers and keeps your blocks.</p>
 </div>
 </details>
@@ -7914,7 +7947,7 @@ hold true { reside; };
 </div>
 <div class="exit" b-show="showListingExit"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5V15H4M9 10L4 15L9 20"/></svg> ret <small>Fixed exit</small></div>
 </section>
-<div class="trackRegisters" b-show="mode == 0 && academyIndex <= 2" aria-label="Live registers" aria-live="polite">
+<div class="trackRegisters" b-show="mode == 0 && academyIndex <= 3" aria-label="Live registers" aria-live="polite">
 <div b-class="{ 'written': lastWrite == 0 }">r0 <output id="academyR0" b-text="academyR0"></output></div>
 <div b-class="{ 'written': lastWrite == 1 }">r1 <output id="academyR1" b-text="academyR1"></output></div>
 </div>
@@ -8132,9 +8165,10 @@ hold true { reside; };
 <div class="academyActions">
 <button id="checkAcademy" b-show="academyIndex > 3" type="button" b-on:click="check_academy">Check &amp; save attempt</button>
 <button id="nextPractice" b-show="academyIndex == 0 && academyUnlocked1" b-on:click="open_practice(1)">Next · Two registers</button>
-<button id="nextDouble" b-show="academyIndex == 0 && academyUnlocked1" b-on:click="choose_assignment(1)">Skip to Double</button>
-<button id="nextCalc" b-show="academyIndex == 1 && academyUnlocked2" b-on:click="choose_assignment(2)">Next · Calculator</button>
-<button id="nextGuess" b-show="academyIndex == 2 && academyUnlocked3" b-on:click="choose_assignment(3)">Next · Guess</button>
+<a href="#assignmentTitle" id="nextDouble" b-show="academyIndex == 0 && academyUnlocked1" b-on:click="choose_assignment(1)">Skip to Double</a>
+<a href="#assignmentTitle" id="nextCalc" b-show="academyIndex == 1 && academyUnlocked2" b-on:click="choose_assignment(2)">Next · Calculator</a>
+<a href="#assignmentTitle" id="nextGuess" b-show="academyIndex == 2 && academyUnlocked3" b-on:click="choose_assignment(3)">Next · Guess</a>
+<a href="#assignmentTitle" id="nextInventory" b-show="academyIndex == 3 && academyUnlocked4" b-on:click="choose_assignment(4)">Next · Inventory</a>
 <button id="openDeveloper" type="button" b-on:click="open_lab(1)">Open in Developer</button>
 </div>
 <details id="academyAttemptsDisclosure" class="academyDisclosure attempts" b-show="academyHasAttempts">
@@ -8496,8 +8530,11 @@ hold true { reside; };
 <label b-show="composeReadB">Read B<select id="composeB" b-bind:value="composeB"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option></select></label>
 <form id="draftFields">
 <label b-show="composeCmd == 11">Number<input id="composeNumber" type="text" inputmode="numeric" b-attr="value: composeNumber" b-bind:value="composeNumber" /></label>
-<label b-show="composeCmd >= 60"><span b-show="composeCmd == 60">Label name</span><span b-show="composeCmd > 60">Target label</span><input id="composeName" type="text" b-attr="value: composeName" b-bind:value="composeName" /></label>
+<label b-show="composeCmd >= 60"><span b-show="composeCmd == 60">Label name</span><span b-show="composeCmd > 60">Target label</span><input id="composeName" type="text" spellcheck="false" autocapitalize="none" maxlength="32" b-attr="value: composeName" b-bind:value="composeName" /></label>
 </form>
+</div>
+<div b-show="composeCmd > 60" class="labelTargets" aria-label="Available labels">
+<div b-each:target="compose_labels" b-key="target.name"><button type="button" b-text="target.name" b-on:click="compose_name(target.name)"></button></div>
 </div>
 <div class="composeOutput" aria-live="polite">
 <code id="composePreview" b-text="composePreview"></code>
@@ -8600,8 +8637,9 @@ i{display:inline-block;width:7px;height:7px;margin:0 8px 1px 0;background:var(--
 .inventoryWatch{color:var(--signal);background:var(--signal-wash);border:1px solid var(--signal)}
 .inventoryRewindStatus{color:var(--note);background:var(--note-wash);border:1px solid var(--note)}
 .inventoryCompare{color:var(--flow);background:var(--flow-wash);border:1px solid var(--flow)}
+.academyActions a{display:inline-flex;align-items:center;justify-content:center;text-decoration:none;font:600 14px system-ui}
 .academyActions{display:flex;gap:7px;flex-wrap:wrap}
-.academyActions button{min-height:34px;padding:5px 10px;font-size:12px;background:var(--sheet);border:1px solid var(--rule);color:var(--ink)}
+.academyActions :is(button,a){min-height:34px;padding:5px 10px;font-size:12px;background:var(--sheet);border:1px solid var(--rule);color:var(--ink)}
 #checkAcademy{background:var(--accent);border-color:var(--mark);color:var(--marked)}
 .attempts{display:grid;gap:5px}
 .attemptList{display:grid;gap:4px;max-height:120px;overflow:auto}
@@ -9490,7 +9528,7 @@ main .themePicker select,.workbench select,.workbench input{
 .workbench .inventoryMessage.fault{color:var(--fault);background:var(--fault-wash);border-color:var(--fault)}
 .workbench #academyFailure{color:var(--fault)}
 .workbench #academyNotice{color:var(--signal)}
-.workbench :is(.attemptBtn,.fixtureBtn,.academyStages button,.academyActions button,.inventoryActions button,
+.workbench :is(.attemptBtn,.fixtureBtn,.academyStages button,.academyActions :is(button,a),.inventoryActions button,
 .inventoryControls button,.inventoryOps button,.controls button,header nav button){
     color:var(--ink);background:var(--sheet);border:1px solid var(--rule);
     min-height:40px;border-radius:4px;box-shadow:none;
@@ -9685,20 +9723,20 @@ main :is(button,input,select,textarea,summary,a):focus-visible{outline:2px solid
 .workbench .academyLinks details[open]{flex:1 0 100%;min-width:0}
 .workbench .manualBody{padding:10px 12px;display:grid;gap:10px;font:16px/1.45 system-ui}
 .workbench .manualBody code{font-weight:bold;color:var(--signal)}
-.workbench:not(.guided-job) .academyJob{order:-1;grid-column:1/-1}
-.workbench.guided-job .academyContent{gap:6px}
-.workbench.guided-job .academyPrompt{font:16px/1.4 system-ui;color:var(--ink)}
-.workbench.guided-job :is(.academyJob,.editor,.library){padding:10px}
-.workbench.guided-job .academyJob{min-width:0;align-content:start}
-.workbench.guided-job .academyActions{order:-3}
-.workbench.guided-job .jobResult{order:-2}
-.workbench.guided-job .fixtureStrip{order:-1}
-.workbench.guided-job .jobResult:has(#academyNotice:empty){display:none}
-.workbench.guided-job .jobResult :is(#academyFailure,#academyNotice){font:14px/1.4 system-ui}
-.workbench.guided-job :is(#blocksPanel,.operandPanel,.row>.seam,.row>.piece),.guideInsert,.guideEdit{display:none}
-.workbench.guided-job .row>.guideInsert{display:flex;min-height:44px;width:36px;color:var(--signal)}
-.workbench.guided-job .row>.guideEdit{display:flex;position:relative;font:inherit}
-.workbench.guided-job .row>.guideEdit:focus-visible{outline:2px solid var(--signal)}
+.workbench:not(.academy-programming) .academyJob{order:-1;grid-column:1/-1}
+.workbench.academy-programming .academyContent{gap:6px}
+.workbench.academy-programming .academyPrompt{font:16px/1.4 system-ui;color:var(--ink)}
+.workbench.academy-programming :is(.academyJob,.editor,.library){padding:10px}
+.workbench.academy-programming .academyJob{min-width:0;align-content:start}
+.workbench.academy-programming .academyActions{order:-3}
+.workbench.academy-programming .jobResult{order:-2}
+.workbench.academy-programming .fixtureStrip{order:-1}
+.workbench.academy-programming .jobResult:has(#academyNotice:empty){display:none}
+.workbench.academy-programming .jobResult :is(#academyFailure,#academyNotice){font:14px/1.4 system-ui}
+.workbench.academy-programming :is(#blocksPanel,.operandPanel,.row>.seam,.row>.piece),.guideInsert,.guideEdit{display:none}
+.workbench.academy-programming .row>.guideInsert{display:flex;min-height:44px;width:36px;color:var(--signal)}
+.workbench.academy-programming .row>.guideEdit{display:flex;position:relative;font:inherit}
+.workbench.academy-programming .row>.guideEdit:focus-visible{outline:2px solid var(--signal)}
 .composeFields,.composeActions{display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;margin-top:12px}
 .composeFields label{flex:1 1 80px;font:600 14px system-ui}
 .composeFields form{display:contents}
@@ -9707,15 +9745,15 @@ main :is(button,input,select,textarea,summary,a):focus-visible{outline:2px solid
 .composeOutput code{font:700 17px var(--mono);color:var(--signal)}
 .composeOutput strong{color:var(--fault)}
 .blockPicker #placeBlock{background:var(--ink);color:var(--sheet);font-weight:700}
-.workbench.guided-job #drop{min-height:106px;max-height:300px;flex:auto;margin:6px 0}
-.workbench.guided-job #drop:has(.row){min-height:166px}
-.workbench.guided-job .actions{min-height:30px;color:var(--soft-ink)}
-.workbench.guided-job .tools{flex-wrap:wrap}
-.workbench.guided-job .controls{gap:5px}
-.workbench.guided-job .controls button{min-height:44px;padding-inline:4px}
-.workbench.guided-job:not(.calculator-job) .register,
+.workbench.academy-programming #drop{min-height:106px;max-height:300px;flex:auto;margin:6px 0}
+.workbench.academy-programming #drop:has(.row){min-height:166px}
+.workbench.academy-programming .actions{min-height:30px;color:var(--soft-ink)}
+.workbench.academy-programming .tools{flex-wrap:wrap}
+.workbench.academy-programming .controls{gap:5px}
+.workbench.academy-programming .controls button{min-height:44px;padding-inline:4px}
+.workbench.academy-programming:not(.calculator-job) .register,
 .workbench.calculator-job .register>:not(.calculator){display:none}
-.workbench.guided-job .trackRegisters{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:2px 0 8px}
+.workbench.academy-programming .trackRegisters{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin:2px 0 8px}
 .trackRegisters>div{padding:9px 10px;display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0;background:var(--paper);border:1px solid var(--rule);border-radius:4px;font:600 14px var(--mono)}
 .trackRegisters output{font:700 19px var(--mono);overflow-wrap:anywhere;min-width:0}
 .trackRegisters .written{color:var(--signal);background:var(--signal-wash);border-color:var(--signal);box-shadow:inset 3px 0 var(--signal)}
@@ -9725,28 +9763,28 @@ main :is(button,input,select,textarea,summary,a):focus-visible{outline:2px solid
 #practiceMessage:empty{display:none}
 #practiceMessage.passed{color:var(--signal)}
 @media(min-width:761px){
-    .workbench.guided-job .grid{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}
-    .workbench.guided-job .editor{grid-column:1;grid-row:1/3}
-    .workbench.guided-job .academyJob{grid-column:2;grid-row:1}
-    .workbench.guided-job #inspectPanel{grid-column:2;grid-row:2}
-    .workbench.guided-job.practice #inspectPanel{grid-row:1/3}
+    .workbench.academy-programming .grid{grid-template-columns:minmax(0,1.5fr) minmax(0,1fr)}
+    .workbench.academy-programming .editor{grid-column:1;grid-row:1/3}
+    .workbench.academy-programming .academyJob{grid-column:2;grid-row:1}
+    .workbench.academy-programming #inspectPanel{grid-column:2;grid-row:2}
+    .workbench.academy-programming.practice #inspectPanel{grid-row:1/3}
 }
 @media(min-width:1080px){
-    .workbench.guided-job #drop{min-height:260px}
+    .workbench.academy-programming #drop{min-height:260px}
 }
 @media(max-width:540px){
-    .workbench.guided-job .grid{gap:8px}
-    .workbench.guided-job .controls button svg{display:none}
-    .workbench.guided-job .academyLinks summary{min-height:38px;padding:8px 12px}
+    .workbench.academy-programming .grid{gap:8px}
+    .workbench.academy-programming .controls button svg{display:none}
+    .workbench.academy-programming .academyLinks summary{min-height:38px;padding:8px 12px}
 }
 
 /* Put instruction help at the point of choice. Keep the program visible behind it. */
 .trackTip{display:none}
-.workbench.guided-job .editHint{display:none}
-.workbench.guided-job .trackTip{display:block;color:var(--ink);font:14px/1.35 system-ui}
-.workbench.guided-job #drop .blockSlot{width:100%;justify-content:center;min-height:44px}
-.workbench.guided-job #pickEmptyBlock,.workbench .blockPicker .newChoice,
-.workbench.guided-job .editor:has(.row) #step.firstStep{
+.workbench.academy-programming .editHint{display:none}
+.workbench.academy-programming .trackTip{display:block;color:var(--ink);font:14px/1.35 system-ui}
+.workbench.academy-programming #drop .blockSlot{width:100%;justify-content:center;min-height:44px}
+.workbench.academy-programming #pickEmptyBlock,.workbench .blockPicker .newChoice,
+.workbench.academy-programming .editor:has(.row) #step.firstStep{
     background:var(--signal-wash);color:var(--signal);border:2px solid var(--signal);font-weight:700;
 }
 .workbench .blockPicker .newChoice strong,.workbench .newChoice small{color:inherit}
@@ -9777,19 +9815,19 @@ main :is(button,input,select,textarea,summary,a):focus-visible{outline:2px solid
 .workbench .academyResult.needsWork,.workbench #practiceMessage:not(.passed){background:var(--fault-wash);color:var(--fault)}
 .workbench .verdict{font:700 18px/1.2 system-ui}
 .workbench .academyResult p{margin:0}
-.workbench:has(.runFeedback .checkedOk) .academyJob :is(#nextPractice,#nextCalc,#nextGuess){
+.workbench:has(.runFeedback .checkedOk) .academyJob :is(#nextPractice,#nextCalc,#nextGuess,#nextInventory){
     border:2px solid var(--signal);background:var(--signal-wash);color:var(--signal);font-weight:700
 }
 @media(max-width:540px){
-    .workbench.guided-job .brief{padding:8px 0}
-    .workbench.guided-job .academyResult:is(.checkedOk,.needsWork){padding:8px 10px}
-    .workbench.guided-job .academyContent{gap:4px}
-    .workbench.guided-job .academyPrompt{font:15px/1.35 system-ui}
-    .workbench.guided-job .actions{padding:4px 0;line-height:1.35}
-    .workbench.guided-job .virtualSpace{margin:6px 8px 0 34px}
-    .workbench.guided-job #drop:not(:has(.row)) .virtualSpace{margin-left:8px}
-    .workbench.guided-job #drop:not(:has(.row)){min-height:88px}
-    .workbench.guided-job .academyActions button{min-height:44px;flex:auto;font-size:14px}
+    .workbench.academy-programming .brief{padding:8px 0}
+    .workbench.academy-programming .academyResult:is(.checkedOk,.needsWork){padding:8px 10px}
+    .workbench.academy-programming .academyContent{gap:4px}
+    .workbench.academy-programming .academyPrompt{font:15px/1.35 system-ui}
+    .workbench.academy-programming .actions{padding:4px 0;line-height:1.35}
+    .workbench.academy-programming .virtualSpace{margin:6px 8px 0 34px}
+    .workbench.academy-programming #drop:not(:has(.row)) .virtualSpace{margin-left:8px}
+    .workbench.academy-programming #drop:not(:has(.row)){min-height:88px}
+    .workbench.academy-programming .academyActions :is(button,a){min-height:44px;flex:auto;font-size:14px}
     .workbench .blockPicker{padding:12px;gap:6px;max-height:92dvh;overflow:auto}
     .workbench .composeFields{gap:6px;margin-top:8px}
     .workbench .composeActions button{flex:auto;justify-content:center}
@@ -9798,22 +9836,28 @@ main :is(button,input,select,textarea,summary,a):focus-visible{outline:2px solid
     .workbench .composeActions{gap:6px}
     .workbench .blockPickerResults button{min-height:50px}
 }
-/* A steady ring remains after the short glow and under reduced motion. */
+#assignmentTitle{scroll-margin-top:12px}
+.flowManual{display:grid;gap:8px}
+.labelTargets{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}
+.labelTargets button{min-height:44px;overflow-wrap:anywhere;max-width:100%}
+.labelTargets>div{min-width:0}
+/* The inset halo stays visible even when the track clips the outer glow. */
 @keyframes tutorialGlow{
-    0%,100%{box-shadow:0 0 0 2px var(--signal)}
-    50%{box-shadow:0 0 0 3px var(--signal),0 0 12px 4px var(--signal)}
+    0%,100%{box-shadow:inset 0 0 0 0 transparent,0 0 0 0 transparent}
+    50%{box-shadow:inset 0 0 0 3px var(--signal),0 0 14px 4px var(--signal)}
 }
-.workbench.guided-job:not(:has(#blockPicker:popover-open)) .tutorialTarget,
-.workbench.guided-job.suggest-next:not(:has(#blockPicker:popover-open)).mov-job #nextPractice,
-.workbench.guided-job.suggest-next:not(:has(#blockPicker:popover-open)):not(.mov-job,.calculator-job) #nextCalc,
-.workbench.guided-job.suggest-next.calculator-job:not(:has(#blockPicker:popover-open)) #nextGuess,
-.workbench.guided-job #blockPicker:popover-open .blockPickerResults>div:nth-child(1 of :has(.newChoice)) .newChoice,
-.workbench.guided-job #blockPicker:popover-open #placeBlock{
+.workbench.academy-programming:not(:has(#blockPicker:popover-open)) .tutorialTarget,
+.workbench.academy-programming.suggest-next:not(:has(#blockPicker:popover-open)).mov-job #nextPractice,
+.workbench.academy-programming.suggest-next:not(:has(#blockPicker:popover-open)):not(.mov-job,.calculator-job,.guess-job) #nextCalc,
+.workbench.academy-programming.suggest-next.guess-job:not(:has(#blockPicker:popover-open)) #nextInventory,
+.workbench.academy-programming.suggest-next.calculator-job:not(:has(#blockPicker:popover-open)) #nextGuess,
+.workbench.academy-programming #blockPicker:popover-open .blockPickerResults>div:nth-child(1 of :has(.newChoice)) .newChoice,
+.workbench.academy-programming #blockPicker:popover-open #placeBlock{
     outline:2px solid var(--signal);outline-offset:2px;
-    animation:tutorialGlow 1.5s ease-in-out 3;
+    animation:tutorialGlow 1.8s ease-in-out infinite;
 }
-.workbench.guided-job .blockPickerResults{padding:5px}
+.workbench.academy-programming .blockPickerResults{padding:5px}
 @media(prefers-reduced-motion:reduce){
-    .workbench.guided-job button{animation:none!important}
+    .workbench.academy-programming :is(button,a){animation:none!important}
 }
 </style>

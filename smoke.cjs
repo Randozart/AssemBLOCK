@@ -2827,13 +2827,16 @@ async function workspacePanels(page) {
     console.log('Passed themed Developer panels, program retention, workspace and native zoom');
 }
 
-async function compose(page, name, fields = {}) {
-    const trigger = await page.isVisible('#pickEmptyBlock') ? '#pickEmptyBlock' : '#pickAppendBlock';
-    await page.tap(trigger);
+async function compose(page, name, fields = {}, before = 0) {
+    if (before) await rowAt(page, before).locator('.guideInsert').tap();
+    else await page.tap(await page.isVisible('#pickEmptyBlock') ? '#pickEmptyBlock' : '#pickAppendBlock');
     await page.locator('.blockPickerResults').getByText(name, { exact: true }).tap();
     for (const [field, value] of Object.entries(fields)) {
         const input = page.locator('#compose' + field);
-        if (field === 'Number') await input.fill(String(value));
+        if (field === 'Target') {
+            await page.locator('.labelTargets').getByRole('button', { name: value, exact: true }).tap();
+            assert.equal(await page.inputValue('#composeName'), value);
+        } else if (field === 'Number' || field === 'Name') await input.fill(String(value));
         else await input.selectOption(String(value));
     }
     await page.tap('#placeBlock');
@@ -3022,6 +3025,15 @@ async function academyFirstActions(page) {
     assert(await page.isVisible('#pickEmptyBlock'));
     assert(!(await page.isVisible('#checkAcademy')));
     await glow('pickEmptyBlock');
+    const pulse = await page.locator('#pickEmptyBlock').evaluate(el => {
+        const animation = el.getAnimations().find(a => a.animationName === 'tutorialGlow');
+        const { duration, iterations } = animation.effect.getTiming();
+        animation.currentTime = duration * 4;
+        const low = getComputedStyle(el).boxShadow;
+        animation.currentTime = duration * 4.5;
+        return iterations === Infinity && low !== getComputedStyle(el).boxShadow;
+    });
+    assert(pulse, 'The glow must still visibly pulse after reading the assignment');
     await page.emulateMedia({ reducedMotion: 'reduce' });
     assert.equal(await page.locator('#pickEmptyBlock').evaluate(el => getComputedStyle(el).animationName), 'none');
     assert.equal(await page.locator('#pickEmptyBlock').evaluate(el => getComputedStyle(el).outlineStyle), 'solid');
@@ -3274,9 +3286,6 @@ async function academyCampaign(page) {
         await page.locator('.attemptBtn').first().click();
     };
     const select = (id, value) => page.selectOption('#' + id, String(value));
-    const seam = async n => {
-        await page.locator('.row:visible').nth(n - 1).locator('.seam').click();
-    };
     const text = async sel => ((await page.textContent(sel)) || '').trim();
     const waitTitle = title => page.waitForFunction(
         t => ((document.querySelector('.academyContent h1')?.textContent) || '').trim() === t,
@@ -3539,8 +3548,24 @@ async function academyCampaign(page) {
     // ACA-002 Guess stage: build the comparison tree bottom-up through the
     // control-flow seams, score it, replay low/exact/high fixtures, then prove
     // a non-exiting loop times out without losing the saved attempt.
-    await click('stage3');
+    await click('nextGuess');
     await waitTitle('Number guessing: higher or lower');
+    const heading = await page.locator('#assignmentTitle').boundingBox();
+    assert(heading.y >= 0 && heading.y + heading.height < 220, 'Next must bring the new assignment into view');
+    for (const width of [320, 390, 1280]) {
+        await page.setViewportSize({ width, height: 844 });
+        assert(await page.isVisible('.trackRegisters'));
+        assert(await page.isVisible('#fieldManual'));
+        assert(!(await page.isVisible('#blocksPanel')));
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        const editor = await page.locator('article.editor').boundingBox();
+        const job = await page.locator('.academyJob').boundingBox();
+        assert(width < 761 ? editor.y < job.y : editor.x < job.x);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.locator('#fieldManual summary').tap();
+    assert.match(await page.innerText('#fieldManual'), /JLT.*JGT/s);
+    await page.locator('#fieldManual summary').tap();
     await waitInput('r0=9, r1=21');
     assert.equal(await text('#academyBest'), 'Best: not yet');
     assert.equal(await page.locator('.fixtureBtn').count(), 6);
@@ -3560,47 +3585,29 @@ async function academyCampaign(page) {
     await page.tap('#closeBlockPicker');
 
     // Build labels bottom-up, then handlers and the common decision block.
-    await page.fill('#labelDraft', 'done');
-    await click('op60');
-    await seam(1);
-    await page.fill('#labelDraft', 'high');
-    await click('op60');
-    await seam(1);
-    await page.fill('#labelDraft', 'low');
-    await click('op60');
+    await compose(page, 'LABEL', { Name: 'finish' });
+    await compose(page, 'LABEL', { Name: 'high' }, 1);
+    await compose(page, 'LABEL', { Name: 'low' }, 1);
+    await rowAt(page, 3).locator('.guideEdit').tap();
+    assert.equal(await page.inputValue('#composeName'), 'finish');
+    await page.fill('#composeName', 'done');
+    await page.tap('#placeBlock');
     await page.waitForFunction(
         () => (document.querySelector('#source')?.textContent || '').includes('low:\nhigh:\ndone:'),
         undefined,
         { timeout: 5000 }
     );
-    await seam(3);
-    await select('dst', 0);
-    await page.fill('#imm', '2');
-    await click('op11');
-    await seam(2);
-    await select('dst', 0);
-    await page.fill('#imm', '0');
-    await click('op11');
-    await seam(3);
-    await page.fill('#targetDraft', 'done');
-    await click('op61');
-    await seam(1);
-    await page.fill('#targetDraft', 'low');
-    await select('lhs', 0);
-    await select('rhs', 1);
-    await click('op64');
-    await seam(2);
-    await page.fill('#targetDraft', 'high');
-    await select('lhs', 0);
-    await select('rhs', 1);
-    await click('op66');
-    await seam(3);
-    await select('dst', 0);
-    await page.fill('#imm', '1');
-    await click('op11');
-    await seam(4);
-    await page.fill('#targetDraft', 'done');
-    await click('op61');
+    await compose(page, 'MOV', { Dst: 0, Number: 2 }, 3);
+    await compose(page, 'MOV', { Dst: 0, Number: 0 }, 2);
+    await compose(page, 'JMP', { Target: 'done' }, 3);
+    await compose(page, 'JLT', { A: 0, B: 1, Target: 'low' }, 1);
+    await compose(page, 'JGT', { A: 0, B: 1, Target: 'high' }, 2);
+    await compose(page, 'MOV', { Dst: 0, Number: 1 }, 3);
+    await compose(page, 'JMP', { Target: 'done' }, 4);
+    await rowAt(page, 1).locator('.guideEdit').tap();
+    assert.equal(await page.inputValue('#composeName'), 'low');
+    assert.equal(await page.inputValue('#composeB'), '1');
+    await page.tap('#closeBlockPicker');
     await page.waitForFunction(
         () => (document.querySelector('#source')?.textContent || '').includes('jlt r0, r1, low'),
         undefined,
@@ -3610,7 +3617,14 @@ async function academyCampaign(page) {
         + '    jgt r0, r1, high\n    mov r0, 1\n    jmp done\nlow:\n    mov r0, 0\n'
         + '    jmp done\nhigh:\n    mov r0, 2\ndone:\n    ret';
     assert.equal(await text('#source'), guessSource);
+    await rowAt(page, 5).locator('.guideEdit').tap();
+    await page.fill('#composeName', 'below');
+    await page.tap('#placeBlock');
+    assert.equal(await text('#source'), guessSource.replaceAll('low', 'below'));
+    await click('undo');
+    assert.equal(await text('#source'), guessSource);
     await click('run');
+    assert(await page.isVisible('#nextInventory'));
     await waitStars('★★★');
     await waitBest('Best: ★★★');
     await waitNotice('Saved attempt #1');

@@ -28,8 +28,9 @@ available.
 The program track opens immediately. Tap a placed block to edit its operands,
 then **Apply**. Use **Change instruction** to replace it. **Cancel** or Escape
 discards the draft. Close the composer to use the selected row’s move or delete
-controls. The first three jobs keep the library out of the way. Guess adds the
-control-flow library and Developer retains its draggable toolbox.
+controls. All four programming jobs use the same track and picker. Guess adds
+LABEL, JMP, JLT and JGT. Place a label first, then tap its name in a jump’s
+target list. Renaming a label keeps jumps connected. Developer retains its draggable toolbox.
 Use the plus beside a block to insert before it. **Add a block** opens a
 searchable picker at the end of the track. Reset restores the starting values
 without removing blocks. The Academy and Developer tabs share edits and undo.
@@ -37,7 +38,7 @@ without removing blocks. The Academy and Developer tabs share edits and undo.
 In the opening programming jobs, **New** marks instructions you have yet to
 place with the Academy picker this session. Choose one to highlight its fields
 and see a worked example. **Hide tip** and **Show tip** toggle the explanation.
-A short glow suggests the next action. With reduced motion, a steady outline
+A pulsing glow stays on the suggested action while you read. With reduced motion, a steady outline
 marks it instead. **Step** lets you explore without submitting. **Run** starts
 from the selected input even after stepping. Registers show that run, while
 the result below the controls explains the first failing input across the job.
