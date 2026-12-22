@@ -3518,10 +3518,8 @@ async function academyCampaign(page) {
     await waitTitle('Put 6 in r0');
     assert.equal(await page.locator('#academyJobsDisclosure').evaluate(el => el.open), false);
     assert.equal(await page.locator('#academyAttemptsDisclosure').evaluate(el => el.open), false);
-    await page.waitForFunction(() => document.querySelector('#stage1')?.classList.contains('locked'), undefined, { timeout: 15000 });
-    assert(await page.locator('#stage2').evaluate(el => el.classList.contains('locked')));
-    assert(await page.locator('#stage3').evaluate(el => el.classList.contains('locked')));
-    assert(await page.locator('#stage4').evaluate(el => el.classList.contains('locked')));
+    assert.equal(await page.locator('.academyStages .locked').count(), 0);
+    assert.match(await page.locator('#academyMapSummary').textContent(), /0 of 11 chapters mastered.*all chapters open/);
 
     // Expanded Jobs must remain in normal flow at every supported width.
     await openDisclosure('academyJobsDisclosure');
@@ -3557,25 +3555,28 @@ async function academyCampaign(page) {
         assert.equal(geometry.gap, true, 'Academy job overlaps stages at ' + width);
     }
     await page.setViewportSize({ width: 390, height: 844 });
+
+    // Every chapter opens directly. Visiting a late chapter grants no mastery.
+    await click('stage3');
+    await waitTitle('Number guessing: higher or lower');
+    assert.equal(await text('#academyBest'), 'Best: not yet');
+    assert.equal(await page.locator('.academyStages .mastered').count(), 0);
+    await click('stage0');
+    await waitTitle('Put 6 in r0');
+    await waitBest('Best: not yet');
     assert.equal(await text('#academyStars'), '☆☆☆');
     assert.equal(await text('#academyBest'), 'Best: not yet');
     assert.equal(await page.locator('.criteria li').count(), 3);
     assert.match(await text('#academyCriterion0'), /r0 is 6 on every input/);
     assert.equal(await page.locator('.criteria li.met').count(), 0);
 
-    // Locked stages refuse until the previous best reaches the threshold.
-    await click('stage1');
-    await waitNotice('Earn 2 stars');
-    await waitTitle('Put 6 in r0');
-    assert(await page.locator('#stage1').evaluate(el => el.classList.contains('locked')));
-
-    // A failing check is visible and does not save, award or unlock.
+    // A failing check is saved as evidence but does not mark the chapter mastered.
     await click('run');
     await waitNotice('Saved attempt #1');
     assert.equal(await text('#academyStars'), '☆☆☆');
     assert.equal(await page.locator('.attemptBtn').count(), 1);
     assert.match(await page.locator('.attemptBtn').first().textContent(), /0\/3/);
-    assert(await page.locator('#stage1').evaluate(el => el.classList.contains('locked')));
+    assert.equal(await page.locator('#stage0').evaluate(el => el.classList.contains('mastered')), false);
 
     // MOV is the only Academy block at first. Fixture input drives Step.
     assert(!(await page.locator('#op12').isVisible()));
@@ -3589,16 +3590,17 @@ async function academyCampaign(page) {
     await waitStars('★★★');
     await waitBest('Best: ★★★');
     await waitNotice('Saved attempt #2');
-    await page.waitForFunction(() => !document.querySelector('#stage1')?.classList.contains('locked'), undefined, { timeout: 15000 });
+    await page.waitForFunction(() => document.querySelector('#stage0')?.classList.contains('mastered'), undefined, { timeout: 15000 });
     assert.equal(await page.locator('.attemptBtn').count(), 2);
     assert.equal(await text('#stage0 .stageCopy small'), '★★★');
+    assert.match(await page.locator('#academyMapSummary').textContent(), /1 of 11 chapters mastered/);
     assert.equal(await page.locator('.criteria li.met').count(), 3);
 
     // Reload keeps the credited attempt and unlock. Capture this project as a later import probe.
     await reloadPage(page);
     await waitTitle('Put 6 in r0');
     await waitBest('Best: ★★★');
-    await page.waitForFunction(() => !document.querySelector('#stage1')?.classList.contains('locked'), undefined, { timeout: 15000 });
+    await page.waitForFunction(() => document.querySelector('#stage0')?.classList.contains('mastered'), undefined, { timeout: 15000 });
     assert.equal(await page.locator('.attemptBtn').count(), 2);
     await openProjectIO();
     const movDownload = page.waitForEvent('download');
@@ -3633,7 +3635,7 @@ async function academyCampaign(page) {
     );
     assert.match(await text('#runSummary'), /nine: With r0=9 and r1=2, expected r0=18, observed r0=12/);
     assert.equal(await page.locator('.attemptBtn').count(), 1);
-    assert(await page.locator('#stage2').evaluate(el => el.classList.contains('locked')));
+    assert.equal(await page.locator('#stage1').evaluate(el => el.classList.contains('mastered')), false);
 
     // Build a 2-star solution in Developer; opening Developer alone awards nothing,
     // returning to Academy rechecks, saves and unlocks Calculator.
@@ -3645,7 +3647,7 @@ async function academyCampaign(page) {
     }, undefined, { timeout: 15000 });
     assert.equal(await text('#academyBest'), 'Best: not yet');
     assert.equal(await page.locator('.attemptBtn').count(), 1);
-    assert(await page.locator('#stage2').evaluate(el => el.classList.contains('locked')));
+    assert.equal(await page.locator('#stage1').evaluate(el => el.classList.contains('mastered')), false);
     await click('clear');
     await click('add');
     await select('dst', 1);
@@ -3658,7 +3660,7 @@ async function academyCampaign(page) {
     await waitStars('★★☆');
     await waitBest('Best: ★★☆');
     await waitNotice('Saved attempt #2');
-    await page.waitForFunction(() => !document.querySelector('#stage2')?.classList.contains('locked'), undefined, { timeout: 15000 });
+    await page.waitForFunction(() => document.querySelector('#stage1')?.classList.contains('mastered'), undefined, { timeout: 15000 });
     assert.equal(await page.locator('.attemptBtn').count(), 2);
 
     // Reopen the 2-star copy, improve it to the single ADD and keep both attempts.
@@ -3727,7 +3729,7 @@ async function academyCampaign(page) {
     await waitBest('Best: ★★★');
     await waitNotice('Saved attempt #1');
     await page.waitForFunction(() => (document.querySelector('.saveStrip')?.textContent || '').includes('Saved'), undefined, { timeout: 15000 });
-    await page.waitForFunction(() => !document.querySelector('#stage3')?.classList.contains('locked'), undefined, { timeout: 15000 });
+    await page.waitForFunction(() => document.querySelector('#stage2')?.classList.contains('mastered'), undefined, { timeout: 15000 });
 
     await page.locator('.fixtureBtn').nth(1).click();
     await waitInput('16-bit unsigned');
@@ -3754,7 +3756,7 @@ async function academyCampaign(page) {
     assert.equal(await text('#stage0 .stageCopy small'), '★★★');
     assert.equal(await text('#stage1 .stageCopy small'), '★★★');
     assert.equal(await text('#stage2 .stageCopy small'), '★★★');
-    await page.waitForFunction(() => !document.querySelector('#stage3')?.classList.contains('locked'), undefined, { timeout: 15000 });
+    await page.waitForFunction(() => document.querySelector('#stage2')?.classList.contains('mastered'), undefined, { timeout: 15000 });
 
     // ACA-002 Guess stage: build the comparison tree bottom-up through the
     // control-flow seams, score it, replay low/exact/high fixtures, then prove
@@ -3892,11 +3894,6 @@ async function academyCampaign(page) {
     // ACA-003 Inventory stage: inspect record 7, commit a watched typed store,
     // rewind it, save the attempt, then reject an out-of-range selection without
     // changing the saved best or attempt list.
-    await page.waitForFunction(
-        () => !document.querySelector('#stage4')?.classList.contains('locked'),
-        undefined,
-        { timeout: 15000 }
-    );
     await click('stage4');
     await waitTitle('Inventory project: record 7');
     await page.waitForFunction(
@@ -4233,15 +4230,15 @@ async function academyCampaign(page) {
     await page.waitForFunction(() => (document.querySelector('.ioNotice')?.textContent || '').includes('Project validated and imported'), undefined, { timeout: 15000 });
     await waitStars('★★★');
     assert.equal(await text('#academyBest'), 'Best: not yet');
-    assert(await page.locator('#stage1').evaluate(el => el.classList.contains('locked')));
+    assert.equal(await page.locator('#stage0').evaluate(el => el.classList.contains('mastered')), false);
     assert.equal(await page.locator('.attemptBtn').count(), 0);
     await page.evaluate(() => localStorage.setItem('assemblock:v1:academy:progress', '{"stars":3,"unlocked":true}'));
     await reloadPage(page);
     await waitTitle('Put 6 in r0');
     await waitBest('Best: not yet');
-    assert(await page.locator('#stage1').evaluate(el => el.classList.contains('locked')));
+    assert.equal(await page.locator('#stage0').evaluate(el => el.classList.contains('mastered')), false);
     assert.equal(await page.locator('.attemptBtn').count(), 0);
-    console.log('Passed Academy campaign, attempt history, stage locks, Developer return and import isolation');
+    console.log('Passed Academy campaign, attempt history, direct chapter entry, Developer return and import isolation');
 }
 
 // MEM-007: memory inspector. Guest 7 pointer navigation jumps to byte 89;
@@ -4793,6 +4790,76 @@ async function layoutEditor(page) {
     console.log('Passed MEM-005 structure layout editor: preview, apply, undo, reopen, padding and blocked deletion');
 }
 
+async function academyChallengeBookmark(page) {
+    const openDisclosure = async id => {
+        const panel = page.locator('#' + id);
+        if (!(await panel.evaluate(el => el.open))) await panel.locator(':scope > summary').click();
+    };
+    const text = async sel => ((await page.textContent(sel)) || '').trim();
+    const waitTitle = title => page.waitForFunction(
+        t => ((document.querySelector('.academyContent h1')?.textContent) || '').trim() === t,
+        title,
+        { timeout: 15000 }
+    );
+    await page.setViewportSize({ width: 390, height: 844 });
+    await freshPage(page);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await openDisclosure('academyJobsDisclosure');
+    assert.match(await text('#academyMapSummary'), /0 of 11 chapters mastered.*all chapters open/);
+    await page.locator('#challenge1').tap();
+    await waitTitle('Double r0');
+    assert(await page.isVisible('#academyChallengeBanner'));
+    assert(!(await page.isVisible('#tutorialCue')));
+    assert.equal(await text('#academyBest'), 'Best: not yet');
+    assert.equal(await page.locator('#stage1').evaluate(el => el.classList.contains('mastered')), false);
+
+    // A constant solution fails only the changed boundary.
+    await compose(page, 'MOV', { Number: 12 });
+    await page.locator('#run').tap();
+    await page.waitForFunction(() => (document.querySelector('#runSummary')?.textContent || '').includes('With r0=9 and r1=2'));
+    assert.match(await text('#runSummary'), /expected r0=18, observed r0=12/);
+    assert(await page.isVisible('#practiceFromChallenge'));
+    const challengeSource = await text('#source');
+
+    // Practise in guided mode. The challenge snapshot stays bookmarked.
+    await page.locator('#practiceFromChallenge').tap();
+    await page.locator('#academyChallengeBanner').waitFor({ state: 'hidden' });
+    assert(await page.isVisible('#returnBookmarkInline'));
+    assert(await page.isVisible('#tutorialCue'));
+    assert.equal(await page.locator('#stage1').evaluate(el => el.classList.contains('mastered')), false);
+    await page.locator('.guideEdit').first().tap();
+    await page.fill('#composeNumber', '6');
+    await page.locator('#placeBlock').tap();
+    await page.waitForFunction(() => (document.querySelector('#source')?.textContent || '').includes('mov r0, 6'));
+    assert.equal(await text('#academyBest'), 'Best: not yet');
+
+    // Returning restores the failed challenge program, not the practice edit.
+    await page.locator('#returnBookmarkInline').tap();
+    await waitTitle('Double r0');
+    assert.equal(await text('#source'), challengeSource);
+    assert(await page.isVisible('#academyChallengeBanner'));
+    assert(!(await page.isVisible('#tutorialCue')));
+
+    // Solve the challenge, then reopen and resume the resulting saved evidence.
+    await page.locator('#clear').tap();
+    await compose(page, 'ADD', { B: 0 });
+    await page.locator('#run').tap();
+    await page.waitForFunction(() => (document.querySelector('#academyStars')?.textContent || '').trim() === '★★★');
+    assert.equal(await text('#academyBest'), 'Best: ★★★');
+    await page.waitForFunction(() => document.querySelector('#stage1')?.classList.contains('mastered'));
+    assert(!(await page.isVisible('#academyChallengeBanner')));
+    await openDisclosure('academyAttemptsDisclosure');
+    await page.locator('.attemptBtn.best').tap();
+    await page.waitForFunction(() => (document.querySelector('#academyNotice')?.textContent || '').includes('Reopened attempt #2'));
+    assert.match(await text('#source'), /add r0, r0, r0/);
+    await page.locator('#clear').tap();
+    await openDisclosure('academyJobsDisclosure');
+    await page.locator('#resumeBestAttempt').tap();
+    await page.waitForFunction(() => (document.querySelector('#academyNotice')?.textContent || '').includes('Reopened attempt #2'));
+    assert.match(await text('#source'), /add r0, r0, r0/);
+    console.log('Passed Academy challenge, targeted practice, bookmarked return, completion and resume');
+}
+
 async function academySaveRecovery(page) {
     await page.setViewportSize({ width: 390, height: 844 });
     await freshPage(page);
@@ -4869,6 +4936,7 @@ async function main() {
         await academyGuidanceKeyboard(page);
         await academyWorkbench(page);
         await academyCampaign(page);
+        await academyChallengeBookmark(page);
         await academySaveRecovery(page);
         await pixelWorkbench(page);
         for (const width of [320, 390, 768, 801, 1024, 1152, 1366]) {

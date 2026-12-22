@@ -13,6 +13,7 @@ import {
     academyCatalogue,
     academyCatalogDiagnostic,
     academyJobKey,
+    academyMasteryEarned,
     academyLookupCurrentJob,
     academyLookupJob,
     academyOrderedJobIndex,
@@ -519,6 +520,13 @@ test inventory_fixture_rejects_bad_selection_and_operations {
     expect evaluated.valid == false;
     expect evaluated.stars == 0;
     expect contains(evaluated.firstFailure, "inventoryFixture");
+};
+
+test mastery_requires_evidence_and_never_grants_access_from_zero {
+    expect academyMasteryEarned(0) == false;
+    expect academyMasteryEarned(1) == false;
+    expect academyMasteryEarned(2);
+    expect academyMasteryEarned(3);
 };
 
 test academy_catalogue_preserves_legacy_ids_and_versions {

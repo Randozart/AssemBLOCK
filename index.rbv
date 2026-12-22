@@ -112,6 +112,7 @@ import {
     academyVersion,
     academyFixtureVersion,
     academyJobKey,
+    academyMasteryEarned,
     evaluateAttempt,
     expectedEffectText,
     fixtureAt,
@@ -923,6 +924,15 @@ let academyNotice: String = "";
 let academyFixtureInput: String = "";
 let academyFixtureExpected: String = "";
 let academyCurrentStars: Int = 0;
+let academyMastered0: Bool = false;
+let academyBestSlot: Int = 0;
+let academyChallengeMode: Bool = false;
+let academyBookmarkReady: Bool = false;
+let academyBookmarkIndex: Int = 0;
+let academyBookmarkText: String = "";
+let academyBookmarkChallenge: Bool = false;
+let academyBookmarkNote: String = "No bookmark saved.";
+let academyMapSummary: String = "All chapters open.";
 let academySaveNeedsRetry: Bool = false;
 let academySavePendingText: String = "";
 let academySaveError: String = "";
@@ -938,16 +948,16 @@ let academyBest7: Int = 0;
 let academyBest8: Int = 0;
 let academyBest9: Int = 0;
 let academyBest10: Int = 0;
-let academyUnlocked1: Bool = false;
-let academyUnlocked2: Bool = false;
-let academyUnlocked3: Bool = false;
-let academyUnlocked4: Bool = false;
-let academyUnlocked5: Bool = false;
-let academyUnlocked6: Bool = false;
-let academyUnlocked7: Bool = false;
-let academyUnlocked8: Bool = false;
-let academyUnlocked9: Bool = false;
-let academyUnlocked10: Bool = false;
+let academyMastered1: Bool = false;
+let academyMastered2: Bool = false;
+let academyMastered3: Bool = false;
+let academyMastered4: Bool = false;
+let academyMastered5: Bool = false;
+let academyMastered6: Bool = false;
+let academyMastered7: Bool = false;
+let academyMastered8: Bool = false;
+let academyMastered9: Bool = false;
+let academyMastered10: Bool = false;
 let academyStars0: String = "☆☆☆";
 let academyStars1: String = "☆☆☆";
 let academyStars2: String = "☆☆☆";
@@ -2022,6 +2032,7 @@ txn refresh_tutorial_guide() [true][academyIndex >= 0] {
         pickerOpen: tutorialPickerOpen, composeCmd: composeCmd,
         composeError: composeError,
     });
+    let cueEnabled: Bool = mode == 0 && !academyChallengeMode;
     tutorialAction = guide.action;
     tutorialTarget = guide.target;
     tutorialCueText = guide.text;
@@ -2043,18 +2054,26 @@ txn refresh_tutorial_guide() [true][academyIndex >= 0] {
         when academyIndex >= 0 && academyIndex <= 3 { tutorialNextTarget = academyIndex; };
     };
     tutorialChoiceTarget = "";
-    when guide.action == 8 && !blockQueryEmpty {
+    when cueEnabled && guide.action == 8 && !blockQueryEmpty {
         tutorialChoiceTarget = tutorialChoiceFor(guide.recommendedCommand);
     };
-    when guide.action == 8 && blockQueryEmpty {
+    when cueEnabled && guide.action == 8 && blockQueryEmpty {
         tutorialCueText = "No block matches that search. Clear or change it to see available instructions.";
+    };
+    when !cueEnabled {
+        tutorialAction = 0;
+        tutorialTarget = "";
+        tutorialTargetCode = 0;
+        tutorialNextTarget = 0 - 1;
+        tutorialCueText = "";
+        tutorialChoiceTarget = "";
     };
     let marked: List<PickerRow> = [];
     foreach choice in block_choices {
         marked <- PickerRow {
             id: choice.id, command: choice.command, label: choice.label,
             help: choice.help, unfamiliar: choice.unfamiliar,
-            tutorialTarget: guide.action == 8 && choice.id == tutorialChoiceTarget,
+            tutorialTarget: cueEnabled && guide.action == 8 && choice.id == tutorialChoiceTarget,
         };
     };
     block_choices = marked;
@@ -5959,16 +5978,16 @@ defn bestAttemptText(stars: Int) -> String {
     term "Best: " + starText(stars);
 };
 
-defn nextUnlockText(index: Int, bestStars: Int) -> String {
-    when index >= assignmentCount() - 1 { term "Final job in this campaign."; };
-    when bestStars >= unlockStars() { term "Next stage unlocked."; };
-    term "Earn " + to_string(unlockStars()) + " stars to unlock the next stage.";
+defn nextRequirementText(index: Int, bestStars: Int) -> String {
+    when index >= assignmentCount() - 1 { term "Final chapter in this campaign."; };
+    when bestStars >= unlockStars() { term "Mastery shown · continue or revisit freely."; };
+    term "Earn " + to_string(unlockStars()) + " stars to show mastery. Any chapter stays open.";
 };
 
 // Only a checked solution may advance to the next exercise. Keep the track
 // and its undo history intact while changing the machine's starting inputs.
 txn open_practice(n: Int) [true][practiceStep >= 0 && practiceStep <= 3] {
-    when mode == 0 && academyIndex == 0 && academyUnlocked1
+    when mode == 0 && academyIndex == 0 && academyMastered0
         && (n == 1 || (practicePassed && n == practiceStep + 1 && n <= 3)) {
         practiceStep = n;
         checkOutcome = 0;
@@ -6029,16 +6048,31 @@ txn sync_stage_map [true][count >= 0] {
     academyStars8 = starText(academyBest8);
     academyStars9 = starText(academyBest9);
     academyStars10 = starText(academyBest10);
-    academyUnlocked1 = academyBest0 >= unlockStars();
-    academyUnlocked2 = academyBest1 >= unlockStars();
-    academyUnlocked3 = academyBest2 >= unlockStars();
-    academyUnlocked4 = academyBest3 >= unlockStars();
-    academyUnlocked5 = academyBest4 >= unlockStars();
-    academyUnlocked6 = academyBest5 >= unlockStars();
-    academyUnlocked7 = academyBest6 >= unlockStars();
-    academyUnlocked8 = academyBest7 >= unlockStars();
-    academyUnlocked9 = academyBest8 >= unlockStars();
-    academyUnlocked10 = academyBest9 >= unlockStars();
+    academyMastered0 = academyMasteryEarned(academyBest0);
+    academyMastered1 = academyMasteryEarned(academyBest1);
+    academyMastered2 = academyMasteryEarned(academyBest2);
+    academyMastered3 = academyMasteryEarned(academyBest3);
+    academyMastered4 = academyMasteryEarned(academyBest4);
+    academyMastered5 = academyMasteryEarned(academyBest5);
+    academyMastered6 = academyMasteryEarned(academyBest6);
+    academyMastered7 = academyMasteryEarned(academyBest7);
+    academyMastered8 = academyMasteryEarned(academyBest8);
+    academyMastered9 = academyMasteryEarned(academyBest9);
+    academyMastered10 = academyMasteryEarned(academyBest10);
+    let mastered: Int = 0;
+    when academyMastered0 { mastered += 1; };
+    when academyMastered1 { mastered += 1; };
+    when academyMastered2 { mastered += 1; };
+    when academyMastered3 { mastered += 1; };
+    when academyMastered4 { mastered += 1; };
+    when academyMastered5 { mastered += 1; };
+    when academyMastered6 { mastered += 1; };
+    when academyMastered7 { mastered += 1; };
+    when academyMastered8 { mastered += 1; };
+    when academyMastered9 { mastered += 1; };
+    when academyMastered10 { mastered += 1; };
+    academyMapSummary = to_string(mastered) + " of " + to_string(assignmentCount())
+        + " chapters mastered · all chapters open";
     term;
 };
 
@@ -6093,8 +6127,9 @@ txn sync_attempt_view [true][count >= 0] {
     academy_attempts = rows;
     academyAttemptCount = rows::Length;
     academyHasAttempts = academyAttemptCount > 0;
+    academyBestSlot = stats.bestSlot;
     academyBestText = bestAttemptText(stats.bestStars);
-    academyNextRequirement = nextUnlockText(academyIndex, stats.bestStars);
+    academyNextRequirement = nextRequirementText(academyIndex, stats.bestStars);
     sync_stage_map();
     term;
 };
@@ -6165,16 +6200,6 @@ txn sync_academy_progress [true][count >= 0] {
     let preferred: String = local_get(academySelectedKey(), "");
     let chosen: Int = assignmentIndexById(preferred);
     when chosen < 0 { chosen = 0; };
-    when chosen == 1 && !academyUnlocked1 { chosen = 0; };
-    when chosen == 2 && !academyUnlocked2 { chosen = 0; };
-    when chosen == 3 && !academyUnlocked3 { chosen = 0; };
-    when chosen == 4 && !academyUnlocked4 { chosen = 0; };
-    when chosen == 5 && !academyUnlocked5 { chosen = 0; };
-    when chosen == 6 && !academyUnlocked6 { chosen = 0; };
-    when chosen == 7 && !academyUnlocked7 { chosen = 0; };
-    when chosen == 8 && !academyUnlocked8 { chosen = 0; };
-    when chosen == 9 && !academyUnlocked9 { chosen = 0; };
-    when chosen == 10 && !academyUnlocked10 { chosen = 0; };
     academyIndex = chosen;
     academyFixtureIndex = 0;
     when chosen == 10 { recovery_restore_cabinet(); };
@@ -6185,43 +6210,27 @@ txn sync_academy_progress [true][count >= 0] {
 
 txn choose_assignment(n: Int) [true][count >= 0] {
     when n >= 0 && n < assignmentCount() {
-        let unlocked: Bool = true;
-        when n == 1 { unlocked = academyUnlocked1; };
-        when n == 2 { unlocked = academyUnlocked2; };
-        when n == 3 { unlocked = academyUnlocked3; };
-        when n == 4 { unlocked = academyUnlocked4; };
-        when n == 5 { unlocked = academyUnlocked5; };
-        when n == 6 { unlocked = academyUnlocked6; };
-        when n == 7 { unlocked = academyUnlocked7; };
-        when n == 8 { unlocked = academyUnlocked8; };
-        when n == 9 { unlocked = academyUnlocked9; };
-        when n == 10 { unlocked = academyUnlocked10; };
-        when unlocked {
-            academyIndex = n;
-            academyFixtureIndex = 0;
-            when n == 4 { inventory_reset_lab(); };
-            when n == 5 {
-                ticketLab = newTicketLab();
-                ticket_price("42");
-            };
-            when n == 6 { academy_pixel_clear(); };
-            when n == 7 { arcade_reset(); };
-            when n == 8 { world_reset(); };
-            when n == 9 { crowd_reset(); };
-            when n == 10 { recovery_restore_cabinet(); };
-            let current: AcademyAssignment = assignmentAt(n);
-            tutorialPickerOpen = false;
-            tutorialChoiceTarget = "";
-            local_set(academySelectedKey(), current.id);
-            sync_academy_stage();
-            advance(0);
-            academyNotice = "";
+        academyIndex = n;
+        academyFixtureIndex = 0;
+        academyChallengeMode = false;
+        tutorialPickerOpen = false;
+        tutorialChoiceTarget = "";
+        when n == 4 { inventory_reset_lab(); };
+        when n == 5 {
+            ticketLab = newTicketLab();
+            ticket_price("42");
         };
-        when !unlocked {
-            checkOutcome = 0;
-            academyNotice = "Earn " + to_string(unlockStars())
-                + " stars in the previous job to unlock this stage.";
-        };
+        when n == 6 { academy_pixel_clear(); };
+        when n == 7 { arcade_reset(); };
+        when n == 8 { world_reset(); };
+        when n == 9 { crowd_reset(); };
+        when n == 10 { recovery_restore_cabinet(); };
+        let current: AcademyAssignment = assignmentAt(n);
+        local_set(academySelectedKey(), current.id);
+        sync_academy_stage();
+        advance(0);
+        academyNotice = "";
+        refresh_tutorial_guide();
     };
     term;
 };
@@ -6292,6 +6301,9 @@ txn check_program_academy [true][count >= 0] {
         academyAttemptExportUrl = projectExportUrl(projectText);
     };
     sync_attempt_view();
+    when academyChallengeMode && academyCurrentStars > 0 {
+        academyChallengeMode = false;
+    };
     refresh_tutorial_guide();
     term;
 };
@@ -6478,6 +6490,146 @@ txn load_program_attempt(seat: Int) [true][count >= 0] {
     term;
 };
 
+txn apply_project_snapshot(text: String) [true][count >= 0] {
+    when text::Length > 0 {
+        let decoded: Result<Project, List<Diagnostic>> = projectDecode(text, defaultProjectLimits());
+        match decoded {
+            Ok(project) => {
+                let converted: Result<Document, List<Diagnostic>> = projectToDocument(project);
+                match converted {
+                    Ok(document) => {
+                        projectModules = project.modules;
+                        projectEntryBodyId = project.entry;
+                        let rootId: String = projectRootModuleId(projectModules, projectEntryBodyId);
+                        let rootName: String = moduleNameById(projectModules, rootId, "main");
+                        documents = [documentWithEntryBody(document, projectEntryBodyId)];
+                        history = historyNew();
+                        selectedId = "";
+                        slot = 0;
+                        editing = false;
+                        inserting = false;
+                        hand = 0;
+                        dragOp = 0;
+                        dragId = "";
+                        dragRow = 0;
+                        projectModuleId = rootId;
+                        projectModuleName = rootName;
+                        set_module_name_draft(rootName);
+                        moduleNotice = "";
+                        projectProfiles = project.profiles;
+                        projectFixtures = project.fixtures;
+                        projectAssets = project.assets;
+                        layoutTypes = project.layouts;
+                        layoutUses = project.layoutUses;
+                        layoutSelectedId = "";
+                        recoveryNotice = "";
+                        reset_execution();
+                        sync_view(1);
+                        layout_sync_workspace();
+                        advance(0);
+                        queue_autosave();
+                        refresh_academy_result();
+                        sync_attempt_view();
+                    },
+                    Err(_) => { notice = "The bookmarked project could not be loaded."; },
+                };
+            },
+            Err(_) => { notice = "The bookmarked project could not be loaded."; },
+        };
+    };
+    term;
+};
+
+txn bookmark_current_work [true][count >= 0] {
+    let current: AcademyAssignment = assignmentAt(academyIndex);
+    when labAssignment(current.id) {
+        academyBookmarkNote = "Bookmarks capture programming drafts.";
+        academyNotice = "This lab keeps its own saved attempts; use the programming chapters to bookmark a project draft.";
+    };
+    when !labAssignment(current.id) {
+        let text: String = currentProjectText();
+        when text::Length == 0 || count <= 0 {
+            academyBookmarkNote = "Nothing to bookmark yet.";
+            academyNotice = "Place a block before bookmarking this program.";
+        };
+        when text::Length > 0 && count > 0 {
+            academyBookmarkReady = true;
+            academyBookmarkIndex = academyIndex;
+            academyBookmarkText = text;
+            academyBookmarkChallenge = academyChallengeMode;
+            academyBookmarkNote = "Bookmark: " + current.title;
+            local_set(preferencesKey("academy-bookmark-job"), current.id);
+            local_set(preferencesKey("academy-bookmark-program"), text);
+            local_set(preferencesKey("academy-bookmark-challenge"), match academyChallengeMode { true => "1", _ => "0" });
+            academyNotice = "Bookmarked " + current.title + ". Continue exploring or return later.";
+        };
+    };
+    term;
+};
+
+txn start_challenge(n: Int) [true][count >= 0] {
+    let current: AcademyAssignment = assignmentAt(academyIndex);
+    when count > 0 && !labAssignment(current.id) {
+        bookmark_current_work();
+    };
+    choose_assignment(n);
+    let target: AcademyAssignment = assignmentAt(n);
+    when !labAssignment(target.id) {
+        let emptyInstructions: List<Instruction> = [];
+        let command: EditCommand = Restore(RestoreCommand {
+            bodyId: documents[0].entryBodyId,
+            instructions: emptyInstructions,
+        });
+        commit_change(command, "", 0);
+    };
+    academyChallengeMode = true;
+    tutorialPickerOpen = false;
+    tutorialChoiceTarget = "";
+    refresh_tutorial_guide();
+    sync_view(0);
+    academyNotice = "Challenge started. Solve the goal directly; guided steps are hidden.";
+    term;
+};
+
+txn practice_from_challenge [true][count >= 0] {
+    when academyChallengeMode {
+        bookmark_current_work();
+        let currentIndex: Int = academyIndex;
+        academyChallengeMode = false;
+        choose_assignment(currentIndex);
+        academyNotice = "Practise in guided mode. Return to bookmark restores your challenge.";
+    };
+    term;
+};
+
+txn resume_best_attempt() [true][count >= 0] {
+    when academyBestSlot > 0 { load_attempt(academyBestSlot); };
+    term;
+};
+
+txn return_to_bookmark [true][count >= 0] {
+    when !academyBookmarkReady {
+        academyNotice = "No bookmarked work is available yet.";
+    };
+    when academyBookmarkReady {
+        let targetIndex: Int = academyBookmarkIndex;
+        let text: String = academyBookmarkText;
+        let wasChallenge: Bool = academyBookmarkChallenge;
+        academyChallengeMode = false;
+        choose_assignment(targetIndex);
+        when text::Length > 0 && !labAssignment(assignmentAt(targetIndex).id) {
+            apply_project_snapshot(text);
+        };
+        academyChallengeMode = wasChallenge;
+        tutorialPickerOpen = false;
+        tutorialChoiceTarget = "";
+        refresh_tutorial_guide();
+        sync_view(0);
+        academyNotice = "Returned to bookmarked work: " + assignmentAt(targetIndex).title + ".";
+    };
+    term;
+};
+
 txn return_to_academy [true][count >= 0] {
     when mode == 1 {
         open_lab(0);
@@ -6596,6 +6748,16 @@ txn boot_project [true][count >= 0] {
         projectEntryBodyId = documents[0].entryBodyId;
         set_module_name_draft("main");
         sync_view(0);
+    };
+    let bookmarkJob: String = local_get(preferencesKey("academy-bookmark-job"), "");
+    let bookmarkIndex: Int = assignmentIndexById(bookmarkJob);
+    let bookmarkProgram: String = local_get(preferencesKey("academy-bookmark-program"), "");
+    when bookmarkIndex >= 0 && bookmarkProgram::Length > 0 {
+        academyBookmarkReady = true;
+        academyBookmarkIndex = bookmarkIndex;
+        academyBookmarkText = bookmarkProgram;
+        academyBookmarkChallenge = local_get(preferencesKey("academy-bookmark-challenge"), "") == "1";
+        academyBookmarkNote = "Bookmark: " + assignmentAt(bookmarkIndex).title;
     };
     sync_academy_progress();
     term;
@@ -7969,6 +8131,11 @@ hold true { reside; };
 </select>
 </label>
 </div>
+<div id="academyChallengeBanner" class="challengeBanner" b-show="mode == 0 && academyChallengeMode" role="status">
+<strong>Challenge</strong>
+<span>Solve the goal directly. Guided steps are hidden.</span>
+<button id="returnChallengeBookmark" type="button" b-show="academyBookmarkReady" b-on:click="return_to_bookmark">Return to bookmark</button>
+</div>
 <p class="academyHint" b-show="academyIndex > 3" b-text="academyHint"></p>
 <div class="academyLinks">
 <details id="fieldManual" class="academyDisclosure" b-show="academyIndex <= 3">
@@ -7988,21 +8155,29 @@ hold true { reside; };
 </div>
 </details>
 <details id="academyJobsDisclosure" class="academyDisclosure academyJobs">
-<summary>Jobs</summary>
+<summary>Chapter map</summary>
+<p id="academyMapSummary" class="academyMapNote" b-text="academyMapSummary"></p>
+<div class="academyMapTools">
+<button id="bookmarkAcademy" type="button" b-on:click="bookmark_current_work">Bookmark current work</button>
+<button id="returnAcademyBookmark" type="button" b-show="academyBookmarkReady" b-on:click="return_to_bookmark">Return to bookmark</button>
+<button id="resumeBestAttempt" type="button" b-show="academyBestSlot > 0" b-on:click="resume_best_attempt">Resume best attempt</button>
+<small id="academyBookmarkNote" b-text="academyBookmarkNote"></small>
+</div>
 <nav class="academyStages" aria-label="Academy stages">
-<button id="stage0" type="button" b-on:click="choose_assignment(0)" b-class="{ 'chosen': academyIndex == 0 }"><span class="stageNo">01</span><span class="stageCopy"><b>MOV</b><small b-text="academyStars0"></small></span></button>
-<button id="stage1" type="button" b-on:click="choose_assignment(1)" b-class="{ 'chosen': academyIndex == 1, 'locked': academyUnlocked1 == false }"><span class="stageNo">02</span><span class="stageCopy"><b>Double</b><small b-text="academyStars1"></small></span></button>
-<button id="stage2" type="button" b-on:click="choose_assignment(2)" b-class="{ 'chosen': academyIndex == 2, 'locked': academyUnlocked2 == false }"><span class="stageNo">03</span><span class="stageCopy"><b>Calculator</b><small b-text="academyStars2"></small></span></button>
-<button id="stage3" type="button" b-on:click="choose_assignment(3)" b-class="{ 'chosen': academyIndex == 3, 'locked': academyUnlocked3 == false }"><span class="stageNo">04</span><span class="stageCopy"><b>Guess</b><small b-text="academyStars3"></small></span></button>
-<button id="stage4" type="button" b-on:click="choose_assignment(4)" b-class="{ 'chosen': academyIndex == 4, 'locked': academyUnlocked4 == false }"><span class="stageNo">05</span><span class="stageCopy"><b>Inventory</b><small b-text="academyStars4"></small></span></button>
-<button id="stage5" type="button" b-on:click="choose_assignment(5)" b-class="{ 'chosen': academyIndex == 5, 'locked': academyUnlocked5 == false }"><span class="stageNo">06</span><span class="stageCopy"><b>Tickets</b><small b-text="academyStars5"></small></span></button>
-<button id="stage6" type="button" b-on:click="choose_assignment(6)" b-class="{ 'chosen': academyIndex == 6, 'locked': academyUnlocked6 == false }"><span class="stageNo">07</span><span class="stageCopy"><b>Pixels</b><small b-text="academyStars6"></small></span></button>
-<button id="stage7" type="button" b-on:click="choose_assignment(7)" b-class="{ 'chosen': academyIndex == 7, 'locked': academyUnlocked7 == false }"><span class="stageNo">08</span><span class="stageCopy"><b>Arcade</b><small b-text="academyStars7"></small></span></button>
-<button id="stage8" type="button" b-on:click="choose_assignment(8)" b-class="{ 'chosen': academyIndex == 8, 'locked': academyUnlocked8 == false }"><span class="stageNo">09</span><span class="stageCopy"><b>World</b><small b-text="academyStars8"></small></span></button>
-<button id="stage9" type="button" b-on:click="choose_assignment(9)" b-class="{ 'chosen': academyIndex == 9, 'locked': academyUnlocked9 == false }"><span class="stageNo">10</span><span class="stageCopy"><b>Crowds</b><small b-text="academyStars9"></small></span></button>
-<button id="stage10" type="button" b-on:click="choose_assignment(10)" b-class="{ 'chosen': academyIndex == 10, 'locked': academyUnlocked10 == false }"><span class="stageNo">11</span><span class="stageCopy"><b>Saves</b><small b-text="academyStars10"></small></span></button>
+<div class="academyMapCell"><button id="stage0" type="button" b-on:click="choose_assignment(0)" b-class="{ 'chosen': academyIndex == 0, 'mastered': academyMastered0 }"><span class="stageNo">01</span><span class="stageCopy"><b>MOV</b><small b-text="academyStars0"></small></span><span class="stageMastery" b-show="academyMastered0">✓</span></button><button id="challenge0" type="button" class="challengeBtn" b-on:click="start_challenge(0)">Challenge</button></div>
+<div class="academyMapCell"><button id="stage1" type="button" b-on:click="choose_assignment(1)" b-class="{ 'chosen': academyIndex == 1, 'mastered': academyMastered1 }"><span class="stageNo">02</span><span class="stageCopy"><b>Double</b><small b-text="academyStars1"></small></span><span class="stageMastery" b-show="academyMastered1">✓</span></button><button id="challenge1" type="button" class="challengeBtn" b-on:click="start_challenge(1)">Challenge</button></div>
+<div class="academyMapCell"><button id="stage2" type="button" b-on:click="choose_assignment(2)" b-class="{ 'chosen': academyIndex == 2, 'mastered': academyMastered2 }"><span class="stageNo">03</span><span class="stageCopy"><b>Calculator</b><small b-text="academyStars2"></small></span><span class="stageMastery" b-show="academyMastered2">✓</span></button><button id="challenge2" type="button" class="challengeBtn" b-on:click="start_challenge(2)">Challenge</button></div>
+<div class="academyMapCell"><button id="stage3" type="button" b-on:click="choose_assignment(3)" b-class="{ 'chosen': academyIndex == 3, 'mastered': academyMastered3 }"><span class="stageNo">04</span><span class="stageCopy"><b>Guess</b><small b-text="academyStars3"></small></span><span class="stageMastery" b-show="academyMastered3">✓</span></button><button id="challenge3" type="button" class="challengeBtn" b-on:click="start_challenge(3)">Challenge</button></div>
+<div class="academyMapCell"><button id="stage4" type="button" b-on:click="choose_assignment(4)" b-class="{ 'chosen': academyIndex == 4, 'mastered': academyMastered4 }"><span class="stageNo">05</span><span class="stageCopy"><b>Inventory</b><small b-text="academyStars4"></small></span><span class="stageMastery" b-show="academyMastered4">✓</span></button><button id="challenge4" type="button" class="challengeBtn" b-on:click="start_challenge(4)">Challenge</button></div>
+<div class="academyMapCell"><button id="stage5" type="button" b-on:click="choose_assignment(5)" b-class="{ 'chosen': academyIndex == 5, 'mastered': academyMastered5 }"><span class="stageNo">06</span><span class="stageCopy"><b>Tickets</b><small b-text="academyStars5"></small></span><span class="stageMastery" b-show="academyMastered5">✓</span></button><button id="challenge5" type="button" class="challengeBtn" b-on:click="start_challenge(5)">Challenge</button></div>
+<div class="academyMapCell"><button id="stage6" type="button" b-on:click="choose_assignment(6)" b-class="{ 'chosen': academyIndex == 6, 'mastered': academyMastered6 }"><span class="stageNo">07</span><span class="stageCopy"><b>Pixels</b><small b-text="academyStars6"></small></span><span class="stageMastery" b-show="academyMastered6">✓</span></button><button id="challenge6" type="button" class="challengeBtn" b-on:click="start_challenge(6)">Challenge</button></div>
+<div class="academyMapCell"><button id="stage7" type="button" b-on:click="choose_assignment(7)" b-class="{ 'chosen': academyIndex == 7, 'mastered': academyMastered7 }"><span class="stageNo">08</span><span class="stageCopy"><b>Arcade</b><small b-text="academyStars7"></small></span><span class="stageMastery" b-show="academyMastered7">✓</span></button><button id="challenge7" type="button" class="challengeBtn" b-on:click="start_challenge(7)">Challenge</button></div>
+<div class="academyMapCell"><button id="stage8" type="button" b-on:click="choose_assignment(8)" b-class="{ 'chosen': academyIndex == 8, 'mastered': academyMastered8 }"><span class="stageNo">09</span><span class="stageCopy"><b>World</b><small b-text="academyStars8"></small></span><span class="stageMastery" b-show="academyMastered8">✓</span></button><button id="challenge8" type="button" class="challengeBtn" b-on:click="start_challenge(8)">Challenge</button></div>
+<div class="academyMapCell"><button id="stage9" type="button" b-on:click="choose_assignment(9)" b-class="{ 'chosen': academyIndex == 9, 'mastered': academyMastered9 }"><span class="stageNo">10</span><span class="stageCopy"><b>Crowds</b><small b-text="academyStars9"></small></span><span class="stageMastery" b-show="academyMastered9">✓</span></button><button id="challenge9" type="button" class="challengeBtn" b-on:click="start_challenge(9)">Challenge</button></div>
+<div class="academyMapCell"><button id="stage10" type="button" b-on:click="choose_assignment(10)" b-class="{ 'chosen': academyIndex == 10, 'mastered': academyMastered10 }"><span class="stageNo">11</span><span class="stageCopy"><b>Saves</b><small b-text="academyStars10"></small></span><span class="stageMastery" b-show="academyMastered10">✓</span></button><button id="challenge10" type="button" class="challengeBtn" b-on:click="start_challenge(10)">Challenge</button></div>
 </nav>
 </details>
+<button id="returnBookmarkInline" type="button" b-show="mode == 0 && academyBookmarkReady" b-on:click="return_to_bookmark">Return to bookmark</button>
 </div>
 </div>
 </section>
@@ -8265,6 +8440,9 @@ hold true { reside; };
 <p role="status" id="practiceMessage" b-text="practiceMessage" b-class="{ 'passed': practicePassed }"></p>
 <button id="continuePractice" b-class="{ 'tutorialTarget': tutorialTargetCode == 5 }" type="button" b-show="practicePassed" b-on:click="continue_practice">Continue →</button>
 </div>
+<div class="practiceActions" b-show="mode == 0 && academyChallengeMode && checkOutcome == 1">
+<button id="practiceFromChallenge" type="button" b-on:click="practice_from_challenge">Practise this boundary</button>
+</div>
 <section class="override" b-show="mode == 1" b-class="{ 'debug-open': debugPanelVisible }">
 <div class="overrideHint" b-show="showRegisterExtras">Target cells toggle ADD-self overrides.</div>
 <div class="debugBar" id="debugBar" aria-label="Debug controls">
@@ -8465,11 +8643,11 @@ hold true { reside; };
 </div>
 <div class="academyActions">
 <button id="checkAcademy" b-show="academyIndex > 3" type="button" b-on:click="check_academy">Check &amp; save attempt</button>
-<button id="nextPractice" b-class="{ 'tutorialTarget': tutorialNextTarget == 0 }" b-show="academyIndex == 0 && academyUnlocked1" b-on:click="open_practice(1)">Next · Two registers</button>
-<a href="#assignmentTitle" id="nextDouble"  b-show="academyIndex == 0 && academyUnlocked1" b-on:click="choose_assignment(1)">Skip to Double</a>
-<a href="#assignmentTitle" id="nextCalc" b-class="{ 'tutorialTarget': tutorialNextTarget == 1 }" b-show="academyIndex == 1 && academyUnlocked2" b-on:click="choose_assignment(2)">Next · Calculator</a>
-<a href="#assignmentTitle" id="nextGuess" b-class="{ 'tutorialTarget': tutorialNextTarget == 2 }" b-show="academyIndex == 2 && academyUnlocked3" b-on:click="choose_assignment(3)">Next · Guess</a>
-<a href="#assignmentTitle" id="nextInventory" b-class="{ 'tutorialTarget': tutorialNextTarget == 3 }" b-show="academyIndex == 3 && academyUnlocked4" b-on:click="choose_assignment(4)">Next · Inventory</a>
+<button id="nextPractice" b-class="{ 'tutorialTarget': tutorialNextTarget == 0 }" b-show="academyIndex == 0 && academyMastered0" b-on:click="open_practice(1)">Next · Two registers</button>
+<a href="#assignmentTitle" id="nextDouble"  b-show="academyIndex == 0 && academyMastered0" b-on:click="choose_assignment(1)">Skip to Double</a>
+<a href="#assignmentTitle" id="nextCalc" b-class="{ 'tutorialTarget': tutorialNextTarget == 1 }" b-show="academyIndex == 1 && academyMastered1" b-on:click="choose_assignment(2)">Next · Calculator</a>
+<a href="#assignmentTitle" id="nextGuess" b-class="{ 'tutorialTarget': tutorialNextTarget == 2 }" b-show="academyIndex == 2 && academyMastered2" b-on:click="choose_assignment(3)">Next · Guess</a>
+<a href="#assignmentTitle" id="nextInventory" b-class="{ 'tutorialTarget': tutorialNextTarget == 3 }" b-show="academyIndex == 3 && academyMastered3" b-on:click="choose_assignment(4)">Next · Inventory</a>
 <button id="openDeveloper" type="button" b-on:click="open_lab(1)">Open in Developer</button>
 </div>
 <details id="academyAttemptsDisclosure" class="academyDisclosure attempts" b-show="academyHasAttempts">
@@ -8877,9 +9055,21 @@ i{display:inline-block;width:7px;height:7px;margin:0 8px 1px 0;background:var(--
 .academyStages{position:static;left:auto;transform:none;background:transparent;border:0;padding:0;display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
 .academyContent{min-width:0}
 .academyStages button{justify-content:flex-start;text-align:left;min-height:44px;padding:6px 8px;background:var(--sheet);border:1px solid var(--rule);color:var(--ink);gap:6px}
+.academyMapNote{margin:4px 0 0;font:11px/1.35 var(--mono);color:var(--soft-ink)}
+.academyMapTools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin:7px 0}
+.academyMapTools button,.academyLinks>button{min-height:34px;padding:5px 8px;font:11px system-ui;background:var(--sheet);border:1px solid var(--rule);border-radius:5px;color:var(--ink)}
+.academyMapTools small{font:10px/1.3 var(--mono);color:var(--soft-ink);flex:1 1 100%}
+.academyMapCell{display:grid;gap:3px;min-width:0}
+.academyMapCell>button{width:100%}
 .academyStages button.chosen{background:var(--sheet);border-color:var(--signal)}
-.academyStages button.locked{opacity:.48}
-.academyStages button.locked .stageCopy b::after{content:" · locked";font-weight:400;color:var(--soft-ink)}
+.academyStages button.mastered{border-color:var(--signal);box-shadow:inset 3px 0 var(--signal)}
+.stageMastery{font:700 12px var(--mono);color:var(--signal);margin-left:auto}
+.academyStages .challengeBtn{min-height:26px;padding:2px 5px;font:600 9px/1.2 var(--mono);color:var(--soft-ink);background:var(--paper);justify-content:center}
+.academyStages .challengeBtn:hover{background:var(--wash);color:var(--ink)}
+.challengeBanner{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:7px 0 9px;padding:7px 9px;border:1px solid var(--note);border-radius:6px;background:var(--note-wash);color:var(--note);font:12px/1.35 system-ui}
+.challengeBanner strong{font:800 10px var(--mono);letter-spacing:.06em;text-transform:uppercase}
+.challengeBanner span{flex:1 1 13rem}
+.challengeBanner button{min-height:34px;padding:4px 8px;border:1px solid var(--note);border-radius:4px;background:var(--sheet);color:var(--ink);font:11px system-ui}
 .stageNo{font:700 11px var(--mono);color:var(--mint)}
 .stageCopy{display:grid;gap:1px;line-height:1.15}
 .stageCopy b{font:700 13px system-ui;color:var(--ink)}
@@ -9835,8 +10025,7 @@ main .themePicker select,.workbench select,.workbench input{
 .workbench :is(.attemptBtn.best,.fixtureBtn.chosen,.academyStages button.chosen,header nav button.chosen){
     border-color:var(--mark);background:var(--wash);color:var(--mark);
 }
-.workbench .academyStages button.locked{opacity:1;border-style:dashed}
-.workbench .academyStages button.locked .stageCopy b::after{color:var(--soft-ink)}
+.workbench .academyStages button.mastered{border-color:var(--signal);background:var(--signal-wash)}
 .workbench :is(.fixtureBtn,.academyStages button,.inventoryControls button,.inventoryOps button){padding-inline:8px}
 .workbench :is(#checkAcademy,#run,#continuePractice){
     background:var(--mark);color:var(--marked);border-color:var(--mark);

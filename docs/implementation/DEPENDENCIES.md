@@ -70,7 +70,7 @@ Allowed states are queued, active, review, blocked and done. Transition from que
 | LEARN-003 | I | LEARN-001 | done | [Grade observable effects](packages/academy-core.md#learn-003) |
 | LEARN-004 | I | LEARN-001 UI-001 | done | [Make the next gesture discoverable](packages/academy-core.md#learn-004) |
 | LEARN-005 | I | LEARN-002 LEARN-003 LEARN-004 | done | [Connect the machine to Run](packages/academy-core.md#learn-005) |
-| LEARN-006 | I | LEARN-005 | queued | [Open entry and demonstrated mastery](packages/academy-core.md#learn-006) |
+| LEARN-006 | I | LEARN-005 | done | [Open entry and demonstrated mastery](packages/academy-core.md#learn-006) |
 | START-001 | I | LEARN-006 | queued | [MOV writes and copies](packages/academy-core.md#start-001) |
 | START-002 | I | START-001 | queued | [Count, reset, combine and double](packages/academy-core.md#start-002) |
 | START-003 | I | START-002 REG-001 | queued | [Subtraction, scratch space and swap](packages/academy-core.md#start-003) |

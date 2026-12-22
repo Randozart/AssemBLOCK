@@ -1497,3 +1497,12 @@ Checks — Focused grade/store/guide tests, app build, browser smoke and queue/f
 Evidence — portable label `learn-005-run-feedback`; logs remain outside the checkout.
 Blockers — none.
 Next — run final validation and continue LEARN-006.
+
+## LEARN-006 · done · 2026-12-22T10:06:59+01:00 · codex
+
+Baseline and plan — `ff78c2f`; plan: [learn-006-open-chapters](../plans/2026-12-22-092511-learn-006-open-chapters.md).
+Scope — Open every Academy chapter directly, separate mastery badges from navigation, add per-chapter challenge mode, guided practice after a miss, persisted bookmarks/returns, and Resume best attempt.
+Checks — Type-check, format check and expanded browser smoke pass. Full repository gates run on the frozen tree.
+Evidence — portable label `learn-006-open-chapters`; logs remain outside the checkout.
+Blockers — none.
+Next — run final validation and continue START-001.

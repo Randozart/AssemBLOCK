@@ -166,6 +166,11 @@ defn academyVersion() -> Int { term ACADEMY_VERSION; };
 defn academyFixtureVersion() -> Int { term ACADEMY_FIXTURE_VERSION; };
 defn assignmentCount() -> Int { term ACADEMY_ASSIGNMENT_COUNT; };
 defn unlockStars() -> Int { term UNLOCK_STARS; };
+
+// Mastery is a derived description of evidence. It never gates navigation.
+defn academyMasteryEarned(stars: Int) -> Bool {
+    term stars >= UNLOCK_STARS;
+};
 defn maxAttempts() -> Int { term MAX_ATTEMPTS; };
 
 defn emptyAssignment() -> AcademyAssignment {

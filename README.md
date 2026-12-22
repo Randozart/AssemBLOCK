@@ -66,9 +66,9 @@ The three practice steps are optional and unscored. They use the normal
 project autosave, so changing a block changes the working program. Practice
 position lasts for this session. After reload, choose MOV and **Next · Two
 registers** to restart practice, or reopen a saved attempt to recover an earlier
-solution. Existing stage IDs, stars and unlocks still apply.
+solution. Existing stage IDs, stars and attempts are preserved; chapters now open directly.
 
-**Jobs** and **Saved attempts** open on demand.
+**Chapter map** and **Saved attempts** open on demand. Every chapter is open from the start. Stars record demonstrated mastery rather than permission to enter. The map can bookmark your current program and return to it after exploring another chapter. A **Challenge** starts the class without guided cues; after a failed boundary, **Practise this boundary** keeps your challenge bookmarked while guided practice opens, and **Return to bookmark** restores the original program.
 See the [workbench design plan](docs/plans/2026-12-20-170836-academy-workbench-themes.md)
 for the theme rationale and usability checks.
 
@@ -88,9 +88,9 @@ Academy uses the same typed `Document`, editor commands, source emitter and exec
 | 10 | Crowd project: reopen the route | Hit the blocked-route breakpoint and watch the guest position after repair | board both guests within capacity and replay arrival order |
 | 11 | Save project: recover the park | Build a path and download a world checkpoint | damage the latest generation, then recover and compare replay state |
 
-Every check shows the current stars and best score. The first star requires every correctness fixture to pass; the second and third require correctness plus the job's remaining criteria. The first failing fixture shows its input, expected effect and actual effect. Two stars unlock the next stage, so a perfect score is not required to proceed and older jobs remain worth revisiting.
+Every check shows the current stars and best score. The first star requires every correctness fixture to pass; the second and third require correctness plus the job's remaining criteria. The first failing fixture shows its input, expected effect and actual effect. Two stars record mastery. Navigation never depends on stars, so a perfect score is not required to explore later chapters and older jobs remain worth revisiting.
 
-The selected fixture drives Academy's live Step/Run inputs and flags. At most eight credited attempts per assignment/version are stored under separate `assemblock:v1:academy:<id>:v<version>:attempt:<slot>` keys. Program assignments store canonical project snapshots and re-evaluate them on listing/load; Inventory stores its compact 1–3 star result because its artifact is a lab operation. Imported projects and fake progress keys cannot award stars or unlock stages; only Academy Run, returning from Developer or a lab check records a credited attempt. For scored jobs, returning from Developer re-runs the evaluator on the shared program. Practice runs give feedback without recording stars. Labs without a program track retain their own check button. Developer tools remain unrestricted and zero-initialised for its own word calculator.
+The selected fixture drives Academy's live Step/Run inputs and flags. At most eight saved attempts per assignment/version occupy either legacy keys or versioned `assemblock:v2:academy:<id>:v<version>:attempt:<slot>` envelopes. Program assignments store canonical project snapshots and re-evaluate them from their own payload; legacy lab proofs remain readable through their domain scorers. Imported projects, Developer visits, fake progress keys and skipped chapters cannot award stars or mastery; only Academy Run, returning from Developer or a lab check records a credited attempt. For scored jobs, returning from Developer re-runs the evaluator on the shared program. Guided practice gives feedback without recording stars. Developer tools remain unrestricted and zero-initialised for its own word calculator.
 
 ### Number guessing (ACA-002)
 
