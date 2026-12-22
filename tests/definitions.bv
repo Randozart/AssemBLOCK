@@ -46,6 +46,19 @@ defn addIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
     };
 };
 
+defn workshopIns(
+    id: String,
+    kind: Int,
+    dst: Int,
+    lhs: Int,
+    rhs: Int
+) -> Instruction {
+    term Instruction {
+        id: id, kind: kind, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
 defn labelIns(id: String, name: String) -> Instruction {
     term Instruction {
         id: id, kind: 11, dst: 0, lhs: 0, rhs: 0, literal: 0,
@@ -332,4 +345,60 @@ test extraction_parameterization_maps_distinct_operands_in_order {
     expect body.instructions[1].dst == templateRegisterPlaceholder(0);
     expect body.instructions[1].lhs == templateRegisterPlaceholder(0);
     expect body.instructions[1].rhs == templateRegisterPlaceholder(0);
+};
+
+test parameterized_workshop_arithmetic_expands_three_registers {
+    let params: List<Parameter> = [];
+    params <- Parameter { name: "x", typeName: "reg" };
+    params <- Parameter { name: "y", typeName: "reg" };
+    params <- Parameter { name: "z", typeName: "reg" };
+    let template: List<Instruction> = [];
+    template <- workshopIns(
+        "7", 24, templateRegisterPlaceholder(0),
+        templateRegisterPlaceholder(1), templateRegisterPlaceholder(2)
+    );
+    template <- workshopIns(
+        "8", 25, templateRegisterPlaceholder(2),
+        templateRegisterPlaceholder(0), templateRegisterPlaceholder(1)
+    );
+    template <- workshopIns(
+        "9", 26, templateRegisterPlaceholder(1),
+        templateRegisterPlaceholder(0), templateRegisterPlaceholder(2)
+    );
+    let bodies: List<Body> = [];
+    bodies <- Body {
+        id: "6", kind: "inline", name: "Workshop", instructions: template,
+    };
+    let definitions: List<Definition> = [];
+    definitions <- defWithParameters("5", "Workshop", "6", params);
+    let firstArgs: List<Int> = [];
+    firstArgs <- registerArgument(0);
+    firstArgs <- registerArgument(1);
+    firstArgs <- registerArgument(2);
+    let secondArgs: List<Int> = [];
+    secondArgs <- registerArgument(2);
+    secondArgs <- registerArgument(0);
+    secondArgs <- registerArgument(1);
+    let entry: List<Instruction> = [];
+    entry <- callInstructionFor("3", "5", firstArgs);
+    entry <- callInstructionFor("4", "5", secondArgs);
+    let program: Document = doc(entry, bodies, definitions);
+    let expanded: Result<ExpansionResult, List<Diagnostic>> = expandDocument(program);
+    let result: ExpansionResult = match expanded {
+        Ok(value) => value,
+        Err(_) => ExpansionResult { operations: [], labels: [] },
+    };
+    expect result.operations::Length == 8;
+    let firstMul: ExpandedOperation = operationById(result, "7", "3:7");
+    let firstDiv: ExpandedOperation = operationById(result, "8", "3:8");
+    let firstMod: ExpandedOperation = operationById(result, "9", "3:9");
+    expect firstMul.instruction.kind == 24 && firstMul.instruction.dst == 0
+        && firstMul.instruction.lhs == 1 && firstMul.instruction.rhs == 2;
+    expect firstDiv.instruction.kind == 25 && firstDiv.instruction.dst == 2
+        && firstDiv.instruction.lhs == 0 && firstDiv.instruction.rhs == 1;
+    expect firstMod.instruction.kind == 26 && firstMod.instruction.dst == 1
+        && firstMod.instruction.lhs == 0 && firstMod.instruction.rhs == 2;
+    let secondMul: ExpandedOperation = operationById(result, "7", "4:7");
+    expect secondMul.instruction.kind == 24 && secondMul.instruction.dst == 2
+        && secondMul.instruction.lhs == 0 && secondMul.instruction.rhs == 1;
 };

@@ -55,6 +55,27 @@ defn addIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
      };
 };
 
+defn mulIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+         id: id, kind: 24, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+         overrideMask: 0, symbol: "", authored: "",
+     };
+};
+
+defn divIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+         id: id, kind: 25, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+         overrideMask: 0, symbol: "", authored: "",
+     };
+};
+
+defn modIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+         id: id, kind: 26, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+         overrideMask: 0, symbol: "", authored: "",
+     };
+};
+
 defn labelIns(id: String, name: String) -> Instruction {
     term Instruction {
         id: id, kind: 11, dst: 0, lhs: 0, rhs: 0, literal: 0,
@@ -520,4 +541,84 @@ test third_register_executes_tracks_and_resets {
     expect resetSession.r1 == 2;
     expect resetSession.r2 == 3;
     expect resetSession.lastWrite == 0 - 1;
+};
+
+test workshop_arithmetic_executes_across_registers_and_widths {
+    let multiply: List<Instruction> = [];
+    multiply <- movIns("2", 0, 12);
+    multiply <- movIns("3", 1, 9);
+    multiply <- mulIns("4", 2, 0, 1);
+    let product: RunResult = run(
+        prepare(entryDocument(multiply), runtimeFixture(8, 1), starterLimits()), 0, 10
+    );
+    expect product.stop == "halted";
+    expect product.session.r0 == 12;
+    expect product.session.r1 == 9;
+    expect product.session.r2 == 108;
+    expect product.session.lastWrite == 2;
+    expect product.session.stepsExecuted == 3;
+
+    let groups: List<Instruction> = [];
+    groups <- movIns("2", 0, 13);
+    groups <- movIns("3", 1, 4);
+    groups <- divIns("4", 2, 0, 1);
+    groups <- modIns("5", 0, 0, 1);
+    let divided: RunResult = run(
+        prepare(entryDocument(groups), runtimeFixture(32, 1), starterLimits()), 0, 10
+    );
+    expect divided.stop == "halted";
+    expect divided.session.r0 == 1;
+    expect divided.session.r1 == 4;
+    expect divided.session.r2 == 3;
+
+    let signedItems: List<Instruction> = [];
+    signedItems <- divIns("2", 2, 0, 1);
+    signedItems <- modIns("3", 0, 0, 1);
+    let signedInput: Fixture = Fixture {
+        r0: 0 - 7, r1: 3, r2: 0, width: 32, signedness: 1,
+    };
+    let signedRun: RunResult = run(
+        prepare(entryDocument(signedItems), signedInput, starterLimits()), 0, 10
+    );
+    expect signedRun.stop == "halted";
+    expect signedRun.session.r0 == 0 - 1;
+    expect signedRun.session.r2 == 0 - 2;
+
+    let unsignedItems: List<Instruction> = [];
+    unsignedItems <- divIns("2", 2, 0, 1);
+    let unsignedInput: Fixture = Fixture {
+        r0: 255, r1: 10, r2: 0, width: 8, signedness: 0,
+    };
+    let unsignedRun: RunResult = run(
+        prepare(entryDocument(unsignedItems), unsignedInput, starterLimits()), 0, 10
+    );
+    expect unsignedRun.stop == "halted";
+    expect unsignedRun.session.r2 == 25;
+};
+
+test workshop_arithmetic_faults_reach_the_session {
+    let divisorZero: List<Instruction> = [];
+    divisorZero <- divIns("2", 2, 0, 1);
+    let input: Fixture = Fixture {
+        r0: 12, r1: 0, r2: 99, width: 32, signedness: 1,
+    };
+    let faulted: RunResult = run(
+        prepare(entryDocument(divisorZero), input, starterLimits()), 0, 10
+    );
+    expect faulted.stop == "fault";
+    expect faulted.session.error == "divide-by-zero";
+    expect faulted.session.r2 == 99;
+    expect faulted.session.stepsExecuted == 0;
+
+    let tooSmall: List<Instruction> = [];
+    tooSmall <- divIns("2", 2, 0, 1);
+    let signedInput: Fixture = Fixture {
+        r0: 0 - 128, r1: 0 - 1, r2: 7, width: 8, signedness: 1,
+    };
+    let overflow: RunResult = run(
+        prepare(entryDocument(tooSmall), signedInput, starterLimits()), 0, 10
+    );
+    expect overflow.stop == "fault";
+    expect overflow.session.error == "division-overflow";
+    expect overflow.session.r2 == 7;
 };

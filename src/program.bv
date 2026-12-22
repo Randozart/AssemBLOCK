@@ -189,6 +189,13 @@ defn decodeSlot(entrySlot: LegacySlot, id: String, callTarget: String) -> Instru
     let literalValue: Int = 0;
     let mask: Int = 0;
     let target: String = "";
+    let wideKind: Int = encoded / 50000000;
+    when wideKind >= 24 && wideKind <= 26 {
+        kind = wideKind;
+        dst = (encoded % 50000000) / 10000;
+        lhs = (encoded % 10000) / 100;
+        rhs = encoded % 100;
+    };
     when kind == 1 {
         dst = encoded / 10 % 10;
         literalValue = encoded / 100;
@@ -336,6 +343,10 @@ defn encodeInstruction(instruction: Instruction) -> Int {
             + instruction.overrideMask * 10000;
     };
     when instruction.kind == 10 { term 10; };
+    when instruction.kind >= 24 && instruction.kind <= 26 {
+        term instruction.kind * 50000000 + instruction.dst * 10000
+            + instruction.lhs * 100 + instruction.rhs;
+    };
     when instruction.kind >= 11 { term instruction.kind; };
     term instruction.kind + instruction.dst * 10 + instruction.lhs * 100 + instruction.rhs * 1000;
 };

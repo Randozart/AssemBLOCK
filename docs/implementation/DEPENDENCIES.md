@@ -74,8 +74,8 @@ Allowed states are queued, active, review, blocked and done. Transition from que
 | START-001 | I | LEARN-006 | done | [MOV writes and copies](packages/academy-core.md#start-001) |
 | START-002 | I | START-001 | done | [Count, reset, combine and double](packages/academy-core.md#start-002) |
 | START-003 | I | START-002 REG-001 | done | [Subtraction, scratch space and swap](packages/academy-core.md#start-003) |
-| START-004 | I | START-003 | queued | [Opening pilot and cutover](packages/academy-core.md#start-004) |
-| BITS-001 | I | START-003 ISA-002 | queued | [Exact arithmetic workshop](packages/academy-machine.md#bits-001) |
+| START-004 | I | START-003 | review | [Opening pilot and cutover](packages/academy-core.md#start-004) |
+| BITS-001 | I | START-003 ISA-002 | done | [Exact arithmetic workshop](packages/academy-machine.md#bits-001) |
 | BITS-002 | I | START-003 | queued | [Represent one value three ways](packages/academy-machine.md#bits-002) |
 | BITS-003 | I | BITS-002 | queued | [Shift, mask and pack](packages/academy-machine.md#bits-003) |
 | BITS-004 | I | BITS-001 BITS-003 | queued | [Finite width and Calculator](packages/academy-machine.md#bits-004) |

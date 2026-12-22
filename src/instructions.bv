@@ -102,6 +102,25 @@ defn catalogueProvenance() -> String {
     term "core-001-legacy+briev-bad-isa-2026-09-21+briev-b68306ffa";
 };
 
+// Bounded arithmetic-workshop domain. The beginner fixtures use nonnegative
+// riders and prices below the signed range at 8 bits, with a positive car
+// capacity. These accessors keep tests and future teaching views on one domain.
+defn workshopMaxRiders() -> Int {
+    term 12;
+};
+
+defn workshopMaxTicketPrice() -> Int {
+    term 9;
+};
+
+defn workshopMaxProduct() -> Int {
+    term 108;
+};
+
+defn workshopCarCapacity() -> Int {
+    term 4;
+};
+
 defn baseCatalogue() -> List<OpSpec> {
     let p: String = catalogueProvenance();
     let ops: List<OpSpec> = [];
@@ -138,6 +157,24 @@ defn baseCatalogue() -> List<OpSpec> {
     ops <- OpSpec {
         key: "xor", kind: 6, mnemonic: "xor", aarch64: "eor", riscv64: "xor",
         category: "bitwise", search: "xor eor toggle bitwise", arity: 3,
+        usesLiteral: false, readsLhs: true, readsRhs: true, writesDst: true,
+        profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
+    };
+    ops <- OpSpec {
+        key: "mul", kind: 24, mnemonic: "mul", aarch64: "mul", riscv64: "mul",
+        category: "arithmetic", search: "mul multiply product repeated groups", arity: 3,
+        usesLiteral: false, readsLhs: true, readsRhs: true, writesDst: true,
+        profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
+    };
+    ops <- OpSpec {
+        key: "div", kind: 25, mnemonic: "div", aarch64: "sdiv", riscv64: "div",
+        category: "arithmetic", search: "div divide quotient whole groups cars", arity: 3,
+        usesLiteral: false, readsLhs: true, readsRhs: true, writesDst: true,
+        profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
+    };
+    ops <- OpSpec {
+        key: "mod", kind: 26, mnemonic: "mod", aarch64: "sdiv", riscv64: "rem",
+        category: "arithmetic", search: "mod modulo remainder leftovers", arity: 3,
         usesLiteral: false, readsLhs: true, readsRhs: true, writesDst: true,
         profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
     };
@@ -320,7 +357,8 @@ defn keyForKind(kind: Int) -> String {
         6 => "xor", 7 => "sexth", 8 => "add.double", 9 => "mov.reg",
         10 => "call.defined", 11 => "label", 12 => "jmp", 13 => "jz",
         14 => "jnz", 15 => "jlt", 16 => "jle", 17 => "jgt", 18 => "jge",
-        19 => "jlo", 20 => "jls", 21 => "jhi", 22 => "jhs", _ => "unknown",
+        19 => "jlo", 20 => "jls", 21 => "jhi", 22 => "jhs",
+        24 => "mul", 25 => "div", 26 => "mod", _ => "unknown",
     };
 };
 
@@ -423,9 +461,38 @@ defn roleForKind(kind: Int, dst: Int, lhs: Int, rhs: Int, id: Int) -> String {
 };
 
 defn overrideMask(op: Int) -> Int {
+    when isWideArithmeticOp(op) { term 0; };
     let opSpec: OpSpec = lookupByKind(op % 10, 0);
     when opSpec.key == "add.double" { term op / 10000; };
     term 0;
+};
+
+// Kinds 24–26 use the same high-coded operand layout as control flow because
+// the legacy low-digit encoding only has room for kinds 1–9. The base is well
+// inside the signed 32-bit Int range (26 * 50,000,000 = 1.3B).
+defn wideArithmeticKind(op: Int) -> Int {
+    term op / 50000000;
+};
+
+defn isWideArithmeticOp(op: Int) -> Bool {
+    term op >= 24 * 50000000 && op < 27 * 50000000;
+};
+
+defn wideArithmeticDestination(op: Int) -> Int {
+    term (op % 50000000) / 10000;
+};
+
+defn wideArithmeticLhs(op: Int) -> Int {
+    term (op % 10000) / 100;
+};
+
+defn wideArithmeticRhs(op: Int) -> Int {
+    term op % 100;
+};
+
+defn encodedDestination(op: Int) -> Int {
+    when isWideArithmeticOp(op) { term wideArithmeticDestination(op); };
+    term op / 10 % 10;
 };
 
 defn executeSpec(opSpec: OpSpec, fallback: Int, lhs: Int, rhs: Int, literal: Int) -> Int {
@@ -434,6 +501,15 @@ defn executeSpec(opSpec: OpSpec, fallback: Int, lhs: Int, rhs: Int, literal: Int
     when opSpec.key == "add" { term lhs + rhs; };
     when opSpec.key == "add.double" { term lhs + lhs; };
     when opSpec.key == "sub" { term lhs - rhs; };
+    when opSpec.key == "mul" { term lhs * rhs; };
+    when opSpec.key == "div" {
+        when rhs == 0 { term fallback; };
+        term lhs / rhs;
+    };
+    when opSpec.key == "mod" {
+        when rhs == 0 { term fallback; };
+        term lhs % rhs;
+    };
     when opSpec.key == "and" { term lhs & rhs; };
     when opSpec.key == "or" { term lhs | rhs; };
     when opSpec.key == "xor" { term lhs ^ rhs; };
@@ -454,6 +530,16 @@ defn registerValueAt(r0: Int, r1: Int, r2: Int, register: Int) -> Int {
 
 defn executeEncodedRegs(op: Int, r0: Int, r1: Int, r2: Int) -> Int {
     when op == 0 || op == 10 { term r0; };
+    when isWideArithmeticOp(op) {
+        let opSpec: OpSpec = lookupByKind(wideArithmeticKind(op), 0);
+        let lhs: Int = registerValueAt(r0, r1, r2, wideArithmeticLhs(op));
+        let rhs: Int = registerValueAt(r0, r1, r2, wideArithmeticRhs(op));
+        let evaluated: EvalResult = evaluateNormalizedMode(
+            opSpec.key, 32, 1, EvalInputs { a: lhs, b: rhs, shift: 0 }
+        );
+        when !evaluated.ok { term r0; };
+        term evaluated.bits;
+    };
     let opSpec: OpSpec = lookupByKind(op % 10, 0);
     let lhs: Int = registerValueAt(r0, r1, r2, op / 100 % 10);
     let rhs: Int = registerValueAt(r0, r1, r2, op / 1000 % 10);
@@ -637,12 +723,13 @@ defn isKnownEvalOp(op: String) -> Bool {
         || op == "and" || op == "or" || op == "xor" || op == "sexth"
         || op == "add.double" || op == "add.double.aarch64"
         || op == "add.double.riscv64" || op == "shl" || op == "shr"
-        || op == "sar" { term true; };
+        || op == "sar" || op == "mul" || op == "div" || op == "mod" { term true; };
     term false;
 };
 
 defn needsSecondOperand(op: String) -> Bool {
-    when op == "add" || op == "sub" || op == "and" || op == "or" || op == "xor" {
+    when op == "add" || op == "sub" || op == "and" || op == "or" || op == "xor"
+        || op == "mul" || op == "div" || op == "mod" {
         term true;
     };
     term false;
@@ -669,11 +756,32 @@ defn operandFault(value: Int, width: Int, signedness: Int) -> String {
     term "unsupported-width";
 };
 
+defn signedMinimum(width: Int) -> Int {
+    when width == 8 { term 0 - 128; };
+    when width == 16 { term 0 - 32768; };
+    when width == 32 { term 0 - 2147483648; };
+    term 0;
+};
+
+defn unsignedValue(value: Int, width: Int) -> Int {
+    when width == 8 { term value & 255; };
+    when width == 16 { term value & 65535; };
+    term value;
+};
+
 // Internal evaluator: inputs are canonical register bit patterns from the
 // selected width. No input-domain re-validation is performed here because a
-// register can hold any bit pattern, including the unsigned high half.
-defn evaluateNormalized(op: String, width: Int, inputs: EvalInputs) -> EvalResult {
+// register can hold any bit pattern, including the unsigned high half. The
+// mode parameter is needed by signed division/remainder: unsigned 8/16 values
+// above the signed midpoint cannot be interpreted as signed sdiv operands.
+defn evaluateNormalizedMode(
+    op: String,
+    width: Int,
+    signedness: Int,
+    inputs: EvalInputs
+) -> EvalResult {
     when !isKnownEvalOp(op) { term evalFault("unknown-operation"); };
+    when signedness != 0 && signedness != 1 { term evalFault("invalid-signedness"); };
     let a: Int = canonicalBits(inputs.a, width);
     let b: Int = canonicalBits(inputs.b, width);
     let result: Int = 0;
@@ -718,6 +826,29 @@ defn evaluateNormalized(op: String, width: Int, inputs: EvalInputs) -> EvalResul
     when op == "and" { result = canonicalBits(a & b, width); };
     when op == "or" { result = canonicalBits(a | b, width); };
     when op == "xor" { result = canonicalBits(a ^ b, width); };
+    when op == "mul" { result = canonicalBits(a * b, width); };
+    when op == "div" || op == "mod" {
+        when b == 0 { term evalFault("divide-by-zero"); };
+        when signedness == 0 {
+            when width == 32 { term evalFault("unsupported-signedness"); };
+            let unsignedA: Int = unsignedValue(a, width);
+            let unsignedB: Int = unsignedValue(b, width);
+            when unsignedB == 0 { term evalFault("divide-by-zero"); };
+            when op == "div" {
+                result = canonicalBits(unsignedA / unsignedB, width);
+            };
+            when op == "mod" {
+                result = canonicalBits(unsignedA % unsignedB, width);
+            };
+        };
+        when signedness == 1 {
+            when a == signedMinimum(width) && b == 0 - 1 {
+                term evalFault("division-overflow");
+            };
+            when op == "div" { result = canonicalBits(a / b, width); };
+            when op == "mod" { result = canonicalBits(a % b, width); };
+        };
+    };
 
     when op == "sexth" {
         when width < 16 { term evalFault("unsupported-operation-for-width"); };
@@ -769,6 +900,10 @@ defn evaluateNormalized(op: String, width: Int, inputs: EvalInputs) -> EvalResul
     };
 };
 
+defn evaluateNormalized(op: String, width: Int, inputs: EvalInputs) -> EvalResult {
+    term evaluateNormalizedMode(op, width, 1, inputs);
+};
+
 // Public calculator contract. `signedness` 0 means unsigned, 1 means signed:
 // it defines the accepted input domain; the result reports both signed and
 // unsigned interpretations plus bit-exact binary/hex strings.
@@ -788,7 +923,9 @@ defn evaluate(op: String, width: Int, signedness: Int, inputs: EvalInputs) -> Ev
 
     let a: Int = canonicalBits(inputs.a, width);
     let b: Int = canonicalBits(inputs.b, width);
-    term evaluateNormalized(op, width, EvalInputs { a: a, b: b, shift: inputs.shift });
+    term evaluateNormalizedMode(
+        op, width, signedness, EvalInputs { a: a, b: b, shift: inputs.shift }
+    );
 };
 
 // Execution-facing wrapper: registers are already canonical width patterns.
@@ -802,6 +939,23 @@ defn evaluateEncodedRegs(
     signedness: Int
 ) -> EvalResult {
     when op == 0 || op == 10 { term evalFault("not-an-arithmetic-step"); };
+    when isWideArithmeticOp(op) {
+        let kind: Int = wideArithmeticKind(op);
+        let opSpec: OpSpec = lookupByKind(kind, 0);
+        when !opSpec.known { term evalFault("unknown-operation"); };
+        let dstRegister: Int = wideArithmeticDestination(op);
+        let lhsRegister: Int = wideArithmeticLhs(op);
+        let rhsRegister: Int = wideArithmeticRhs(op);
+        when dstRegister < 0 || dstRegister > 2 || lhsRegister < 0 || lhsRegister > 2
+            || rhsRegister < 0 || rhsRegister > 2 {
+            term evalFault("bad-register-class");
+        };
+        let lhs: Int = registerValueAt(r0, r1, r2, lhsRegister);
+        let rhs: Int = registerValueAt(r0, r1, r2, rhsRegister);
+        term evaluateNormalizedMode(
+            opSpec.key, width, signedness, EvalInputs { a: lhs, b: rhs, shift: 0 }
+        );
+    };
     let opSpec: OpSpec = lookupByKind(op % 10, 0);
     let key: String = opSpec.key;
     let dstRegister: Int = op / 10 % 10;
@@ -861,6 +1015,17 @@ defn renderListing(opSpec: OpSpec, args: OpArgs) -> String {
         when args.profile == 1 && args.overrideMask >= 2 { term "lsl " + dst + ", " + lhs + ", #1"; };
         when args.profile == 2 && args.overrideMask % 2 == 1 { term "slli " + dst + ", " + lhs + ", 1"; };
     };
+    when opSpec.key == "mod" {
+        when args.profile == 1 {
+            when args.dst == args.lhs || args.dst == args.rhs {
+                term "; AArch64 mod requires a destination distinct from both sources";
+            };
+            term "sdiv " + dst + ", " + lhs + ", " + rhs
+                + "\nmsub " + dst + ", " + dst + ", " + rhs + ", " + lhs;
+        };
+        when args.profile == 2 { term "rem " + dst + ", " + lhs + ", " + rhs; };
+        term "mod " + dst + ", " + lhs + ", " + rhs;
+    };
     when opSpec.key == "mov.reg" {
         term targetMnemonic(opSpec, args.profile) + " " + dst + ", " + lhs;
     };
@@ -869,6 +1034,19 @@ defn renderListing(opSpec: OpSpec, args: OpArgs) -> String {
 
 defn listingEncoded(op: Int, target: Int) -> String {
     when op == 0 { term ""; };
+    when isWideArithmeticOp(op) {
+        let opSpec: OpSpec = lookupByKind(wideArithmeticKind(op), target);
+        let args: OpArgs = OpArgs {
+            dst: wideArithmeticDestination(op),
+            lhs: wideArithmeticLhs(op),
+            rhs: wideArithmeticRhs(op),
+            literal: 0,
+            overrideMask: 0,
+            supplied: opSpec.arity,
+            profile: target,
+        };
+        term renderListing(opSpec, args);
+    };
     let opSpec: OpSpec = lookupByKind(op % 10, target);
     let args: OpArgs = OpArgs {
         dst: op / 10 % 10, lhs: op / 100 % 10, rhs: op / 1000 % 10,
@@ -881,6 +1059,7 @@ defn listingEncoded(op: Int, target: Int) -> String {
 defn emitEncoded(op: Int, name: String) -> String {
     when op == 10 { term "    " + name + "\n"; };
     when op == 0 { term ""; };
+    when isWideArithmeticOp(op) { term "    " + listingEncoded(op, 0) + "\n"; };
     let line: String = listingEncoded(op, 0);
     let opSpec: OpSpec = lookupByKind(op % 10, 0);
     when opSpec.key == "add.double" {

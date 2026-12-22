@@ -3,6 +3,7 @@
 // half-open UTF-8 byte spans, including grouped target alternatives, and
 // requested target profiles are emitted as typed alternatives with their own
 // spans. Unresolved calls reject the emission instead of silently falling back.
+import { contains } from "std/string";
 import {
     Body,
     Definition,
@@ -222,7 +223,8 @@ defn templateInstructionLine(
         term "sexth " + templateRegisterName(owner, instruction.dst)
             + ", " + templateRegisterName(owner, instruction.lhs);
     };
-    when instruction.kind >= 2 && instruction.kind <= 6 || instruction.kind == 8 {
+    when instruction.kind >= 2 && instruction.kind <= 6 || instruction.kind == 8
+        || (instruction.kind >= 24 && instruction.kind <= 26) {
         let opSpec: OpSpec = lookupByKind(instruction.kind, 0);
         term opSpec.mnemonic + " " + templateRegisterName(owner, instruction.dst)
             + ", " + templateRegisterName(owner, instruction.lhs)
@@ -611,7 +613,8 @@ defn abiRoutineFragment(
                 piece = indentBlock(line);
                 kind = "branch";
             };
-            when instruction.kind < 11 {
+            when instruction.kind < 11
+                || (instruction.kind >= 24 && instruction.kind <= 26) {
                 piece = indentBlock(line);
             };
             spans <- SourceSpan {
@@ -756,7 +759,8 @@ defn expandedOperationsFragment(
                 piece = indentBlock(line);
                 kind = "branch";
             };
-            when instruction.kind < 11 {
+            when instruction.kind < 11
+                || (instruction.kind >= 24 && instruction.kind <= 26) {
                 piece = indentBlock(line);
             };
             when piece::Length > 0 {
@@ -984,7 +988,8 @@ defn buildProfileSource(
                 text = indentBlock(line);
                 kind = "branch";
             };
-            when operation.instruction.kind < 11 {
+            when operation.instruction.kind < 11
+                || (operation.instruction.kind >= 24 && operation.instruction.kind <= 26) {
                 text = indentBlock(line);
             };
             spans <- SourceSpan {
@@ -1172,6 +1177,31 @@ defn emit(document: Document, profiles: List<String>) -> EmitResult {
         };
         when profile != "aarch64" && profile != "riscv64" {
             errors <- emitError("unsupported-profile", "The requested target profile is not supported.", profile);
+        };
+    };
+    // A remainder might alias only after definition substitution or ABI lane
+    // remapping. The listing sentinel makes that explicit instead of emitting
+    // a silently wrong two-instruction sequence.
+    let remainderRejected: Bool = false;
+    foreach profile in profileSources {
+        when profile.profile == "aarch64"
+            && contains(profile.source, "; AArch64 mod requires a destination distinct from both sources") {
+            remainderRejected = true;
+        };
+    };
+    when remainderRejected {
+        errors <- emitError(
+            "unqualified-remainder-alias",
+            "AArch64 remainder emission needs a destination distinct from both source registers; use a distinct destination or emit only the portable target.",
+            "aarch64"
+        );
+        let noProfileSources: List<ProfileSource> = [];
+        term EmitResult {
+            source: noSource,
+            byteLength: 0,
+            spans: noSpans,
+            profiles: noProfileSources,
+            diagnostics: errors,
         };
     };
     term EmitResult {

@@ -76,6 +76,16 @@ The next three opening routes keep the same real editor and add the third logica
 
 The picker, live register strip, trace, project serialization and source emission all expose r2. Portable output uses `r2`, AArch64 lowers it to `x2` and RV64 to `a2`. Definition parameter placeholders use the explicit 10–12 sentinel range so a concrete r2 operand can never be mistaken for parameter zero.
 
+## Worked jobs for BITS-001
+
+Three further opening routes introduce exact arithmetic without turning the workshop into a calculator dump.
+
+- `workshop.price@1` multiplies a changing rider count (0–12) by a ticket price (0–9), preserves r1 and checks the largest declared product 108 plus a free price and zero riders.
+- `workshop.cars@1` divides riders by a positive 3- or 4-seat capacity, keeping only complete cars in r0 and the capacity in r1. Zero riders and exact multiples are included; no fixture divides by zero.
+- `workshop.leftovers@1` writes the remainder to r2 so both inputs survive. Exact multiples produce zero leftovers; other fixtures expose one, two and three leftovers. The AArch64 lowering demonstrates why a non-aliasing destination matters.
+
+Each new instruction unlocks when the workshop stage needs it: MUL first, DIV next, MOD last. Earlier tools remain available. MUL and DIV are direct target instructions; AArch64 MOD is SDIV plus MSUB and a destination aliasing either source is rejected with `unqualified-remainder-alias` rather than emitting incorrect code.
+
 ## Migration and rollback
 
 At the baseline there are eleven version-1 jobs, eight attempt seats and mixed payloads. Storage keys use `assemblock:v1:academy:<id>:v<version>:attempt:<seat>`. Read the existing helper for selection preferences. Freeze actual browser fixtures before migration. Never put Academy metadata in exported portable projects.

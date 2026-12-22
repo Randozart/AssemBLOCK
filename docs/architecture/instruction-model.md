@@ -140,6 +140,39 @@ hot path at the same allocation profile as before FLOW-001; `catalogue()` still
 returns the complete reviewed list for inspection and tests.
 
 
+## Exact arithmetic workshop (BITS-001, 2026-12-22)
+
+`src/instructions.bv` adds `mul` (kind 24), `div` (kind 25) and `mod` (kind 26)
+as three-register operations on portable, AArch64 and RV64 profiles. They use a
+shared high-coded integer representation — `kind * 50_000_000 + dst * 10_000 +
+lhs * 100 + rhs` — so the legacy one-to-nine digit encodings stay frozen. The
+same layout is accepted by the typed decoder, definitions, ABI destination
+tracking and project exchange.
+
+Evaluation and execution share `evaluateNormalizedMode`:
+
+- MUL stores the low selected-width product (wrapping through `canonicalBits`).
+- DIV returns a truncating-to-zero signed quotient; MOD returns a remainder
+  with the dividend’s sign. Signed `MIN / -1` faults with `division-overflow`
+  for both operations, and any zero divisor faults with `divide-by-zero`.
+- With unsigned mode at 8 or 16 bits, DIV and MOD interpret the raw register
+  bits as unsigned before dividing. Signedness 32 unsigned remains unsupported.
+- Zero and negative describe the stored result. Carry and overflow remain
+  explicitly undefined, matching moves, bitwise operations and shifts.
+
+Portable emission spells `mul`, `div` and `mod`. AArch64 emits `mul`, `sdiv`
+and `sdiv` + `msub`; the remainder sequence needs a destination distinct from
+both sources, so `emit` rejects an aliased direct or substituted remainder with
+`unqualified-remainder-alias` instead of publishing incorrect code. RV64 emits
+`mul`, `div` and `rem`. AArch64 supports ordinary aliasing for MUL and DIV.
+
+For definitions, the same three-register operand substitution applies to kinds
+24–26. ABI signatures count a destination in r2 and track the resulting
+clobbers. The bounded beginner domain is 0–12 riders, 0–9 credits, a largest
+declared product of 108, and positive four-seat or three-seat capacities;
+fixtures exclude division by zero.
+
+
 ## Memory forms (MEM-006, 2026-12-19)
 
 `src/instructions.bv` adds a separate memory-form catalogue so the existing

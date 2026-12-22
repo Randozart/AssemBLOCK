@@ -480,7 +480,7 @@ test rejects_bad_references_and_malformed_operands {
     expect errorCodeProject(payloadResult) == "invalid-operand-tag";
     expect errorPathProject(payloadResult) == "$.modules[0].bodies[0].instructions[0].args[0]";
 
-    let unknownOp: String = replace(shipmentJson(), "\"op\":\"mov\"", "\"op\":\"mul\"");
+    let unknownOp: String = replace(shipmentJson(), "\"op\":\"mov\"", "\"op\":\"fma\"");
     let opResult: Result<Project, List<Diagnostic>> = decode(unknownOp, defaultProjectLimits());
     expect is_err(opResult);
     expect errorCodeProject(opResult) == "unknown-operation";
@@ -939,4 +939,91 @@ test three_register_solution_round_trips_saves_and_emits_the_same_swap {
     expect reloadedRun.session.r0 == originalRun.session.r0;
     expect reloadedRun.session.r1 == originalRun.session.r1;
     expect reloadedRun.session.r2 == originalRun.session.r2;
+};
+
+defn workshopArithmeticDocument() -> Document {
+    let instructions: List<Instruction> = [];
+    instructions <- Instruction {
+        id: "3", kind: 1, dst: 0, lhs: 0, rhs: 0, literal: 12,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+    instructions <- Instruction {
+        id: "4", kind: 1, dst: 1, lhs: 0, rhs: 0, literal: 4,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+    instructions <- Instruction {
+        id: "5", kind: 24, dst: 2, lhs: 0, rhs: 1, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+    instructions <- Instruction {
+        id: "6", kind: 25, dst: 0, lhs: 2, rhs: 1, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+    instructions <- Instruction {
+        id: "7", kind: 26, dst: 0, lhs: 2, rhs: 1, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "1", kind: "entry", name: "shipment", instructions: instructions };
+    let definitions: List<Definition> = [];
+    term Document {
+        revision: 1, nextId: 20, entryBodyId: "1",
+        bodies: bodies, definitions: definitions,
+    };
+};
+
+test arithmetic_workshop_round_trips_saves_and_emits_all_targets {
+    let document: Document = workshopArithmeticDocument();
+    let profiles: List<String> = [];
+    profiles <- "aarch64";
+    profiles <- "riscv64";
+    let before: EmitResult = emit(document, profiles);
+    expect before.diagnostics::Length == 0;
+    expect contains(before.source, "    mul r2, r0, r1\n    div r0, r2, r1\n    mod r0, r2, r1");
+    expect contains(before.profiles[0].source, "    mul x2, x0, x1\n    sdiv x0, x2, x1\n    sdiv x0, x2, x1\n    msub x0, x0, x1, x2");
+    expect contains(before.profiles[1].source, "    mul a2, a0, a1\n    div a0, a2, a1\n    rem a0, a2, a1");
+
+    let project: Project = unwrap(documentToProject(document, "19", "main", [], [], []));
+    let encoded: String = unwrap(encode(project));
+    expect contains(encoded, "\"op\":\"mul\"");
+    expect contains(encoded, "\"op\":\"div\"");
+    expect contains(encoded, "\"op\":\"mod\"");
+    let decoded: Project = unwrap(decode(encoded, defaultProjectLimits()));
+    let reloaded: Document = unwrap(projectToDocument(decoded));
+    expect reloaded.bodies[0].instructions::Length == 5;
+    expect reloaded.bodies[0].instructions[2].kind == 24;
+    expect reloaded.bodies[0].instructions[3].kind == 25;
+    expect reloaded.bodies[0].instructions[4].kind == 26;
+    expect reloaded.bodies[0].instructions[2].dst == 2;
+    expect reloaded.bodies[0].instructions[2].lhs == 0;
+    expect reloaded.bodies[0].instructions[2].rhs == 1;
+    let after: EmitResult = emit(reloaded, profiles);
+    expect after.diagnostics::Length == 0;
+    expect after.source == before.source;
+    expect after.profiles[0].source == before.profiles[0].source;
+    expect after.profiles[1].source == before.profiles[1].source;
+
+    let input: Fixture = Fixture {
+        r0: 0, r1: 0, r2: 0, width: 32, signedness: 1,
+    };
+    let originalRun: RunResult = run(prepare(document, input, starterLimits()), 1, 20);
+    let reloadedRun: RunResult = run(prepare(reloaded, input, starterLimits()), 1, 20);
+    expect originalRun.stop == "halted";
+    expect reloadedRun.stop == "halted";
+    expect originalRun.session.r0 == 0;
+    expect originalRun.session.r1 == 4;
+    expect originalRun.session.r2 == 48;
+    expect reloadedRun.session.r0 == originalRun.session.r0;
+    expect reloadedRun.session.r1 == originalRun.session.r1;
+    expect reloadedRun.session.r2 == originalRun.session.r2;
+
+    let badRegister: String = replace(
+        shipmentJson(),
+        "{\"id\":\"3\",\"op\":\"mov\",\"args\":[{\"reg\":\"r0\"},{\"imm\":\"6\"}],\"overrides\":{}}",
+        "{\"id\":\"3\",\"op\":\"mul\",\"args\":[{\"reg\":\"r3\"},{\"reg\":\"r0\"},{\"reg\":\"r1\"}],\"overrides\":{}}"
+    );
+    let badResult: Result<Project, List<Diagnostic>> = decode(badRegister, defaultProjectLimits());
+    expect is_err(badResult);
+    expect errorCodeProject(badResult) == "invalid-register";
+    expect errorPathProject(badResult) == "$.modules[0].bodies[0].instructions[0].args[0].reg";
 };

@@ -48,6 +48,27 @@ defn subIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
     };
 };
 
+defn mulIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: 24, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
+defn divIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: 25, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
+defn modIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: 26, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
 defn labelIns(id: String, name: String) -> Instruction {
     term Instruction {
         id: id, kind: 11, dst: 0, lhs: 0, rhs: 0, literal: 0,
@@ -343,4 +364,51 @@ test subtraction_scratch_and_swap_report_named_register_failures {
     expect lostOriginal.stars == 0;
     expect lostOriginal.firstFailureCase == "three and eight";
     expect lostOriginal.firstFailureCode == "receipt-mismatch";
+};
+
+test arithmetic_workshop_grade_reports_product_quotient_and_remainder_cases {
+    let product: AcademyGrade = academyGradeAttempt(
+        currentJobKey("workshop.price"), academyFixtureVersion(),
+        one(mulIns("2", 0, 0, 1))
+    );
+    expect product.supported && product.valid;
+    expect product.stars == 3;
+    expect product.fixtureTotal == 5;
+    expect product.cases[3].name == "largest declared product";
+    expect product.cases[3].r0After == 108;
+    expect product.cases[3].outputMatches;
+
+    let cars: AcademyGrade = academyGradeAttempt(
+        currentJobKey("workshop.cars"), academyFixtureVersion(),
+        one(divIns("2", 0, 0, 1))
+    );
+    expect cars.supported && cars.valid;
+    expect cars.stars == 3;
+    expect cars.fixtureTotal == 6;
+    expect cars.cases[1].name == "one exact car";
+    expect cars.cases[4].name == "thirteen riders in fours";
+    expect cars.cases[4].r0After == 3;
+    expect cars.cases[4].outputMatches;
+
+    let leftovers: AcademyGrade = academyGradeAttempt(
+        currentJobKey("workshop.leftovers"), academyFixtureVersion(),
+        one(modIns("2", 2, 0, 1))
+    );
+    expect leftovers.supported && leftovers.valid;
+    expect leftovers.stars == 3;
+    expect leftovers.fixtureTotal == 5;
+    expect leftovers.cases[1].name == "exact multiple";
+    expect leftovers.cases[1].r2After == 0;
+    expect leftovers.cases[2].name == "one leftover";
+    expect leftovers.cases[2].r2After == 1;
+    expect leftovers.cases[2].expectedR2 == 1;
+    expect leftovers.cases[2].goalMatches;
+    expect leftovers.cases[2].preserved;
+
+    let wrongDestination: AcademyGrade = academyGradeAttempt(
+        currentJobKey("workshop.leftovers"), academyFixtureVersion(),
+        one(modIns("2", 0, 0, 1))
+    );
+    expect wrongDestination.stars == 0;
+    expect wrongDestination.firstFailureCode == "r2-mismatch";
 };

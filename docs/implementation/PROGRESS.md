@@ -1536,3 +1536,18 @@ Compiler-boundary note — A direct inline array literal returned from `startSwa
 Evidence — focused command outputs and final bundled build `build/index.html`; no remote deployment.
 Blockers — none.
 Next — START-004.
+
+## START-004 · review · 2026-12-22T16:00:18+01:00 · codex
+
+Baseline and plan — `c1af9d2`; plan [start-004-opening-pilot](../plans/2026-12-22-160000-start-004-opening-pilot.md).
+Scope — The opening curriculum now reaches eleven jobs through subtraction, r2 backup and swap. The default entry remains the archived legacy campaign and all opening chapters stay directly open; no cutover was performed without participant evidence.
+Pilot protocol — With the field manual closed, observe a newcomer repairing the broken counter on touch and desktop; ask for a prediction before changing the input, then vary context to test preservation of a second value. Separately test direct chapter entry for an experienced learner and a returning v1 learner with preserved attempts. Record anonymous observations, interventions, counterexamples and retest outcomes. Automated smoke cannot establish comprehension.
+Blocker — No participant sessions or consented anonymous observations are available yet, so the four required observations and parity review remain pending. Default start is intentionally unchanged.
+Next — Resume this pilot when participant evidence is available; independent BITS-001 engine work proceeds meanwhile.
+
+## BITS-001 · done · 2026-12-22T16:40:00+01:00 · codex
+
+Baseline and plan — `c1af9d2`; plan [bits-001-arithmetic-workshop](../plans/2026-12-22-160010-bits-001-arithmetic-workshop.md).
+Scope — Add `mul`, `div` and `mod` as catalogue kinds 24–26 with a shared high-coded 3-register encoding, fixed-width evaluation (wrapping MUL, truncating signed DIV/MOD, unsigned 8/16 raw-bit division, divide-by-zero and signed MIN÷−1 faults), ordered execution and fault preservation, definition substitution, ABI destination/clobber tracking, v1 project round-trip, portable/AArch64/RV64 emission and explicit AArch64 remainder alias rejection. Append workshop jobs 22–24 (`workshop.price`, `workshop.cars`, `workshop.leftovers`) with bounded fixtures, one-operation-at-a-time picker availability, guide/map/field-manual integration and a remainder trace into r2. Preserve all legacy encodings and existing attempts; do not expose divide-by-zero in beginner fixtures.
+Checks — `tests/instructions.bv` 12/12, `tests/execution.bv` 12/12, `tests/emit.bv` 9/9, `tests/project.bv` 17/17, `tests/definitions.bv` 7/7, `tests/abi.bv` 12/12, `tests/academy.bv` 25/25, `tests/academy-grade.bv` 11/11, `tests/academy-guide.bv` 7/7, `tests/academy-store.bv` 5/5 (25 routes, 200 legacy migrations); `make build` produced `build/index.html`; full Chromium + AArch64/RV64 smoke passed including all three workshop jobs, picker gating, r2 trace, MUL/DIV/MOD portable lowering, direct target assembly/QEMU runs and existing 38 legacy QEMU runs; `make format-check`, `praetor validate --warn`, queue check and `git diff --check` pass.
+Next — BITS-002: represent one value three ways.

@@ -222,6 +222,57 @@ function verifyFiveInstructionTargets() {
     console.log('Passed five-instruction AArch64/RV64 target checks');
 }
 
+function checkDirectTarget(source, arch, expected) {
+    const harness = arch === 'aarch64'
+        ? `mov x0, #0
+mov x1, #0
+bl shipment
+ldr x2, =${expected}
+cmp x0, x2
+cset x0, ne
+mov x8, #93
+svc #0`
+        : `li a0, 0
+li a1, 0
+call shipment
+li a2, ${expected}
+xor a0, a0, a2
+snez a0, a0
+li a7, 93
+ecall`;
+    const prefix = arch + '-linux-gnu-';
+    const options = { cwd: 'build', stdio: 'pipe', timeout: 10000 };
+    writeFileSync('build/' + arch + '-direct.s', source);
+    writeFileSync('build/' + arch + '-direct-entry.s', '.global _start\n_start:\n' + harness + '\n');
+    const abi = arch === 'riscv64' ? ['-mabi=lp64'] : [];
+    execFileSync(prefix + 'as', [...abi, '-o', arch + '-direct.o', arch + '-direct.s'], options);
+    execFileSync(prefix + 'as', [...abi, '-o', arch + '-direct-entry.o', arch + '-direct-entry.s'], options);
+    execFileSync(prefix + 'ld', [arch + '-direct-entry.o', arch + '-direct.o', '-o', arch + '-direct-test'], options);
+    const run = spawnSync('qemu-' + arch, ['./' + arch + '-direct-test'], options);
+    assert.equal(run.status, 0, String(run.error || run.stderr));
+}
+
+function verifyArithmeticTargets() {
+    const source = 'section .text\nglobal shipment\nshipment:\n    mov r0, 13\n    mov r1, 4\n    mod r2, r0, r1\n    mov r0, r2\n    mul r0, r0, r1\n    div r0, r0, r1\n    ret';
+    const expectedArm = '.section .text\n.global shipment\nshipment:\n    ldr x0, =13\n    ldr x1, =4\n    sdiv x2, x0, x1\n    msub x2, x2, x1, x0\n    mov x0, x2\n    mul x0, x0, x1\n    sdiv x0, x0, x1\n    ret\n';
+    const expectedRv = '.section .text\n.global shipment\nshipment:\n    li a0, 13\n    li a1, 4\n    rem a2, a0, a1\n    mv a0, a2\n    mul a0, a0, a1\n    div a0, a0, a1\n    ret\n';
+    for (const arch of ['aarch64', 'riscv64']) {
+        checkTarget(source, arch, 1);
+        checkDirectTarget(arch === 'aarch64' ? expectedArm : expectedRv, arch, 1);
+        const generated = readFileSync('build/' + arch + '.s', 'utf8');
+        if (arch === 'aarch64') {
+            assert.match(generated, /mul x0, x0, x1/);
+            assert.match(generated, /sdiv x0, x0, x1/);
+            assert.match(generated, /sdiv x[0-9]+, x0, x1[\s\S]*msub x2, x[0-9]+, x1, x0/);
+        } else {
+            assert.match(generated, /mul a0, a0, a1/);
+            assert.match(generated, /div a0, a0, a1/);
+            assert.match(generated, /rem a2, a0, a1/);
+        }
+    }
+    console.log('Passed MUL, DIV and MOD target runs on AArch64 and RV64');
+}
+
 async function exercise(page) {
     const click = id => page.click('#' + id);
     const expectValue = async n => {
@@ -3522,7 +3573,7 @@ async function academyCampaign(page) {
     assert.equal(await page.locator('#academyJobsDisclosure').evaluate(el => el.open), false);
     assert.equal(await page.locator('#academyAttemptsDisclosure').evaluate(el => el.open), false);
     assert.equal(await page.locator('.academyStages .locked').count(), 0);
-    assert.match(await page.locator('#academyMapSummary').textContent(), /0 of 22 lessons mastered.*all chapters open/);
+    assert.match(await page.locator('#academyMapSummary').textContent(), /0 of 25 lessons mastered.*all chapters open/);
 
     // Expanded Jobs must remain in normal flow at every supported width.
     await openDisclosure('academyJobsDisclosure');
@@ -3596,7 +3647,7 @@ async function academyCampaign(page) {
     await page.waitForFunction(() => document.querySelector('#stage0')?.classList.contains('mastered'), undefined, { timeout: 15000 });
     assert.equal(await page.locator('.attemptBtn').count(), 2);
     assert.equal(await text('#stage0 .stageCopy small'), '★★★');
-    assert.match(await page.locator('#academyMapSummary').textContent(), /1 of 22 lessons mastered/);
+    assert.match(await page.locator('#academyMapSummary').textContent(), /1 of 25 lessons mastered/);
     assert.equal(await page.locator('.criteria li.met').count(), 3);
 
     // Reload keeps the credited attempt and unlock. Capture this project as a later import probe.
@@ -4808,7 +4859,7 @@ async function academyChallengeBookmark(page) {
     await freshPage(page);
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await openDisclosure('academyJobsDisclosure');
-    assert.match(await text('#academyMapSummary'), /0 of 22 lessons mastered.*all chapters open/);
+    assert.match(await text('#academyMapSummary'), /0 of 25 lessons mastered.*all chapters open/);
     await page.locator('#challenge1').tap();
     await waitTitle('Double r0');
     assert(await page.isVisible('#academyChallengeBanner'));
@@ -4938,7 +4989,7 @@ async function academyOpeningMov(page) {
     await freshPage(page);
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await openDisclosure('academyJobsDisclosure');
-    assert.match(await text('#academyMapSummary'), /0 of 22 lessons mastered.*all chapters open/);
+    assert.match(await text('#academyMapSummary'), /0 of 25 lessons mastered.*all chapters open/);
 
     // Copy lesson: only MOV and MOV copy are offered, and copy reads a register.
     await page.click('#stage13');
@@ -5031,7 +5082,7 @@ async function academyOpeningMov(page) {
         undefined,
         { timeout: 15000 }
     );
-    assert.match(await text('#academyMapSummary'), /2 of 22 lessons mastered/);
+    assert.match(await text('#academyMapSummary'), /2 of 25 lessons mastered/);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     console.log('Passed opening MOV write/copy lessons, changed-input receipts, rejection examples and mastery');
 }
@@ -5072,7 +5123,7 @@ async function academyOpeningArithmetic(page) {
     await freshPage(page);
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await openDisclosure('academyJobsDisclosure');
-    assert.match(await text('#academyMapSummary'), /0 of 22 lessons mastered.*all chapters open/);
+    assert.match(await text('#academyMapSummary'), /0 of 25 lessons mastered.*all chapters open/);
 
     // The broken counter starter is supplied on fresh entry.
     await page.click('#stage15');
@@ -5139,7 +5190,7 @@ async function academyOpeningArithmetic(page) {
     await page.locator('#run').tap();
     await waitStars('★★★');
     await page.waitForFunction(() => document.querySelector('#stage18')?.classList.contains('mastered'));
-    assert.match(await text('#academyMapSummary'), /4 of 22 lessons mastered/);
+    assert.match(await text('#academyMapSummary'), /4 of 25 lessons mastered/);
 
     // The legacy Double mission remains accessible and its saved solution reopens.
     await openDisclosure('academyJobsDisclosure');
@@ -5159,7 +5210,7 @@ async function academyOpeningArithmetic(page) {
         { timeout: 15000 }
     );
     assert.match(await text('#source'), /add r0, r0, r0/);
-    assert.match(await text('#academyMapSummary'), /5 of 22 lessons mastered/);
+    assert.match(await text('#academyMapSummary'), /5 of 25 lessons mastered/);
 
     // Returning to the opening lesson keeps its own best; the starter button is explicit.
     await openDisclosure('academyJobsDisclosure');
@@ -5207,7 +5258,7 @@ async function academyOpeningScratch(page) {
     await freshPage(page);
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await openDisclosure('academyJobsDisclosure');
-    assert.match(await text('#academyMapSummary'), /0 of 22 lessons mastered.*all chapters open/);
+    assert.match(await text('#academyMapSummary'), /0 of 25 lessons mastered.*all chapters open/);
 
     // Ordered subtraction: payment minus price, preserving the price.
     await page.click('#stage19');
@@ -5273,7 +5324,7 @@ async function academyOpeningScratch(page) {
     await waitStars('★★★');
     await waitBest('Best: ★★★');
     await page.waitForFunction(() => document.querySelector('#stage21')?.classList.contains('mastered'));
-    assert.match(await text('#academyMapSummary'), /3 of 22 lessons mastered/);
+    assert.match(await text('#academyMapSummary'), /3 of 25 lessons mastered/);
     const swapSource = await text('#source');
     assert.match(swapSource, /mov r2, r0\n\s*mov r0, r1\n\s*mov r1, r2/);
 
@@ -5301,6 +5352,86 @@ async function academyOpeningScratch(page) {
     assert.equal(await text('#source'), swapSource);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     console.log('Passed ordered subtraction, r2 scratch trace, swap fixtures and three-register save/reload');
+}
+
+async function academyWorkshop(page) {
+    const openDisclosure = async id => {
+        const panel = page.locator('#' + id);
+        if (!(await panel.evaluate(el => el.open))) await panel.locator(':scope > summary').click();
+    };
+    const text = async sel => ((await page.textContent(sel)) || '').trim();
+    const waitTitle = title => page.waitForFunction(
+        t => ((document.querySelector('.academyContent h1')?.textContent) || '').trim() === t,
+        title,
+        { timeout: 15000 }
+    );
+    const waitStars = stars => page.waitForFunction(
+        v => ((document.querySelector('#academyStars')?.textContent) || '').trim() === v,
+        stars,
+        { timeout: 15000 }
+    );
+    const waitRegister = (id, value) => page.waitForFunction(
+        ([selector, expected]) => document.querySelector(selector)?.textContent === expected,
+        [id, String(value)],
+        { timeout: 15000 }
+    );
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await freshPage(page);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await openDisclosure('academyJobsDisclosure');
+    assert.match(await text('#academyMapSummary'), /0 of 25 lessons mastered.*all chapters open/);
+
+    await page.click('#stage22');
+    await waitTitle('Price a group');
+    await page.locator('#pickEmptyBlock').tap();
+    const panel = page.locator('#blockPicker');
+    await panel.waitFor();
+    const productLabels = (await panel.locator('.blockPickerResults strong').allTextContents())
+        .map(value => value.trim());
+    assert(productLabels.includes('MUL'));
+    assert(!productLabels.includes('DIV'));
+    assert(!productLabels.includes('MOD'));
+    await panel.getByText('MUL', { exact: true }).tap();
+    await page.selectOption('#composeDst', '0');
+    await page.selectOption('#composeA', '0');
+    await page.selectOption('#composeB', '1');
+    assert.equal(await page.innerText('#composePreview'), 'mul r0, r0, r1');
+    await page.tap('#placeBlock');
+    await page.locator('#run').tap();
+    await waitStars('★★★');
+    await page.waitForFunction(() => document.querySelector('#stage22')?.classList.contains('mastered'));
+
+    await openDisclosure('academyJobsDisclosure');
+    await page.click('#stage23');
+    await waitTitle('Fill whole cars');
+    await page.locator('#clear').tap();
+    await compose(page, 'DIV', { Dst: 0, A: 0, B: 1 });
+    await page.locator('#run').tap();
+    await waitStars('★★★');
+    await page.waitForFunction(() => document.querySelector('#stage23')?.classList.contains('mastered'));
+
+    await openDisclosure('academyJobsDisclosure');
+    await page.click('#stage24');
+    await waitTitle('Report leftover riders');
+    await page.locator('#clear').tap();
+    await compose(page, 'MOD', { Dst: 2, A: 0, B: 1 });
+    await page.locator('.fixtureBtn').nth(2).tap();
+    await page.waitForFunction(
+        () => (document.querySelector('#academyFixtureInput')?.textContent || '').includes('r0=13, r1=4, r2=99'),
+        undefined,
+        { timeout: 15000 }
+    );
+    await page.locator('#step').tap();
+    await waitRegister('#academyR2', 1);
+    await waitRegister('#academyR0', 13);
+    await waitRegister('#academyR1', 4);
+    await page.locator('#run').tap();
+    await waitStars('★★★');
+    await page.waitForFunction(() => document.querySelector('#stage24')?.classList.contains('mastered'));
+    assert.match(await text('#academyMapSummary'), /3 of 25 lessons mastered/);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    console.log('Passed arithmetic workshop MUL, DIV, MOD, operands and remainder trace');
 }
 
 async function main() {
@@ -5344,6 +5475,7 @@ async function main() {
         await academyOpeningMov(page);
         await academyOpeningArithmetic(page);
         await academyOpeningScratch(page);
+        await academyWorkshop(page);
         await pixelWorkbench(page);
         for (const width of [320, 390, 768, 801, 1024, 1152, 1366]) {
             await page.setViewportSize({ width, height: 800 });
@@ -5353,6 +5485,7 @@ async function main() {
         checkTarget(source, 'aarch64', 12);
         checkTarget(source, 'riscv64', 12);
         verifyFiveInstructionTargets();
+        verifyArithmeticTargets();
         verifyControlFlowTargets();
         verifyAbiTargets();
         console.log('Passed portrait editor and shipment.bad on AArch64 and RV64');

@@ -44,6 +44,27 @@ defn subIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
      };
 };
 
+defn mulIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+         id: id, kind: 24, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+         overrideMask: 0, symbol: "", authored: "",
+     };
+};
+
+defn divIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+         id: id, kind: 25, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+         overrideMask: 0, symbol: "", authored: "",
+     };
+};
+
+defn modIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+         id: id, kind: 26, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+         overrideMask: 0, symbol: "", authored: "",
+     };
+};
+
 defn sexthIns(id: String, dst: Int, lhs: Int) -> Instruction {
     term Instruction {
          id: id, kind: 7, dst: dst, lhs: lhs, rhs: 0, literal: 0,
@@ -363,4 +384,101 @@ test repeated_definition_labels_are_hygienic_in_targets {
     expect arm.source == "section .text\nglobal shipment\nshipment:\nlocal_1:\n    add x0, x0, x0\n    cmp x0, x0\n    b.ne local_1\nlocal_2:\n    add x1, x1, x1\n    cmp x1, x1\n    b.ne local_2\n    ret";
     expect arm.spans::Length > 4;
     expect renderPreview(hygienicEmitDocument(), callInstructionFor("3", "10", [registerArgument(0)]), 1) == "local_1:\nadd x0, x0, x0\ncmp x0, x0\nb.ne local_1";
+};
+
+test arithmetic_workshop_emits_all_three_targets {
+    let profiles: List<String> = [];
+    profiles <- "aarch64";
+    profiles <- "riscv64";
+    let instructions: List<Instruction> = [];
+    instructions <- movIns("2", 0, 6);
+    instructions <- mulIns("3", 2, 0, 0);
+    instructions <- divIns("4", 0, 2, 0);
+    instructions <- modIns("5", 1, 2, 0);
+    let result: EmitResult = emit(entryDocument(instructions), profiles);
+    expect result.diagnostics::Length == 0;
+    expect result.source == "section .text\nglobal shipment\nshipment:\n    mov r0, 6\n    mul r2, r0, r0\n    div r0, r2, r0\n    mod r1, r2, r0\n    ret";
+    expect result.spans::Length == 4;
+    expect spansWithin(result.source, result.spans);
+    expect spanText(result.source, findSpan(result.spans, "3", "portable")) == "    mul r2, r0, r0\n";
+    expect spanText(result.source, findSpan(result.spans, "5", "portable")) == "    mod r1, r2, r0\n";
+
+    let arm: ProfileSource = profileNamed(result, "aarch64");
+    let rv: ProfileSource = profileNamed(result, "riscv64");
+    expect arm.source == "section .text\nglobal shipment\nshipment:\n    ldr x0, =6\n    mul x2, x0, x0\n    sdiv x0, x2, x0\n    sdiv x1, x2, x0\n    msub x1, x1, x0, x2\n    ret";
+    expect rv.source == "section .text\nglobal shipment\nshipment:\n    li a0, 6\n    mul a2, a0, a0\n    div a0, a2, a0\n    rem a1, a2, a0\n    ret";
+    expect spanText(arm.source, findSpan(arm.spans, "5", "aarch64")) == "    sdiv x1, x2, x0\n    msub x1, x1, x0, x2\n";
+    expect spanText(rv.source, findSpan(rv.spans, "5", "riscv64")) == "    rem a1, a2, a0\n";
+};
+
+test aliased_remainder_is_rejected_only_for_aarch64_emission {
+    let direct: List<Instruction> = [];
+    direct <- modIns("2", 0, 0, 1);
+    let document: Document = entryDocument(direct);
+    let armProfiles: List<String> = [];
+    armProfiles <- "aarch64";
+    let rejected: EmitResult = emit(document, armProfiles);
+    expect rejected.diagnostics::Length == 1;
+    expect rejected.diagnostics[0].code == "unqualified-remainder-alias";
+    expect rejected.source == "";
+    expect rejected.profiles::Length == 0;
+
+    let portable: EmitResult = emit(document, []);
+    expect portable.diagnostics::Length == 0;
+    expect portable.source == "section .text\nglobal shipment\nshipment:\n    mod r0, r0, r1\n    ret";
+
+    let params: List<Parameter> = [];
+    params <- Parameter { name: "x", typeName: "reg" };
+    params <- Parameter { name: "y", typeName: "reg" };
+    params <- Parameter { name: "z", typeName: "reg" };
+    let template: List<Instruction> = [];
+    template <- modIns(
+        "9", templateRegisterPlaceholder(0),
+        templateRegisterPlaceholder(1), templateRegisterPlaceholder(2)
+    );
+    let args: List<Int> = [];
+    args <- registerArgument(0);
+    args <- registerArgument(0);
+    args <- registerArgument(1);
+    let entry: List<Instruction> = [];
+    entry <- callInstructionFor("3", "7", args);
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "1", kind: "entry", name: "shipment", instructions: entry };
+    bodies <- Body { id: "8", kind: "inline", name: "AliasRemainder", instructions: template };
+    let definitions: List<Definition> = [];
+    definitions <- Definition { id: "7", name: "AliasRemainder", bodyId: "8", parameters: params };
+    let inlineDocument: Document = Document {
+        revision: 1, nextId: 20, entryBodyId: "1", bodies: bodies, definitions: definitions,
+    };
+    let indirect: EmitResult = emit(inlineDocument, armProfiles);
+    expect indirect.diagnostics::Length == 1;
+    expect indirect.diagnostics[0].code == "unqualified-remainder-alias";
+    expect indirect.source == "";
+    expect indirect.profiles::Length == 0;
+};
+
+test callable_abi_remainder_alias_is_rejected_on_aarch64 {
+    let params: List<Parameter> = [];
+    params <- Parameter { name: "x", typeName: "reg" };
+    let template: List<Instruction> = [];
+    template <- modIns("9", 0, templateRegisterPlaceholder(0), 1);
+    let entry: List<Instruction> = [];
+    entry <- callInstructionFor("3", "5", [registerArgument(0)]);
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "1", kind: "entry", name: "shipment", instructions: entry };
+    bodies <- Body { id: "6", kind: "callable", name: "Rem", instructions: template };
+    let definitions: List<Definition> = [];
+    definitions <- Definition { id: "5", name: "Rem", bodyId: "6", parameters: params };
+    let document: Document = Document {
+        revision: 1, nextId: 20, entryBodyId: "1", bodies: bodies, definitions: definitions,
+    };
+    let profiles: List<String> = [];
+    profiles <- "aarch64";
+    let rejected: EmitResult = emit(document, profiles);
+    expect rejected.diagnostics::Length == 1;
+    expect rejected.diagnostics[0].code == "unqualified-remainder-alias";
+    expect rejected.source == "";
+    let portable: EmitResult = emit(document, []);
+    expect portable.diagnostics::Length == 0;
+    expect contains(portable.source, "mod r0, r0, r1");
 };

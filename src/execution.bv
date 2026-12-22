@@ -24,6 +24,7 @@ import {
     canonicalBits,
     evaluateEncoded,
     evaluateEncodedRegs,
+    encodedDestination,
     memoryLookup,
     memoryStoreBits,
     resolveAddress,
@@ -646,7 +647,7 @@ defn executeStep(
     let nextR2: Int = r2;
     let nextLastWrite: Int = lastWrite;
     let result: Int = evaluated.bits;
-    let dst: Int = step.op / 10 % 10;
+    let dst: Int = encodedDestination(step.op);
     when dst == 0 { nextR0 = result; nextLastWrite = 0; };
     when dst == 1 { nextR1 = result; nextLastWrite = 1; };
     when dst == 2 { nextR2 = result; nextLastWrite = 2; };

@@ -238,7 +238,7 @@ test opening_arithmetic_exposes_add_and_reaches_final_state {
     expect finalStep.target == "step";
 };
 
-test opening_subtraction_and_scratch_expand_the_toolbox_and_cap_at_stage_21 {
+test opening_subtraction_and_scratch_expand_the_toolbox_through_stage_24 {
     expect academyGuideAllows(13, 18, 0) == false;
     expect academyGuideAllows(13, 19, 0);
     expect academyGuideAllows(12, 19, 0);
@@ -269,10 +269,52 @@ test opening_subtraction_and_scratch_expand_the_toolbox_and_cap_at_stage_21 {
     expect thirdBlock.action == 2;
     expect thirdBlock.target == "add-append";
 
-    let finished: AcademyGuide = academyGuideFor(guideState(
+    let next: AcademyGuide = academyGuideFor(guideState(
         0, "start-swap", 21, 3, 0, false, false, 2, 3, 3, false, 0, ""
+    ));
+    expect next.action == 6;
+    expect next.target == "next";
+
+    let finished: AcademyGuide = academyGuideFor(guideState(
+        0, "workshop.leftovers", 24, 1, 0, false, false, 2, 3, 1, false, 0, ""
     ));
     expect finished.action == 14;
     expect finished.target == "";
     expect finished.text != "";
+};
+
+test arithmetic_workshop_unlocks_multiply_divide_and_remainder_in_order {
+    expect academyGuideAllows(20, 22, 0);
+    expect academyGuideAllows(21, 22, 0) == false;
+    expect academyGuideAllows(22, 22, 0) == false;
+    expect academyGuideAllows(21, 23, 0);
+    expect academyGuideAllows(22, 23, 0) == false;
+    expect academyGuideAllows(22, 24, 0);
+    expect academyGuideAllows(20, 24, 0);
+
+    let productForms: List<Int> = academyGuideAvailableCommands(22, 0);
+    expect productForms::Length == 5;
+    expect productForms[3] == 20;
+    let carForms: List<Int> = academyGuideAvailableCommands(23, 0);
+    expect carForms::Length == 6;
+    expect carForms[4] == 21;
+    let leftoverForms: List<Int> = academyGuideAvailableCommands(24, 0);
+    expect leftoverForms::Length == 7;
+    expect leftoverForms[5] == 22;
+
+    expect academyGuideRecommendedCommand("workshop.price") == 20;
+    expect academyGuideRecommendedCommand("workshop.cars") == 21;
+    expect academyGuideRecommendedCommand("workshop.leftovers") == 22;
+
+    let freshProduct: AcademyGuide = academyGuideFor(guideState(
+        0, "workshop.price", 22, 0, 0, false, false, 0, 0, 0, false, 0, ""
+    ));
+    expect freshProduct.action == 1;
+    expect freshProduct.recommendedCommand == 20;
+
+    let freshLeftover: AcademyGuide = academyGuideFor(guideState(
+        0, "workshop.leftovers", 24, 0, 0, false, false, 0, 0, 0, false, 0, ""
+    ));
+    expect freshLeftover.action == 1;
+    expect freshLeftover.recommendedCommand == 22;
 };

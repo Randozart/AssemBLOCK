@@ -100,6 +100,27 @@ defn subIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
     };
 };
 
+defn mulIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+         id: id, kind: 24, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
+defn divIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+         id: id, kind: 25, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
+defn modIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+         id: id, kind: 26, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
 defn xorIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
     term Instruction {
          id: id, kind: 6, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
@@ -188,8 +209,8 @@ defn endlessLoopProgram() -> Document {
     term program(instructions);
 };
 
-test catalog_has_twenty_two_versioned_assignments {
-    expect assignmentCount() == 22;
+test catalog_has_twenty_five_versioned_assignments {
+    expect assignmentCount() == 25;
     expect assignmentAt(10).id == "saves";
     expect assignmentAt(11).id == "start-mov-write";
     expect assignmentAt(12).id == "start-mov-keep";
@@ -203,6 +224,9 @@ test catalog_has_twenty_two_versioned_assignments {
     expect assignmentAt(19).id == "gate.change";
     expect assignmentAt(20).id == "start-r2-backup";
     expect assignmentAt(21).id == "start-swap";
+    expect assignmentAt(22).id == "workshop.price";
+    expect assignmentAt(23).id == "workshop.cars";
+    expect assignmentAt(24).id == "workshop.leftovers";
     expect assignmentByKey("double", 2).version == 2;
     expect assignmentIndexByKey("double", 2) == 18;
     expect assignmentIndexBySelection("double") == 1;
@@ -224,6 +248,9 @@ test catalog_has_twenty_two_versioned_assignments {
     expect fixtureCountAt("gate.change", 1) == 5;
     expect fixtureCountAt("start-r2-backup", 1) == 4;
     expect fixtureCountAt("start-swap", 1) == 5;
+    expect fixtureCountAt("workshop.price", 1) == 5;
+    expect fixtureCountAt("workshop.cars", 1) == 6;
+    expect fixtureCountAt("workshop.leftovers", 1) == 5;
     expect academyR1IsGoal("gate.arrival") == false;
     expect academyR1IsGoal("gate.reset") == false;
     expect academyR1IsGoal("queue.join") == false;
@@ -233,6 +260,9 @@ test catalog_has_twenty_two_versioned_assignments {
     expect academyR1IsGoal("start-swap");
     expect academyR2IsGoal("start-r2-backup");
     expect academyR2IsGoal("start-swap") == false;
+    expect academyR2IsGoal("workshop.leftovers");
+    expect academyR1IsGoal("workshop.price") == false;
+    expect academyR1IsGoal("workshop.cars") == false;
     expect assignmentAt(9).id == "crowds";
     expect assignmentAt(8).id == "world";
     expect assignmentAt(7).id == "arcade";
@@ -613,7 +643,7 @@ test academy_catalogue_preserves_legacy_ids_and_versions {
     let problem = academyCatalogDiagnostic(catalog);
     expect problem.code == "";
     let ordered: List<AcademyJobKey> = academyOrderedJobKeys(catalog.chapters);
-    expect ordered::Length == 22;
+    expect ordered::Length == 25;
     expect ordered[0].id == "mov";
     expect ordered[3].id == "guess";
     expect ordered[10].id == "saves";
@@ -627,6 +657,9 @@ test academy_catalogue_preserves_legacy_ids_and_versions {
     expect ordered[19].id == "gate.change";
     expect ordered[20].id == "start-r2-backup";
     expect ordered[21].id == "start-swap";
+    expect ordered[22].id == "workshop.price";
+    expect ordered[23].id == "workshop.cars";
+    expect ordered[24].id == "workshop.leftovers";
     foreach i in 0..ordered::Length {
         let key: AcademyJobKey = ordered[i];
         let expected = assignmentAt(i);
@@ -1069,4 +1102,56 @@ test opening_counter_starter_is_a_broken_mov {
     expect none::Length == 0;
     let later: List<Int> = assignmentStarterOpsFor("gate.arrival", 2);
     expect later::Length == 0;
+};
+
+test arithmetic_workshop_grades_products_quotients_and_remainders {
+    let price: AcademyResult = evaluateAttempt(
+        "workshop.price", 1, one(mulIns("2", 0, 0, 1))
+    );
+    expect price.valid;
+    expect price.stars == 3;
+    expect price.fixtureTotal == 5;
+    expect price.firstFailure == "";
+    let fixedPrice: AcademyResult = evaluateAttempt(
+        "workshop.price", 1, one(movIns("2", 0, 108))
+    );
+    expect fixedPrice.stars == 0;
+    expect fixedPrice.fixtureName == "zero riders";
+    let clobberPrice: AcademyResult = evaluateAttempt(
+        "workshop.price", 1,
+        two(mulIns("2", 0, 0, 1), movIns("3", 1, 0))
+    );
+    expect clobberPrice.criteria[0].earned;
+    expect clobberPrice.criteria[1].earned == false;
+
+    let cars: AcademyResult = evaluateAttempt(
+        "workshop.cars", 1, one(divIns("2", 0, 0, 1))
+    );
+    expect cars.valid;
+    expect cars.stars == 3;
+    expect cars.fixtureTotal == 6;
+    expect cars.firstFailure == "";
+    let reversedDiv: AcademyResult = evaluateAttempt(
+        "workshop.cars", 1, one(divIns("2", 0, 1, 0))
+    );
+    expect reversedDiv.stars == 0;
+
+    let leftovers: AcademyResult = evaluateAttempt(
+        "workshop.leftovers", 1, one(modIns("2", 2, 0, 1))
+    );
+    expect leftovers.valid;
+    expect leftovers.stars == 3;
+    expect leftovers.fixtureTotal == 5;
+    expect leftovers.firstFailure == "";
+    let wrongDestination: AcademyResult = evaluateAttempt(
+        "workshop.leftovers", 1, one(modIns("2", 0, 0, 1))
+    );
+    expect wrongDestination.stars == 0;
+    let clobberCapacity: AcademyResult = evaluateAttempt(
+        "workshop.leftovers", 1,
+        two(modIns("2", 2, 0, 1), movIns("3", 1, 0))
+    );
+    expect clobberCapacity.criteria[0].earned;
+    expect clobberCapacity.criteria[1].earned == false;
+    expect clobberCapacity.criteria[2].earned == false;
 };

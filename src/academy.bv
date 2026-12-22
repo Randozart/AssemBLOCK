@@ -56,7 +56,7 @@ import { AccessProfile, accessProfile } from "./profiles.bv";
 
 const ACADEMY_VERSION: Int = 1;
 const ACADEMY_FIXTURE_VERSION: Int = 1;
-const ACADEMY_ASSIGNMENT_COUNT: Int = 22;
+const ACADEMY_ASSIGNMENT_COUNT: Int = 25;
 const OPENING_DOUBLE_VERSION: Int = 2;
 const UNLOCK_STARS: Int = 2;
 const MAX_ATTEMPTS: Int = 8;
@@ -474,6 +474,42 @@ defn assignmentAt(index: Int) -> AcademyAssignment {
             compactSteps: 3,
         };
     };
+    when index == 22 {
+        term AcademyAssignment {
+            id: "workshop.price", version: ACADEMY_VERSION,
+            title: "Price a group", category: "Opening · Arithmetic workshop",
+            prompt: "r0 is the number of riders and r1 is the ticket price. Put the total price r0 × r1 in r0. Keep the price in r1.",
+            hint: "MUL reads two registers and writes their product. If there are 3 riders at 7 each, the total is 21.",
+            criterion0: "r0 is riders times price on every test case",
+            criterion1: "r1 keeps the ticket price",
+            criterion2: "One instruction or fewer",
+            compactSteps: 1,
+        };
+    };
+    when index == 23 {
+        term AcademyAssignment {
+            id: "workshop.cars", version: ACADEMY_VERSION,
+            title: "Fill whole cars", category: "Opening · Arithmetic workshop",
+            prompt: "r0 is the number of waiting riders and r1 is the car capacity. Put only the number of complete cars in r0. Keep the capacity in r1.",
+            hint: "DIV gives the quotient: how many whole groups fit. With 13 riders and 4 seats, three cars are full.",
+            criterion0: "r0 is the whole-number quotient riders ÷ capacity on every test case",
+            criterion1: "r1 keeps the car capacity",
+            criterion2: "One instruction or fewer",
+            compactSteps: 1,
+        };
+    };
+    when index == 24 {
+        term AcademyAssignment {
+            id: "workshop.leftovers", version: ACADEMY_VERSION,
+            title: "Report leftover riders", category: "Opening · Arithmetic workshop",
+            prompt: "r0 is the number of waiting riders and r1 is the car capacity. Put the leftover riders after filling whole cars in r2. Keep r0 and r1 unchanged.",
+            hint: "MOD gives the remainder. Write it to r2 so r0 stays the rider count and r1 stays the capacity.",
+            criterion0: "r2 is the remainder riders % capacity on every test case",
+            criterion1: "r0 keeps the rider count and r1 keeps the capacity",
+            criterion2: "One instruction or fewer",
+            compactSteps: 1,
+        };
+    };
     term emptyAssignment();
 };
 
@@ -500,6 +536,9 @@ defn assignmentById(id: String) -> AcademyAssignment {
         "gate.change" => assignmentAt(19),
         "start-r2-backup" => assignmentAt(20),
         "start-swap" => assignmentAt(21),
+        "workshop.price" => assignmentAt(22),
+        "workshop.cars" => assignmentAt(23),
+        "workshop.leftovers" => assignmentAt(24),
         _ => emptyAssignment(),
     };
 };
@@ -527,6 +566,9 @@ defn assignmentIndexById(id: String) -> Int {
         "gate.change" => 19,
         "start-r2-backup" => 20,
         "start-swap" => 21,
+        "workshop.price" => 22,
+        "workshop.cars" => 23,
+        "workshop.leftovers" => 24,
         _ => 0 - 1,
     };
 };
@@ -654,6 +696,10 @@ defn academyChapterCatalogue() -> List<AcademyChapter> {
     let openingRegisterJobs: List<AcademyJobKey> = [
         currentJobKey("start-r2-backup"), currentJobKey("start-swap")
     ];
+    let openingWorkshopJobs: List<AcademyJobKey> = [
+        currentJobKey("workshop.price"), currentJobKey("workshop.cars"),
+        currentJobKey("workshop.leftovers")
+    ];
     let chapters: List<AcademyChapter> = [];
     chapters <- makeChapter("register-basics", "Register basics", none, registerJobs);
     chapters <- makeChapter("arithmetic", "Arithmetic and width", ["register-basics"], arithmeticJobs);
@@ -671,6 +717,10 @@ defn academyChapterCatalogue() -> List<AcademyChapter> {
     chapters <- makeChapter(
         "opening-registers", "Opening · Scratch registers", ["opening-arithmetic"], openingRegisterJobs
     );
+    chapters <- makeChapter(
+        "opening-workshop", "Opening · Arithmetic workshop", ["opening-registers"],
+        openingWorkshopJobs
+    );
     term chapters;
 };
 
@@ -681,6 +731,9 @@ defn academySkillCatalogue() -> List<AcademySkill> {
         AcademySkill { id: "copying", title: "Copy a register while preserving its source" },
         AcademySkill { id: "addition", title: "Add two register values" },
         AcademySkill { id: "subtraction", title: "Subtract in the authored order" },
+        AcademySkill { id: "multiplication", title: "Multiply two register values" },
+        AcademySkill { id: "division", title: "Divide into whole groups" },
+        AcademySkill { id: "remainder", title: "Read the remainder after division" },
         AcademySkill { id: "scratch", title: "Save a value in a scratch register" },
         AcademySkill { id: "widths", title: "Reason about finite integer widths" },
         AcademySkill { id: "flags", title: "Distinguish carry and overflow" },
@@ -702,6 +755,9 @@ defn academyCapabilityCatalogue() -> List<AcademyCapability> {
         AcademyCapability { id: "mov.reg", title: "MOV register copy" },
         AcademyCapability { id: "add", title: "ADD register values" },
         AcademyCapability { id: "sub", title: "SUB register values" },
+        AcademyCapability { id: "mul", title: "Multiply register values" },
+        AcademyCapability { id: "div", title: "Divide into whole groups" },
+        AcademyCapability { id: "mod", title: "Keep the remainder" },
         AcademyCapability { id: "flags", title: "Inspect width-dependent flags" },
         AcademyCapability { id: "branch", title: "Compare and branch" },
         AcademyCapability { id: "memory", title: "Load and store through an address" },
@@ -786,6 +842,16 @@ defn academyJobCatalogue() -> List<AcademyJobDefinition> {
     );
     jobs <- makeJobDefinition(
         "start-swap", "opening-registers", ["registers", "scratch"], ["mov.reg"]
+    );
+    jobs <- makeJobDefinition(
+        "workshop.price", "opening-workshop", ["registers", "multiplication"], ["mul"]
+    );
+    jobs <- makeJobDefinition(
+        "workshop.cars", "opening-workshop", ["registers", "division"], ["div"]
+    );
+    jobs <- makeJobDefinition(
+        "workshop.leftovers", "opening-workshop",
+        ["registers", "scratch", "remainder"], ["mod"]
     );
     term jobs;
 };
@@ -1403,6 +1469,37 @@ defn startSwapFixtures() -> List<AcademyFixture> {
     term items;
 };
 
+defn workshopPriceFixtures() -> List<AcademyFixture> {
+    term [
+        makeFixture("zero riders", 0, 9, 32, 1, 0, 9, false, false, false),
+        makeFixture("one ticket", 1, 1, 32, 1, 1, 1, false, false, false),
+        makeFixture("three riders at seven", 3, 7, 32, 1, 21, 7, false, false, false),
+        makeFixture("largest declared product", 12, 9, 32, 1, 108, 9, false, false, false),
+        makeFixture("free tickets", 5, 0, 32, 1, 0, 0, false, false, false)
+    ];
+};
+
+defn workshopCarsFixtures() -> List<AcademyFixture> {
+    term [
+        makeFixture("zero riders", 0, 4, 32, 1, 0, 4, false, false, false),
+        makeFixture("one exact car", 4, 4, 32, 1, 1, 4, false, false, false),
+        makeFixture("two exact cars", 8, 4, 32, 1, 2, 4, false, false, false),
+        makeFixture("twelve riders in fours", 12, 4, 32, 1, 3, 4, false, false, false),
+        makeFixture("thirteen riders in fours", 13, 4, 32, 1, 3, 4, false, false, false),
+        makeFixture("twelve riders in threes", 12, 3, 32, 1, 4, 3, false, false, false)
+    ];
+};
+
+defn workshopLeftoverFixtures() -> List<AcademyFixture> {
+    let items: List<AcademyFixture> = [];
+    items <- makeScratchFixture("zero riders", 0, 4, 99, 32, 1, 0, 4, 0);
+    items <- makeScratchFixture("exact multiple", 8, 4, 99, 32, 1, 8, 4, 0);
+    items <- makeScratchFixture("one leftover", 13, 4, 99, 32, 1, 13, 4, 1);
+    items <- makeScratchFixture("twelve in fives", 12, 5, 99, 32, 1, 12, 5, 2);
+    items <- makeScratchFixture("three leftovers", 11, 4, 99, 32, 1, 11, 4, 3);
+    term items;
+};
+
 defn academyR1IsGoal(id: String) -> Bool {
     term id == "start-mov-keep" || id == "start-mov-copy"
         || id == "start-mov-copy-change" || id == "start-r2-backup"
@@ -1410,11 +1507,12 @@ defn academyR1IsGoal(id: String) -> Bool {
 };
 
 defn academyR2IsGoal(id: String) -> Bool {
-    term id == "start-r2-backup";
+    term id == "start-r2-backup" || id == "workshop.leftovers";
 };
 
 defn academyUsesR2(id: String) -> Bool {
-    term id == "start-r2-backup" || id == "start-swap";
+    term id == "start-r2-backup" || id == "start-swap"
+        || id == "workshop.leftovers";
 };
 
 // Starter programs are encoded instructions. The broken counter writes 1 into
@@ -1448,6 +1546,9 @@ defn fixturesFor(assignmentId: String, version: Int) -> List<AcademyFixture> {
         "gate.change" => gateChangeFixtures(),
         "start-r2-backup" => startR2BackupFixtures(),
         "start-swap" => startSwapFixtures(),
+        "workshop.price" => workshopPriceFixtures(),
+        "workshop.cars" => workshopCarsFixtures(),
+        "workshop.leftovers" => workshopLeftoverFixtures(),
         _ => empty,
     };
 };
@@ -1571,6 +1672,21 @@ defn explainMismatch(job: String, f: AcademyFixture, outcome: RunResult) -> Stri
     when job == "start-swap" {
         term "Starting with r0=" + to_string(f.r0) + " and r1=" + to_string(f.r1)
             + ", the swapped result should be " + expectedEffectTextFor(job, f)
+            + ". Your program produced " + actual + ".";
+    };
+    when job == "workshop.price" {
+        term "Starting with " + to_string(f.r0) + " riders at price " + to_string(f.r1)
+            + ", the total should be " + goal + ". Your program produced " + got
+            + ". MUL multiplies its two sources before writing the destination.";
+    };
+    when job == "workshop.cars" {
+        term "With " + to_string(f.r0) + " riders and capacity " + to_string(f.r1)
+            + ", there should be " + goal + " complete cars. Your program produced "
+            + got + ". DIV keeps the whole quotient and drops the leftover riders.";
+    };
+    when job == "workshop.leftovers" {
+        term "With " + to_string(f.r0) + " riders and capacity " + to_string(f.r1)
+            + ", the remainder in r2 should be " + to_string(f.expectedR2)
             + ". Your program produced " + actual + ".";
     };
     term "Starting with " + inputs + ", the goal was " + expectedEffectTextFor(job, f)
