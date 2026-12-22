@@ -402,3 +402,49 @@ test parameterized_workshop_arithmetic_expands_three_registers {
     expect secondMul.instruction.kind == 24 && secondMul.instruction.dst == 2
         && secondMul.instruction.lhs == 0 && secondMul.instruction.rhs == 1;
 };
+
+test parameterized_shifts_and_complement_expand_three_and_two_registers {
+    let params: List<Parameter> = [];
+    params <- Parameter { name: "x", typeName: "reg" };
+    params <- Parameter { name: "y", typeName: "reg" };
+    params <- Parameter { name: "z", typeName: "reg" };
+    let template: List<Instruction> = [];
+    template <- workshopIns(
+        "7", 27, templateRegisterPlaceholder(0),
+        templateRegisterPlaceholder(1), templateRegisterPlaceholder(2)
+    );
+    template <- workshopIns(
+        "8", 28, templateRegisterPlaceholder(1),
+        templateRegisterPlaceholder(2), templateRegisterPlaceholder(0)
+    );
+    template <- workshopIns(
+        "9", 29, templateRegisterPlaceholder(2),
+        templateRegisterPlaceholder(0), 0
+    );
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "6", kind: "inline", name: "Bits", instructions: template };
+    let definitions: List<Definition> = [];
+    definitions <- defWithParameters("5", "Bits", "6", params);
+    let args: List<Int> = [];
+    args <- registerArgument(0);
+    args <- registerArgument(1);
+    args <- registerArgument(2);
+    let entry: List<Instruction> = [];
+    entry <- callInstructionFor("3", "5", args);
+    let program: Document = doc(entry, bodies, definitions);
+    let expanded: Result<ExpansionResult, List<Diagnostic>> = expandDocument(program);
+    let result: ExpansionResult = match expanded {
+        Ok(value) => value,
+        Err(_) => ExpansionResult { operations: [], labels: [] },
+    };
+    expect result.operations::Length == 4;
+    let shl: ExpandedOperation = operationById(result, "7", "3:7");
+    let shr: ExpandedOperation = operationById(result, "8", "3:8");
+    let negate: ExpandedOperation = operationById(result, "9", "3:9");
+    expect shl.instruction.kind == 27 && shl.instruction.dst == 0
+        && shl.instruction.lhs == 1 && shl.instruction.rhs == 2;
+    expect shr.instruction.kind == 28 && shr.instruction.dst == 1
+        && shr.instruction.lhs == 2 && shr.instruction.rhs == 0;
+    expect negate.instruction.kind == 29 && negate.instruction.dst == 2
+        && negate.instruction.lhs == 0 && negate.instruction.rhs == 0;
+};

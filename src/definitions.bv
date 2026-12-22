@@ -408,7 +408,7 @@ defn collectInstructionOperands(
         currentTypes = second.0; currentValues = second.1;
     };
     when (instruction.kind >= 2 && instruction.kind <= 6) || instruction.kind == 8
-        || (instruction.kind >= 24 && instruction.kind <= 26) {
+        || (instruction.kind >= 24 && instruction.kind <= 28) {
         let one: (List<String>, List<Int>) = pushOperand(currentTypes, currentValues, "reg", instruction.dst);
         currentTypes = one.0; currentValues = one.1;
         let two: (List<String>, List<Int>) = pushOperand(currentTypes, currentValues, "reg", instruction.lhs);
@@ -416,7 +416,7 @@ defn collectInstructionOperands(
         let three: (List<String>, List<Int>) = pushOperand(currentTypes, currentValues, "reg", instruction.rhs);
         currentTypes = three.0; currentValues = three.1;
     };
-    when instruction.kind == 7 || instruction.kind == 9 {
+    when instruction.kind == 7 || instruction.kind == 9 || instruction.kind == 29 {
         let one: (List<String>, List<Int>) = pushOperand(currentTypes, currentValues, "reg", instruction.dst);
         currentTypes = one.0; currentValues = one.1;
         let two: (List<String>, List<Int>) = pushOperand(currentTypes, currentValues, "reg", instruction.lhs);
@@ -506,12 +506,12 @@ defn parameterizeInstruction(
         rhs = callParameterPlaceholder(parameters, arguments, instruction.rhs);
     };
     when (instruction.kind >= 2 && instruction.kind <= 6) || instruction.kind == 8
-        || (instruction.kind >= 24 && instruction.kind <= 26) {
+        || (instruction.kind >= 24 && instruction.kind <= 28) {
         dst = parameterPlaceholderForValue(parameters, arguments, "reg", instruction.dst);
         lhs = parameterPlaceholderForValue(parameters, arguments, "reg", instruction.lhs);
         rhs = parameterPlaceholderForValue(parameters, arguments, "reg", instruction.rhs);
     };
-    when instruction.kind == 7 || instruction.kind == 9 {
+    when instruction.kind == 7 || instruction.kind == 9 || instruction.kind == 29 {
         dst = parameterPlaceholderForValue(parameters, arguments, "reg", instruction.dst);
         lhs = parameterPlaceholderForValue(parameters, arguments, "reg", instruction.lhs);
     };
@@ -555,7 +555,7 @@ defn parameterizeInstructions(
     foreach instruction in instructions {
         when instruction.kind < 1
             || (instruction.kind > 10
-                && (instruction.kind < 24 || instruction.kind > 26)) {
+                && (instruction.kind < 24 || instruction.kind > 29)) {
             let errors: List<Diagnostic> = [];
             errors <- definitionError(
                 "parameterize-unsupported",
@@ -683,12 +683,12 @@ defn substituteInstructionValues(
             literal = resolveLiteralPlaceholder(instruction.literal, params, arguments);
         };
         when (instruction.kind >= 2 && instruction.kind <= 6) || instruction.kind == 8
-        || (instruction.kind >= 24 && instruction.kind <= 26) {
+        || (instruction.kind >= 24 && instruction.kind <= 28) {
             dst = resolveRegisterPlaceholder(instruction.dst, params, arguments);
             lhs = resolveRegisterPlaceholder(instruction.lhs, params, arguments);
             rhs = resolveRegisterPlaceholder(instruction.rhs, params, arguments);
         };
-        when instruction.kind == 7 || instruction.kind == 9 {
+        when instruction.kind == 7 || instruction.kind == 9 || instruction.kind == 29 {
             dst = resolveRegisterPlaceholder(instruction.dst, params, arguments);
             lhs = resolveRegisterPlaceholder(instruction.lhs, params, arguments);
         };
@@ -863,12 +863,12 @@ defn nonCallParameterProblem(
         };
     };
     when (instruction.kind >= 2 && instruction.kind <= 6) || instruction.kind == 8
-        || (instruction.kind >= 24 && instruction.kind <= 26) {
+        || (instruction.kind >= 24 && instruction.kind <= 28) {
         problem = registerFieldProblem(instruction.dst, owner, instruction.id);
         when problem.code::Length == 0 { problem = registerFieldProblem(instruction.lhs, owner, instruction.id); };
         when problem.code::Length == 0 { problem = registerFieldProblem(instruction.rhs, owner, instruction.id); };
     };
-    when instruction.kind == 7 || instruction.kind == 9 {
+    when instruction.kind == 7 || instruction.kind == 9 || instruction.kind == 29 {
         problem = registerFieldProblem(instruction.dst, owner, instruction.id);
         when problem.code::Length == 0 { problem = registerFieldProblem(instruction.lhs, owner, instruction.id); };
     };

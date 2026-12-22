@@ -17,7 +17,11 @@ import {
     InspectResult,
     InspectSample,
     InspectUpdateResult,
+    BitLogicResult,
+    BitShiftFrame,
+    BitStep,
     InspectWorkspace,
+    NibblePackResult,
     emptyInspectEvent,
     emptyInspectMemory,
     inspect,
@@ -26,8 +30,13 @@ import {
     inspectMemoryFromSpace,
     inspectUpdateGuestHunger,
     inspectWorkspace,
+    bitLogicResult,
+    bitShiftFrame,
     bitView,
-    toggleBit
+    packNibbles,
+    toggleBit,
+    unpackHighNibble,
+    unpackLowNibble
 } from "../src/inspect.bv";
 import {
     AddressSpace,
@@ -381,4 +390,95 @@ test bit_editing_handles_sign_bit_and_rejects_invalid_or_unsupported_widths {
     expect badValue.ok == false;
     expect badValue.fault == "value-out-of-width";
     expect badValue.value == 300;
+};
+
+defn bitStepAt(steps: List<BitStep>, dest: Int) -> BitStep {
+    foreach step in steps {
+        when step.dest == dest { term step; };
+    };
+    term BitStep { dest: 0 - 1, source: 0 - 2, bit: 0, neighbor: 0 - 1, title: "" };
+};
+
+test bit_shift_frames_trace_six_left_thirteen_right_and_neighbors {
+    let left: BitShiftFrame = bitShiftFrame(6, 8, 1, true);
+    expect left.ok;
+    expect left.sourceValue == 6;
+    expect left.resultValue == 12;
+    expect left.sourceBinary == "00000110";
+    expect left.resultBinary == "00001100";
+    expect left.steps::Length == 8;
+    expect left.movedPositions == 7 && left.zeroFilled == 1 && left.shiftedOut == 1;
+    expect contains(left.summary, "6 << 1 = 12");
+    expect contains(left.summary, "zero enters bit 0");
+    let leftZero: BitStep = bitStepAt(left.steps, 0);
+    expect leftZero.source == 0 - 1 && leftZero.bit == 0 && leftZero.neighbor == 1;
+    let leftTwo: BitStep = bitStepAt(left.steps, 2);
+    expect leftTwo.source == 1 && leftTwo.bit == 1 && leftTwo.neighbor == 3;
+    let leftThree: BitStep = bitStepAt(left.steps, 3);
+    expect leftThree.source == 2 && leftThree.bit == 1;
+    let leftTop: BitStep = bitStepAt(left.steps, 7);
+    expect leftTop.source == 6 && leftTop.neighbor == 0 - 1;
+
+    let right: BitShiftFrame = bitShiftFrame(13, 8, 1, false);
+    expect right.ok;
+    expect right.resultValue == 6;
+    expect right.sourceBinary == "00001101";
+    expect right.resultBinary == "00000110";
+    expect right.movedPositions == 7 && right.zeroFilled == 1 && right.shiftedOut == 1;
+    expect contains(right.summary, "13 >> 1 = 6");
+    expect contains(right.summary, "zero enters bit 7");
+    let rightTop: BitStep = bitStepAt(right.steps, 7);
+    expect rightTop.source == 0 - 1 && rightTop.bit == 0;
+    let rightOne: BitStep = bitStepAt(right.steps, 1);
+    expect rightOne.source == 2 && rightOne.bit == 1 && rightOne.neighbor == 2;
+    let rightTwo: BitStep = bitStepAt(right.steps, 2);
+    expect rightTwo.source == 3 && rightTwo.bit == 1;
+};
+
+test bit_shift_counts_zero_width_beyond_and_invalid_samples_are_explicit {
+    let zero: BitShiftFrame = bitShiftFrame(38, 8, 0, true);
+    expect zero.ok && zero.resultValue == 38 && zero.sourceBinary == zero.resultBinary;
+    expect zero.movedPositions == 8 && zero.zeroFilled == 0 && zero.shiftedOut == 0;
+    expect contains(zero.summary, "count 0 leaves every bit in place");
+    let atWidth: BitShiftFrame = bitShiftFrame(1, 8, 8, true);
+    expect !atWidth.ok && atWidth.fault == "illegal-shift" && atWidth.resultValue == 1;
+    let beyond: BitShiftFrame = bitShiftFrame(1, 16, 17, false);
+    expect !beyond.ok && beyond.fault == "illegal-shift";
+    let negative: BitShiftFrame = bitShiftFrame(1, 8, 0 - 1, true);
+    expect !negative.ok && negative.fault == "illegal-shift";
+    let unsupported: BitShiftFrame = bitShiftFrame(1, 64, 1, true);
+    expect !unsupported.ok && unsupported.fault == "unsupported-width";
+    let outOfWidth: BitShiftFrame = bitShiftFrame(300, 8, 1, true);
+    expect !outOfWidth.ok && outOfWidth.fault == "value-out-of-width";
+};
+
+test bit_logic_frames_cover_mask_merge_toggle_and_bounded_complement {
+    let masked: BitLogicResult = bitLogicResult(0xB7, 0x0F, 8, "and");
+    expect masked.ok && masked.value == 7 && masked.result == "00000111";
+    let merged: BitLogicResult = bitLogicResult(2, 4, 8, "or");
+    expect merged.ok && merged.value == 6 && merged.result == "00000110";
+    let toggled: BitLogicResult = bitLogicResult(0xAA, 0xFF, 8, "xor");
+    expect toggled.ok && toggled.value == 85 && toggled.result == "01010101";
+    let negated: BitLogicResult = bitLogicResult(0x26, 0, 8, "not");
+    expect negated.ok && negated.value == 0 - 39 && negated.result == "11011001";
+    expect bitLogicResult(1, 0, 64, "not").fault == "unsupported-width";
+    expect bitLogicResult(1, 0, 8, "shift").fault == "unknown-operation";
+};
+
+test nibble_pack_round_trips_every_pair_and_rejects_non_nibbles {
+    let seen: List<Int> = [];
+    foreach low in 0..16 {
+        foreach high in 0..16 {
+            let packed: NibblePackResult = packNibbles(low, high);
+            expect packed.ok;
+            expect packed.packed == low + high * 16;
+            expect unpackLowNibble(packed.packed) == low;
+            expect unpackHighNibble(packed.packed) == high;
+            seen <- packed.packed;
+        };
+    };
+    expect seen::Length == 256;
+    expect packNibbles(16, 0).ok == false;
+    expect packNibbles(0, 16).fault == "nibble-out-of-range";
+    expect packNibbles(0 - 1, 0).ok == false;
 };

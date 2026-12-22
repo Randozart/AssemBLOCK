@@ -166,11 +166,12 @@ defn abiStageArguments(r0: Int, r1: Int, r2: Int, args: List<Int>) -> (Int, Int,
 };
 
 defn abiDestinationLane(instruction: Instruction) -> Int {
-    when instruction.kind == 1 || instruction.kind == 7 || instruction.kind == 9 {
+    when instruction.kind == 1 || instruction.kind == 7
+        || instruction.kind == 9 || instruction.kind == 29 {
         term abiTemplateRegister(instruction.dst);
     };
     when instruction.kind >= 2 && instruction.kind <= 6 || instruction.kind == 8
-        || (instruction.kind >= 24 && instruction.kind <= 26) {
+        || (instruction.kind >= 24 && instruction.kind <= 28) {
         term abiTemplateRegister(instruction.dst);
     };
     term 0 - 1;

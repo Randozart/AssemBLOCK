@@ -167,7 +167,7 @@ replay the identical image. Saved attempts preserve the ordered strokes.
 - Search by mnemonic or keyword such as `double`. Set **Write**, **Read A**, **Read B** and **Literal** as needed. With no block selected, clicking a library entry appends. Drag a library entry onto an existing block to replace it, onto a **+** seam to insert before it, or onto the empty append row to add at the end. Drag a block within the program to reorder it.
 - The program canvas scrolls with a virtual window: only visible rows plus a bounded margin are rendered, so long programs stay responsive. The UI accepts up to 512 entry instructions and rejects the next insertion with a visible notice.
 - On touch or keyboard, select a program block or **+**, then choose a replacement or insertion from the library. Use the up/down arrows or the start/end links to move a selected block, or **Delete** to remove it. Moving preserves overrides. Replacing discards them. Undo restores one edit, including Clear. Edits rewind both registers. Committed edits autosave locally after a short pause and reload restores the newest verified generation.
-- MOV loads a decimal literal from 0 to 65535. ADD, SUB, MUL, DIV, MOD, AND, OR and XOR read A and B. MUL returns the product, DIV the truncating quotient and MOD the remainder. SEXTH sign-extends A's low 16 bits. LSL and SLLI create doubling blocks with a target override. Overrides apply only to ADD with matching input registers; click a target cell to toggle its override.
+- MOV loads a decimal literal from 0 to 65535. ADD, SUB, MUL, DIV, MOD, AND, OR, XOR, SHL and SHR read A and B; NOT reads A. MUL returns the product, DIV the truncating quotient, MOD the remainder and SHL/SHR logical shifts whose count is in B. SEXTH sign-extends A's low 16 bits. LSL and SLLI create doubling blocks with a target override. Overrides apply only to ADD with matching input registers; click a target cell to toggle its override.
 - Adding AArch64 shows the generated bank row chips `x0`/`w0` (and `x1`/`w1`) with ABI/range metadata; adding RV64 shows `a0`/`x10` and `a1`/`x11`. Reserved-register summaries appear with the relevant track, while the operand pickers reflect the visible aliases.
 - Try MOV with Write r1 and literal 32769, then SEXTH with Write r0 and Read A r1. Run to get −32767. Compare one AArch64 instruction with two RV64 shifts. The original r0 readout shows the signed value at the selected width; its bit cells and hex show only the low byte.
 - To try symbolic allocation, clear the program, enter a literal and choose **cargo**. This fixed example doubles a symbolic value and returns it in r0. Clear to leave the example. General symbolic editing and arbitrary physical registers remain planned.
@@ -204,6 +204,14 @@ interpretation.
   `0x26` is `00100110` (nibbles `2` and `6`); at 16 bits the same value keeps
   leading zeroes and four nibbles. Out-of-width values and 64-bit slices are
   refused explicitly rather than truncated.
+- **Bit movement** adds a shift-count field and preview actions for SHL, SHR,
+  NOT, AND r1, OR r1 and XOR r1. Static Before/B and After frames show the exact
+  bits; the neighbor line states how far each bit moves and which edge receives
+  a zero. A count of zero leaves the pattern in place; a count at or beyond the
+  active width is rejected as `illegal-shift` instead of relying on host shift
+  behavior. With 8 bits, 6 shifted left once is `00000110 → 00001100` (12), and
+  13 shifted right once is `00001101 → 00000110` (6). The frames are static, so
+  reduced-motion mode shows the same evidence.
 
 ## Edit a placed instruction
 

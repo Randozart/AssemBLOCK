@@ -179,6 +179,24 @@ defn baseCatalogue() -> List<OpSpec> {
         profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
     };
     ops <- OpSpec {
+        key: "shl", kind: 27, mnemonic: "shl", aarch64: "lsl", riscv64: "sll",
+        category: "shift", search: "shl shift left logical movement", arity: 3,
+        usesLiteral: false, readsLhs: true, readsRhs: true, writesDst: true,
+        profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
+    };
+    ops <- OpSpec {
+        key: "shr", kind: 28, mnemonic: "shr", aarch64: "lsr", riscv64: "srl",
+        category: "shift", search: "shr shift right logical movement", arity: 3,
+        usesLiteral: false, readsLhs: true, readsRhs: true, writesDst: true,
+        profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
+    };
+    ops <- OpSpec {
+        key: "not", kind: 29, mnemonic: "not", aarch64: "mvn", riscv64: "xori",
+        category: "bitwise", search: "not complement invert bits bounded", arity: 2,
+        usesLiteral: false, readsLhs: true, readsRhs: false, writesDst: true,
+        profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
+    };
+    ops <- OpSpec {
         key: "sexth", kind: 7, mnemonic: "sexth", aarch64: "sxth", riscv64: "slli",
         category: "conversion", search: "sexth sxth sign extend halfword", arity: 2,
         usesLiteral: false, readsLhs: true, readsRhs: false, writesDst: true,
@@ -358,7 +376,8 @@ defn keyForKind(kind: Int) -> String {
         10 => "call.defined", 11 => "label", 12 => "jmp", 13 => "jz",
         14 => "jnz", 15 => "jlt", 16 => "jle", 17 => "jgt", 18 => "jge",
         19 => "jlo", 20 => "jls", 21 => "jhi", 22 => "jhs",
-        24 => "mul", 25 => "div", 26 => "mod", _ => "unknown",
+        24 => "mul", 25 => "div", 26 => "mod",
+        27 => "shl", 28 => "shr", 29 => "not", _ => "unknown",
     };
 };
 
@@ -461,37 +480,57 @@ defn roleForKind(kind: Int, dst: Int, lhs: Int, rhs: Int, id: Int) -> String {
 };
 
 defn overrideMask(op: Int) -> Int {
-    when isWideArithmeticOp(op) { term 0; };
+    when isHighCodedOp(op) { term 0; };
     let opSpec: OpSpec = lookupByKind(op % 10, 0);
     when opSpec.key == "add.double" { term op / 10000; };
     term 0;
 };
 
-// Kinds 24–26 use the same high-coded operand layout as control flow because
-// the legacy low-digit encoding only has room for kinds 1–9. The base is well
-// inside the signed 32-bit Int range (26 * 50,000,000 = 1.3B).
-defn wideArithmeticKind(op: Int) -> Int {
+defn highCodedKind(op: Int) -> Int {
     term op / 50000000;
+};
+
+defn isHighCodedOp(op: Int) -> Bool {
+    term op >= 24 * 50000000 && op < 30 * 50000000;
 };
 
 defn isWideArithmeticOp(op: Int) -> Bool {
     term op >= 24 * 50000000 && op < 27 * 50000000;
 };
 
-defn wideArithmeticDestination(op: Int) -> Int {
+defn highCodedDestination(op: Int) -> Int {
     term (op % 50000000) / 10000;
 };
 
-defn wideArithmeticLhs(op: Int) -> Int {
+defn highCodedLhs(op: Int) -> Int {
     term (op % 10000) / 100;
 };
 
-defn wideArithmeticRhs(op: Int) -> Int {
+defn highCodedRhs(op: Int) -> Int {
     term op % 100;
 };
 
+// Kinds 24–29 use the same high-coded operand layout as control flow because
+// the legacy low-digit encoding only has room for kinds 1–9. The base stays
+// inside the signed 32-bit Int range (29 * 50,000,000 = 1.45B).
+defn wideArithmeticKind(op: Int) -> Int {
+    term highCodedKind(op);
+};
+
+defn wideArithmeticDestination(op: Int) -> Int {
+    term highCodedDestination(op);
+};
+
+defn wideArithmeticLhs(op: Int) -> Int {
+    term highCodedLhs(op);
+};
+
+defn wideArithmeticRhs(op: Int) -> Int {
+    term highCodedRhs(op);
+};
+
 defn encodedDestination(op: Int) -> Int {
-    when isWideArithmeticOp(op) { term wideArithmeticDestination(op); };
+    when isHighCodedOp(op) { term highCodedDestination(op); };
     term op / 10 % 10;
 };
 
@@ -513,6 +552,9 @@ defn executeSpec(opSpec: OpSpec, fallback: Int, lhs: Int, rhs: Int, literal: Int
     when opSpec.key == "and" { term lhs & rhs; };
     when opSpec.key == "or" { term lhs | rhs; };
     when opSpec.key == "xor" { term lhs ^ rhs; };
+    when opSpec.key == "shl" { term lhs << rhs; };
+    when opSpec.key == "shr" { term lhs >> rhs; };
+    when opSpec.key == "not" { term lhs ^ (0 - 1); };
     when opSpec.key == "sexth" {
         let low: Int = lhs & 65535;
         when low >= 32768 { term low - 65536; };
@@ -530,12 +572,18 @@ defn registerValueAt(r0: Int, r1: Int, r2: Int, register: Int) -> Int {
 
 defn executeEncodedRegs(op: Int, r0: Int, r1: Int, r2: Int) -> Int {
     when op == 0 || op == 10 { term r0; };
-    when isWideArithmeticOp(op) {
-        let opSpec: OpSpec = lookupByKind(wideArithmeticKind(op), 0);
-        let lhs: Int = registerValueAt(r0, r1, r2, wideArithmeticLhs(op));
-        let rhs: Int = registerValueAt(r0, r1, r2, wideArithmeticRhs(op));
+    when isHighCodedOp(op) {
+        let opSpec: OpSpec = lookupByKind(highCodedKind(op), 0);
+        let lhs: Int = registerValueAt(r0, r1, r2, highCodedLhs(op));
+        let rhs: Int = registerValueAt(r0, r1, r2, highCodedRhs(op));
+        let shiftCount: Int = 0;
+        when opSpec.key == "shl" || opSpec.key == "shr" { shiftCount = rhs; };
+        let second: Int = rhs;
+        when opSpec.key == "shl" || opSpec.key == "shr" || opSpec.key == "not" {
+            second = 0;
+        };
         let evaluated: EvalResult = evaluateNormalizedMode(
-            opSpec.key, 32, 1, EvalInputs { a: lhs, b: rhs, shift: 0 }
+            opSpec.key, 32, 1, EvalInputs { a: lhs, b: second, shift: shiftCount }
         );
         when !evaluated.ok { term r0; };
         term evaluated.bits;
@@ -723,7 +771,8 @@ defn isKnownEvalOp(op: String) -> Bool {
         || op == "and" || op == "or" || op == "xor" || op == "sexth"
         || op == "add.double" || op == "add.double.aarch64"
         || op == "add.double.riscv64" || op == "shl" || op == "shr"
-        || op == "sar" || op == "mul" || op == "div" || op == "mod" { term true; };
+        || op == "sar" || op == "mul" || op == "div" || op == "mod"
+        || op == "not" { term true; };
     term false;
 };
 
@@ -826,6 +875,7 @@ defn evaluateNormalizedMode(
     when op == "and" { result = canonicalBits(a & b, width); };
     when op == "or" { result = canonicalBits(a | b, width); };
     when op == "xor" { result = canonicalBits(a ^ b, width); };
+    when op == "not" { result = canonicalBits(a ^ (0 - 1), width); };
     when op == "mul" { result = canonicalBits(a * b, width); };
     when op == "div" || op == "mod" {
         when b == 0 { term evalFault("divide-by-zero"); };
@@ -939,21 +989,28 @@ defn evaluateEncodedRegs(
     signedness: Int
 ) -> EvalResult {
     when op == 0 || op == 10 { term evalFault("not-an-arithmetic-step"); };
-    when isWideArithmeticOp(op) {
-        let kind: Int = wideArithmeticKind(op);
+    when isHighCodedOp(op) {
+        let kind: Int = highCodedKind(op);
         let opSpec: OpSpec = lookupByKind(kind, 0);
         when !opSpec.known { term evalFault("unknown-operation"); };
-        let dstRegister: Int = wideArithmeticDestination(op);
-        let lhsRegister: Int = wideArithmeticLhs(op);
-        let rhsRegister: Int = wideArithmeticRhs(op);
+        let dstRegister: Int = highCodedDestination(op);
+        let lhsRegister: Int = highCodedLhs(op);
+        let rhsRegister: Int = highCodedRhs(op);
         when dstRegister < 0 || dstRegister > 2 || lhsRegister < 0 || lhsRegister > 2
             || rhsRegister < 0 || rhsRegister > 2 {
             term evalFault("bad-register-class");
         };
         let lhs: Int = registerValueAt(r0, r1, r2, lhsRegister);
         let rhs: Int = registerValueAt(r0, r1, r2, rhsRegister);
+        let shiftCount: Int = 0;
+        when opSpec.key == "shl" || opSpec.key == "shr" { shiftCount = rhs; };
+        let second: Int = rhs;
+        when opSpec.key == "shl" || opSpec.key == "shr" || opSpec.key == "not" {
+            second = 0;
+        };
         term evaluateNormalizedMode(
-            opSpec.key, width, signedness, EvalInputs { a: lhs, b: rhs, shift: 0 }
+            opSpec.key, width, signedness,
+            EvalInputs { a: lhs, b: second, shift: shiftCount }
         );
     };
     let opSpec: OpSpec = lookupByKind(op % 10, 0);
@@ -1026,6 +1083,11 @@ defn renderListing(opSpec: OpSpec, args: OpArgs) -> String {
         when args.profile == 2 { term "rem " + dst + ", " + lhs + ", " + rhs; };
         term "mod " + dst + ", " + lhs + ", " + rhs;
     };
+    when opSpec.key == "not" {
+        when args.profile == 1 { term "mvn " + dst + ", " + lhs; };
+        when args.profile == 2 { term "xori " + dst + ", " + lhs + ", -1"; };
+        term "not " + dst + ", " + lhs;
+    };
     when opSpec.key == "mov.reg" {
         term targetMnemonic(opSpec, args.profile) + " " + dst + ", " + lhs;
     };
@@ -1034,12 +1096,12 @@ defn renderListing(opSpec: OpSpec, args: OpArgs) -> String {
 
 defn listingEncoded(op: Int, target: Int) -> String {
     when op == 0 { term ""; };
-    when isWideArithmeticOp(op) {
-        let opSpec: OpSpec = lookupByKind(wideArithmeticKind(op), target);
+    when isHighCodedOp(op) {
+        let opSpec: OpSpec = lookupByKind(highCodedKind(op), target);
         let args: OpArgs = OpArgs {
-            dst: wideArithmeticDestination(op),
-            lhs: wideArithmeticLhs(op),
-            rhs: wideArithmeticRhs(op),
+            dst: highCodedDestination(op),
+            lhs: highCodedLhs(op),
+            rhs: highCodedRhs(op),
             literal: 0,
             overrideMask: 0,
             supplied: opSpec.arity,
@@ -1059,7 +1121,7 @@ defn listingEncoded(op: Int, target: Int) -> String {
 defn emitEncoded(op: Int, name: String) -> String {
     when op == 10 { term "    " + name + "\n"; };
     when op == 0 { term ""; };
-    when isWideArithmeticOp(op) { term "    " + listingEncoded(op, 0) + "\n"; };
+    when isHighCodedOp(op) { term "    " + listingEncoded(op, 0) + "\n"; };
     let line: String = listingEncoded(op, 0);
     let opSpec: OpSpec = lookupByKind(op % 10, 0);
     when opSpec.key == "add.double" {

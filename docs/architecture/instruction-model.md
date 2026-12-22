@@ -48,6 +48,33 @@ boundaries. A 32-bit signed result still reports its full unsigned decimal
 interpretation (for example `-1` also reads as `4294967295`) without claiming
 that an unsigned 32-bit input range is supported.
 
+## Logical shifts, masks and static movement (BITS-003, 2026-12-22)
+
+Instruction kinds 27–29 extend the high-coded form with `shl`, `shr` and `not`.
+`shl` and `shr` use the three-register layout `(destination, value, count)`;
+`not` uses `(destination, value)`. Existing kinds 4–6 supply the bounded
+bitwise `and`, `or` and `xor` operations. Counts are canonical register bit
+patterns: zero leaves the status unchanged, a negative count or any count at or
+above the active width returns `illegal-shift`, and execution writes no
+register on a fault. The evaluator never delegates to host shift defaults.
+`not` complements inside the selected width; at 8 bits, `not 0x26` is
+`0xD9`, and at 32 bits its operand is not sign-extended.
+
+Target lowering follows the reviewed `.bad` core ISA: portable `shl`/`shr`/
+`not`, AArch64 `lsl`/`lsr`/`mvn`, and RV64 `sll`/`srl`/`xori ..., -1`. The
+project encoder, definitions, ABI destination tracking and both source
+emitters accept the same high-coded fields as kinds 24–26.
+
+`src/inspect.bv` exposes static `bitShiftFrame(value, width, count, left)` and
+`bitLogicResult(a, b, width, op)` values. Each shift frame records ordered
+`BitStep` rows with destination, source, resulting bit and adjacent destination
+(`neighbor`), plus moved, zero-filled and shifted-out counts. `bitLogicResult`
+records both inputs and the result bit pattern for `and`, `or`, `xor` and
+bounded `not`; `packNibbles`/`unpackLowNibble`/`unpackHighNibble` cover all
+16×16 nibble pairs. The Developer bit builder renders these values as static
+Before/B/After frames, with an explicit neighbor rule and reduced-motion-safe
+presentation.
+
 ## Bit representation and editing (BITS-002, 2026-12-22)
 
 `src/inspect.bv` now exposes a pure `bitView(value, width)` projection for the

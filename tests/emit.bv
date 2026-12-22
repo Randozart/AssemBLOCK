@@ -65,6 +65,27 @@ defn modIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
      };
 };
 
+defn shlIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+         id: id, kind: 27, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+         overrideMask: 0, symbol: "", authored: "",
+     };
+};
+
+defn shrIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+         id: id, kind: 28, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+         overrideMask: 0, symbol: "", authored: "",
+     };
+};
+
+defn notIns(id: String, dst: Int, lhs: Int) -> Instruction {
+    term Instruction {
+         id: id, kind: 29, dst: dst, lhs: lhs, rhs: 0, literal: 0,
+         overrideMask: 0, symbol: "", authored: "",
+     };
+};
+
 defn sexthIns(id: String, dst: Int, lhs: Int) -> Instruction {
     term Instruction {
          id: id, kind: 7, dst: dst, lhs: lhs, rhs: 0, literal: 0,
@@ -481,4 +502,65 @@ test callable_abi_remainder_alias_is_rejected_on_aarch64 {
     let portable: EmitResult = emit(document, []);
     expect portable.diagnostics::Length == 0;
     expect contains(portable.source, "mod r0, r0, r1");
+};
+
+test shift_mask_and_complement_emit_all_three_targets {
+    let profiles: List<String> = [];
+    profiles <- "aarch64";
+    profiles <- "riscv64";
+    let instructions: List<Instruction> = [];
+    instructions <- movIns("2", 0, 6);
+    instructions <- movIns("3", 1, 1);
+    instructions <- shlIns("4", 2, 0, 1);
+    instructions <- shrIns("5", 0, 2, 1);
+    instructions <- notIns("6", 1, 0);
+    let result: EmitResult = emit(entryDocument(instructions), profiles);
+    expect result.diagnostics::Length == 0;
+    expect result.source == "section .text\nglobal shipment\nshipment:\n    mov r0, 6\n    mov r1, 1\n    shl r2, r0, r1\n    shr r0, r2, r1\n    not r1, r0\n    ret";
+    expect result.spans::Length == 5;
+    expect spansWithin(result.source, result.spans);
+    expect spanText(result.source, findSpan(result.spans, "4", "portable")) == "    shl r2, r0, r1\n";
+    expect spanText(result.source, findSpan(result.spans, "6", "portable")) == "    not r1, r0\n";
+    let arm: ProfileSource = profileNamed(result, "aarch64");
+    let rv: ProfileSource = profileNamed(result, "riscv64");
+    expect arm.source == "section .text\nglobal shipment\nshipment:\n    ldr x0, =6\n    ldr x1, =1\n    lsl x2, x0, x1\n    lsr x0, x2, x1\n    mvn x1, x0\n    ret";
+    expect rv.source == "section .text\nglobal shipment\nshipment:\n    li a0, 6\n    li a1, 1\n    sll a2, a0, a1\n    srl a0, a2, a1\n    xori a1, a0, -1\n    ret";
+};
+
+defn shiftTemplateEmitDocument() -> Document {
+    let params: List<Parameter> = [];
+    params <- Parameter { name: "x", typeName: "reg" };
+    params <- Parameter { name: "y", typeName: "reg" };
+    let template: List<Instruction> = [];
+    template <- shlIns(
+        "9", templateRegisterPlaceholder(0),
+        templateRegisterPlaceholder(0), templateRegisterPlaceholder(1)
+    );
+    template <- notIns(
+        "10", templateRegisterPlaceholder(1), templateRegisterPlaceholder(0)
+    );
+    let entry: List<Instruction> = [];
+    let args: List<Int> = [];
+    args <- registerArgument(0);
+    args <- registerArgument(1);
+    entry <- callInstructionFor("3", "7", args);
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "1", kind: "entry", name: "shipment", instructions: entry };
+    bodies <- Body { id: "8", kind: "inline", name: "ShiftBits", instructions: template };
+    let definitions: List<Definition> = [];
+    definitions <- Definition { id: "7", name: "ShiftBits", bodyId: "8", parameters: params };
+    term Document {
+        revision: 1, nextId: 20, entryBodyId: "1", bodies: bodies, definitions: definitions,
+    };
+};
+
+test parameterized_shift_and_complement_emit_template_and_targets {
+    let profiles: List<String> = [];
+    profiles <- "aarch64";
+    profiles <- "riscv64";
+    let result: EmitResult = emit(shiftTemplateEmitDocument(), profiles);
+    expect result.diagnostics::Length == 0;
+    expect result.source == "section .text\nglobal shipment\nshipment:\n    ShiftBits(r0, r1)\n    ret\n\ndefn ShiftBits(x: reg, y: reg)\n    shl x, x, y\n    not y, x\n";
+    expect profileNamed(result, "aarch64").source == "section .text\nglobal shipment\nshipment:\n    lsl x0, x0, x1\n    mvn x1, x0\n    ret";
+    expect profileNamed(result, "riscv64").source == "section .text\nglobal shipment\nshipment:\n    sll a0, a0, a1\n    xori a1, a0, -1\n    ret";
 };

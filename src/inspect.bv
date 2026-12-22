@@ -20,7 +20,7 @@ import {
     pageByte,
     pageByteInitialized
 } from "./memory.bv";
-import { bitString, canonicalBits, hexString, saturatingAdd, unsignedText } from "./instructions.bv";
+import { EvalInputs, bitString, canonicalBits, evaluate, hexString, saturatingAdd, unsignedText } from "./instructions.bv";
 
 struct InspectFieldSpec {
     name: String;
@@ -990,4 +990,239 @@ defn toggleBit(value: Int, width: Int, index: Int) -> BitToggleResult {
         value: canonicalBits(current ^ mask, width),
         fault: "",
     };
+};
+
+// ── BITS-003: static bit-movement and bitwise-operation frames ──────────────
+
+struct BitStep {
+    dest: Int;
+    source: Int;
+    bit: Int;
+    neighbor: Int;
+    title: String;
+};
+
+struct BitShiftFrame {
+    ok: Bool;
+    fault: String;
+    width: Int;
+    left: Bool;
+    count: Int;
+    sourceValue: Int;
+    resultValue: Int;
+    sourceBinary: String;
+    resultBinary: String;
+    steps: List<BitStep>;
+    movedPositions: Int;
+    zeroFilled: Int;
+    shiftedOut: Int;
+    summary: String;
+};
+
+struct BitLogicResult {
+    ok: Bool;
+    fault: String;
+    width: Int;
+    op: String;
+    a: Int;
+    b: Int;
+    value: Int;
+    beforeA: String;
+    beforeB: String;
+    result: String;
+    summary: String;
+};
+
+struct NibblePackResult {
+    ok: Bool;
+    packed: Int;
+    fault: String;
+};
+
+defn emptyBitShiftFrame(
+    width: Int,
+    left: Bool,
+    count: Int,
+    sourceValue: Int,
+    fault: String
+) -> BitShiftFrame {
+    let steps: List<BitStep> = [];
+    term BitShiftFrame {
+        ok: false,
+        fault: fault,
+        width: width,
+        left: left,
+        count: count,
+        sourceValue: sourceValue,
+        resultValue: sourceValue,
+        sourceBinary: "—",
+        resultBinary: "—",
+        steps: steps,
+        movedPositions: 0,
+        zeroFilled: 0,
+        shiftedOut: 0,
+        summary: "Shift not evaluated: " + fault,
+    };
+};
+
+defn bitStepFor(value: Int, width: Int, left: Bool, count: Int, dest: Int) -> BitStep {
+    let source: Int = 0 - 1;
+    when left && dest - count >= 0 { source = dest - count; };
+    when !left && dest + count < width { source = dest + count; };
+    let bit: Int = 0;
+    when source >= 0 { bit = bitAt(value, width, source); };
+    let neighbor: Int = dest + 1;
+    when neighbor >= width { neighbor = 0 - 1; };
+    let title: String = "Bit " + to_string(dest) + " ← ";
+    when source >= 0 { title = title + "bit " + to_string(source); };
+    when source < 0 { title = title + "0 (zero fill)"; };
+    term BitStep {
+        dest: dest,
+        source: source,
+        bit: bit,
+        neighbor: neighbor,
+        title: title,
+    };
+};
+
+defn bitShiftFrame(
+    value: Int,
+    width: Int,
+    count: Int,
+    left: Bool
+) -> BitShiftFrame {
+    when !bitWidthSupported(width) {
+        term emptyBitShiftFrame(width, left, count, value, "unsupported-width");
+    };
+    when !bitValueFitsWidth(value, width) {
+        term emptyBitShiftFrame(width, left, count, value, "value-out-of-width");
+    };
+    when count < 0 || count >= width {
+        term emptyBitShiftFrame(width, left, count, value, "illegal-shift");
+    };
+    let canonical: Int = canonicalBits(value, width);
+    let opName: String = match left { true => "shl", false => "shr", };
+    let evaluated = evaluate(opName, width, 1, EvalInputs {
+        a: canonical, b: 0, shift: count,
+    });
+    when !evaluated.ok {
+        term emptyBitShiftFrame(width, left, count, value, evaluated.fault);
+    };
+    let steps: List<BitStep> = [];
+    foreach ordinal in 0..width {
+        let dest: Int = width - 1 - ordinal;
+        steps <- bitStepFor(canonical, width, left, count, dest);
+    };
+    let movedPositions: Int = width - count;
+    let zeroFilled: Int = count;
+    let shiftedOut: Int = count;
+    let operatorText: String = match left { true => " << ", false => " >> ", };
+    let entryText: String = match left {
+        true => "zero enters bit 0",
+        false => "zero enters bit " + to_string(width - 1),
+    };
+    let leavingText: String = match left {
+        true => "bit " + to_string(width - 1) + " leaves",
+        false => "bit 0 leaves",
+    };
+    let summary: String = to_string(canonical) + operatorText + to_string(count)
+        + " = " + to_string(evaluated.bits) + " · " + entryText + " · " + leavingText;
+    when count == 0 {
+        summary = to_string(canonical) + " · count 0 leaves every bit in place";
+    };
+    term BitShiftFrame {
+        ok: true,
+        fault: "",
+        width: width,
+        left: left,
+        count: count,
+        sourceValue: canonical,
+        resultValue: evaluated.bits,
+        sourceBinary: bitString(canonical, width),
+        resultBinary: bitString(evaluated.bits, width),
+        steps: steps,
+        movedPositions: movedPositions,
+        zeroFilled: zeroFilled,
+        shiftedOut: shiftedOut,
+        summary: summary,
+    };
+};
+
+defn emptyBitLogicResult(
+    width: Int,
+    op: String,
+    a: Int,
+    b: Int,
+    fault: String
+) -> BitLogicResult {
+    term BitLogicResult {
+        ok: false,
+        fault: fault,
+        width: width,
+        op: op,
+        a: a,
+        b: b,
+        value: a,
+        beforeA: "—",
+        beforeB: "—",
+        result: "—",
+        summary: "Bitwise result unavailable: " + fault,
+    };
+};
+
+defn bitLogicResult(
+    a: Int,
+    b: Int,
+    width: Int,
+    op: String
+) -> BitLogicResult {
+    when op != "and" && op != "or" && op != "xor" && op != "not" {
+        term emptyBitLogicResult(width, op, a, b, "unknown-operation");
+    };
+    when !bitWidthSupported(width) {
+        term emptyBitLogicResult(width, op, a, b, "unsupported-width");
+    };
+    when !bitValueFitsWidth(a, width) || (op != "not" && !bitValueFitsWidth(b, width)) {
+        term emptyBitLogicResult(width, op, a, b, "value-out-of-width");
+    };
+    let canonicalA: Int = canonicalBits(a, width);
+    let canonicalB: Int = canonicalBits(b, width);
+    let second: Int = canonicalB;
+    when op == "not" { second = 0; };
+    let evaluated = evaluate(op, width, 1, EvalInputs {
+        a: canonicalA, b: second, shift: 0,
+    });
+    when !evaluated.ok {
+        term emptyBitLogicResult(width, op, a, b, evaluated.fault);
+    };
+    term BitLogicResult {
+        ok: true,
+        fault: "",
+        width: width,
+        op: op,
+        a: canonicalA,
+        b: canonicalB,
+        value: evaluated.bits,
+        beforeA: bitString(canonicalA, width),
+        beforeB: bitString(canonicalB, width),
+        result: bitString(evaluated.bits, width),
+        summary: op + " · " + bitString(canonicalA, width) + " → "
+            + bitString(evaluated.bits, width),
+    };
+};
+
+defn packNibbles(low: Int, high: Int) -> NibblePackResult {
+    when low < 0 || low > 15 || high < 0 || high > 15 {
+        term NibblePackResult { ok: false, packed: 0, fault: "nibble-out-of-range" };
+    };
+    let packed: Int = (low & 15) | ((high & 15) << 4);
+    term NibblePackResult { ok: true, packed: packed, fault: "" };
+};
+
+defn unpackLowNibble(packed: Int) -> Int {
+    term packed & 15;
+};
+
+defn unpackHighNibble(packed: Int) -> Int {
+    term (packed >> 4) & 15;
 };

@@ -76,6 +76,27 @@ defn modIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
      };
 };
 
+defn shlIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+         id: id, kind: 27, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+         overrideMask: 0, symbol: "", authored: "",
+     };
+};
+
+defn shrIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+         id: id, kind: 28, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+         overrideMask: 0, symbol: "", authored: "",
+     };
+};
+
+defn notIns(id: String, dst: Int, lhs: Int) -> Instruction {
+    term Instruction {
+         id: id, kind: 29, dst: dst, lhs: lhs, rhs: 0, literal: 0,
+         overrideMask: 0, symbol: "", authored: "",
+     };
+};
+
 defn labelIns(id: String, name: String) -> Instruction {
     term Instruction {
         id: id, kind: 11, dst: 0, lhs: 0, rhs: 0, literal: 0,
@@ -621,4 +642,65 @@ test workshop_arithmetic_faults_reach_the_session {
     expect overflow.stop == "fault";
     expect overflow.session.error == "division-overflow";
     expect overflow.session.r2 == 7;
+};
+
+test shifts_and_complement_execute_with_width_aware_faults {
+    let shiftItems: List<Instruction> = [];
+    shiftItems <- shlIns("2", 0, 0, 1);
+    let shiftInput: Fixture = Fixture {
+        r0: 6, r1: 1, r2: 0, width: 8, signedness: 0,
+    };
+    let shifted: RunResult = run(
+        prepare(entryDocument(shiftItems), shiftInput, starterLimits()), 0, 10
+    );
+    expect shifted.stop == "halted";
+    expect shifted.session.r0 == 12;
+    expect shifted.session.r1 == 1;
+    expect shifted.session.stepsExecuted == 1;
+
+    let rightItems: List<Instruction> = [];
+    rightItems <- shrIns("2", 2, 0, 1);
+    let rightInput: Fixture = Fixture {
+        r0: 13, r1: 1, r2: 0, width: 8, signedness: 0,
+    };
+    let shiftedRight: RunResult = run(
+        prepare(entryDocument(rightItems), rightInput, starterLimits()), 0, 10
+    );
+    expect shiftedRight.stop == "halted";
+    expect shiftedRight.session.r2 == 6;
+    expect shiftedRight.session.lastWrite == 2;
+
+    let complementItems: List<Instruction> = [];
+    complementItems <- notIns("2", 2, 0);
+    let complementInput: Fixture = Fixture {
+        r0: 0x26, r1: 7, r2: 0, width: 8, signedness: 0,
+    };
+    let complemented: RunResult = run(
+        prepare(entryDocument(complementItems), complementInput, starterLimits()), 0, 10
+    );
+    expect complemented.stop == "halted";
+    expect complemented.session.r2 == 0 - 39;
+    expect complemented.session.r0 == 0x26;
+    expect complemented.session.r1 == 7;
+
+    let tooFarInput: Fixture = Fixture {
+        r0: 1, r1: 8, r2: 55, width: 8, signedness: 0,
+    };
+    let faulted: RunResult = run(
+        prepare(entryDocument(shiftItems), tooFarInput, starterLimits()), 0, 10
+    );
+    expect faulted.stop == "fault";
+    expect faulted.session.error == "illegal-shift";
+    expect faulted.session.r0 == 1;
+    expect faulted.session.r2 == 55;
+    expect faulted.session.stepsExecuted == 0;
+
+    let negativeInput: Fixture = Fixture {
+        r0: 1, r1: 0 - 1, r2: 0, width: 32, signedness: 1,
+    };
+    let negativeCount: RunResult = run(
+        prepare(entryDocument(shiftItems), negativeInput, starterLimits()), 0, 10
+    );
+    expect negativeCount.stop == "fault";
+    expect negativeCount.session.error == "illegal-shift";
 };

@@ -273,6 +273,27 @@ function verifyArithmeticTargets() {
     console.log('Passed MUL, DIV and MOD target runs on AArch64 and RV64');
 }
 
+function verifyShiftTargets() {
+    const source = 'section .text\nglobal shipment\nshipment:\n    mov r0, 6\n    mov r1, 1\n    shl r2, r0, r1\n    shr r0, r2, r1\n    and r0, r0, r2\n    xor r0, r0, r2\n    or r0, r0, r1\n    not r2, r0\n    ret';
+    const expectedArm = '.section .text\n.global shipment\nshipment:\n    ldr x0, =6\n    ldr x1, =1\n    lsl x2, x0, x1\n    lsr x0, x2, x1\n    and x0, x0, x2\n    eor x0, x0, x2\n    orr x0, x0, x1\n    mvn x2, x0\n    ret\n';
+    const expectedRv = '.section .text\n.global shipment\nshipment:\n    li a0, 6\n    li a1, 1\n    sll a2, a0, a1\n    srl a0, a2, a1\n    and a0, a0, a2\n    xor a0, a0, a2\n    or a0, a0, a1\n    xori a2, a0, -1\n    ret\n';
+    for (const arch of ['aarch64', 'riscv64']) {
+        checkTarget(source, arch, 9);
+        checkDirectTarget(arch === 'aarch64' ? expectedArm : expectedRv, arch, 9);
+        const generated = readFileSync('build/' + arch + '.s', 'utf8');
+        if (arch === 'aarch64') {
+            assert.match(generated, /lsl x2, x0, x1/);
+            assert.match(generated, /lsr x0, x2, x1/);
+            assert.match(generated, /mvn x2, x0/);
+        } else {
+            assert.match(generated, /sll a2, a0, a1/);
+            assert.match(generated, /srl a0, a2, a1/);
+            assert.match(generated, /xori a2, a0, -1/);
+        }
+    }
+    console.log('Passed SHL, SHR, AND, OR, XOR and NOT target runs on AArch64 and RV64');
+}
+
 async function exercise(page) {
     const click = id => page.click('#' + id);
     const expectValue = async n => {
@@ -5525,6 +5546,131 @@ async function academyWorkshop(page) {
     console.log('Passed arithmetic workshop MUL, DIV, MOD, operands and remainder trace');
 }
 
+async function bitMovement(page) {
+    const click = id => page.click('#' + id);
+    const waitText = (selector, expected) => page.waitForFunction(
+        ([sel, value]) => (document.querySelector(sel)?.textContent || '').trim() === value,
+        [selector, expected],
+        { timeout: 15000 }
+    );
+    const waitIncludes = (selector, value) => page.waitForFunction(
+        ([sel, expected]) => (document.querySelector(sel)?.textContent || '').includes(expected),
+        [selector, value],
+        { timeout: 15000 }
+    );
+    const setCount = async count => {
+        await page.fill('#bitShiftCount', String(count));
+        await page.waitForFunction(
+            value => document.querySelector('#bitShiftCount')?.value === String(value),
+            count,
+            { timeout: 5000 }
+        );
+    };
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await freshPage(page);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await click('dev');
+    await click('width8');
+    await click('modeUnsigned');
+
+    // The picker and command bridge support the new shift form directly.
+    await compose(page, 'MOV', { Dst: 0, Number: 6 });
+    await compose(page, 'MOV', { Dst: 1, Number: 1 });
+    await compose(page, 'SHL', { Dst: 0, A: 0, B: 1 });
+    await click('run');
+    await waitText('#value', '12');
+    await waitText('#bitLabHex', '0C');
+
+    // Manual static frames trace 6 left and 13 right, including neighbors.
+    await click('clear');
+    await compose(page, 'MOV', { Dst: 0, Number: 6 });
+    await click('run');
+    await waitText('#value', '6');
+    await waitText('#bitLabHex', '06');
+    await setCount(0);
+    await click('bitShl');
+    await waitText('#bitFrameBefore', '00000110');
+    await waitText('#bitFrameAfter', '00000110');
+    await waitIncludes('#bitFrameSummary', 'count 0 leaves every bit in place');
+    await setCount(1);
+    await click('bitShl');
+    await waitText('#bitLabHex', '0C');
+    await waitText('#bitFrameBefore', '00000110');
+    await waitText('#bitFrameAfter', '00001100');
+    await waitIncludes('#bitFrameSummary', '6 << 1 = 12');
+    await waitIncludes('#bitFrameNeighbor', '1 place(s) left');
+
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await click('clear');
+    await compose(page, 'MOV', { Dst: 0, Number: 13 });
+    await click('run');
+    await waitText('#value', '13');
+    await waitText('#bitLabHex', '0D');
+    await setCount(1);
+    await click('bitShr');
+    await waitText('#bitLabHex', '06');
+    await waitText('#bitFrameBefore', '00001101');
+    await waitText('#bitFrameAfter', '00000110');
+    await waitIncludes('#bitFrameSummary', '13 >> 1 = 6');
+    await waitIncludes('#bitFrameNeighbor', '1 place(s) right');
+    assert(await page.isVisible('#bitFrame'));
+
+    // Width and beyond are rejected rather than delegated to host shifts.
+    await setCount(8);
+    await click('bitShl');
+    await waitIncludes('#bitFrameSummary', 'Shift rejected: illegal-shift');
+    await waitText('#bitLabHex', '06');
+
+    // Complement and the three logical masks use the same static frame display.
+    await setCount(1);
+    await click('bitNot');
+    await waitText('#bitLabHex', 'F9');
+    await waitText('#bitFrameAfter', '11111001');
+    await waitIncludes('#bitFrameSummary', 'not');
+
+    await click('clear');
+    await compose(page, 'MOV', { Dst: 0, Number: 6 });
+    await compose(page, 'MOV', { Dst: 1, Number: 3 });
+    await click('run');
+    await waitText('#value', '6');
+    await waitText('#bitLabHex', '06');
+    await click('bitAnd');
+    await waitText('#bitLabHex', '02');
+    await waitText('#bitFrameBefore', '00000110');
+    await waitText('#bitFrameOther', '00000011');
+    await waitText('#bitFrameAfter', '00000010');
+    await click('bitOr');
+    await waitText('#bitLabHex', '03');
+    await click('bitXor');
+    await waitText('#bitLabHex', '00');
+
+    for (const width of [320, 390, 1280]) {
+        await page.setViewportSize({ width, height: 844 });
+        await page.waitForTimeout(120);
+        const geometry = await page.evaluate(() => {
+            const move = document.querySelector('#bitMove');
+            const calc = document.querySelector('.calculator');
+            if (!move || !calc) return { missing: true };
+            const mr = move.getBoundingClientRect();
+            const cr = calc.getBoundingClientRect();
+            const controls = [...move.querySelectorAll('button, input, code')].map(el => el.getBoundingClientRect());
+            return {
+                missing: false,
+                overflow: document.documentElement.scrollWidth > innerWidth,
+                inside: mr.left >= cr.left - 1 && mr.right <= cr.right + 1,
+                controlsInside: controls.every(r => r.left >= mr.left - 1 && r.right <= mr.right + 1),
+            };
+        });
+        assert.equal(geometry.missing, false, 'bit movement missing at ' + width);
+        assert.equal(geometry.overflow, false, 'bit movement overflow at ' + width);
+        assert.equal(geometry.inside, true, 'bit movement escapes calculator at ' + width);
+        assert.equal(geometry.controlsInside, true, 'bit movement control escapes at ' + width);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    console.log('Passed bit movement: 6 left, 13 right, count boundaries, NOT/AND/OR/XOR and reduced motion');
+}
+
 async function main() {
     const browser = await chromium.launch();
     try {
@@ -5546,6 +5692,7 @@ async function main() {
         await uiWindow(page);
         await calculatorView(page);
         await bitBuilder(page);
+        await bitMovement(page);
         await autosaveAndProjectIO(page);
         await recoveryConflictAndLayout(page);
         await memoryInspector(page);
@@ -5578,6 +5725,7 @@ async function main() {
         checkTarget(source, 'riscv64', 12);
         verifyFiveInstructionTargets();
         verifyArithmeticTargets();
+        verifyShiftTargets();
         verifyControlFlowTargets();
         verifyAbiTargets();
         console.log('Passed portrait editor and shipment.bad on AArch64 and RV64');

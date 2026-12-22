@@ -1094,6 +1094,57 @@ defn decodeInstructionFields(fields: List<(String, JsonValue)>, path: String, li
          });
     };
 
+    when op == "shl" || op == "shr" {
+        let arity: Bool = match requireArity(args, 3, op, path) {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        let dst: Int = match argAsRegisterOperand(args[0], path + ".args[0]") {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        let lhs: Int = match argAsRegisterOperand(args[1], path + ".args[1]") {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        let rhs: Int = match argAsRegisterOperand(args[2], path + ".args[2]") {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        let unusedMask: Int = match decodeOverrides(overridesValue, path + ".overrides", false, dst, lhs, rhs, limits) {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        let kind: Int = match op { "shl" => 27, _ => 28, };
+        term Ok(Instruction {
+             id: id, kind: kind, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+             overrideMask: 0, symbol: "", authored: authored,
+         });
+    };
+
+    when op == "not" {
+        let arity: Bool = match requireArity(args, 2, op, path) {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        let dst: Int = match argAsRegisterOperand(args[0], path + ".args[0]") {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        let lhs: Int = match argAsRegisterOperand(args[1], path + ".args[1]") {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        let unusedMask: Int = match decodeOverrides(overridesValue, path + ".overrides", false, dst, lhs, 0, limits) {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        term Ok(Instruction {
+             id: id, kind: 29, dst: dst, lhs: lhs, rhs: 0, literal: 0,
+             overrideMask: 0, symbol: "", authored: authored,
+         });
+    };
+
     when op == "sexth" {
         let arity: Bool = match requireArity(args, 2, op, path) {
             Ok(inner) => inner,
@@ -1885,7 +1936,7 @@ defn checkInstructionShape(instruction: Instruction, path: String, limits: Proje
         term emptyProblem();
     };
     when instruction.kind >= 2 && instruction.kind <= 6
-        || (instruction.kind >= 24 && instruction.kind <= 26) {
+        || (instruction.kind >= 24 && instruction.kind <= 28) {
         when !validRegisterField(instruction.dst) || !validRegisterField(instruction.lhs)
             || !validRegisterField(instruction.rhs) {
             term projectDiagnostic("invalid-register", "Binary operation registers must be r0, r1, r2 or reg placeholders.", path + ".args");
@@ -1895,13 +1946,13 @@ defn checkInstructionShape(instruction: Instruction, path: String, limits: Proje
         };
         term emptyProblem();
     };
-    when instruction.kind == 7 {
+    when instruction.kind == 7 || instruction.kind == 29 {
         when !validRegisterField(instruction.dst) || !validRegisterField(instruction.lhs) {
-            term projectDiagnostic("invalid-register", "SEXTH must use r0, r1, r2 or reg placeholders.", path + ".args");
+            term projectDiagnostic("invalid-register", "Unary operation must use r0, r1, r2 or reg placeholders.", path + ".args");
         };
         when instruction.rhs != 0 || instruction.literal != 0
             || instruction.overrideMask != 0 || instruction.symbol::Length > 0 {
-            term projectDiagnostic("invalid-instruction-shape", "SEXTH has unused fields set.", path);
+            term projectDiagnostic("invalid-instruction-shape", "Unary operation has unused fields set.", path);
         };
         term emptyProblem();
     };
@@ -2566,6 +2617,9 @@ defn instructionCompact(instruction: Instruction, definitions: List<Definition>)
     when instruction.kind == 24 { op = "mul"; args = threeRegisterArgs(instruction); };
     when instruction.kind == 25 { op = "div"; args = threeRegisterArgs(instruction); };
     when instruction.kind == 26 { op = "mod"; args = threeRegisterArgs(instruction); };
+    when instruction.kind == 27 { op = "shl"; args = threeRegisterArgs(instruction); };
+    when instruction.kind == 28 { op = "shr"; args = threeRegisterArgs(instruction); };
+    when instruction.kind == 29 { op = "not"; args = twoRegisterArgs(instruction); };
     when instruction.kind == 4 { op = "and"; args = threeRegisterArgs(instruction); };
     when instruction.kind == 5 { op = "or"; args = threeRegisterArgs(instruction); };
     when instruction.kind == 6 { op = "xor"; args = threeRegisterArgs(instruction); };

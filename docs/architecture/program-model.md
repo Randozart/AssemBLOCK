@@ -72,10 +72,10 @@ symbol operand in `symbol`: a call uses the definition ID, a label marker uses
 its display name, and a branch uses the stable target label ID. Operation kinds
 11–22 are `label`, `jmp`, `jz`, `jnz`, `jlt`, `jle`, `jgt`, `jge`, `jlo`,
 `jls`, `jhi` and `jhs`; legacy kinds 1–10 and their CORE-001 encodings remain
-unchanged. Kinds 24–26 (`mul`, `div`, `mod`) use the high-coded arithmetic
-layout documented in the instruction model and round-trip through the typed
-OpSpec, definitions, project encoder and target emitter without colliding with
-legacy low-digit slots.
+unchanged. Kinds 24–29 (`mul`, `div`, `mod`, `shl`, `shr`, `not`) use the
+high-coded layout documented in the instruction model and round-trip through the
+typed OpSpec, definitions, project encoder and target emitter without colliding
+with legacy low-digit slots.
 
 A label marker is an instruction record with ID, name and zero-based boundary
 position; its ID is its identity. Moving or renaming a label therefore keeps

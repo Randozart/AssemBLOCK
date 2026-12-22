@@ -15,6 +15,7 @@ import {
     evaluateEncodedRegs,
     executeEncoded,
     executeEncodedRegs,
+    isHighCodedOp,
     isWideArithmeticOp,
     listingEncoded,
     lookup,
@@ -227,6 +228,14 @@ test catalogue_search_and_override_keys {
     expect overrideMask(601) == 0;
 };
 
+defn evalInputs(a: Int, b: Int, shift: Int) -> EvalInputs {
+    term EvalInputs { a: a, b: b, shift: shift };
+};
+
+defn both(a: Int, b: Int) -> EvalInputs {
+    term EvalInputs { a: a, b: b, shift: 0 };
+};
+
 defn wideOp(kind: Int, dst: Int, lhs: Int, rhs: Int) -> Int {
     term kind * 50000000 + dst * 10000 + lhs * 100 + rhs;
 };
@@ -336,4 +345,81 @@ test workshop_arithmetic_encoding_and_target_forms {
     expect decodedMod.kind == 26 && decodedMod.dst == 2
         && decodedMod.lhs == 0 && decodedMod.rhs == 1;
     expect encodeInstruction(decodedMod) == modOp;
+};
+
+test shift_mask_and_complement_catalogue_and_target_forms {
+    let shlSpec: OpSpec = lookup("shl", 0);
+    let shrSpec: OpSpec = lookup("shr", 0);
+    let notSpec: OpSpec = lookup("not", 0);
+    expect shlSpec.known && shlSpec.kind == 27 && shlSpec.arity == 3;
+    expect shrSpec.known && shrSpec.kind == 28 && shrSpec.arity == 3;
+    expect notSpec.known && notSpec.kind == 29 && notSpec.arity == 2 && notSpec.readsRhs == false;
+    expect searchMatches("shl", "left");
+    expect searchMatches("not", "complement");
+    expect validate(shlSpec, binaryArgs(0, 0, 1))::Length == 0;
+    expect validate(notSpec, unaryArgs(0, 1))::Length == 0;
+    expect hasError(validate(notSpec, binaryArgs(0, 0, 1)), "wrong-arity");
+    let effectsNot = effects(notSpec, unaryArgs(2, 1));
+    expect effectsNot.known && effectsNot.reads::Length == 1 && effectsNot.writes[0] == 2;
+
+    let shlOp: Int = wideOp(27, 0, 2, 1);
+    let shrOp: Int = wideOp(28, 0, 2, 1);
+    let notOp: Int = wideOp(29, 0, 2, 0);
+    expect isHighCodedOp(shlOp) && isHighCodedOp(shrOp) && isHighCodedOp(notOp);
+    expect isWideArithmeticOp(shlOp) == false && isWideArithmeticOp(notOp) == false;
+    expect encodedDestination(shlOp) == 0 && encodedDestination(notOp) == 0;
+    expect listingEncoded(shlOp, 0) == "shl r0, r2, r1";
+    expect listingEncoded(shlOp, 1) == "lsl x0, x2, x1";
+    expect listingEncoded(shlOp, 2) == "sll a0, a2, a1";
+    expect listingEncoded(shrOp, 0) == "shr r0, r2, r1";
+    expect listingEncoded(shrOp, 1) == "lsr x0, x2, x1";
+    expect listingEncoded(shrOp, 2) == "srl a0, a2, a1";
+    expect listingEncoded(notOp, 0) == "not r0, r2";
+    expect listingEncoded(notOp, 1) == "mvn x0, x2";
+    expect listingEncoded(notOp, 2) == "xori a0, a2, -1";
+    expect emitEncoded(shlOp, "") == "    shl r0, r2, r1\n";
+    let decoded = decodeSlot(LegacySlot { encoded: notOp, authored: "" }, "9", "");
+    expect decoded.kind == 29 && decoded.dst == 0 && decoded.lhs == 2 && decoded.rhs == 0;
+    expect encodeInstruction(decoded) == notOp;
+};
+
+test logical_shifts_mask_and_bounded_complement_follow_width_rules {
+    let sixLeft: EvalResult = evaluate("shl", 8, 0, evalInputs(6, 0, 1));
+    expect sixLeft.ok && sixLeft.bits == 12 && sixLeft.binary == "00001100";
+    let thirteenRight: EvalResult = evaluate("shr", 8, 0, evalInputs(13, 0, 1));
+    expect thirteenRight.ok && thirteenRight.bits == 6;
+    let zeroCount: EvalResult = evaluate("shl", 8, 0, evalInputs(38, 0, 0));
+    expect zeroCount.ok && zeroCount.bits == 38;
+    let atWidth: EvalResult = evaluate("shr", 8, 0, evalInputs(255, 0, 8));
+    expect !atWidth.ok && atWidth.fault == "illegal-shift";
+    let beyond: EvalResult = evaluate("shl", 16, 0, evalInputs(1, 0, 16));
+    expect !beyond.ok && beyond.fault == "illegal-shift";
+    let negativeCount: EvalResult = evaluate("shl", 8, 0, evalInputs(1, 0, 0 - 1));
+    expect !negativeCount.ok && negativeCount.fault == "illegal-shift";
+    let logicalNegative: EvalResult = evaluate("shr", 8, 1, evalInputs(0 - 4, 0, 1));
+    expect logicalNegative.ok && logicalNegative.bits == 126;
+
+    let mask: EvalResult = evaluate("and", 8, 0, both(0xB7, 0x0F));
+    expect mask.ok && mask.bits == 7;
+    let combine: EvalResult = evaluate("or", 8, 0, both(2, 4));
+    expect combine.ok && combine.bits == 6;
+    let toggle: EvalResult = evaluate("xor", 8, 0, both(0xAA, 0xFF));
+    expect toggle.ok && toggle.bits == 85;
+    let inverted: EvalResult = evaluate("not", 8, 0, both(0x26, 0));
+    expect inverted.ok && inverted.bits == 0 - 39;
+    expect inverted.binary == "11011001";
+    expect inverted.unsignedText == "217";
+    let invertedSigned: EvalResult = evaluate("not", 8, 1, both(0x26, 0));
+    expect invertedSigned.ok && invertedSigned.signedValue == 0 - 39;
+
+    let shiftOp: Int = wideOp(27, 0, 0, 1);
+    let encodedShift: EvalResult = evaluateEncodedRegs(shiftOp, 6, 1, 0, 8, 0);
+    expect encodedShift.ok && encodedShift.bits == 12;
+    let badCount: EvalResult = evaluateEncodedRegs(shiftOp, 6, 8, 0, 8, 0);
+    expect !badCount.ok && badCount.fault == "illegal-shift";
+    let notOp: Int = wideOp(29, 0, 0, 0);
+    let encodedNot: EvalResult = evaluateEncodedRegs(notOp, 0x26, 0, 0, 8, 0);
+    expect encodedNot.ok && encodedNot.bits == 0 - 39;
+    expect executeEncodedRegs(shiftOp, 6, 1, 0) == 12;
+    expect executeEncodedRegs(notOp, 0x26, 0, 0) == 0 - 39;
 };

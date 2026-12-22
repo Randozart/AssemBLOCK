@@ -183,7 +183,9 @@ import {
     replaceLayoutType
 } from "./src/layout.bv";
 import {
+    BitLogicResult,
     BitNibble,
+    BitShiftFrame,
     BitToggleResult,
     BitView,
     InspectByteCell,
@@ -199,6 +201,8 @@ import {
     inspectEventChangedBytes,
     inspectUpdateGuestHunger,
     inspectWorkspace,
+    bitLogicResult,
+    bitShiftFrame,
     bitView,
     toggleBit
 } from "./src/inspect.bv";
@@ -679,6 +683,13 @@ let bitLabSigned: String = "0";
 let bitLabSummary: String = "32-bit · 0x00000000 · 8 nibbles";
 let bitLabNotice: String = "Preview only · toggling bits does not edit your program or saved attempts.";
 let bit_lab_tiles: List<BitNibbleRow> = [];
+let bitShiftCount: String = "1";
+let bitFrameVisible: Bool = false;
+let bitFrameBefore: String = "";
+let bitFrameOther: String = "";
+let bitFrameAfter: String = "";
+let bitFrameSummary: String = "";
+let bitFrameNeighbor: String = "";
 // REG-001: inspector data and profile-resolved operand labels are derived
 // from the same bank metadata used by listing/emission.
 let register_rows: List<RegisterRow> = [];
@@ -783,6 +794,9 @@ let showSub: Bool = true;
 let showMul: Bool = true;
 let showDiv: Bool = true;
 let showMod: Bool = true;
+let showShl: Bool = true;
+let showShr: Bool = true;
+let showNot: Bool = true;
 let showAnd: Bool = true;
 let showOr: Bool = true;
 let showXor: Bool = true;
@@ -1596,6 +1610,9 @@ defn colorForInstruction(instruction: Instruction) -> Int {
         24 => 2,
         25 => 2,
         26 => 2,
+        27 => 2,
+        28 => 2,
+        29 => 2,
         _ => 0,
     };
 };
@@ -1613,7 +1630,7 @@ defn stackIsPortable(document: Document) -> Bool {
         let instruction: Instruction = instructions[i];
         when instruction.kind < 1
             || (instruction.kind > 9
-                && (instruction.kind < 24 || instruction.kind > 26)) {
+                && (instruction.kind < 24 || instruction.kind > 29)) {
             portable = false;
         };
         when instruction.kind == 8 || instruction.kind == 10 { portable = false; };
@@ -3700,6 +3717,12 @@ txn reset_execution [true][pc >= 0] {
     other = 0;
     third = 0;
     bitLabValue = 0;
+    bitFrameVisible = false;
+    bitFrameBefore = "";
+    bitFrameOther = "";
+    bitFrameAfter = "";
+    bitFrameSummary = "";
+    bitFrameNeighbor = "";
     lastWrite = 0 - 1;
     finished = false;
     stepTrace = "";
@@ -3890,6 +3913,9 @@ defn searchableBlocks() -> List<BlockChoice> {
         BlockChoice { id: "mul", command: 20, label: "MUL", help: "Multiply two registers" },
         BlockChoice { id: "div", command: 21, label: "DIV", help: "Keep whole groups (quotient)" },
         BlockChoice { id: "mod", command: 22, label: "MOD", help: "Keep the remainder" },
+        BlockChoice { id: "shl", command: 23, label: "SHL", help: "Shift A left by B bits" },
+        BlockChoice { id: "shr", command: 24, label: "SHR", help: "Shift A right by B bits" },
+        BlockChoice { id: "not", command: 25, label: "NOT", help: "Invert every active-width bit" },
         BlockChoice { id: "and", command: 14, label: "AND", help: "Keep matching set bits" },
         BlockChoice { id: "or", command: 15, label: "OR", help: "Combine set bits" },
         BlockChoice { id: "xor", command: 16, label: "XOR", help: "Toggle differing bits" },
@@ -3925,6 +3951,9 @@ defn operandTip(cmd: Int) -> String {
         20 => "Multiply A by B, then write the product. If A holds 12 and B holds 9, the result is 108.",
         21 => "Divide A by B and keep the whole groups in the destination. If A holds 13 and B holds 4, three cars are full.",
         22 => "Divide A by B and keep only the remainder. If A holds 13 and B holds 4, one rider is left.",
+        23 => "Shift A left by the count in B. With 6 in A and 1 in B, the result is 12; zero bits enter on the right.",
+        24 => "Shift A right by the count in B. With 13 in A and 1 in B, the result is 6; zero bits enter on the left.",
+        25 => "Invert every bit inside the active width. At 8 bits, 0x26 becomes 0xD9; the value is not sign-extended.",
         60 => "Name a spot in your program. Place the label before the block you want to jump to. A label changes no registers.",
         61 => "Type an existing label name. JMP skips straight to that spot, even if the next block would have changed a register.",
         64 => "Choose A and B, then name a label. JLT jumps if A is less than B. With 2 and 5 it jumps. Otherwise execution continues below.",
@@ -3980,7 +4009,7 @@ defn composeAllowed(cmd: Int) -> Bool {
     when cmd == 28 { term mode == 1 && armVisible; };
     when cmd == 18 { term mode == 1 && rvVisible; };
     when cmd == 29 { term mode == 1; };
-    when cmd >= 20 && cmd <= 22 { term mode == 1; };
+    when cmd >= 20 && cmd <= 25 { term mode == 1; };
     term (cmd >= 11 && cmd <= 17) || (cmd >= 60 && cmd <= 71);
 };
 
@@ -4002,7 +4031,7 @@ defn draftProblem() -> String {
         let old: Instruction = instructionById(documents[0], composeId);
         when old.overrideMask != 0 || old.authored != ""
             || (old.kind > 7 && (old.kind < 11
-                || (old.kind > 22 && (old.kind < 24 || old.kind > 26)))) {
+                || (old.kind > 22 && (old.kind < 24 || old.kind > 29)))) {
             term "Use Developer to edit this custom block.";
         };
     };
@@ -4032,6 +4061,9 @@ defn draftEffect() -> String {
         20 => dst + a + " × " + b,
         21 => dst + a + " ÷ " + b + " · whole groups",
         22 => dst + a + " MOD " + b + " · remainder",
+        23 => dst + a + " << " + b + " · zero fill",
+        24 => dst + a + " >> " + b + " · logical",
+        25 => dst + "NOT " + a + " · bounded width",
         14 => dst + a + " AND " + b,
         15 => dst + a + " OR " + b,
         16 => dst + a + " XOR " + b,
@@ -4082,8 +4114,8 @@ txn choose_block(cmd: Int) [true][composeCmd >= 0] {
         };
     };
     composeReadA = (cmd >= 12 && cmd <= 18) || cmd == 28 || cmd == 29
-        || (cmd >= 20 && cmd <= 22) || cmd >= 62;
-    composeReadB = (cmd >= 12 && cmd <= 16) || (cmd >= 20 && cmd <= 22) || cmd >= 62;
+        || (cmd >= 20 && cmd <= 25) || cmd >= 62;
+    composeReadB = (cmd >= 12 && cmd <= 16) || (cmd >= 20 && cmd <= 24) || cmd >= 62;
     preview_block();
     term;
 };
@@ -4129,6 +4161,9 @@ txn begin_block(n: Int, replace: Bool) [true][composeCmd >= 0] {
         when kind == 24 && composeAllowed(20) { cmd = 20; };
         when kind == 25 && composeAllowed(21) { cmd = 21; };
         when kind == 26 && composeAllowed(22) { cmd = 22; };
+        when kind == 27 && composeAllowed(23) { cmd = 23; };
+        when kind == 28 && composeAllowed(24) { cmd = 24; };
+        when kind == 29 && composeAllowed(25) { cmd = 25; };
         when kind >= 11 && kind <= 22 && composeAllowed(kind + 49) {
             cmd = kind + 49;
             compose_name(flowOperandAt(documents[0], n));
@@ -4228,8 +4263,9 @@ txn track(n: Int) [true][targetMenu == false] {
     };
     targetMenu = false;
     noResults = !(showMove || showAdd || showSub || showMul || showDiv || showMod
-        || showAnd || showOr || showXor || showSign || showCopy
-        || (showArm && armVisible) || (showShift && rvVisible) || showSymbol);
+        || showShl || showShr || showNot || showAnd || showOr || showXor
+        || showSign || showCopy || (showArm && armVisible)
+        || (showShift && rvVisible) || showSymbol);
     sync_view(0);
     term;
 }
@@ -4242,6 +4278,9 @@ txn search(text: String) [true][query == text] {
     showMul = searchMatches("mul", q);
     showDiv = searchMatches("div", q);
     showMod = searchMatches("mod", q);
+    showShl = searchMatches("shl", q);
+    showShr = searchMatches("shr", q);
+    showNot = searchMatches("not", q);
     showAnd = searchMatches("and", q);
     showOr = searchMatches("or", q);
     showXor = searchMatches("xor", q);
@@ -4251,8 +4290,9 @@ txn search(text: String) [true][query == text] {
     showShift = searchMatches("add.double.riscv64", q);
     showSymbol = searchMatches("sample.symbolic-cargo", q);
     noResults = !(showMove || showAdd || showSub || showMul || showDiv || showMod
-        || showAnd || showOr || showXor || showSign || showCopy
-        || (showArm && armVisible) || (showShift && rvVisible) || showSymbol);
+        || showShl || showShr || showNot || showAnd || showOr || showXor
+        || showSign || showCopy || (showArm && armVisible)
+        || (showShift && rvVisible) || showSymbol);
     term;
 }
 txn set_dest(n: Int) [true][destination == n] { destination = n; term; }
@@ -4336,7 +4376,7 @@ txn select_seam(n: Int) [true][slot >= 0] {
 // the two source registers. MOV uses the upper digits for its literal.
 // The catalogue owns the MOV literal case and the rest of the operand shape.
 defn block(kind: Int, dst: Int, lhs: Int, rhs: Int, imm: Int) -> Int {
-    when kind >= 24 && kind <= 26 {
+    when kind >= 24 && kind <= 29 {
         term kind * 50000000 + dst * 10000 + lhs * 100 + rhs;
     };
     let opSpec: OpSpec = lookupByKind(kind, 0);
@@ -4404,6 +4444,12 @@ txn open_lab(n: Int) [true][mode == n] {
         literalEdited = false;
     };
     bitLabValue = value;
+    bitFrameVisible = false;
+    bitFrameBefore = "";
+    bitFrameOther = "";
+    bitFrameAfter = "";
+    bitFrameSummary = "";
+    bitFrameNeighbor = "";
     refresh_calculator();
     when exportAllowed { fileUrl = download_url(source); };
     when !exportAllowed { fileUrl = "#"; };
@@ -4448,11 +4494,14 @@ defn operandOp(command: Int, dst: Int, a: Int, b: Int, imm: Int) -> Int {
     when command == 20 { kind = 24; };
     when command == 21 { kind = 25; };
     when command == 22 { kind = 26; };
+    when command == 23 { kind = 27; };
+    when command == 24 { kind = 28; };
+    when command == 25 { kind = 29; };
     when command == 28 { kind = 8; profile = 1; };
     when command == 29 { kind = 9; };
     let sourceB: Int = b;
     when command == 18 || command == 28 { sourceB = a; };
-    when command == 29 { sourceB = 0; };
+    when command == 29 || command == 25 { sourceB = 0; };
     op = block(kind, dst, a, sourceB, imm);
     when command == 18 { op = block(8, dst, a, a, 0) + 10000; };
     when command == 28 { op = block(8, dst, a, a, 0) + 20000; };
@@ -4476,7 +4525,7 @@ defn paletteOp(command: Int) -> Int {
     when command == 2 { op = 2; };
     when command == 3 { op = block(1, 0, 0, 0, 9); };
     when (command >= 11 && command <= 18)
-        || (command >= 20 && command <= 22) || command == 28 || command == 29 {
+        || (command >= 20 && command <= 25) || command == 28 || command == 29 {
         op = operandOp(command, destination, left, right, imm);
     };
     when command == 45 && bodySize > 0 {
@@ -8002,6 +8051,12 @@ txn publish_exec_state(state: ExecState) [true][pc >= 0] {
         low = low / 2;
     };
     bitLabValue = value;
+    bitFrameVisible = false;
+    bitFrameBefore = "";
+    bitFrameOther = "";
+    bitFrameAfter = "";
+    bitFrameSummary = "";
+    bitFrameNeighbor = "";
     let byte: Int = value & 255;
     bit7 = byte / 128 % 2;
     bit6 = byte / 64 % 2;
@@ -8426,6 +8481,12 @@ txn toggle_bit(index: Int) [true][calculatorWidth >= 0] {
     let outcome: BitToggleResult = toggleBit(bitLabValue, calculatorWidth, index);
     when outcome.ok {
         bitLabValue = outcome.value;
+        bitFrameVisible = false;
+        bitFrameBefore = "";
+        bitFrameOther = "";
+        bitFrameAfter = "";
+        bitFrameSummary = "";
+        bitFrameNeighbor = "";
         refresh_bit_lab();
         bitLabNotice = "Bit " + to_string(index)
             + " toggled · preview only; program and saved attempts unchanged.";
@@ -8436,6 +8497,76 @@ txn toggle_bit(index: Int) [true][calculatorWidth >= 0] {
             "value-out-of-width" => "The stored value does not fit the active width; refusing to truncate it.",
             "bit-out-of-range" => "That bit lies outside the active width.",
             _ => "Bit toggle rejected.",
+        };
+    };
+    term;
+};
+
+txn set_bit_shift_count(text: String) [true][bitShiftCount == text] {
+    bitShiftCount = text;
+    term;
+};
+
+txn bit_apply(op: Int) [true][calculatorWidth >= 0] {
+    bitFrameVisible = false;
+    bitFrameBefore = "";
+    bitFrameOther = "";
+    bitFrameAfter = "";
+    bitFrameSummary = "";
+    bitFrameNeighbor = "";
+    when op == 0 || op == 1 {
+        let count: Int = parse_literal(bitShiftCount);
+        when count < 0 {
+            bitFrameVisible = true;
+            bitFrameSummary = "Enter a whole-number shift count from 0 to the active width minus one.";
+        };
+        when count >= 0 {
+            let frame: BitShiftFrame = bitShiftFrame(
+                bitLabValue, calculatorWidth, count, op == 0
+            );
+            bitFrameVisible = true;
+            when frame.ok {
+                bitLabValue = frame.resultValue;
+                refresh_bit_lab();
+                bitFrameBefore = frame.sourceBinary;
+                bitFrameAfter = frame.resultBinary;
+                bitFrameSummary = frame.summary;
+                let direction: String = match op == 0 { true => "left", false => "right" };
+                bitFrameNeighbor = match frame.count {
+                    0 => "Count 0 leaves every bit beside its neighbour.",
+                    _ => "Each bit moves " + to_string(frame.count) + " place(s) "
+                        + direction + "; the vacated edge fills with 0.",
+                };
+            };
+            when !frame.ok {
+                bitFrameSummary = "Shift rejected: " + frame.fault;
+                bitFrameNeighbor = "No bits moved; the preview value is unchanged.";
+            };
+        };
+    };
+    when op >= 2 && op <= 5 {
+        let logicOp: String = match op {
+            2 => "not", 3 => "and", 4 => "or", _ => "xor",
+        };
+        let result: BitLogicResult = bitLogicResult(
+            bitLabValue, other, calculatorWidth, logicOp
+        );
+        bitFrameVisible = true;
+        when result.ok {
+            bitLabValue = result.value;
+            refresh_bit_lab();
+            bitFrameBefore = result.beforeA;
+            when logicOp != "not" { bitFrameOther = result.beforeB; };
+            bitFrameAfter = result.result;
+            bitFrameSummary = result.summary;
+            bitFrameNeighbor = match logicOp {
+                "not" => "Every bit flips inside the active width; no bit moves to a neighbour.",
+                _ => "Each result bit combines the same-position bit in A and B; neighbours never borrow or carry.",
+            };
+        };
+        when !result.ok {
+            bitFrameSummary = "Bitwise operation rejected: " + result.fault;
+            bitFrameNeighbor = "No bits changed; the preview value is unchanged.";
         };
     };
     term;
@@ -8585,6 +8716,9 @@ hold true { reside; };
 <div b-show="mode == 1 && showMul"><button id="op20" b-on:pointerdown="pick(20)" b-on:click="edit(20)">MUL<span>A × B</span></button></div>
 <div b-show="mode == 1 && showDiv"><button id="op21" b-on:pointerdown="pick(21)" b-on:click="edit(21)">DIV<span>A ÷ B · whole groups</span></button></div>
 <div b-show="mode == 1 && showMod"><button id="op22" b-on:pointerdown="pick(22)" b-on:click="edit(22)">MOD<span>A mod B · remainder</span></button></div>
+<div b-show="mode == 1 && showShl"><button id="op23" b-on:pointerdown="pick(23)" b-on:click="edit(23)">SHL<span>A &lt;&lt; B · logical</span></button></div>
+<div b-show="mode == 1 && showShr"><button id="op24" b-on:pointerdown="pick(24)" b-on:click="edit(24)">SHR<span>A &gt;&gt; B · logical</span></button></div>
+<div b-show="mode == 1 && showNot"><button id="op25" b-on:pointerdown="pick(25)" b-on:click="edit(25)">NOT<span>Invert active width</span></button></div>
 <div b-show="mode == 1 && showAnd"><button id="op14" b-on:pointerdown="pick(14)" b-on:click="edit(14)">AND<span>Mask A with B</span></button></div>
 <div b-show="mode == 1 && showOr"><button id="op15" b-on:pointerdown="pick(15)" b-on:click="edit(15)">OR<span>A or B</span></button></div>
 <div b-show="mode == 1 && showXor"><button id="op16" b-on:pointerdown="pick(16)" b-on:click="edit(16)">XOR<span>Toggle A with B</span></button></div>
@@ -9134,6 +9268,27 @@ hold true { reside; };
 <code id="bitLabBinary" b-text="bitLabBinary"></code>
 <p id="bitLabNotice" class="supportText" b-text="bitLabNotice"></p>
 <p id="bitLabUnavailable" class="supportText" b-show="!bitLabSupported">Bit editing supports 8, 16 and 32 bits when the stored value fits. 64-bit values are not represented in the browser Int model.</p>
+<div id="bitMove" class="bitMove" b-show="mode == 1" aria-label="Bit movement">
+<div class="bitMoveHead"><b>Bit movement</b><small>Static frames · operand B is r1 · actions preview only</small></div>
+<div class="bitMoveControls">
+<label>Count<input id="bitShiftCount" type="text" inputmode="numeric" maxlength="3" value="1" b-bind:value="bitShiftCount" /></label>
+<div class="bitMoveButtons" role="group" aria-label="Bit operations">
+<button id="bitShl" type="button" b-on:click="bit_apply(0)">SHL</button>
+<button id="bitShr" type="button" b-on:click="bit_apply(1)">SHR</button>
+<button id="bitNot" type="button" b-on:click="bit_apply(2)">NOT</button>
+<button id="bitAnd" type="button" b-on:click="bit_apply(3)">AND r1</button>
+<button id="bitOr" type="button" b-on:click="bit_apply(4)">OR r1</button>
+<button id="bitXor" type="button" b-on:click="bit_apply(5)">XOR r1</button>
+</div>
+</div>
+<div id="bitFrame" class="bitFrames" b-show="bitFrameVisible" aria-live="polite">
+<div class="bitFrameRow"><small>Before</small><code id="bitFrameBefore" b-text="bitFrameBefore"></code></div>
+<div class="bitFrameRow" b-show="bitFrameOther != ''"><small>B</small><code id="bitFrameOther" b-text="bitFrameOther"></code></div>
+<div class="bitFrameRow after"><small>After</small><code id="bitFrameAfter" b-text="bitFrameAfter"></code></div>
+</div>
+<p id="bitFrameSummary" class="supportText" b-show="bitFrameVisible" b-text="bitFrameSummary"></p>
+<p id="bitFrameNeighbor" class="supportText" b-show="bitFrameVisible" b-text="bitFrameNeighbor"></p>
+</div>
 </div>
 <div class="wordFlags">
 <div><small>Carry / borrow</small><b id="carryFlag" b-text="carryLabel"></b></div>
@@ -9993,6 +10148,22 @@ summary{font:650 17px var(--editorial);cursor:pointer}
 .bitLabRead strong,.bitLabRead code{display:block;font:600 13px var(--mono);color:var(--signal);overflow-wrap:anywhere}
 .bitLabRead code{color:var(--flow)}
 #bitLabBinary{display:block;margin-top:7px;padding:7px 9px;background:var(--paper);border:1px solid var(--rule);border-radius:6px;font:13px/1.45 var(--mono);letter-spacing:.12em;color:var(--signal);white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-all}
+.bitMove{margin-top:10px;padding-top:10px;border-top:1px solid var(--rule)}
+.bitMoveHead{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:6px}
+.bitMoveHead b{display:block;font:600 12px system-ui;color:var(--ink)}
+.bitMoveHead small{display:block;font:9px/1.35 system-ui;color:var(--soft-ink);text-align:right}
+.bitMoveControls{display:flex;align-items:flex-end;gap:7px;flex-wrap:wrap}
+.bitMoveControls label{display:flex;flex-direction:column;gap:3px;font:9px system-ui;letter-spacing:.06em;text-transform:uppercase;color:var(--soft-ink)}
+.bitMoveControls input{width:58px;min-height:32px;padding:4px 6px;background:var(--paper);color:var(--ink);border:1px solid var(--rule);border-radius:5px;font:600 13px var(--mono)}
+.bitMoveButtons{display:flex;flex-wrap:wrap;gap:4px;flex:1}
+.bitMoveButtons button{min-height:32px;padding:4px 7px;background:var(--wash);color:var(--ink);border:1px solid var(--rule);border-radius:5px;font:600 10px var(--mono)}
+.bitMoveButtons button:hover{background:var(--signal-wash);border-color:var(--signal);color:var(--signal)}
+.bitFrames{display:grid;gap:5px;margin-top:8px}
+.bitFrameRow{display:grid;grid-template-columns:54px minmax(0,1fr);align-items:center;gap:7px;padding:6px 7px;background:var(--paper);border:1px solid var(--rule);border-radius:6px}
+.bitFrameRow small{font:9px system-ui;letter-spacing:.06em;text-transform:uppercase;color:var(--soft-ink)}
+.bitFrameRow code{font:600 12px/1.4 var(--mono);letter-spacing:.1em;color:var(--signal);overflow-wrap:anywhere;word-break:break-all}
+.bitFrameRow.after{border-color:var(--signal);background:var(--signal-wash)}
+.bitFrameRow.after code{color:var(--note)}
 @media(max-width:430px){
 .bitNibbles{grid-template-columns:repeat(2,minmax(0,1fr))}
 .bitLabRead{grid-template-columns:repeat(2,minmax(0,1fr))}
