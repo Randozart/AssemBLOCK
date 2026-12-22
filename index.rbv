@@ -183,6 +183,9 @@ import {
     replaceLayoutType
 } from "./src/layout.bv";
 import {
+    BitNibble,
+    BitToggleResult,
+    BitView,
     InspectByteCell,
     InspectEvent,
     InspectFieldCell,
@@ -195,7 +198,9 @@ import {
     inspectBuildSample,
     inspectEventChangedBytes,
     inspectUpdateGuestHunger,
-    inspectWorkspace
+    inspectWorkspace,
+    bitView,
+    toggleBit
 } from "./src/inspect.bv";
 import {
     StackEventResult,
@@ -527,6 +532,29 @@ obj RegisterRow {
 
 // ACA-001: campaign rows. Attempts are rendered as separate saved copies;
 // fixture rows choose the input used by Academy's live simulator.
+obj BitNibbleRow {
+    id: String;
+    label: String;
+    hex: String;
+    byteIndex: Int;
+    b0: Int;
+    b1: Int;
+    b2: Int;
+    b3: Int;
+    i0: Int;
+    i1: Int;
+    i2: Int;
+    i3: Int;
+    p0: String;
+    p1: String;
+    p2: String;
+    p3: String;
+    a0: String;
+    a1: String;
+    a2: String;
+    a3: String;
+};
+
 obj AcademyFixtureRow {
     id: String;
     ordinal: Int;
@@ -638,6 +666,19 @@ let carryLabel: String = "—";
 let overflowLabel: String = "—";
 let exportAllowed: Bool = true;
 let supportText: String = "Calculator: 32-bit signed · export ok";
+// BITS-002: a preview-only bit builder. Register writes refresh the same
+// tiles; toggling here never edits the program or saved Academy evidence.
+let bitLabValue: Int = 0;
+let bitLabSupported: Bool = true;
+let bitLabVisible: Bool = false;
+let bitLabWidth: Int = 32;
+let bitLabBinary: String = "00000000000000000000000000000000";
+let bitLabHex: String = "00000000";
+let bitLabUnsigned: String = "0";
+let bitLabSigned: String = "0";
+let bitLabSummary: String = "32-bit · 0x00000000 · 8 nibbles";
+let bitLabNotice: String = "Preview only · toggling bits does not edit your program or saved attempts.";
+let bit_lab_tiles: List<BitNibbleRow> = [];
 // REG-001: inspector data and profile-resolved operand labels are derived
 // from the same bank metadata used by listing/emission.
 let register_rows: List<RegisterRow> = [];
@@ -3559,6 +3600,49 @@ defn flagText(defined: Bool, set: Bool) -> String {
     term "0 · clear";
 };
 
+defn buildBitNibbleRows(nibbles: List<BitNibble>) -> List<BitNibbleRow> {
+    let rows: List<BitNibbleRow> = [];
+    foreach nibble in nibbles {
+        rows <- BitNibbleRow {
+            id: nibble.id,
+            label: nibble.label,
+            hex: nibble.hex,
+            byteIndex: nibble.byteIndex,
+            b0: nibble.b0,
+            b1: nibble.b1,
+            b2: nibble.b2,
+            b3: nibble.b3,
+            i0: nibble.i0,
+            i1: nibble.i1,
+            i2: nibble.i2,
+            i3: nibble.i3,
+            p0: nibble.p0,
+            p1: nibble.p1,
+            p2: nibble.p2,
+            p3: nibble.p3,
+            a0: nibble.a0,
+            a1: nibble.a1,
+            a2: nibble.a2,
+            a3: nibble.a3,
+        };
+    };
+    term rows;
+};
+
+txn refresh_bit_lab [true][calculatorWidth >= 0] {
+    let view: BitView = bitView(bitLabValue, calculatorWidth);
+    bitLabSupported = view.supported;
+    bitLabWidth = view.width;
+    bitLabBinary = view.binary;
+    bitLabHex = view.hex;
+    bitLabUnsigned = view.unsignedText;
+    bitLabSigned = view.signedText;
+    bitLabSummary = view.summary;
+    bit_lab_tiles = buildBitNibbleRows(view.nibbles);
+    bitLabVisible = mode == 1 || (mode == 0 && academyIndex == 2);
+    term;
+};
+
 // Refresh the calculator's interpretation of the current r0 without changing
 // execution state. Unsupported widths get an explicit placeholder and leave
 // the support sentence visible instead of inventing a 64-bit value.
@@ -3589,6 +3673,7 @@ txn refresh_calculator [true][width >= 0] {
         wideHex = "—";
         unsignedValue = "—";
     };
+    refresh_bit_lab();
     term;
 };
 
@@ -3614,6 +3699,7 @@ txn reset_execution [true][pc >= 0] {
     value = 0;
     other = 0;
     third = 0;
+    bitLabValue = 0;
     lastWrite = 0 - 1;
     finished = false;
     stepTrace = "";
@@ -4317,6 +4403,7 @@ txn open_lab(n: Int) [true][mode == n] {
         set_literal(literalDefault);
         literalEdited = false;
     };
+    bitLabValue = value;
     refresh_calculator();
     when exportAllowed { fileUrl = download_url(source); };
     when !exportAllowed { fileUrl = "#"; };
@@ -7914,6 +8001,7 @@ txn publish_exec_state(state: ExecState) [true][pc >= 0] {
         otherBits = digit(low % 2) + otherBits;
         low = low / 2;
     };
+    bitLabValue = value;
     let byte: Int = value & 255;
     bit7 = byte / 128 % 2;
     bit6 = byte / 64 % 2;
@@ -8330,6 +8418,25 @@ txn calculator_preset(kind: Int) [true][width >= 0] {
         when kind == 1 { notice = "255 + 1 reaches 256 at 16 bits · no carry."; };
         when kind == 2 { notice = "Signed 127 + 1 overflows to -128 at 8 bits."; };
         advance(4);
+    };
+    term;
+};
+
+txn toggle_bit(index: Int) [true][calculatorWidth >= 0] {
+    let outcome: BitToggleResult = toggleBit(bitLabValue, calculatorWidth, index);
+    when outcome.ok {
+        bitLabValue = outcome.value;
+        refresh_bit_lab();
+        bitLabNotice = "Bit " + to_string(index)
+            + " toggled · preview only; program and saved attempts unchanged.";
+    };
+    when !outcome.ok {
+        bitLabNotice = match outcome.fault {
+            "unsupported-width" => "Bit editing supports 8, 16 and 32 bits.",
+            "value-out-of-width" => "The stored value does not fit the active width; refusing to truncate it.",
+            "bit-out-of-range" => "That bit lies outside the active width.",
+            _ => "Bit toggle rejected.",
+        };
     };
     term;
 };
@@ -9003,6 +9110,30 @@ hold true { reside; };
 <div class="wordBinary">
 <div class="sub"><span>Binary · <b b-text="calculatorWidth"></b> bits</span><span>Flags · last operation</span></div>
 <code id="wideBits" b-text="wideBinary"></code>
+</div>
+<div id="bitLab" class="bitLab" b-show="bitLabVisible" aria-label="Bit builder">
+<div class="bitLabHead"><div><b>Bit builder</b><small b-text="bitLabSummary"></small></div><span class="bitPreviewTag">Preview only</span></div>
+<div class="bitNibbles" b-show="bitLabSupported">
+<div b-each:nibble="bit_lab_tiles" b-key="nibble.id">
+<div class="bitNibble">
+<div class="bitNibbleHead"><small b-text="nibble.label"></small><code b-text="nibble.hex"></code></div>
+<div class="bitTileRow">
+<button type="button" class="bitTile" b-on:click="toggle_bit(nibble.i0)" b-attr="aria-label: nibble.a0" b-class="{ 'on': nibble.b0 == 1 }" b-text="nibble.b0"></button>
+<button type="button" class="bitTile" b-on:click="toggle_bit(nibble.i1)" b-attr="aria-label: nibble.a1" b-class="{ 'on': nibble.b1 == 1 }" b-text="nibble.b1"></button>
+<button type="button" class="bitTile" b-on:click="toggle_bit(nibble.i2)" b-attr="aria-label: nibble.a2" b-class="{ 'on': nibble.b2 == 1 }" b-text="nibble.b2"></button>
+<button type="button" class="bitTile" b-on:click="toggle_bit(nibble.i3)" b-attr="aria-label: nibble.a3" b-class="{ 'on': nibble.b3 == 1 }" b-text="nibble.b3"></button>
+</div>
+</div>
+</div>
+</div>
+<div class="bitLabRead">
+<div><small>Unsigned</small><strong id="bitLabUnsigned" b-text="bitLabUnsigned"></strong></div>
+<div><small>Signed</small><strong id="bitLabSigned" b-text="bitLabSigned"></strong></div>
+<div><small>Hex</small><code>0x<span id="bitLabHex" b-text="bitLabHex"></span></code></div>
+</div>
+<code id="bitLabBinary" b-text="bitLabBinary"></code>
+<p id="bitLabNotice" class="supportText" b-text="bitLabNotice"></p>
+<p id="bitLabUnavailable" class="supportText" b-show="!bitLabSupported">Bit editing supports 8, 16 and 32 bits when the stored value fits. 64-bit values are not represented in the browser Int model.</p>
 </div>
 <div class="wordFlags">
 <div><small>Carry / borrow</small><b id="carryFlag" b-text="carryLabel"></b></div>
@@ -9841,6 +9972,33 @@ summary{font:650 17px var(--editorial);cursor:pointer}
 .wordFlags small{font:10px system-ui;color:var(--soft-ink)}
 .wordFlags b{font:600 11px var(--mono);color:var(--note)}
 .supportText{margin:8px 0 0;font:10px/1.45 var(--mono);color:var(--soft-ink)}
+.bitLab{margin-top:10px;padding-top:10px;border-top:1px solid var(--rule)}
+.bitLabHead{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;margin-bottom:7px}
+.bitLabHead b{display:block;font:600 12px system-ui;color:var(--ink)}
+.bitLabHead small{display:block;margin-top:2px;font:10px/1.35 var(--mono);color:var(--soft-ink)}
+.bitPreviewTag{flex:0 0 auto;font:9px var(--mono);letter-spacing:.05em;text-transform:uppercase;color:var(--note);background:var(--note-wash);border:1px solid var(--rule);border-radius:999px;padding:3px 6px}
+.bitNibbles{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:7px}
+.bitNibbles>div{min-width:0}
+.bitNibble{min-width:0;height:100%;padding:7px;background:var(--paper);border:1px solid var(--rule);border-radius:7px}
+.bitNibbleHead{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:5px}
+.bitNibbleHead small{font:9px/1.3 system-ui;color:var(--soft-ink);overflow-wrap:anywhere}
+.bitNibbleHead code{font:700 12px var(--mono);color:var(--flow)}
+.bitTileRow{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+.bitTile{min-width:0;min-height:32px;padding:0;border:1px solid var(--rule);border-radius:5px;background:var(--wash);color:var(--soft-ink);font:600 14px var(--mono)}
+.bitTile.on{background:var(--signal-wash);border-color:var(--signal);color:var(--signal);box-shadow:inset 0 0 0 1px var(--signal)}
+.bitTile:focus-visible{outline:2px solid var(--mark);outline-offset:2px}
+.bitLabRead{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:8px}
+.bitLabRead>div{min-width:0;padding:7px 8px;background:var(--wash);border:1px solid var(--rule);border-radius:6px}
+.bitLabRead small{display:block;font:9px system-ui;letter-spacing:.07em;text-transform:uppercase;color:var(--soft-ink);margin-bottom:3px}
+.bitLabRead strong,.bitLabRead code{display:block;font:600 13px var(--mono);color:var(--signal);overflow-wrap:anywhere}
+.bitLabRead code{color:var(--flow)}
+#bitLabBinary{display:block;margin-top:7px;padding:7px 9px;background:var(--paper);border:1px solid var(--rule);border-radius:6px;font:13px/1.45 var(--mono);letter-spacing:.12em;color:var(--signal);white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-all}
+@media(max-width:430px){
+.bitNibbles{grid-template-columns:repeat(2,minmax(0,1fr))}
+.bitLabRead{grid-template-columns:repeat(2,minmax(0,1fr))}
+.bitLabRead>div:last-child{grid-column:1/-1}
+#bitLabBinary{font-size:11px;letter-spacing:.08em}
+}
 #download.refused{color:var(--fault)}
 .exportNote{display:block;margin-top:4px;color:var(--fault);font:10px/1.4 var(--mono)}
 @media(max-width:740px){

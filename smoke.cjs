@@ -2240,6 +2240,97 @@ async function calculatorView(page) {
     console.log('Passed width-aware calculator preset, flag and export-refusal checks');
 }
 
+async function bitBuilder(page) {
+    const click = id => page.click('#' + id);
+    const waitText = (selector, expected) => page.waitForFunction(
+        ([sel, value]) => document.querySelector(sel)?.textContent.trim() === value,
+        [selector, expected],
+        { timeout: 15000 }
+    );
+    await page.setViewportSize({ width: 390, height: 844 });
+    await freshPage(page);
+    await click('dev');
+    await click('width8');
+    await click('modeUnsigned');
+    await compose(page, 'MOV', { Dst: 0, Number: 38 });
+    await click('run');
+    await waitText('#value', '38');
+    await waitText('#bitLabHex', '26');
+    await page.waitForFunction(
+        () => document.querySelector('#bitLabBinary')?.textContent === '00100110',
+        undefined,
+        { timeout: 15000 }
+    );
+    assert.equal(await page.locator('#bitLab .bitNibble').count(), 2);
+    assert.equal(await page.locator('#bitLab .bitNibble').nth(0).locator('small').textContent(), 'Byte 0 · bits 7–4');
+    assert.equal(await page.locator('#bitLab .bitNibble').nth(0).locator('code').textContent(), '2');
+    assert.equal(await page.locator('#bitLab .bitNibble').nth(1).locator('small').textContent(), 'Byte 0 · bits 3–0');
+    assert.equal(await page.locator('#bitLab .bitNibble').nth(1).locator('code').textContent(), '6');
+    assert.equal(await page.locator('#bitLab .bitTile').count(), 8);
+    assert.equal(await page.locator('#bitLab .bitTile').nth(2).getAttribute('aria-label'), 'Bit 5, on');
+    assert.equal(await page.locator('#bitLab .bitTile').nth(7).getAttribute('aria-label'), 'Bit 0, off');
+
+    // Keyboard focus toggles one bit and does not edit the program or scores.
+    const bit0 = page.locator('#bitLab .bitTile').nth(7);
+    await bit0.focus();
+    await page.keyboard.press('Space');
+    await waitText('#bitLabHex', '27');
+    assert.match(await page.innerText('#bitLabNotice'), /preview only/i);
+    await page.keyboard.press('Enter');
+    await waitText('#bitLabHex', '26');
+
+    // Running the register-writing program drives the same tiles again.
+    await click('run');
+    await waitText('#bitLabHex', '26');
+
+    // Wider displays preserve leading zeroes and a full 16-bit slice set.
+    await click('width16');
+    await click('run');
+    await waitText('#value', '38');
+    await page.waitForFunction(
+        () => document.querySelector('#bitLabBinary')?.textContent === '0000000000100110',
+        undefined,
+        { timeout: 15000 }
+    );
+    await waitText('#bitLabHex', '0026');
+    assert.equal(await page.locator('#bitLab .bitNibble').count(), 4);
+
+    // 64-bit values are not silently sliced to 32 bits.
+    await click('width64');
+    assert(await page.isVisible('#bitLabUnavailable'));
+    await waitText('#bitLabBinary', '—');
+    assert.equal(await page.locator('#bitLab .bitNibble').count(), 0);
+
+    await click('width8');
+    await click('run');
+    await waitText('#value', '38');
+    await waitText('#bitLabHex', '26');
+    for (const width of [320, 390, 1280]) {
+        await page.setViewportSize({ width, height: 844 });
+        await page.waitForTimeout(120);
+        const geometry = await page.evaluate(() => {
+            const lab = document.querySelector('#bitLab');
+            const calc = document.querySelector('.calculator');
+            if (!lab || !calc) return { missing: true };
+            const lr = lab.getBoundingClientRect();
+            const cr = calc.getBoundingClientRect();
+            const nibbles = [...lab.querySelectorAll('.bitNibble')].map(el => el.getBoundingClientRect());
+            return {
+                missing: false,
+                overflow: document.documentElement.scrollWidth > innerWidth,
+                inside: lr.left >= cr.left - 1 && lr.right <= cr.right + 1,
+                nibblesInside: nibbles.every(r => r.left >= lr.left - 1 && r.right <= lr.right + 1),
+            };
+        });
+        assert.equal(geometry.missing, false, 'bit lab missing at ' + width);
+        assert.equal(geometry.overflow, false, 'bit lab overflow at ' + width);
+        assert.equal(geometry.inside, true, 'bit lab escapes calculator at ' + width);
+        assert.equal(geometry.nibblesInside, true, 'bit nibble escapes at ' + width);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    console.log('Passed bit builder: 0x26, nibbles, leading zeroes, focus, toggles and responsive layout');
+}
+
 // SAVE-002: local generations, reload, independent fork, explicit exchange and
 // the visible unsaved/refusal/recovery states.
 async function autosaveAndProjectIO(page) {
@@ -5454,6 +5545,7 @@ async function main() {
         await executionView(page);
         await uiWindow(page);
         await calculatorView(page);
+        await bitBuilder(page);
         await autosaveAndProjectIO(page);
         await recoveryConflictAndLayout(page);
         await memoryInspector(page);

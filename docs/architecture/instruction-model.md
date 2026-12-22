@@ -48,6 +48,29 @@ boundaries. A 32-bit signed result still reports its full unsigned decimal
 interpretation (for example `-1` also reads as `4294967295`) without claiming
 that an unsigned 32-bit input range is supported.
 
+## Bit representation and editing (BITS-002, 2026-12-22)
+
+`src/inspect.bv` now exposes a pure `bitView(value, width)` projection for the
+active width. It returns exact-width binary and hexadecimal strings, both
+unsigned and signed decimal readings, ordered `BitTile` values and labelled
+`BitNibble` slices (each with its four bits, bit indices, accessibility title
+and hex digit). 8, 16 and 32 bits are supported; a value that does not fit the
+selected width and a 64-bit request return an explicit unsupported view rather
+than keeping only a low byte.
+
+`toggleBit(value, width, bit)` flips one canonical active-width bit and returns
+`{ ok, value, fault }`. It rejects out-of-range indices, unsupported widths and
+out-of-width values without changing the input. The 32-bit sign bit uses
+two's-complement arithmetic rather than constructing an out-of-range positive
+literal, so the result stays a canonical browser i32.
+
+The Developer calculator renders this model as the preview-only bit builder.
+Manual toggles change only that preview; they never edit the document or saved
+Academy attempts. `publish_exec_state` copies the written r0 bit pattern into
+the same builder, so Step and Run drive the tiles from register writes. The
+existing low-byte `#bits` readout and the calculator’s full-width `wideBits`
+string remain intact for prior tests and narrow layouts.
+
 ## Profile register banks (REG-001, 2026-12-17)
 
 `src/profiles.bv` is the reviewed profile metadata source consumed by the

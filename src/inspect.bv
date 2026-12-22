@@ -20,7 +20,7 @@ import {
     pageByte,
     pageByteInitialized
 } from "./memory.bv";
-import { saturatingAdd } from "./instructions.bv";
+import { bitString, canonicalBits, hexString, saturatingAdd, unsignedText } from "./instructions.bv";
 
 struct InspectFieldSpec {
     name: String;
@@ -760,5 +760,234 @@ defn inspectUpdateGuestHunger(
         ok: true,
         fault: "",
         message: message,
+    };
+};
+
+// ── BITS-002: active-width bit tiles, nibble slices and reversible editing ──
+
+struct BitTile {
+    index: Int;
+    bit: Int;
+    set: Bool;
+    pressed: String;
+    title: String;
+};
+
+struct BitNibble {
+    id: String;
+    label: String;
+    hex: String;
+    byteIndex: Int;
+    b0: Int;
+    b1: Int;
+    b2: Int;
+    b3: Int;
+    i0: Int;
+    i1: Int;
+    i2: Int;
+    i3: Int;
+    p0: String;
+    p1: String;
+    p2: String;
+    p3: String;
+    a0: String;
+    a1: String;
+    a2: String;
+    a3: String;
+};
+
+struct BitView {
+    supported: Bool;
+    width: Int;
+    value: Int;
+    binary: String;
+    hex: String;
+    unsignedText: String;
+    signedText: String;
+    summary: String;
+    tiles: List<BitTile>;
+    nibbles: List<BitNibble>;
+    fault: String;
+};
+
+struct BitToggleResult {
+    ok: Bool;
+    value: Int;
+    fault: String;
+};
+
+defn emptyBitTiles() -> List<BitTile> {
+    let tiles: List<BitTile> = [];
+    term tiles;
+};
+
+defn emptyBitNibbles() -> List<BitNibble> {
+    let nibbles: List<BitNibble> = [];
+    term nibbles;
+};
+
+defn bitWidthSupported(width: Int) -> Bool {
+    term width == 8 || width == 16 || width == 32;
+};
+
+// The active width describes the stored bit pattern. Refuse values that
+// cannot fit even in the wider unsigned interpretation instead of letting a
+// display silently keep only the low byte.
+defn bitValueFitsWidth(value: Int, width: Int) -> Bool {
+    when width == 8 { term value >= 0 - 128 && value <= 255; };
+    when width == 16 { term value >= 0 - 32768 && value <= 65535; };
+    when width == 32 { term value >= 0 - 2147483648 && value <= 2147483647; };
+    term false;
+};
+
+defn bitAt(value: Int, width: Int, index: Int) -> Int {
+    when index < 0 || index >= width { term 0; };
+    when width == 32 && index == 31 {
+        when value < 0 { term 1; };
+        term 0;
+    };
+    term (value >> index) & 1;
+};
+
+defn bitTile(value: Int, width: Int, index: Int) -> BitTile {
+    let bit: Int = bitAt(value, width, index);
+    let set: Bool = bit == 1;
+    let pressed: String = match set { true => "true", false => "false", };
+    let stateText: String = match set { true => "on", false => "off", };
+    term BitTile {
+        index: index,
+        bit: bit,
+        set: set,
+        pressed: pressed,
+        title: "Bit " + to_string(index) + ", " + stateText,
+    };
+};
+
+defn emptyBitView(width: Int, value: Int, fault: String, summary: String) -> BitView {
+    term BitView {
+        supported: false,
+        width: width,
+        value: value,
+        binary: "—",
+        hex: "—",
+        unsignedText: "—",
+        signedText: "—",
+        summary: summary,
+        tiles: emptyBitTiles(),
+        nibbles: emptyBitNibbles(),
+        fault: fault,
+    };
+};
+
+// Build the one shared representation for a stored register bit pattern.
+// Tiles are ordered high bit to low bit within each nibble and nibbles are
+// ordered from the most significant slice to the least significant slice.
+defn bitView(value: Int, width: Int) -> BitView {
+    when !bitWidthSupported(width) {
+        term emptyBitView(
+            width, value, "unsupported-width",
+            "Bit builder supports 8, 16 and 32 bits."
+        );
+    };
+    when !bitValueFitsWidth(value, width) {
+        term emptyBitView(
+            width, value, "value-out-of-width",
+            "Stored value does not fit " + to_string(width) + " bits; refusing to truncate it."
+        );
+    };
+    let canonical: Int = canonicalBits(value, width);
+    let binary: String = bitString(canonical, width);
+    let fullHex: String = hexString(canonical, width);
+    let nibbleCount: Int = width / 4;
+    let tiles: List<BitTile> = [];
+    let nibbles: List<BitNibble> = [];
+    foreach ordinal in 0..nibbleCount {
+        let nibbleFromLow: Int = nibbleCount - 1 - ordinal;
+        let lo: Int = nibbleFromLow * 4;
+        let hi: Int = lo + 3;
+        let t0: BitTile = bitTile(canonical, width, hi);
+        let t1: BitTile = bitTile(canonical, width, hi - 1);
+        let t2: BitTile = bitTile(canonical, width, hi - 2);
+        let t3: BitTile = bitTile(canonical, width, lo);
+        tiles <- t0;
+        tiles <- t1;
+        tiles <- t2;
+        tiles <- t3;
+        let nibbleValue: Int = t0.bit * 8 + t1.bit * 4 + t2.bit * 2 + t3.bit;
+        let byteIndex: Int = nibbleFromLow / 2;
+        let label: String = "Byte " + to_string(byteIndex)
+            + " · bits " + to_string(hi) + "–" + to_string(lo);
+        nibbles <- BitNibble {
+            id: "nibble-" + to_string(hi) + "-" + to_string(lo),
+            label: label,
+            hex: inspectHexDigit(nibbleValue),
+            byteIndex: byteIndex,
+            b0: t0.bit,
+            b1: t1.bit,
+            b2: t2.bit,
+            b3: t3.bit,
+            i0: t0.index,
+            i1: t1.index,
+            i2: t2.index,
+            i3: t3.index,
+            p0: t0.pressed,
+            p1: t1.pressed,
+            p2: t2.pressed,
+            p3: t3.pressed,
+            a0: t0.title,
+            a1: t1.title,
+            a2: t2.title,
+            a3: t3.title,
+        };
+    };
+    let summary: String = to_string(width) + "-bit · 0x" + fullHex
+        + " · " + to_string(nibbleCount) + " nibbles";
+    term BitView {
+        supported: true,
+        width: width,
+        value: canonical,
+        binary: binary,
+        hex: fullHex,
+        unsignedText: unsignedText(canonical, width),
+        signedText: to_string(canonical),
+        summary: summary,
+        tiles: tiles,
+        nibbles: nibbles,
+        fault: "",
+    };
+};
+
+// Flip one active-width bit. The 32-bit sign bit is handled without forming an
+// out-of-range positive literal, so browser i32 values stay canonical.
+defn toggleBit(value: Int, width: Int, index: Int) -> BitToggleResult {
+    when !bitWidthSupported(width) {
+        term BitToggleResult { ok: false, value: value, fault: "unsupported-width" };
+    };
+    when !bitValueFitsWidth(value, width) {
+        term BitToggleResult { ok: false, value: value, fault: "value-out-of-width" };
+    };
+    when index < 0 || index >= width {
+        term BitToggleResult { ok: false, value: value, fault: "bit-out-of-range" };
+    };
+    let current: Int = canonicalBits(value, width);
+    when width == 32 && index == 31 {
+        when current < 0 {
+            term BitToggleResult {
+                ok: true,
+                value: current - (0 - 2147483648),
+                fault: "",
+            };
+        };
+        term BitToggleResult {
+            ok: true,
+            value: current + (0 - 2147483648),
+            fault: "",
+        };
+    };
+    let mask: Int = 1 << index;
+    term BitToggleResult {
+        ok: true,
+        value: canonicalBits(current ^ mask, width),
+        fault: "",
     };
 };

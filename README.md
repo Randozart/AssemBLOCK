@@ -196,6 +196,14 @@ interpretation.
   this 32-bit browser simulator. They show a reason, fault on Run, and change
   **Download .bad** to **Export refused** without producing a file. Return to a
   supported width/mode to export again.
+- **Bit builder** shows the active width as clickable bit tiles grouped into
+  labelled nibbles, with a four-bit slice, hex digit and byte label. Light bits
+  to form a preview value, read unsigned/signed decimal and hexadecimal, then
+  press Step or Run and watch register writes drive the same tiles. Toggling is
+  preview-only and never edits the program or saved Academy evidence. At 8 bits
+  `0x26` is `00100110` (nibbles `2` and `6`); at 16 bits the same value keeps
+  leading zeroes and four nibbles. Out-of-width values and 64-bit slices are
+  refused explicitly rather than truncated.
 
 ## Edit a placed instruction
 

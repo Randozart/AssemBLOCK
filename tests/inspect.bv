@@ -7,6 +7,9 @@ import {
     defaultLayoutTypes
 } from "../src/layout.bv";
 import {
+    BitNibble,
+    BitToggleResult,
+    BitView,
     InspectByteCell,
     InspectEvent,
     InspectFieldCell,
@@ -22,7 +25,9 @@ import {
     inspectFields,
     inspectMemoryFromSpace,
     inspectUpdateGuestHunger,
-    inspectWorkspace
+    inspectWorkspace,
+    bitView,
+    toggleBit
 } from "../src/inspect.bv";
 import {
     AddressSpace,
@@ -272,4 +277,108 @@ test workspace_counts_and_invalid_update_leave_memory_intact {
     expect invalid.fault == "index-out-of-range";
     expect invalid.bytes::Length == built.bytes::Length;
     expect invalid.initialized::Length == built.initialized::Length;
+};
+
+test bit_view_groups_nibbles_and_preserves_leading_zeroes {
+    let byteView: BitView = bitView(38, 8);
+    expect byteView.supported;
+    expect byteView.width == 8;
+    expect byteView.binary == "00100110";
+    expect byteView.hex == "26";
+    expect byteView.unsignedText == "38";
+    expect byteView.signedText == "38";
+    expect byteView.nibbles::Length == 2;
+    expect byteView.tiles::Length == 8;
+    let high: BitNibble = byteView.nibbles[0];
+    let low: BitNibble = byteView.nibbles[1];
+    expect high.hex == "2";
+    expect high.label == "Byte 0 · bits 7–4";
+    expect high.b0 == 0 && high.b1 == 0 && high.b2 == 1 && high.b3 == 0;
+    expect low.hex == "6";
+    expect low.label == "Byte 0 · bits 3–0";
+    expect low.b0 == 0 && low.b1 == 1 && low.b2 == 1 && low.b3 == 0;
+
+    let sixteen: BitView = bitView(0x26, 16);
+    expect sixteen.binary == "0000000000100110";
+    expect sixteen.hex == "0026";
+    expect sixteen.nibbles::Length == 4;
+    expect sixteen.nibbles[2].hex == "2";
+    expect sixteen.nibbles[3].hex == "6";
+    expect bitView(0x1234, 16).hex == "1234";
+
+    let allOnes: BitView = bitView(0 - 1, 32);
+    expect allOnes.supported;
+    expect allOnes.binary::Length == 32;
+    expect allOnes.binary == "11111111111111111111111111111111";
+    expect allOnes.hex == "FFFFFFFF";
+    expect allOnes.unsignedText == "4294967295";
+    expect allOnes.signedText == "-1";
+    expect allOnes.nibbles::Length == 8;
+    expect allOnes.nibbles[0].label == "Byte 3 · bits 31–28";
+    expect allOnes.nibbles[0].hex == "F";
+};
+
+test bit_view_round_trips_every_byte_and_toggle_returns_the_same_pattern {
+    foreach value in 0..256 {
+        let view: BitView = bitView(value, 8);
+        expect view.supported;
+        expect view.binary::Length == 8;
+        expect view.hex::Length == 2;
+        expect view.unsignedText == to_string(value);
+        let high: BitNibble = view.nibbles[0];
+        let low: BitNibble = view.nibbles[1];
+        let reconstructed: Int = (high.b0 * 8 + high.b1 * 4 + high.b2 * 2 + high.b3) * 16
+            + low.b0 * 8 + low.b1 * 4 + low.b2 * 2 + low.b3;
+        expect reconstructed == value;
+        foreach bit in 0..8 {
+            let toggled: BitToggleResult = toggleBit(value, 8, bit);
+            expect toggled.ok;
+            let after: BitView = bitView(toggled.value, 8);
+            expect after.supported;
+            expect (after.binary != view.binary);
+            let restored: BitToggleResult = toggleBit(toggled.value, 8, bit);
+            expect restored.ok;
+            expect bitView(restored.value, 8).unsignedText == to_string(value);
+        };
+    };
+};
+
+test bit_editing_handles_sign_bit_and_rejects_invalid_or_unsupported_widths {
+    let setSign: BitToggleResult = toggleBit(0, 32, 31);
+    expect setSign.ok;
+    expect setSign.value == 0 - 2147483648;
+    let signView: BitView = bitView(setSign.value, 32);
+    expect signView.binary == "10000000000000000000000000000000";
+    expect signView.hex == "80000000";
+    expect signView.signedText == "-2147483648";
+    let clearSign: BitToggleResult = toggleBit(setSign.value, 32, 31);
+    expect clearSign.ok && clearSign.value == 0;
+    let clearNegative: BitToggleResult = toggleBit(0 - 1, 32, 31);
+    expect clearNegative.ok && clearNegative.value == 2147483647;
+
+    let outOfWidth: BitView = bitView(300, 8);
+    expect outOfWidth.supported == false;
+    expect outOfWidth.fault == "value-out-of-width";
+    expect outOfWidth.value == 300;
+    expect outOfWidth.binary == "—";
+    let tooLarge: BitView = bitView(65536, 16);
+    expect tooLarge.supported == false;
+    expect tooLarge.fault == "value-out-of-width";
+    let wide64: BitView = bitView(1, 64);
+    expect wide64.supported == false;
+    expect wide64.fault == "unsupported-width";
+    expect wide64.binary == "—";
+
+    let badIndex: BitToggleResult = toggleBit(7, 8, 8);
+    expect badIndex.ok == false;
+    expect badIndex.fault == "bit-out-of-range";
+    expect badIndex.value == 7;
+    let badWidth: BitToggleResult = toggleBit(7, 64, 0);
+    expect badWidth.ok == false;
+    expect badWidth.fault == "unsupported-width";
+    expect badWidth.value == 7;
+    let badValue: BitToggleResult = toggleBit(300, 8, 0);
+    expect badValue.ok == false;
+    expect badValue.fault == "value-out-of-width";
+    expect badValue.value == 300;
 };
