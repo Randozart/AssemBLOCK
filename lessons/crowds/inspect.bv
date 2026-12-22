@@ -49,7 +49,7 @@ defn crowdProbe(blocked: Bool) -> DebugResult {
         revision: 1, nextId: 7, entryBodyId: "1", bodies: [body], definitions: [],
     };
     let flag: Int = match blocked { true => 1, false => 0 };
-    let fixture: Fixture = Fixture { r0: flag, r1: 0, width: 32, signedness: 1 };
+    let fixture: Fixture = Fixture { r0: flag, r1: 0, r2: 0, width: 32, signedness: 1 };
     let session: Session = prepare(document, fixture, starterLimits());
     let breakpoints: List<Breakpoint> = [Breakpoint { instructionId: "5" }];
     term resume(session, breakpoints, DebugLimits { maxUnits: 8, maxEvents: 8 });

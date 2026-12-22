@@ -1713,7 +1713,7 @@ defn debugEventsAtOrBefore(events: List<DebugEvent>, maxCursor: Int) -> List<Deb
 defn executionFixture() -> Fixture {
     let runFixture: Fixture = runtimeFixture(width, signedness);
     when mode == 0 && practiceStep == 3 {
-        term Fixture { r0: 4, r1: 7, width: 32, signedness: 1 };
+        term Fixture { r0: 4, r1: 7, r2: 0, width: 32, signedness: 1 };
     };
     when mode == 0 {
         let current: AcademyAssignment = assignmentAt(academyIndex);
@@ -1723,6 +1723,7 @@ defn executionFixture() -> Fixture {
         runFixture = Fixture {
             r0: active.r0,
             r1: active.r1,
+            r2: active.r2,
             width: active.width,
             signedness: active.signedness,
         };
