@@ -107,12 +107,14 @@ import {
     InventoryOperation,
     assignmentAt,
     assignmentCount,
-    assignmentIndexById,
+    assignmentIndexBySelection,
+    assignmentSelectionToken,
     assignmentLimits,
     academyVersion,
     academyFixtureVersion,
     academyJobKey,
     academyMasteryEarned,
+    assignmentStarterOpsFor,
     evaluateAttempt,
     expectedEffectText,
     expectedEffectTextFor,
@@ -913,6 +915,8 @@ let academyEyebrow: String = "";
 let academyTitle: String = "";
 let academyPrompt: String = "";
 let academyHint: String = "";
+let academyHasStarter: Bool = false;
+let academyStarterLabel: String = "Load starter";
 let academyNextRequirement: String = "";
 let academyStarsText: String = "☆☆☆";
 let academyBestText: String = "Best: not yet";
@@ -955,6 +959,10 @@ let academyBest11: Int = 0;
 let academyBest12: Int = 0;
 let academyBest13: Int = 0;
 let academyBest14: Int = 0;
+let academyBest15: Int = 0;
+let academyBest16: Int = 0;
+let academyBest17: Int = 0;
+let academyBest18: Int = 0;
 let academyMastered1: Bool = false;
 let academyMastered2: Bool = false;
 let academyMastered3: Bool = false;
@@ -969,6 +977,10 @@ let academyMastered11: Bool = false;
 let academyMastered12: Bool = false;
 let academyMastered13: Bool = false;
 let academyMastered14: Bool = false;
+let academyMastered15: Bool = false;
+let academyMastered16: Bool = false;
+let academyMastered17: Bool = false;
+let academyMastered18: Bool = false;
 let academyStars0: String = "☆☆☆";
 let academyStars1: String = "☆☆☆";
 let academyStars2: String = "☆☆☆";
@@ -984,6 +996,10 @@ let academyStars11: String = "☆☆☆";
 let academyStars12: String = "☆☆☆";
 let academyStars13: String = "☆☆☆";
 let academyStars14: String = "☆☆☆";
+let academyStars15: String = "☆☆☆";
+let academyStars16: String = "☆☆☆";
+let academyStars17: String = "☆☆☆";
+let academyStars18: String = "☆☆☆";
 
 let academyR0: String = "0";
 let academyR1: String = "0";
@@ -6076,6 +6092,10 @@ txn sync_stage_map [true][count >= 0] {
     academyStars12 = starText(academyBest12);
     academyStars13 = starText(academyBest13);
     academyStars14 = starText(academyBest14);
+    academyStars15 = starText(academyBest15);
+    academyStars16 = starText(academyBest16);
+    academyStars17 = starText(academyBest17);
+    academyStars18 = starText(academyBest18);
     academyMastered0 = academyMasteryEarned(academyBest0);
     academyMastered1 = academyMasteryEarned(academyBest1);
     academyMastered2 = academyMasteryEarned(academyBest2);
@@ -6091,6 +6111,10 @@ txn sync_stage_map [true][count >= 0] {
     academyMastered12 = academyMasteryEarned(academyBest12);
     academyMastered13 = academyMasteryEarned(academyBest13);
     academyMastered14 = academyMasteryEarned(academyBest14);
+    academyMastered15 = academyMasteryEarned(academyBest15);
+    academyMastered16 = academyMasteryEarned(academyBest16);
+    academyMastered17 = academyMasteryEarned(academyBest17);
+    academyMastered18 = academyMasteryEarned(academyBest18);
     let mastered: Int = 0;
     when academyMastered0 { mastered += 1; };
     when academyMastered1 { mastered += 1; };
@@ -6107,6 +6131,10 @@ txn sync_stage_map [true][count >= 0] {
     when academyMastered12 { mastered += 1; };
     when academyMastered13 { mastered += 1; };
     when academyMastered14 { mastered += 1; };
+    when academyMastered15 { mastered += 1; };
+    when academyMastered16 { mastered += 1; };
+    when academyMastered17 { mastered += 1; };
+    when academyMastered18 { mastered += 1; };
     academyMapSummary = to_string(mastered) + " of " + to_string(assignmentCount())
         + " lessons mastered · all chapters open";
     term;
@@ -6161,6 +6189,10 @@ txn sync_attempt_view [true][count >= 0] {
     when academyIndex == 12 { academyBest12 = stats.bestStars; };
     when academyIndex == 13 { academyBest13 = stats.bestStars; };
     when academyIndex == 14 { academyBest14 = stats.bestStars; };
+    when academyIndex == 15 { academyBest15 = stats.bestStars; };
+    when academyIndex == 16 { academyBest16 = stats.bestStars; };
+    when academyIndex == 17 { academyBest17 = stats.bestStars; };
+    when academyIndex == 18 { academyBest18 = stats.bestStars; };
     let rows: List<AcademyAttemptRow> = buildAcademyAttemptRows(
         current.id, current.version, stats.bestSlot
     );
@@ -6177,6 +6209,12 @@ txn sync_attempt_view [true][count >= 0] {
 txn sync_academy_stage [true][count >= 0] {
     let current: AcademyAssignment = assignmentAt(academyIndex);
     academyProgramJob = !labAssignment(current.id);
+    let starterOps: List<Int> = assignmentStarterOpsFor(current.id, current.version);
+    academyHasStarter = starterOps::Length > 0;
+    academyStarterLabel = match current.id {
+        "gate.arrival" => "Load broken counter",
+        _ => "Load starter",
+    };
     academyEyebrow = "Academy / " + to_string(academyIndex + 1) + " / " + current.category;
     academyTitle = current.title;
     checkOutcome = 0;
@@ -6245,15 +6283,44 @@ txn sync_academy_progress [true][count >= 0] {
     academyBest13 = openingCopyStats.bestStars;
     let openingChangeStats: AttemptStats = attemptStats("start-mov-copy-change", version);
     academyBest14 = openingChangeStats.bestStars;
+    let openingArrivalStats: AttemptStats = attemptStats("gate.arrival", version);
+    academyBest15 = openingArrivalStats.bestStars;
+    let openingResetStats: AttemptStats = attemptStats("gate.reset", version);
+    academyBest16 = openingResetStats.bestStars;
+    let openingQueueStats: AttemptStats = attemptStats("queue.join", version);
+    academyBest17 = openingQueueStats.bestStars;
+    let openingDouble: AcademyAssignment = assignmentAt(18);
+    let openingDoubleVersion: Int = openingDouble.version;
+    let openingDoubleStats: AttemptStats = attemptStats(
+        "double", openingDoubleVersion
+    );
+    academyBest18 = openingDoubleStats.bestStars;
     sync_stage_map();
     let preferred: String = local_get(academySelectedKey(), "");
-    let chosen: Int = assignmentIndexById(preferred);
+    let chosen: Int = assignmentIndexBySelection(preferred);
     when chosen < 0 { chosen = 0; };
     academyIndex = chosen;
     academyFixtureIndex = 0;
     when chosen == 10 { recovery_restore_cabinet(); };
     sync_academy_stage();
     advance(0);
+    term;
+};
+
+txn load_assignment_starter [true][count >= 0] {
+    let current: AcademyAssignment = assignmentAt(academyIndex);
+    let ops: List<Int> = assignmentStarterOpsFor(current.id, current.version);
+    when ops::Length > 0 {
+        let instructions: List<Instruction> = [];
+        foreach op in ops { instructions <- instructionFromOp(op, ""); };
+        let command: EditCommand = Restore(RestoreCommand {
+            bodyId: documents[0].entryBodyId,
+            instructions: instructions,
+        });
+        commit_change(command, "", 0);
+        academyNotice = "Broken counter loaded. Step it to see r0 replaced, then repair the block.";
+        refresh_tutorial_guide();
+    };
     term;
 };
 
@@ -6275,10 +6342,18 @@ txn choose_assignment(n: Int) [true][count >= 0] {
         when n == 9 { crowd_reset(); };
         when n == 10 { recovery_restore_cabinet(); };
         let current: AcademyAssignment = assignmentAt(n);
-        local_set(academySelectedKey(), current.id);
+        local_set(
+            academySelectedKey(),
+            assignmentSelectionToken(current.id, current.version)
+        );
         sync_academy_stage();
+        let loadedStarter: Bool = false;
+        when count == 0 && academyHasStarter {
+            load_assignment_starter();
+            loadedStarter = true;
+        };
         advance(0);
-        academyNotice = "";
+        when !loadedStarter { academyNotice = ""; };
         refresh_tutorial_guide();
     };
     term;
@@ -6607,7 +6682,10 @@ txn bookmark_current_work [true][count >= 0] {
             academyBookmarkText = text;
             academyBookmarkChallenge = academyChallengeMode;
             academyBookmarkNote = "Bookmark: " + current.title;
-            local_set(preferencesKey("academy-bookmark-job"), current.id);
+            local_set(
+                preferencesKey("academy-bookmark-job"),
+                assignmentSelectionToken(current.id, current.version)
+            );
             local_set(preferencesKey("academy-bookmark-program"), text);
             local_set(preferencesKey("academy-bookmark-challenge"), match academyChallengeMode { true => "1", _ => "0" });
             academyNotice = "Bookmarked " + current.title + ". Continue exploring or return later.";
@@ -6624,10 +6702,12 @@ txn start_challenge(n: Int) [true][count >= 0] {
     choose_assignment(n);
     let target: AcademyAssignment = assignmentAt(n);
     when !labAssignment(target.id) {
-        let emptyInstructions: List<Instruction> = [];
+        let instructions: List<Instruction> = [];
+        let ops: List<Int> = assignmentStarterOpsFor(target.id, target.version);
+        foreach op in ops { instructions <- instructionFromOp(op, ""); };
         let command: EditCommand = Restore(RestoreCommand {
             bodyId: documents[0].entryBodyId,
-            instructions: emptyInstructions,
+            instructions: instructions,
         });
         commit_change(command, "", 0);
     };
@@ -6799,7 +6879,7 @@ txn boot_project [true][count >= 0] {
         sync_view(0);
     };
     let bookmarkJob: String = local_get(preferencesKey("academy-bookmark-job"), "");
-    let bookmarkIndex: Int = assignmentIndexById(bookmarkJob);
+    let bookmarkIndex: Int = assignmentIndexBySelection(bookmarkJob);
     let bookmarkProgram: String = local_get(preferencesKey("academy-bookmark-program"), "");
     when bookmarkIndex >= 0 && bookmarkProgram::Length > 0 {
         academyBookmarkReady = true;
@@ -8197,6 +8277,7 @@ hold true { reside; };
 <p><code>MOV r1, 5</code> puts 5 in r1. The first register is where the result goes.</p>
 <p b-show="academyIndex >= 11"><code>MOV</code> copies a register with a second source choice: <code>mov r1, r0</code> makes r1 equal r0 and leaves r0 unchanged.</p>
 <p class="addChoice" b-show="academyIndex < 11"><code>ADD r1, r1, r0</code> reads A and B before writing their sum. With 3 in r1 and 8 in r0, r1 becomes 11.</p>
+<p b-show="academyIndex >= 15"><code>ADD r0, r0, r1</code> reads both registers before writing their sum. To double a value, use <code>ADD r0, r0, r0</code>.</p>
 <p class="subChoice" b-show="academyIndex < 11"><code>SUB r1, r0, r1</code> subtracts B from A. With 8 in r0 and 3 in r1, r1 becomes 5.</p>
 <p b-show="academyIndex == 2">Eight bits hold 0 to 255 unsigned or −128 to 127 signed. The bits 11111110 mean 254 unsigned or −2 signed.</p>
 <p b-show="academyIndex == 2">Carry signals an extra unsigned bit on addition or a borrow on subtraction. Overflow signals that a signed result fell outside the signed range.</p>
@@ -8233,6 +8314,10 @@ hold true { reside; };
 <div class="academyMapCell"><button id="stage12" type="button" b-on:click="choose_assignment(12)" b-class="{ 'chosen': academyIndex == 12, 'mastered': academyMastered12 }"><span class="stageNo">13</span><span class="stageCopy"><b>Keep values</b><small b-text="academyStars12"></small></span><span class="stageMastery" b-show="academyMastered12">✓</span></button><button id="challenge12" type="button" class="challengeBtn" b-on:click="start_challenge(12)">Challenge</button></div>
 <div class="academyMapCell"><button id="stage13" type="button" b-on:click="choose_assignment(13)" b-class="{ 'chosen': academyIndex == 13, 'mastered': academyMastered13 }"><span class="stageNo">14</span><span class="stageCopy"><b>Copy price</b><small b-text="academyStars13"></small></span><span class="stageMastery" b-show="academyMastered13">✓</span></button><button id="challenge13" type="button" class="challengeBtn" b-on:click="start_challenge(13)">Challenge</button></div>
 <div class="academyMapCell"><button id="stage14" type="button" b-on:click="choose_assignment(14)" b-class="{ 'chosen': academyIndex == 14, 'mastered': academyMastered14 }"><span class="stageNo">15</span><span class="stageCopy"><b>Old receipt</b><small b-text="academyStars14"></small></span><span class="stageMastery" b-show="academyMastered14">✓</span></button><button id="challenge14" type="button" class="challengeBtn" b-on:click="start_challenge(14)">Challenge</button></div>
+<div class="academyMapCell"><button id="stage15" type="button" b-on:click="choose_assignment(15)" b-class="{ 'chosen': academyIndex == 15, 'mastered': academyMastered15 }"><span class="stageNo">16</span><span class="stageCopy"><b>Add arrivals</b><small b-text="academyStars15"></small></span><span class="stageMastery" b-show="academyMastered15">✓</span></button><button id="challenge15" type="button" class="challengeBtn" b-on:click="start_challenge(15)">Challenge</button></div>
+<div class="academyMapCell"><button id="stage16" type="button" b-on:click="choose_assignment(16)" b-class="{ 'chosen': academyIndex == 16, 'mastered': academyMastered16 }"><span class="stageNo">17</span><span class="stageCopy"><b>Reset counter</b><small b-text="academyStars16"></small></span><span class="stageMastery" b-show="academyMastered16">✓</span></button><button id="challenge16" type="button" class="challengeBtn" b-on:click="start_challenge(16)">Challenge</button></div>
+<div class="academyMapCell"><button id="stage17" type="button" b-on:click="choose_assignment(17)" b-class="{ 'chosen': academyIndex == 17, 'mastered': academyMastered17 }"><span class="stageNo">18</span><span class="stageCopy"><b>Join queues</b><small b-text="academyStars17"></small></span><span class="stageMastery" b-show="academyMastered17">✓</span></button><button id="challenge17" type="button" class="challengeBtn" b-on:click="start_challenge(17)">Challenge</button></div>
+<div class="academyMapCell"><button id="stage18" type="button" b-on:click="choose_assignment(18)" b-class="{ 'chosen': academyIndex == 18, 'mastered': academyMastered18 }"><span class="stageNo">19</span><span class="stageCopy"><b>Double price</b><small b-text="academyStars18"></small></span><span class="stageMastery" b-show="academyMastered18">✓</span></button><button id="challenge18" type="button" class="challengeBtn" b-on:click="start_challenge(18)">Challenge</button></div>
 </nav>
 </details>
 <button id="returnBookmarkInline" type="button" b-show="mode == 0 && academyBookmarkReady" b-on:click="return_to_bookmark">Return to bookmark</button>
@@ -8701,6 +8786,7 @@ hold true { reside; };
 <p id="academyNotice" b-text="academyNotice"></p>
 </div>
 <div class="academyActions">
+<button id="loadStarter" type="button" b-show="academyHasStarter" b-on:click="load_assignment_starter" b-text="academyStarterLabel"></button>
 <button id="checkAcademy" b-show="academyProgramJob == false" type="button" b-on:click="check_academy">Check &amp; save attempt</button>
 <button id="nextPractice" b-class="{ 'tutorialTarget': tutorialNextTarget == 0 }" b-show="academyIndex == 0 && academyMastered0" b-on:click="open_practice(1)">Next · Two registers</button>
 <a href="#assignmentTitle" id="nextDouble"  b-show="academyIndex == 0 && academyMastered0" b-on:click="choose_assignment(1)">Skip to Double</a>
@@ -8710,6 +8796,10 @@ hold true { reside; };
 <button id="nextKeep" type="button" b-class="{ 'tutorialTarget': tutorialNextTarget == 11 }" b-show="academyIndex == 11 && academyMastered11" b-on:click="choose_assignment(12)">Next · Keep both</button>
 <a href="#assignmentTitle" id="nextCopy" b-class="{ 'tutorialTarget': tutorialNextTarget == 12 }" b-show="academyIndex == 12 && academyMastered12" b-on:click="choose_assignment(13)">Next · Copy a price</a>
 <a href="#assignmentTitle" id="nextCopyChange" b-class="{ 'tutorialTarget': tutorialNextTarget == 13 }" b-show="academyIndex == 13 && academyMastered13" b-on:click="choose_assignment(14)">Next · Keep old receipt</a>
+<button id="nextArrivals" type="button" b-class="{ 'tutorialTarget': tutorialNextTarget == 14 }" b-show="academyIndex == 14 && academyMastered14" b-on:click="choose_assignment(15)">Next · Add arrivals</button>
+<a href="#assignmentTitle" id="nextReset" b-class="{ 'tutorialTarget': tutorialNextTarget == 15 }" b-show="academyIndex == 15 && academyMastered15" b-on:click="choose_assignment(16)">Next · Reset counter</a>
+<a href="#assignmentTitle" id="nextQueues" b-class="{ 'tutorialTarget': tutorialNextTarget == 16 }" b-show="academyIndex == 16 && academyMastered16" b-on:click="choose_assignment(17)">Next · Join queues</a>
+<a href="#assignmentTitle" id="nextDoublePrice" b-class="{ 'tutorialTarget': tutorialNextTarget == 17 }" b-show="academyIndex == 17 && academyMastered17" b-on:click="choose_assignment(18)">Next · Double price</a>
 <button id="openDeveloper" type="button" b-on:click="open_lab(1)">Open in Developer</button>
 </div>
 <details id="academyAttemptsDisclosure" class="academyDisclosure attempts" b-show="academyHasAttempts">

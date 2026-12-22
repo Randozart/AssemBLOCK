@@ -10,6 +10,7 @@ import {
 } from "../src/academy-grade.bv";
 import {
     academyFixtureVersion,
+    academyJobKey,
     currentJobKey
 } from "../src/academy.bv";
 import {
@@ -251,4 +252,23 @@ test reversed_copy_change_fails_the_source_value_not_only_preservation {
     expect result.cases[0].outputMatches;
     expect result.cases[0].goalMatches == false;
     expect result.cases[0].preserved == false;
+};
+
+test opening_double_version_uses_the_same_contract_without_crossing_keys {
+    let legacy: AcademyGrade = academyGradeAttempt(
+        academyJobKey("double", 1), academyFixtureVersion(),
+        one(addIns("2", 0, 0, 0))
+    );
+    let opening: AcademyGrade = academyGradeAttempt(
+        academyJobKey("double", 2), academyFixtureVersion(),
+        one(addIns("2", 0, 0, 0))
+    );
+    expect legacy.supported && legacy.valid;
+    expect opening.supported && opening.valid;
+    expect legacy.stars == 3;
+    expect opening.stars == 3;
+    expect legacy.assignmentVersion == 1;
+    expect opening.assignmentVersion == 2;
+    expect legacy.fixtureTotal == 5;
+    expect opening.fixtureTotal == 5;
 };

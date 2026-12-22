@@ -29,7 +29,12 @@ import {
     InventoryOperation,
     assignmentAt,
     assignmentById,
+    assignmentByKey,
     assignmentCount,
+    assignmentIndexByKey,
+    assignmentIndexBySelection,
+    assignmentSelectionToken,
+    assignmentStarterOpsFor,
     academyVersion,
     evaluateAttempt,
     fixtureAt,
@@ -47,8 +52,17 @@ import {
     Body,
     Definition,
     Document,
-    Instruction
+    Instruction,
+    LegacySlot,
+    decodeSlot
 } from "../src/program.bv";
+import {
+    Fixture,
+    RunResult,
+    prepare,
+    run,
+    starterLimits
+} from "../src/execution.bv";
 
 defn movIns(id: String, dst: Int, literal: Int) -> Instruction {
     term Instruction {
@@ -159,13 +173,24 @@ defn endlessLoopProgram() -> Document {
     term program(instructions);
 };
 
-test catalog_has_fifteen_versioned_assignments {
-    expect assignmentCount() == 15;
+test catalog_has_nineteen_versioned_assignments {
+    expect assignmentCount() == 19;
     expect assignmentAt(10).id == "saves";
     expect assignmentAt(11).id == "start-mov-write";
     expect assignmentAt(12).id == "start-mov-keep";
     expect assignmentAt(13).id == "start-mov-copy";
     expect assignmentAt(14).id == "start-mov-copy-change";
+    expect assignmentAt(15).id == "gate.arrival";
+    expect assignmentAt(16).id == "gate.reset";
+    expect assignmentAt(17).id == "queue.join";
+    expect assignmentAt(18).id == "double";
+    expect assignmentAt(18).version == 2;
+    expect assignmentByKey("double", 2).version == 2;
+    expect assignmentIndexByKey("double", 2) == 18;
+    expect assignmentIndexBySelection("double") == 1;
+    expect assignmentIndexBySelection("double@v2") == 18;
+    expect assignmentSelectionToken("double", 2) == "double@v2";
+    expect assignmentSelectionToken("gate.reset", 1) == "gate.reset";
     expect academyR1IsGoal("start-mov-write") == false;
     expect academyR1IsGoal("start-mov-keep");
     expect academyR1IsGoal("start-mov-copy");
@@ -174,6 +199,14 @@ test catalog_has_fifteen_versioned_assignments {
     expect fixtureCountAt("start-mov-keep", 1) == 3;
     expect fixtureCountAt("start-mov-copy", 1) == 4;
     expect fixtureCountAt("start-mov-copy-change", 1) == 4;
+    expect fixtureCountAt("gate.arrival", 1) == 5;
+    expect fixtureCountAt("gate.reset", 1) == 4;
+    expect fixtureCountAt("queue.join", 1) == 5;
+    expect fixtureCountAt("double", 2) == 5;
+    expect academyR1IsGoal("gate.arrival") == false;
+    expect academyR1IsGoal("gate.reset") == false;
+    expect academyR1IsGoal("queue.join") == false;
+    expect academyR1IsGoal("double") == false;
     expect assignmentAt(9).id == "crowds";
     expect assignmentAt(8).id == "world";
     expect assignmentAt(7).id == "arcade";
@@ -350,13 +383,13 @@ test calculator_assignment_checks_widths_carry_and_overflow {
 
 test version_and_unknown_assignments_cannot_award_stars {
     let stale: AcademyResult = evaluateAttempt(
-        "double", 2, one(addIns("2", 0, 0, 0))
+        "double", 3, one(addIns("2", 0, 0, 0))
     );
     expect stale.stars == 0;
     expect stale.valid == false;
     expect stale.firstFailure != "";
     expect stale.criteria[0].earned == false;
-    expect fixtureCountAt("double", 2) == 0;
+    expect fixtureCountAt("double", 3) == 0;
 
     let unknown: AcademyResult = evaluateAttempt(
         "unknown", 1, one(addIns("2", 0, 0, 0))
@@ -554,21 +587,26 @@ test academy_catalogue_preserves_legacy_ids_and_versions {
     let problem = academyCatalogDiagnostic(catalog);
     expect problem.code == "";
     let ordered: List<AcademyJobKey> = academyOrderedJobKeys(catalog.chapters);
-    expect ordered::Length == 15;
+    expect ordered::Length == 19;
     expect ordered[0].id == "mov";
     expect ordered[3].id == "guess";
     expect ordered[10].id == "saves";
     expect ordered[11].id == "start-mov-write";
     expect ordered[14].id == "start-mov-copy-change";
+    expect ordered[15].id == "gate.arrival";
+    expect ordered[16].id == "gate.reset";
+    expect ordered[17].id == "queue.join";
+    expect ordered[18].id == "double";
+    expect ordered[18].version == 2;
     foreach i in 0..ordered::Length {
         let key: AcademyJobKey = ordered[i];
         let expected = assignmentAt(i);
-        let lookup = academyLookupCurrentJob(key.id);
+        let lookup = academyLookupJob(key.id, key.version);
         expect lookup.diagnostic.code == "";
         expect lookup.assignment.id == expected.id;
         expect lookup.assignment.version == key.version;
-        expect assignmentById(key.id).id == key.id;
-        expect assignmentIndexById(key.id) == i;
+        expect assignmentByKey(key.id, key.version).id == key.id;
+        expect assignmentIndexByKey(key.id, key.version) == i;
     };
     let resolved = academyResolveJob(catalog, currentJobKey("guess"));
     expect resolved.diagnostic.code == "";
@@ -587,6 +625,15 @@ test academy_lookup_rejects_unknown_jobs_and_versions_without_mov_fallback {
     let current = academyLookupCurrentJob("mov");
     expect current.diagnostic.code == "";
     expect current.assignment.id == "mov";
+    let oldDouble = academyLookupJob("double", 1);
+    expect oldDouble.diagnostic.code == "";
+    expect oldDouble.assignment.version == 1;
+    let openingDouble = academyLookupJob("double", 2);
+    expect openingDouble.diagnostic.code == "";
+    expect openingDouble.assignment.version == 2;
+    expect openingDouble.assignment.title == "Double the ticket price";
+    let doubleStale = academyLookupJob("double", 3);
+    expect doubleStale.diagnostic.code == "unknown-version";
 };
 
 test academy_order_can_change_without_changing_identity_or_evaluator {
@@ -819,4 +866,108 @@ test mov_copy_uses_a_real_source_and_rejects_hardcoded_or_reversed {
     expect slow.criteria[0].earned;
     expect slow.criteria[1].earned;
     expect slow.criteria[2].earned == false;
+};
+
+test opening_counter_contract_and_279_pairs {
+    let correct: AcademyResult = evaluateAttempt(
+        "gate.arrival", 1, one(addIns("2", 0, 0, 1))
+    );
+    expect correct.valid;
+    expect correct.stars == 3;
+    expect correct.fixtureTotal == 5;
+    expect correct.firstFailure == "";
+
+    let swapped: AcademyResult = evaluateAttempt(
+        "gate.arrival", 1, one(addIns("2", 0, 1, 0))
+    );
+    expect swapped.stars == 3;
+
+    let broken: AcademyResult = evaluateAttempt(
+        "gate.arrival", 1, one(movIns("2", 0, 1))
+    );
+    expect broken.stars == 0;
+    expect broken.fixtureName == "7 inside, 1 arriving";
+    expect broken.expected == "r0=8";
+    expect broken.actual == "r0=1";
+    expect contains(broken.firstFailure, "Starting with 7 in r0 and 1 arriving");
+
+    let clobber: AcademyResult = evaluateAttempt(
+        "gate.arrival", 1,
+        two(addIns("2", 0, 0, 1), movIns("3", 1, 0))
+    );
+    expect clobber.stars == 1;
+    expect clobber.criteria[0].earned;
+    expect clobber.criteria[1].earned == false;
+
+    let program: Document = one(addIns("2", 0, 0, 1));
+    let checked: Int = 0;
+    foreach x in 0..31 {
+        foreach y in 1..10 {
+            let input: Fixture = Fixture {
+                r0: x, r1: y, width: 32, signedness: 1,
+            };
+            let outcome: RunResult = run(prepare(program, input, starterLimits()), 0, 0);
+            expect outcome.stop == "halted";
+            expect outcome.session.r0 == x + y;
+            expect outcome.session.r1 == y;
+            checked += 1;
+        };
+    };
+    expect checked == 279;
+};
+
+test opening_reset_queues_and_versioned_double {
+    let reset: AcademyResult = evaluateAttempt(
+        "gate.reset", 1, one(movIns("2", 0, 0))
+    );
+    expect reset.stars == 3;
+    expect reset.fixtureTotal == 4;
+    let noReset: AcademyResult = evaluateAttempt(
+        "gate.reset", 1, one(movRegIns("2", 0, 0))
+    );
+    expect noReset.stars == 0;
+
+    let join: AcademyResult = evaluateAttempt(
+        "queue.join", 1, one(addIns("2", 0, 0, 1))
+    );
+    expect join.stars == 3;
+    expect join.fixtureTotal == 5;
+    let joinSwapped: AcademyResult = evaluateAttempt(
+        "queue.join", 1, one(addIns("2", 0, 1, 0))
+    );
+    expect joinSwapped.stars == 3;
+    let fixed: AcademyResult = evaluateAttempt(
+        "queue.join", 1, one(movIns("2", 0, 7))
+    );
+    expect fixed.stars == 0;
+
+    let doubleV1: AcademyResult = evaluateAttempt(
+        "double", 1, one(addIns("2", 0, 0, 0))
+    );
+    let doubleV2: AcademyResult = evaluateAttempt(
+        "double", 2, one(addIns("2", 0, 0, 0))
+    );
+    expect doubleV1.stars == 3;
+    expect doubleV2.stars == 3;
+    expect doubleV2.fixtureTotal == 5;
+    let doubleV2Wrong: AcademyResult = evaluateAttempt(
+        "double", 2, one(movIns("2", 0, 12))
+    );
+    expect doubleV2Wrong.stars == 0;
+    expect doubleV2Wrong.fixtureName == "nine";
+};
+
+test opening_counter_starter_is_a_broken_mov {
+    let ops: List<Int> = assignmentStarterOpsFor("gate.arrival", 1);
+    expect ops::Length == 1;
+    let starter: Instruction = decodeSlot(
+        LegacySlot { encoded: ops[0], authored: "" }, "", ""
+    );
+    expect starter.kind == 1;
+    expect starter.dst == 0;
+    expect starter.literal == 1;
+    let none: List<Int> = assignmentStarterOpsFor("start-mov-copy", 1);
+    expect none::Length == 0;
+    let later: List<Int> = assignmentStarterOpsFor("gate.arrival", 2);
+    expect later::Length == 0;
 };

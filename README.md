@@ -72,7 +72,7 @@ solution. Existing stage IDs, stars and attempts are preserved; chapters now ope
 See the [workbench design plan](docs/plans/2026-12-20-170836-academy-workbench-themes.md)
 for the theme rationale and usability checks.
 
-Academy uses the same typed `Document`, editor commands, source emitter and execution module as Developer for its original programming jobs and the four opening MOV lessons, plus dedicated Inventory through Save labs. Its campaign contains fifteen versioned assignments in `src/academy.bv`:
+Academy uses the same typed `Document`, editor commands, source emitter and execution module as Developer for its original programming jobs and the four opening MOV lessons, plus dedicated Inventory through Save labs. Its campaign contains nineteen versioned assignments in `src/academy.bv`:
 
 | Stage | Job | Fixtures / goal | Extra stars |
 |---|---|---|---|
@@ -91,10 +91,16 @@ Academy uses the same typed `Document`, editor commands, source emitter and exec
 | 13 | Keep both values | Put 7 in r0 and 4 in r1; either order works | both destinations must hold the requested values, at most two instructions |
 | 14 | Copy the ticket price | Copy the unknown price in r0 into r1; r0 keeps the price | both registers end with the same dynamic price, at most one instruction |
 | 15 | Keep the old receipt | Copy r0 into r1, then replace r0 with 9; r1 must keep the old price | the old price survives in r1, at most two instructions |
+| 16 | Add arrivals to the counter | Start from the broken `mov r0, 1` starter, step it, then repair it with ADD so r0 becomes the old count plus r1 | r1 stays unchanged, at most one instruction |
+| 17 | Reset the counter | Put 0 in r0 while keeping r1 | r1 stays unchanged, at most one instruction |
+| 18 | Join two queues | Put the sum of changing r0 and r1 queues in r0 | r1 stays unchanged, at most one instruction |
+| 19 | Double the ticket price | Version 2 of the prior Double mission; use one repeated-read ADD | r1 stays unchanged, at most one instruction |
 
 Every check shows the current stars and best score. The first star requires every correctness fixture to pass; the second and third require correctness plus the job's remaining criteria. The first failing fixture shows its input, expected effect and actual effect. Two stars record mastery. Navigation never depends on stars, so a perfect score is not required to explore later chapters and older jobs remain worth revisiting.
 
 The four opening MOV lessons are appended at indices 11–14 for the START-001 pilot, so legacy IDs and attempts stay unchanged until the START-004 cutover. They expose **MOV** (immediate) and **MOV copy** (register source) as separate picker choices; both write one destination while the copy form reads the source register and leaves it intact.
+
+The opening arithmetic lessons are appended at indices 15–18. `gate.arrival` ships a broken counter starter (auto-loaded from an empty track and the Challenge, with an explicit **Load broken counter** action otherwise). `gate.reset`, `queue.join` and `double@2` open MOV, MOV copy and ADD while withholding SUB, width flags and stack concepts. The prior `double@1` mission stays at its original index and attempt key; `double@2` is a separate opening route with the same contract and fixtures, so old saved Double solutions remain replayable.
 
 The selected fixture drives Academy's live Step/Run inputs and flags. At most eight saved attempts per assignment/version occupy either legacy keys or versioned `assemblock:v2:academy:<id>:v<version>:attempt:<slot>` envelopes. Program assignments store canonical project snapshots and re-evaluate them from their own payload; legacy lab proofs remain readable through their domain scorers. Imported projects, Developer visits, fake progress keys and skipped chapters cannot award stars or mastery; only Academy Run, returning from Developer or a lab check records a credited attempt. For scored jobs, returning from Developer re-runs the evaluator on the shared program. Guided practice gives feedback without recording stars. Developer tools remain unrestricted and zero-initialised for its own word calculator.
 

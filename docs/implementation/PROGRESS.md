@@ -1516,3 +1516,13 @@ Checks — `tests/academy.bv` 19/19, `tests/academy-grade.bv` 8/8, `tests/academ
 Evidence — logs outside the checkout (`/tmp/academy*-test.log`, `/tmp/smoke3.log`); portrait browser flow at 390 px.
 Blockers — none.
 Next — START-002.
+
+
+## START-002 · done · 2026-12-22T13:11:54+01:00 · codex
+
+Baseline and plan — `c6e24bb`; plan: [start-002-opening-arithmetic](../plans/2026-12-22-121350-start-002-opening-arithmetic.md).
+Scope — Append opening arithmetic at indices 15–18: `gate.arrival@1` with a broken `mov r0, 1` starter repaired with ADD, `gate.reset@1`, `queue.join@1`, and `double@2` as the versioned opening route for the prior Double contract. Add version-aware assignment lookup, selection tokens, catalogue uniqueness/definition lookup, and separate storage/evaluation routing for `double@1` and `double@2`. Keep MOV, MOV copy and ADD available in opening arithmetic; hide SUB, width and stack concepts. Add starter auto-loading from an empty track and Challenge plus an explicit starter action, map cells, mastery counts, guide steps and next links.
+Checks — `tests/academy.bv` 22/22 (including all 279 counter pairs and starter decoding), `tests/academy-grade.bv` 9/9, `tests/academy-guide.bv` 5/5, `tests/academy-store.bv` 5/5 (19 routes, 152 legacy migrations, separate v1/v2 Double keys), `make build`, full Chromium + AArch64/RV64 smoke (38 QEMU target runs, including broken-counter Step/repair, reset, queues, versioned Double and old-attempt reopen), format, Praetor, queue and diff checks pass.
+Evidence — logs outside the checkout (`/tmp/academy-start2.log`, `/tmp/grade-start2.log`, `/tmp/guide-start2.log`, `/tmp/store-start2b.log`, `/tmp/smoke-start2.log`); portrait browser flow at 390 px.
+Blockers — none.
+Next — START-003.

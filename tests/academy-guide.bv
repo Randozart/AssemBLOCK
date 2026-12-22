@@ -184,10 +184,57 @@ test opening_mov_exposes_immediate_and_copy_and_counts_blocks {
     expect partial.action == 7;
     expect partial.target == "edit";
 
-    let finished: AcademyGuide = academyGuideFor(guideState(
+    let nextFrom14: AcademyGuide = academyGuideFor(guideState(
         0, "start-mov-copy-change", 14, 2, 0, false, false, 2, 3, 2, false, 0, ""
+    ));
+    expect nextFrom14.action == 6;
+    expect nextFrom14.target == "next";
+
+    let finished: AcademyGuide = academyGuideFor(guideState(
+        0, "double", 18, 1, 0, false, false, 2, 3, 1, false, 0, ""
     ));
     expect finished.action == 14;
     expect finished.target == "";
     expect finished.text != "";
+};
+
+test opening_arithmetic_exposes_add_and_reaches_final_state {
+    expect academyGuideAllows(11, 15, 0);
+    expect academyGuideAllows(12, 15, 0);
+    expect academyGuideAllows(29, 15, 0);
+    expect academyGuideAllows(13, 15, 0) == false;
+    let forms: List<Int> = academyGuideAvailableCommands(17, 0);
+    expect forms::Length == 3;
+    expect forms[0] == 11;
+    expect forms[1] == 12;
+    expect forms[2] == 29;
+    expect academyGuideRecommendedCommand("gate.arrival") == 12;
+    expect academyGuideRecommendedCommand("gate.reset") == 11;
+    expect academyGuideRecommendedCommand("queue.join") == 12;
+    expect academyGuideRecommendedCommand("double") == 12;
+
+    let brokenStarter: AcademyGuide = academyGuideFor(guideState(
+        0, "gate.arrival", 15, 1, 0, false, false, 0, 0, 0, false, 0, ""
+    ));
+    expect brokenStarter.action == 3;
+    expect brokenStarter.target == "step";
+    expect brokenStarter.recommendedCommand == 12;
+
+    let failedStarter: AcademyGuide = academyGuideFor(guideState(
+        0, "gate.arrival", 15, 1, 0, false, false, 1, 0, 1, false, 0, ""
+    ));
+    expect failedStarter.action == 7;
+    expect failedStarter.target == "edit";
+
+    let resetFresh: AcademyGuide = academyGuideFor(guideState(
+        0, "gate.reset", 16, 0, 0, false, false, 0, 0, 0, false, 0, ""
+    ));
+    expect resetFresh.action == 1;
+    expect resetFresh.recommendedCommand == 11;
+
+    let finalStep: AcademyGuide = academyGuideFor(guideState(
+        0, "double", 18, 1, 0, false, false, 0, 0, 0, false, 0, ""
+    ));
+    expect finalStep.action == 3;
+    expect finalStep.target == "step";
 };

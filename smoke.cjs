@@ -3519,7 +3519,7 @@ async function academyCampaign(page) {
     assert.equal(await page.locator('#academyJobsDisclosure').evaluate(el => el.open), false);
     assert.equal(await page.locator('#academyAttemptsDisclosure').evaluate(el => el.open), false);
     assert.equal(await page.locator('.academyStages .locked').count(), 0);
-    assert.match(await page.locator('#academyMapSummary').textContent(), /0 of 15 lessons mastered.*all chapters open/);
+    assert.match(await page.locator('#academyMapSummary').textContent(), /0 of 19 lessons mastered.*all chapters open/);
 
     // Expanded Jobs must remain in normal flow at every supported width.
     await openDisclosure('academyJobsDisclosure');
@@ -3593,7 +3593,7 @@ async function academyCampaign(page) {
     await page.waitForFunction(() => document.querySelector('#stage0')?.classList.contains('mastered'), undefined, { timeout: 15000 });
     assert.equal(await page.locator('.attemptBtn').count(), 2);
     assert.equal(await text('#stage0 .stageCopy small'), '★★★');
-    assert.match(await page.locator('#academyMapSummary').textContent(), /1 of 15 lessons mastered/);
+    assert.match(await page.locator('#academyMapSummary').textContent(), /1 of 19 lessons mastered/);
     assert.equal(await page.locator('.criteria li.met').count(), 3);
 
     // Reload keeps the credited attempt and unlock. Capture this project as a later import probe.
@@ -4805,7 +4805,7 @@ async function academyChallengeBookmark(page) {
     await freshPage(page);
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await openDisclosure('academyJobsDisclosure');
-    assert.match(await text('#academyMapSummary'), /0 of 15 lessons mastered.*all chapters open/);
+    assert.match(await text('#academyMapSummary'), /0 of 19 lessons mastered.*all chapters open/);
     await page.locator('#challenge1').tap();
     await waitTitle('Double r0');
     assert(await page.isVisible('#academyChallengeBanner'));
@@ -4935,7 +4935,7 @@ async function academyOpeningMov(page) {
     await freshPage(page);
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await openDisclosure('academyJobsDisclosure');
-    assert.match(await text('#academyMapSummary'), /0 of 15 lessons mastered.*all chapters open/);
+    assert.match(await text('#academyMapSummary'), /0 of 19 lessons mastered.*all chapters open/);
 
     // Copy lesson: only MOV and MOV copy are offered, and copy reads a register.
     await page.click('#stage13');
@@ -5028,9 +5028,149 @@ async function academyOpeningMov(page) {
         undefined,
         { timeout: 15000 }
     );
-    assert.match(await text('#academyMapSummary'), /2 of 15 lessons mastered/);
+    assert.match(await text('#academyMapSummary'), /2 of 19 lessons mastered/);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     console.log('Passed opening MOV write/copy lessons, changed-input receipts, rejection examples and mastery');
+}
+
+async function academyOpeningArithmetic(page) {
+    const openDisclosure = async id => {
+        const panel = page.locator('#' + id);
+        if (!(await panel.evaluate(el => el.open))) await panel.locator(':scope > summary').click();
+    };
+    const text = async sel => ((await page.textContent(sel)) || '').trim();
+    const waitTitle = title => page.waitForFunction(
+        t => ((document.querySelector('.academyContent h1')?.textContent) || '').trim() === t,
+        title,
+        { timeout: 15000 }
+    );
+    const waitStars = stars => page.waitForFunction(
+        v => ((document.querySelector('#academyStars')?.textContent) || '').trim() === v,
+        stars,
+        { timeout: 15000 }
+    );
+    const waitBest = best => page.waitForFunction(
+        v => ((document.querySelector('#academyBest')?.textContent) || '').trim() === v,
+        best,
+        { timeout: 15000 }
+    );
+    const waitInput = part => page.waitForFunction(
+        p => ((document.querySelector('#academyFixtureInput')?.textContent) || '').includes(p),
+        part,
+        { timeout: 15000 }
+    );
+    const waitRegister = (id, value) => page.waitForFunction(
+        ([selector, expected]) => document.querySelector(selector)?.textContent === expected,
+        [id, String(value)],
+        { timeout: 15000 }
+    );
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await freshPage(page);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await openDisclosure('academyJobsDisclosure');
+    assert.match(await text('#academyMapSummary'), /0 of 19 lessons mastered.*all chapters open/);
+
+    // The broken counter starter is supplied on fresh entry.
+    await page.click('#stage15');
+    await waitTitle('Add arrivals to the counter');
+    await page.waitForFunction(
+        () => (document.querySelector('#source')?.textContent || '').includes('mov r0, 1'),
+        undefined,
+        { timeout: 15000 }
+    );
+    assert(await page.isVisible('#loadStarter'));
+    assert.equal(await text('#loadStarter'), 'Load broken counter');
+    await waitInput('r0=7, r1=1');
+    assert.equal(await text('#academyR0'), '7');
+    assert.equal(await text('#academyR1'), '1');
+    await page.locator('#step').tap();
+    await waitRegister('#academyR0', 1);
+    await waitRegister('#academyR1', 1);
+
+    // Repair the broken MOV by changing the instruction to ADD.
+    await page.locator('.guideEdit').first().tap();
+    await page.getByRole('button', { name: 'Change instruction' }).tap();
+    await page.locator('.blockPickerResults').getByText('ADD', { exact: true }).tap();
+    await page.selectOption('#composeDst', '0');
+    await page.selectOption('#composeA', '0');
+    await page.selectOption('#composeB', '1');
+    assert.equal(await page.innerText('#composePreview'), 'add r0, r0, r1');
+    await page.tap('#placeBlock');
+    await page.waitForFunction(
+        () => (document.querySelector('#source')?.textContent || '').includes('add r0, r0, r1'),
+        undefined,
+        { timeout: 15000 }
+    );
+    await page.locator('#run').tap();
+    await waitStars('★★★');
+    await waitBest('Best: ★★★');
+    await page.waitForFunction(() => document.querySelector('#stage15')?.classList.contains('mastered'));
+
+    // Deliberate reset with MOV.
+    await openDisclosure('academyJobsDisclosure');
+    await page.click('#stage16');
+    await waitTitle('Reset the counter');
+    await page.locator('#clear').tap();
+    await compose(page, 'MOV', { Dst: 0, Number: 0 });
+    await page.locator('#run').tap();
+    await waitStars('★★★');
+    await page.waitForFunction(() => document.querySelector('#stage16')?.classList.contains('mastered'));
+
+    // Queue join with the alternate operand order.
+    await openDisclosure('academyJobsDisclosure');
+    await page.click('#stage17');
+    await waitTitle('Join two queues');
+    await page.locator('#clear').tap();
+    await compose(page, 'ADD', { Dst: 0, A: 1, B: 0 });
+    await page.locator('#run').tap();
+    await waitStars('★★★');
+    await page.waitForFunction(() => document.querySelector('#stage17')?.classList.contains('mastered'));
+
+    // Double is version 2 of the prior Double mission, using a repeated read.
+    await openDisclosure('academyJobsDisclosure');
+    await page.click('#stage18');
+    await waitTitle('Double the ticket price');
+    await page.locator('#clear').tap();
+    await compose(page, 'ADD', { Dst: 0, A: 0, B: 0 });
+    await page.locator('#run').tap();
+    await waitStars('★★★');
+    await page.waitForFunction(() => document.querySelector('#stage18')?.classList.contains('mastered'));
+    assert.match(await text('#academyMapSummary'), /4 of 19 lessons mastered/);
+
+    // The legacy Double mission remains accessible and its saved solution reopens.
+    await openDisclosure('academyJobsDisclosure');
+    await page.click('#stage1');
+    await waitTitle('Double r0');
+    assert.equal(await text('#academyBest'), 'Best: not yet');
+    await page.locator('#clear').tap();
+    await compose(page, 'ADD', { B: 0 });
+    await page.locator('#run').tap();
+    await waitStars('★★★');
+    await waitBest('Best: ★★★');
+    await openDisclosure('academyAttemptsDisclosure');
+    await page.locator('.attemptBtn').first().tap();
+    await page.waitForFunction(
+        () => (document.querySelector('#academyNotice')?.textContent || '').includes('Reopened attempt #1'),
+        undefined,
+        { timeout: 15000 }
+    );
+    assert.match(await text('#source'), /add r0, r0, r0/);
+    assert.match(await text('#academyMapSummary'), /5 of 19 lessons mastered/);
+
+    // Returning to the opening lesson keeps its own best; the starter button is explicit.
+    await openDisclosure('academyJobsDisclosure');
+    await page.click('#stage15');
+    await waitTitle('Add arrivals to the counter');
+    await waitBest('Best: ★★★');
+    await page.locator('#loadStarter').tap();
+    await page.waitForFunction(
+        () => (document.querySelector('#source')?.textContent || '').includes('mov r0, 1'),
+        undefined,
+        { timeout: 15000 }
+    );
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    console.log('Passed opening arithmetic counter repair, reset, queues, versioned double and starter flow');
 }
 
 async function main() {
@@ -5072,6 +5212,7 @@ async function main() {
         await academyChallengeBookmark(page);
         await academySaveRecovery(page);
         await academyOpeningMov(page);
+        await academyOpeningArithmetic(page);
         await pixelWorkbench(page);
         for (const width of [320, 390, 768, 801, 1024, 1152, 1366]) {
             await page.setViewportSize({ width, height: 800 });

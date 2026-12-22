@@ -56,7 +56,8 @@ import { AccessProfile, accessProfile } from "./profiles.bv";
 
 const ACADEMY_VERSION: Int = 1;
 const ACADEMY_FIXTURE_VERSION: Int = 1;
-const ACADEMY_ASSIGNMENT_COUNT: Int = 15;
+const ACADEMY_ASSIGNMENT_COUNT: Int = 19;
+const OPENING_DOUBLE_VERSION: Int = 2;
 const UNLOCK_STARS: Int = 2;
 const MAX_ATTEMPTS: Int = 8;
 
@@ -387,6 +388,54 @@ defn assignmentAt(index: Int) -> AcademyAssignment {
             compactSteps: 2,
         };
     };
+    when index == 15 {
+        term AcademyAssignment {
+            id: "gate.arrival", version: ACADEMY_VERSION,
+            title: "Add arrivals to the counter", category: "Opening · Arithmetic",
+            prompt: "r0 counts visitors already inside. r1 holds today's arrivals. Update r0 to the sum. Keep r1 unchanged.",
+            hint: "A broken block writes 1 into r0. Step it to see the old count disappear, then replace it with ADD. Both registers are read before the write.",
+            criterion0: "r0 is the original count plus arrivals on every input",
+            criterion1: "r1 keeps today's arrival count",
+            criterion2: "One instruction or fewer",
+            compactSteps: 1,
+        };
+    };
+    when index == 16 {
+        term AcademyAssignment {
+            id: "gate.reset", version: ACADEMY_VERSION,
+            title: "Reset the counter", category: "Opening · Arithmetic",
+            prompt: "The park is closing. Put 0 in r0 to reset the visitor counter. Keep r1 unchanged.",
+            hint: "MOV can replace a value outright. Reuse MOV by choice rather than trying to subtract the count.",
+            criterion0: "r0 is 0 on every input",
+            criterion1: "r1 keeps its incoming value",
+            criterion2: "One instruction or fewer",
+            compactSteps: 1,
+        };
+    };
+    when index == 17 {
+        term AcademyAssignment {
+            id: "queue.join", version: ACADEMY_VERSION,
+            title: "Join two queues", category: "Opening · Arithmetic",
+            prompt: "Join two queues. Put the sum of r0 and r1 in r0. Keep the incoming r1 unchanged.",
+            hint: "A fixed total fails when the queues change. ADD reads both inputs before writing r0.",
+            criterion0: "r0 is the sum of both queues on every input",
+            criterion1: "r1 keeps the second queue",
+            criterion2: "One instruction or fewer",
+            compactSteps: 1,
+        };
+    };
+    when index == 18 {
+        term AcademyAssignment {
+            id: "double", version: OPENING_DOUBLE_VERSION,
+            title: "Double the ticket price", category: "Opening · Arithmetic",
+            prompt: "Double the ticket price in r0. Leave the r1 sentinel unchanged.",
+            hint: "ADD can read the same register twice. Try one ADD block with r0 in both inputs.",
+            criterion0: "r0 is twice the input on every test case",
+            criterion1: "r1 keeps its incoming value",
+            criterion2: "One instruction or fewer",
+            compactSteps: 1,
+        };
+    };
     term emptyAssignment();
 };
 
@@ -407,6 +456,9 @@ defn assignmentById(id: String) -> AcademyAssignment {
         "start-mov-keep" => assignmentAt(12),
         "start-mov-copy" => assignmentAt(13),
         "start-mov-copy-change" => assignmentAt(14),
+        "gate.arrival" => assignmentAt(15),
+        "gate.reset" => assignmentAt(16),
+        "queue.join" => assignmentAt(17),
         _ => emptyAssignment(),
     };
 };
@@ -428,8 +480,37 @@ defn assignmentIndexById(id: String) -> Int {
         "start-mov-keep" => 12,
         "start-mov-copy" => 13,
         "start-mov-copy-change" => 14,
+        "gate.arrival" => 15,
+        "gate.reset" => 16,
+        "queue.join" => 17,
         _ => 0 - 1,
     };
+};
+
+defn assignmentByKey(id: String, version: Int) -> AcademyAssignment {
+    when id == "double" && version == OPENING_DOUBLE_VERSION { term assignmentAt(18); };
+    let direct: AcademyAssignment = assignmentById(id);
+    when direct.version == version { term direct; };
+    term emptyAssignment();
+};
+
+defn assignmentIndexByKey(id: String, version: Int) -> Int {
+    when id == "double" && version == OPENING_DOUBLE_VERSION { term 18; };
+    term assignmentIndexById(id);
+};
+
+defn assignmentSelectionToken(id: String, version: Int) -> String {
+    when version == ACADEMY_VERSION { term id; };
+    term id + "@v" + to_string(version);
+};
+
+defn assignmentIndexBySelection(text: String) -> Int {
+    let found: Int = 0 - 1;
+    foreach i in 0..ACADEMY_ASSIGNMENT_COUNT {
+        let item: AcademyAssignment = assignmentAt(i);
+        when assignmentSelectionToken(item.id, item.version) == text { found = i; };
+    };
+    term found;
 };
 
 defn academyJobKey(id: String, version: Int) -> AcademyJobKey {
@@ -465,18 +546,29 @@ defn emptyAcademyJobDefinition() -> AcademyJobDefinition {
     };
 };
 
+defn makeJobDefinitionKey(
+    key: AcademyJobKey,
+    chapterId: String,
+    skillIds: List<String>,
+    capabilityIds: List<String>
+) -> AcademyJobDefinition {
+    term AcademyJobDefinition {
+        key: key,
+        chapterId: chapterId,
+        skillIds: skillIds,
+        capabilityIds: capabilityIds,
+    };
+};
+
 defn makeJobDefinition(
     id: String,
     chapterId: String,
     skillIds: List<String>,
     capabilityIds: List<String>
 ) -> AcademyJobDefinition {
-    term AcademyJobDefinition {
-        key: currentJobKey(id),
-        chapterId: chapterId,
-        skillIds: skillIds,
-        capabilityIds: capabilityIds,
-    };
+    term makeJobDefinitionKey(
+        currentJobKey(id), chapterId, skillIds, capabilityIds
+    );
 };
 
 defn makeChapter(
@@ -509,6 +601,11 @@ defn academyChapterCatalogue() -> List<AcademyChapter> {
         currentJobKey("start-mov-write"), currentJobKey("start-mov-keep"),
         currentJobKey("start-mov-copy"), currentJobKey("start-mov-copy-change")
     ];
+    let openingArithmeticJobs: List<AcademyJobKey> = [
+        currentJobKey("gate.arrival"), currentJobKey("gate.reset"),
+        currentJobKey("queue.join"),
+        academyJobKey("double", OPENING_DOUBLE_VERSION)
+    ];
     let chapters: List<AcademyChapter> = [];
     chapters <- makeChapter("register-basics", "Register basics", none, registerJobs);
     chapters <- makeChapter("arithmetic", "Arithmetic and width", ["register-basics"], arithmeticJobs);
@@ -520,6 +617,9 @@ defn academyChapterCatalogue() -> List<AcademyChapter> {
     chapters <- makeChapter("park", "World and crowds", ["memory", "timing"], parkJobs);
     chapters <- makeChapter("persistence", "Saves and recovery", ["park"], savesJobs);
     chapters <- makeChapter("opening-mov", "Opening · Register values", none, openingJobs);
+    chapters <- makeChapter(
+        "opening-arithmetic", "Opening · Arithmetic", ["opening-mov"], openingArithmeticJobs
+    );
     term chapters;
 };
 
@@ -611,6 +711,19 @@ defn academyJobCatalogue() -> List<AcademyJobDefinition> {
     jobs <- makeJobDefinition(
         "start-mov-copy-change", "opening-mov", ["registers", "copying"], ["mov.imm", "mov.reg"]
     );
+    jobs <- makeJobDefinition(
+        "gate.arrival", "opening-arithmetic", ["registers", "addition"], ["add"]
+    );
+    jobs <- makeJobDefinition(
+        "gate.reset", "opening-arithmetic", ["registers", "constants"], ["mov.imm"]
+    );
+    jobs <- makeJobDefinition(
+        "queue.join", "opening-arithmetic", ["registers", "addition"], ["add"]
+    );
+    jobs <- makeJobDefinitionKey(
+        academyJobKey("double", OPENING_DOUBLE_VERSION),
+        "opening-arithmetic", ["registers", "addition"], ["add"]
+    );
     term jobs;
 };
 
@@ -657,12 +770,17 @@ defn academyHasDuplicateChapter(chapters: List<AcademyChapter>) -> Bool {
     term duplicate;
 };
 
+defn academyJobKeyToken(key: AcademyJobKey) -> String {
+    term key.id + "#" + to_string(key.version);
+};
+
 defn academyHasDuplicateJob(jobs: List<AcademyJobDefinition>) -> Bool {
     let seen: List<String> = [];
     let duplicate: Bool = false;
     foreach job in jobs {
-        when academyContainsText(seen, job.key.id) { duplicate = true; };
-        seen <- job.key.id;
+        let token: String = academyJobKeyToken(job.key);
+        when academyContainsText(seen, token) { duplicate = true; };
+        seen <- token;
     };
     term duplicate;
 };
@@ -712,11 +830,23 @@ defn academyHasChapterCycle(chapters: List<AcademyChapter>) -> Bool {
     term resolved::Length != chapters::Length;
 };
 
-defn academyJobDefinitionById(jobs: List<AcademyJobDefinition>, id: String) -> AcademyJobDefinition {
+defn academyJobDefinitionByKey(
+    jobs: List<AcademyJobDefinition>,
+    id: String,
+    version: Int
+) -> AcademyJobDefinition {
     foreach job in jobs {
-        when job.key.id == id { term job; };
+        when job.key.id == id && job.key.version == version { term job; };
     };
     term emptyAcademyJobDefinition();
+};
+
+defn academyHasJobId(jobs: List<AcademyJobDefinition>, id: String) -> Bool {
+    let found: Bool = false;
+    foreach job in jobs {
+        when job.key.id == id { found = true; };
+    };
+    term found;
 };
 
 defn academyChapterByIdIn(chapters: List<AcademyChapter>, id: String) -> AcademyChapter {
@@ -794,18 +924,20 @@ defn academyCatalogDiagnostic(catalog: AcademyCatalog) -> Diagnostic {
     };
     foreach chapter in catalog.chapters {
         foreach key in chapter.jobs {
-            let job: AcademyJobDefinition = academyJobDefinitionById(catalog.jobs, key.id);
+            let job: AcademyJobDefinition = academyJobDefinitionByKey(
+                catalog.jobs, key.id, key.version
+            );
             when job.key.id == "" {
+                when academyHasJobId(catalog.jobs, key.id) {
+                    term makeDiagnostic(
+                        "unknown-version",
+                        "A chapter refers to a job version that is not in the catalogue.",
+                        key.id
+                    );
+                };
                 term makeDiagnostic(
                     "unknown-job",
                     "A chapter refers to a job that is not in the catalogue.",
-                    key.id
-                );
-            };
-            when job.key.version != key.version {
-                term makeDiagnostic(
-                    "unknown-version",
-                    "A chapter refers to a job version that is not in the catalogue.",
                     key.id
                 );
             };
@@ -839,8 +971,8 @@ defn academyOrderedJobIndex(chapters: List<AcademyChapter>, key: AcademyJobKey) 
 };
 
 defn academyLookupJob(id: String, version: Int) -> AcademyLookup {
-    let assignment: AcademyAssignment = assignmentById(id);
-    when assignment.version == 0 {
+    let known: AcademyAssignment = assignmentById(id);
+    when known.version == 0 {
         term AcademyLookup {
             assignment: emptyAssignment(),
             diagnostic: makeDiagnostic(
@@ -850,7 +982,8 @@ defn academyLookupJob(id: String, version: Int) -> AcademyLookup {
             ),
         };
     };
-    when version != assignment.version {
+    let assignment: AcademyAssignment = assignmentByKey(id, version);
+    when assignment.version == 0 {
         term AcademyLookup {
             assignment: emptyAssignment(),
             diagnostic: makeDiagnostic(
@@ -1120,13 +1253,55 @@ defn startMovCopyChangeFixtures() -> List<AcademyFixture> {
     ];
 };
 
+defn gateArrivalFixtures() -> List<AcademyFixture> {
+    term [
+        makeFixture("7 inside, 1 arriving", 7, 1, 32, 1, 8, 1, false, false, false),
+        makeFixture("empty counter, 3 arriving", 0, 3, 32, 1, 3, 3, false, false, false),
+        makeFixture("19 inside, 4 arriving", 19, 4, 32, 1, 23, 4, false, false, false),
+        makeFixture("30 inside, 9 arriving", 30, 9, 32, 1, 39, 9, false, false, false),
+        makeFixture("coincidental doubling", 4, 4, 32, 1, 8, 4, false, false, false)
+    ];
+};
+
+defn gateResetFixtures() -> List<AcademyFixture> {
+    term [
+        makeFixture("busy closing", 7, 1, 32, 1, 0, 1, false, false, false),
+        makeFixture("empty already", 0, 3, 32, 1, 0, 3, false, false, false),
+        makeFixture("evening count", 19, 4, 32, 1, 0, 4, false, false, false),
+        makeFixture("large sentinel", 255, 19, 32, 1, 0, 19, false, false, false)
+    ];
+};
+
+defn queueJoinFixtures() -> List<AcademyFixture> {
+    term [
+        makeFixture("both empty", 0, 0, 32, 1, 0, 0, false, false, false),
+        makeFixture("three and four", 3, 4, 32, 1, 7, 4, false, false, false),
+        makeFixture("nineteen and four", 19, 4, 32, 1, 23, 4, false, false, false),
+        makeFixture("thirty and nine", 30, 9, 32, 1, 39, 9, false, false, false),
+        makeFixture("255 and 17", 255, 17, 32, 1, 272, 17, false, false, false)
+    ];
+};
+
 defn academyR1IsGoal(id: String) -> Bool {
     term id == "start-mov-keep" || id == "start-mov-copy"
         || id == "start-mov-copy-change";
 };
 
+// Starter programs are encoded instructions. The broken counter writes 1 into
+// r0 so the learner can Step it, see the count vanish, and replace it with ADD.
+defn assignmentStarterOpsFor(id: String, version: Int) -> List<Int> {
+    let ops: List<Int> = [];
+    when id == "gate.arrival" && version == ACADEMY_VERSION {
+        ops <- 101;
+    };
+    term ops;
+};
+
 defn fixturesFor(assignmentId: String, version: Int) -> List<AcademyFixture> {
     let empty: List<AcademyFixture> = [];
+    when assignmentId == "double" && version == OPENING_DOUBLE_VERSION {
+        term doubleFixtures();
+    };
     when version != ACADEMY_VERSION { term empty; };
     term match assignmentId {
         "mov" => movFixtures(),
@@ -1137,6 +1312,9 @@ defn fixturesFor(assignmentId: String, version: Int) -> List<AcademyFixture> {
         "start-mov-keep" => startMovKeepFixtures(),
         "start-mov-copy" => startMovCopyFixtures(),
         "start-mov-copy-change" => startMovCopyChangeFixtures(),
+        "gate.arrival" => gateArrivalFixtures(),
+        "gate.reset" => gateResetFixtures(),
+        "queue.join" => queueJoinFixtures(),
         _ => empty,
     };
 };
@@ -1230,6 +1408,11 @@ defn explainMismatch(job: String, f: AcademyFixture, outcome: RunResult) -> Stri
         term "Starting with " + to_string(f.r0) + " in r0, doubling it should give "
             + goal + ". Your program produced " + got + ".";
     };
+    when job == "gate.arrival" {
+        term "Starting with " + to_string(f.r0) + " in r0 and " + to_string(f.r1)
+            + " arriving, the counter should reach " + goal + ". Your program left "
+            + got + " in r0.";
+    };
     term "Starting with " + inputs + ", the goal was " + expectedEffectTextFor(job, f)
         + ". Your program produced " + actual + ".";
 };
@@ -1271,20 +1454,21 @@ defn evaluateAttempt(
     assignmentVersion: Int,
     program: Document
 ) -> AcademyResult {
-    let challenge: AcademyAssignment = assignmentById(assignmentId);
+    let challenge: AcademyAssignment = assignmentByKey(assignmentId, assignmentVersion);
     when challenge.id::Length == 0 {
-        term failedResult(
-            assignmentId, assignmentVersion, "Unknown assignment.",
-            "Correct on all fixtures", "r1 keeps its incoming value",
-            "One instruction or fewer"
-        );
-    };
-    when challenge.version != assignmentVersion {
+        let known: AcademyAssignment = assignmentById(assignmentId);
+        when known.id::Length == 0 {
+            term failedResult(
+                assignmentId, assignmentVersion, "Unknown assignment.",
+                "Correct on all fixtures", "r1 keeps its incoming value",
+                "One instruction or fewer"
+            );
+        };
         term failedResult(
             assignmentId, assignmentVersion,
             "AcademyAssignment version " + to_string(assignmentVersion)
-                + " is not supported; current version is " + to_string(challenge.version) + ".",
-            challenge.criterion0, challenge.criterion1, challenge.criterion2
+                + " is not supported for this job.",
+            known.criterion0, known.criterion1, known.criterion2
         );
     };
     when assignmentId == "inventory" {

@@ -30,6 +30,9 @@ defn academyGuideAllows(command: Int, stage: Int, practiceStep: Int) -> Bool {
     when stage >= 11 && stage <= 14 {
         term command == 11 || command == 29;
     };
+    when stage >= 15 && stage <= 18 {
+        term command == 11 || command == 29 || command == 12;
+    };
     term (stage >= 0 && stage <= 3 && command == 11)
         || (stage == 0 && practiceStep >= 2 && command == 12)
         || (stage >= 1 && stage <= 3 && (command == 12 || command == 13))
@@ -65,6 +68,9 @@ defn academyGuideRecommendedCommand(jobId: String) -> Int {
         "start-mov-keep" => 11,
         "start-mov-copy" => 29,
         "start-mov-copy-change" => 29,
+        "gate.arrival" => 12,
+        "gate.reset" => 11,
+        "queue.join" => 12,
         _ => 0,
     };
 };
@@ -122,14 +128,14 @@ defn academyGuideText(action: Int, target: String) -> String {
         4 => "Press Run to check every test input.";
         5 => "This task is complete. Continue when ready.";
         6 => "The next stage is unlocked. Open it when ready.";
-        7 => "Edit the block's operands. Cancel changes nothing.";
+        7 => "Edit the block or choose Change instruction, then place it. Cancel changes nothing.";
         _ => "",
     };
 };
 
 defn academyGuideFor(state: AcademyGuideState) -> AcademyGuide {
     let action: Int = 0;
-    let opening: Bool = state.stage >= 11 && state.stage <= 14;
+    let opening: Bool = state.stage >= 11 && state.stage <= 18;
     when state.mode == 0 && ((state.stage >= 0 && state.stage <= 3) || opening) {
         when state.pickerOpen {
             when state.composeCmd == 0 { action = 8; };
@@ -138,8 +144,8 @@ defn academyGuideFor(state: AcademyGuideState) -> AcademyGuide {
         when !state.pickerOpen {
             when state.practicePassed { action = 5; };
             when action == 0 && state.checkOutcome == 2 && state.currentStars >= unlockStars() {
-                when state.stage < 14 { action = 6; };
-                when state.stage == 14 { action = 14; };
+                when state.stage < 18 { action = 6; };
+                when state.stage == 18 { action = 14; };
             };
             when action == 0 && state.count == 0 { action = 1; };
             when action == 0 && opening
