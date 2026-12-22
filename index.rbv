@@ -100,6 +100,7 @@ import {
 import {
     AcademyAssignment,
     AcademyCriterion,
+    AcademyJobKey,
     AcademyFixture,
     AcademyResult,
     InventoryFixture,
@@ -109,6 +110,8 @@ import {
     assignmentIndexById,
     assignmentLimits,
     academyVersion,
+    academyFixtureVersion,
+    academyJobKey,
     evaluateAttempt,
     expectedEffectText,
     fixtureAt,
@@ -127,6 +130,23 @@ import {
     academyGuideAllows,
     academyGuideFor
 } from "./src/academy-guide.bv";
+import {
+    AcademyGrade,
+    academyGradeAttempt
+} from "./src/academy-grade.bv";
+import {
+    AcademyAttemptRead,
+    AcademyEvidence,
+    AcademyStoreOutcome,
+    academyAttemptKind,
+    academyAttemptStars,
+    academyAttemptStorageKey,
+    academyBestEvidence,
+    academyFindFreeSlot,
+    academyLegacyStorageKey,
+    academyReadAttempt,
+    academySaveAttempt
+} from "./src/academy-store.bv";
 import {
     RegisterSpec,
     logicalRegisterSpec,
@@ -524,6 +544,13 @@ struct AttemptStats {
     bestSlot: Int;
 };
 
+struct AcademyAutosaveResult {
+    ok: Bool;
+    already: Bool;
+    slot: Int;
+    message: String;
+};
+
 struct LayoutHistory {
     layouts: List<LayoutType>;
     uses: List<LayoutUse>;
@@ -554,11 +581,13 @@ let otherHex: String = "00";
 let otherBits: String = "00000000";
 let lastWrite: Int = -1;
 let finished: Bool = false;
+let stepTrace: String = "";
+let stepNext: String = "";
 // Program and execution view state. `slot` is the active 1-based anchor in
 // the full ordered program, not a fixed visual slot.
 let mode: Int = 0;
 let workbenchTheme: Int = 0;
-let tutorialMotion: Int = 0;
+let tutorialMotion: Int = 1;
 let workspaceInspectVisible: Bool = true;
 let workspaceBlocksVisible: Bool = true;
 let workspaceProgramVisible: Bool = true;
@@ -894,6 +923,10 @@ let academyNotice: String = "";
 let academyFixtureInput: String = "";
 let academyFixtureExpected: String = "";
 let academyCurrentStars: Int = 0;
+let academySaveNeedsRetry: Bool = false;
+let academySavePendingText: String = "";
+let academySaveError: String = "";
+let academyAttemptExportUrl: String = "#";
 let academyBest0: Int = 0;
 let academyBest1: Int = 0;
 let academyBest2: Int = 0;
@@ -3485,6 +3518,8 @@ txn reset_execution [true][pc >= 0] {
     other = 0;
     lastWrite = 0 - 1;
     finished = false;
+    stepTrace = "";
+    stepNext = "";
     carryLabel = "—";
     overflowLabel = "—";
     bit7 = 0;
@@ -5774,43 +5809,86 @@ defn attemptDocument(text: String) -> Result<Document, List<Diagnostic>> {
     term projectToDocument(project);
 };
 
+defn academyLocalState(key: AcademyJobKey) -> StorageState {
+    let state: StorageState = storageEmpty();
+    foreach seat in 1..(maxAttempts() + 1) {
+        let oldKey: String = academyLegacyStorageKey(key, seat);
+        let oldText: String = local_get(oldKey, "");
+        when oldText::Length > 0 { state = withBrowserEntry(state, oldKey, oldText); };
+        let newKey: String = academyAttemptStorageKey(key, seat);
+        let newText: String = local_get(newKey, "");
+        when newText::Length > 0 { state = withBrowserEntry(state, newKey, newText); };
+    };
+    term state;
+};
+
+defn academyLocalSavedSlotIn(
+    state: StorageState,
+    key: AcademyJobKey,
+    projectText: String
+) -> Int {
+    when projectText::Length == 0 { term 0; };
+    foreach seat in 1..(maxAttempts() + 1) {
+        let read: AcademyAttemptRead = academyReadAttempt(state, key, seat);
+        when read.ok && read.attempt.payload == projectText { term seat; };
+    };
+    term 0;
+};
+
+defn academyLocalSaveAttempt(key: AcademyJobKey, projectText: String) -> AcademyAutosaveResult {
+    when projectText::Length == 0 {
+        term AcademyAutosaveResult {
+            ok: false, already: false, slot: 0,
+            message: "The program could not be encoded for saving.",
+        };
+    };
+    let state: StorageState = academyLocalState(key);
+    let existing: Int = academyLocalSavedSlotIn(state, key, projectText);
+    when existing > 0 {
+        term AcademyAutosaveResult {
+            ok: true, already: true, slot: existing,
+            message: "Attempt #" + to_string(existing) + " already saved.",
+        };
+    };
+    let slot: Int = academyFindFreeSlot(state, key);
+    when slot < 1 {
+        term AcademyAutosaveResult {
+            ok: false, already: false, slot: 0,
+            message: "All " + to_string(maxAttempts()) + " attempt seats are full.",
+        };
+    };
+    let saved: AcademyStoreOutcome = academySaveAttempt(
+        state, key, slot, academyAttemptKind(key.id), projectText
+    );
+    when !saved.ok {
+        term AcademyAutosaveResult {
+            ok: false, already: false, slot: 0, message: saved.diagnostic.message,
+        };
+    };
+    let storedKey: String = academyAttemptStorageKey(key, slot);
+    let storedText: String = storageGet(saved.state, storedKey, "");
+    when storedText::Length == 0 || !local_set(storedKey, storedText) {
+        term AcademyAutosaveResult {
+            ok: false, already: false, slot: 0,
+            message: "Browser storage rejected the attempt.",
+        };
+    };
+    term AcademyAutosaveResult {
+        ok: true, already: false, slot: slot,
+        message: "Saved attempt #" + to_string(slot) + ".",
+    };
+};
+
 defn attemptStats(assignmentId: String, version: Int) -> AttemptStats {
-    when labAssignment(assignmentId) {
-        let best: Int = 0;
-        let bestSlot: Int = 0;
-        foreach candidate in 1..(maxAttempts() + 1) {
-            let text: String = local_get(
-                academyAttemptKey(assignmentId, version, candidate), ""
-            );
-            when text::Length > 0 {
-                let score: Int = academyLabScore(assignmentId, text);
-                when score > best {
-                    best = score;
-                    bestSlot = candidate;
-                };
-            };
-        };
-        term AttemptStats { bestStars: best, bestSlot: bestSlot };
-    };
-    let bestStars: Int = 0;
+    let key: AcademyJobKey = academyJobKey(assignmentId, version);
+    let evidence: AcademyEvidence = academyBestEvidence(academyLocalState(key), key);
+    let best: Int = 0;
     let bestSlot: Int = 0;
-    foreach candidate in 1..(maxAttempts() + 1) {
-        let text: String = local_get(academyAttemptKey(assignmentId, version, candidate), "");
-        when text::Length > 0 {
-            let converted: Result<Document, List<Diagnostic>> = attemptDocument(text);
-            match converted {
-                Ok(document) => {
-                    let result: AcademyResult = evaluateAttempt(assignmentId, version, document);
-                    when result.stars > bestStars {
-                        bestStars = result.stars;
-                        bestSlot = candidate;
-                    };
-                },
-                Err(_) => {},
-            };
-        };
+    when evidence.found && evidence.stars > 0 {
+        best = evidence.stars;
+        bestSlot = evidence.slot;
     };
-    term AttemptStats { bestStars: bestStars, bestSlot: bestSlot };
+    term AttemptStats { bestStars: best, bestSlot: bestSlot };
 };
 
 defn buildAcademyFixtureRows(assignmentId: String, version: Int, selected: Int) -> List<AcademyFixtureRow> {
@@ -5833,41 +5911,21 @@ defn buildAcademyFixtureRows(assignmentId: String, version: Int, selected: Int) 
 
 defn buildAcademyAttemptRows(assignmentId: String, version: Int, bestSlot: Int) -> List<AcademyAttemptRow> {
     let rows: List<AcademyAttemptRow> = [];
-    when labAssignment(assignmentId) {
-        foreach candidate in 1..(maxAttempts() + 1) {
-            let text: String = local_get(
-                academyAttemptKey(assignmentId, version, candidate), ""
-            );
-            let score: Int = academyLabScore(assignmentId, text);
-            when score > 0 {
-                let summary: String = to_string(score) + "/3";
-                when candidate == bestSlot { summary = "best · " + summary; };
-                rows <- AcademyAttemptRow {
-                    id: "attempt-" + to_string(candidate),
-                    slot: candidate,
-                    label: "Attempt " + to_string(candidate),
-                    stars: starText(score),
-                    summary: summary,
-                    best: candidate == bestSlot,
-                };
-            };
-        };
-        term rows;
-    };
+    let key: AcademyJobKey = academyJobKey(assignmentId, version);
+    let state: StorageState = academyLocalState(key);
     foreach candidate in 1..(maxAttempts() + 1) {
-        let text: String = local_get(academyAttemptKey(assignmentId, version, candidate), "");
-        when text::Length > 0 {
-            let converted: Result<Document, List<Diagnostic>> = attemptDocument(text);
-            match converted {
-                Ok(document) => {
-                    let result: AcademyResult = evaluateAttempt(assignmentId, version, document);
-                    let summary: String = to_string(result.stars) + "/3";
+        let read: AcademyAttemptRead = academyReadAttempt(state, key, candidate);
+        when read.ok {
+            let scored: Result<Int, Diagnostic> = academyAttemptStars(read.attempt);
+            match scored {
+                Ok(score) => {
+                    let summary: String = to_string(score) + "/3";
                     when candidate == bestSlot { summary = "best · " + summary; };
                     rows <- AcademyAttemptRow {
                         id: "attempt-" + to_string(candidate),
                         slot: candidate,
                         label: "Attempt " + to_string(candidate),
-                        stars: starText(result.stars),
+                        stars: starText(score),
                         summary: summary,
                         best: candidate == bestSlot,
                     };
@@ -5996,19 +6054,21 @@ txn refresh_academy_result [true][count >= 0] {
     when current.id == "crowds" { crowd_refresh(); };
     when current.id == "saves" { recovery_refresh(); };
     when practiceStep == 0 && !labAssignment(current.id) {
-        let result: AcademyResult = evaluateAttempt(current.id, current.version, documents[0]);
-        academyCurrentStars = result.stars;
-        academyStarsText = starText(result.stars);
-        let criteria: List<AcademyCriterion> = result.criteria;
-        when criteria::Length >= 3 {
-            academyCriterion0 = criteria[0].label;
-            academyCriterion0Met = criteria[0].earned;
-            academyCriterion1 = criteria[1].label;
-            academyCriterion1Met = criteria[1].earned;
-            academyCriterion2 = criteria[2].label;
-            academyCriterion2Met = criteria[2].earned;
+        let key: AcademyJobKey = academyJobKey(current.id, current.version);
+        let grade: AcademyGrade = academyGradeAttempt(
+            key, academyFixtureVersion(), documents[0]
+        );
+        when grade.supported {
+            academyCurrentStars = grade.stars;
+            academyStarsText = starText(grade.stars);
+            academyCriterion0 = current.criterion0;
+            academyCriterion0Met = grade.stars >= 1;
+            academyCriterion1 = current.criterion1;
+            academyCriterion1Met = grade.stars >= 2;
+            academyCriterion2 = current.criterion2;
+            academyCriterion2Met = grade.stars >= 3;
+            academyFailure = grade.firstFailure;
         };
-        academyFailure = result.firstFailure;
     };
     term;
 };
@@ -6050,6 +6110,10 @@ txn sync_academy_stage [true][count >= 0] {
     practiceMessage = "";
     academyPrompt = current.prompt;
     academyHint = current.hint;
+    academySaveNeedsRetry = false;
+    academySavePendingText = "";
+    academySaveError = "";
+    academyAttemptExportUrl = "#";
     let fixtureTotal: Int = fixtureCountAt(current.id, current.version);
     academyFixtureCount = fixtureTotal;
     when academyFixtureIndex >= academyFixtureCount { academyFixtureIndex = 0; };
@@ -6199,7 +6263,7 @@ txn check_academy [true][count >= 0] {
 };
 
 txn check_program_academy [true][count >= 0] {
-    // Edits can refresh the criteria. Only Run or a return from Developer awards credit.
+    // Edits refresh criteria. Only Run or a return from Developer awards credit.
     runSummary = academyFailure;
     when academyCurrentStars > 0 {
         runSummary = "All " + to_string(academyFixtureCount) + " inputs passed.";
@@ -6210,39 +6274,46 @@ txn check_program_academy [true][count >= 0] {
     };
     checkOutcome = match academyCurrentStars { 0 => 1, _ => 2 };
     let current: AcademyAssignment = assignmentAt(academyIndex);
+    let key: AcademyJobKey = academyJobKey(current.id, current.version);
     let projectText: String = currentProjectText();
-    let savedSlot: Int = 0;
-    let alreadySaved: Int = 0;
-    when projectText::Length > 0 && academyCurrentStars > 0 {
-        alreadySaved = savedAttemptSlot(current.id, current.version, projectText);
-        when alreadySaved > 0 { savedSlot = alreadySaved; };
-        when alreadySaved == 0 {
-            let target: Int = nextAttemptSlot(current.id, current.version);
-            when target > 0 {
-                when local_set(academyAttemptKey(current.id, current.version, target), projectText) {
-                    savedSlot = target;
-                };
-            };
-        };
+    let saved: AcademyAutosaveResult = academyLocalSaveAttempt(key, projectText);
+    when saved.ok {
+        academySaveNeedsRetry = false;
+        academySavePendingText = "";
+        academySaveError = "";
+        academyAttemptExportUrl = "#";
+        academyNotice = saved.message;
+    };
+    when !saved.ok {
+        academySaveNeedsRetry = true;
+        academySavePendingText = projectText;
+        academySaveError = saved.message + " Retry or export this program.";
+        academyNotice = "Not saved. Retry or export the program.";
+        academyAttemptExportUrl = projectExportUrl(projectText);
     };
     sync_attempt_view();
-    when savedSlot > 0 {
-        when alreadySaved > 0 {
-            academyNotice = "Attempt #" + to_string(savedSlot) + " already saved.";
-        };
-        when alreadySaved == 0 {
-            academyNotice = "Saved attempt #" + to_string(savedSlot) + ".";
-        };
+    refresh_tutorial_guide();
+    term;
+};
+
+txn retry_academy_save [true][count >= 0] {
+    let current: AcademyAssignment = assignmentAt(academyIndex);
+    let key: AcademyJobKey = academyJobKey(current.id, current.version);
+    let projectText: String = academySavePendingText;
+    when projectText::Length == 0 { projectText = currentProjectText(); };
+    let saved: AcademyAutosaveResult = academyLocalSaveAttempt(key, projectText);
+    when saved.ok {
+        academySaveNeedsRetry = false;
+        academySavePendingText = "";
+        academySaveError = "";
+        academyAttemptExportUrl = "#";
+        academyNotice = saved.message;
     };
-    when savedSlot == 0 {
-        when academyCurrentStars == 0 {
-            academyNotice = "Not saved. Edit a block and run again.";
-        };
-        when academyCurrentStars > 0 {
-            academyNotice = "Check passed, but attempt history is full ("
-                + to_string(maxAttempts()) + "). Reopen an attempt to continue.";
-        };
+    when !saved.ok {
+        academySaveError = saved.message + " Retry again or export this program.";
     };
+    sync_attempt_view();
+    refresh_tutorial_guide();
     term;
 };
 
@@ -6346,7 +6417,9 @@ txn load_attempt(seat: Int) [true][count >= 0] {
 
 txn load_program_attempt(seat: Int) [true][count >= 0] {
     let current: AcademyAssignment = assignmentAt(academyIndex);
-    let text: String = local_get(academyAttemptKey(current.id, current.version, seat), "");
+    let key: AcademyJobKey = academyJobKey(current.id, current.version);
+    let read: AcademyAttemptRead = academyReadAttempt(academyLocalState(key), key, seat);
+    let text: String = match read.ok { true => read.attempt.payload, false => "" };
     when text::Length == 0 {
         academyNotice = "That saved attempt is no longer available.";
     };
@@ -6496,9 +6569,9 @@ txn select_tutorial_motion(n: Int) [n >= 0 && n <= 2][tutorialMotion == n] {
 
 txn boot_project [true][count >= 0] {
     match local_get(preferencesKey("tutorial-motion"), "") {
-        "1" => { select_tutorial_motion(1); },
+        "0" => { select_tutorial_motion(0); },
         "2" => { select_tutorial_motion(2); },
-        _ => {},
+        _ => { select_tutorial_motion(1); },
     };
     let savedTheme: String = local_get(preferencesKey("workbench-theme"), "");
     match savedTheme {
@@ -7675,6 +7748,36 @@ txn run_assignment [mode == 0 && academyIndex <= 3][pc >= 0] {
     term;
 };
 
+defn stepTraceForEvent(document: Document, event: DebugEvent) -> String {
+    let instruction: Instruction = instructionById(document, event.instructionId);
+    let current: String = match instruction.id::Length { 0 => "instruction", _ => instructionLine(document, instruction) };
+    let changed: String = match event.lastWrite {
+        0 => "wrote r0",
+        1 => "wrote r1",
+        _ => "no register write",
+    };
+    term "Step " + to_string(event.cursor) + " · " + current
+        + " · read r0=" + to_string(event.r0Before)
+        + ", r1=" + to_string(event.r1Before)
+        + " → after r0=" + to_string(event.r0)
+        + ", r1=" + to_string(event.r1) + " · " + changed;
+};
+
+defn stepNextForEvent(document: Document, event: DebugEvent, halted: Bool) -> String {
+    when event.stop == "fault" || event.error::Length > 0 {
+        let detail: String = event.error;
+        when detail::Length == 0 { detail = "execution fault"; };
+        term "Next: fault · " + detail;
+    };
+    when halted || event.stop == "halted" { term "Next: program finished."; };
+    let body: Body = entryBodyOf(document);
+    when event.nextBlockIndex < 0 || event.nextBlockIndex >= body.instructions::Length {
+        term "Next: program finished.";
+    };
+    let next: Instruction = instructionAtPosition(document, event.nextBlockIndex + 1);
+    term "Next: " + instructionLine(document, next);
+};
+
 txn advance(action: Int) [true][pc >= 0] {
     // View changes never touch pc/runRevision. Program edits reset them in
     // `edit`; a stale revision is also caught here and rewound.
@@ -7698,12 +7801,16 @@ txn advance(action: Int) [true][pc >= 0] {
         runRevision = documents[0].revision;
     };
     when action == 4 {
+        stepTrace = "";
+        stepNext = "";
         when {
             mode == 0 && academyIndex <= 3 => { run_assignment(); },
             _ => { begin_or_resume_debug(); },
         };
     };
     when action != 4 {
+        stepTrace = "";
+        stepNext = "";
         when mode == 0 && academyIndex <= 3 {
             when checkOutcome > 0 { academyNotice = ""; };
             checkOutcome = 0;
@@ -7732,6 +7839,8 @@ txn advance(action: Int) [true][pc >= 0] {
                     _ => "Fault · " + base.error,
                 };
                 when base.error::Length > 0 { notice = base.error; };
+                stepTrace = "Step unavailable · the program is already finished.";
+                stepNext = "Next: reset the inputs, back up, or edit a block.";
                 publish_exec_state(state);
             };
             when !base.halted {
@@ -7742,6 +7851,11 @@ txn advance(action: Int) [true][pc >= 0] {
                 debug_trace = buildDebugTrace(debug_events);
                 debug_status_text = "Stepped · cursor " + to_string(result.session.unitSteps);
                 when result.stop == "fault" { notice = result.session.error; };
+                when result.events::Length > 0 {
+                    let event: DebugEvent = result.events[0];
+                    stepTrace = stepTraceForEvent(documents[0], event);
+                    stepNext = stepNextForEvent(documents[0], event, result.session.halted);
+                };
                 publish_exec_state(execStateFromSession(result.session));
             };
         };
@@ -8130,12 +8244,21 @@ hold true { reside; };
 </div>
 </section>
 <div class="controls" aria-label="Execution controls"><button id="back" b-on:click="advance(5)">← Back</button><button id="reset" b-on:click="advance(0)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10A8 8 0 1 1 5 17M4 4V10H10"/></svg> Reset</button><button id="step" b-class="{ 'firstStep': executed == 0, 'tutorialTarget': tutorialTargetCode == 3 }" b-on:click="advance(1)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5L15 12L5 19ZM19 5V19"/></svg> Step</button><button id="run" b-class="{ 'tutorialTarget': tutorialTargetCode == 4 }" b-on:click="advance(4)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4L20 12L6 20Z"/></svg> Run</button></div>
+<div id="stepTrace" class="stepTrace" b-show="mode == 0 && stepTrace != ''" role="status" aria-live="polite">
+<p id="stepReads" b-text="stepTrace"></p>
+<p id="stepNextText" class="stepNext" b-text="stepNext"></p>
+</div>
+<div id="academySaveRecovery" class="saveRecovery" b-show="mode == 0 && academySaveNeedsRetry" role="alert">
+<p id="academySaveError" b-text="academySaveError"></p>
+<button id="retryAcademySave" type="button" b-on:click="retry_academy_save">Retry save</button>
+<a id="exportAcademyAttempt" download="academy-attempt.assemblock" b-attr="href: academyAttemptExportUrl">Export unsaved attempt</a>
+</div>
 <div class="runFeedback" b-show="mode == 0 && checkOutcome > 0">
 <div class="academyResult" role="status" aria-atomic="true" b-class="{ 'needsWork': checkOutcome == 1, 'checkedOk': checkOutcome == 2 }">
 <strong class="verdict" b-show="checkOutcome == 1">Try again</strong>
 <strong class="verdict" b-show="checkOutcome == 2">✓ Goal reached <span b-text="academyStarsText"></span></strong>
 <p id="runSummary" b-text="runSummary"></p>
-<small b-show="checkOutcome == 2" b-text="academyNotice"></small>
+<small b-show="academyNotice != ''" b-text="academyNotice"></small>
 </div>
 </div>
 <div class="practiceActions" b-show="mode == 0 && practiceStep > 0">
@@ -8910,6 +9033,13 @@ small,.status{font-size:11px}
 .row{padding:5px 8px;font-size:14px}
 .exit{padding:5px 0;font-size:13px}
 .controls button{min-height:42px}
+.stepTrace,.saveRecovery{margin:8px 0;padding:8px 10px;border-radius:6px}
+.stepTrace{border:1px solid var(--flow);background:var(--flow-wash);color:var(--ink)}
+.stepTrace p{margin:0;font:12px/1.4 var(--mono);overflow-wrap:anywhere}
+.stepTrace .stepNext{margin-top:3px;color:var(--soft-ink)}
+.saveRecovery{display:flex;align-items:center;gap:8px;flex-wrap:wrap;border:1px solid var(--fault);background:var(--fault-wash);color:var(--fault)}
+.saveRecovery p{flex:1 1 16rem;margin:0;font:12px/1.4 system-ui}
+.saveRecovery button,.saveRecovery a{min-height:40px;padding:7px 10px;border:1px solid var(--fault);border-radius:4px;background:var(--sheet);color:var(--ink);font:12px system-ui;display:inline-flex;align-items:center}
 aside{gap:12px}
 .display{padding:8px 12px;margin:9px 0}
 .read strong{font-size:24px}

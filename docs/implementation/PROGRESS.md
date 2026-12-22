@@ -1488,3 +1488,12 @@ Checks — Focused guide tests, `make build`, format check and browser smoke pas
 Evidence — portable label `learn-004-discoverable-guidance`; logs remain outside the checkout.
 Blockers — none.
 Next — run final validation and continue LEARN-005.
+
+## LEARN-005 · done · 2026-12-22T08:51:32+01:00 · codex
+
+Baseline and plan — `b87c9eaa42ba754595bb512a1badd290b93d3800`; plan: [learn-005-run-feedback](../plans/2026-12-22-075631-learn-005-run-feedback.md).
+Scope — Run grades with the LEARN-003 harness and autosaves immutable attempts through LEARN-002 storage; Step reports reads before writes and the next block; save failures expose retry/export; default guidance motion is Pulse.
+Checks — Focused grade/store/guide tests, app build, browser smoke and queue/format checks pass. Full repository gates run on the frozen tree.
+Evidence — portable label `learn-005-run-feedback`; logs remain outside the checkout.
+Blockers — none.
+Next — run final validation and continue LEARN-006.

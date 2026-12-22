@@ -1,5 +1,6 @@
 // LEARN-003: observable-effect grading, causal failure reporting and stale
 // result rejection for Academy documents.
+import { contains } from "std/string";
 import {
     AcademyCaseObservation,
     AcademyGrade,
@@ -116,7 +117,7 @@ test a_constant_answer_fails_on_the_changed_input_not_case_one {
     expect result.fixturePassed == 1;
     expect result.firstFailureCase == "nine";
     expect result.firstFailureCode == "output-mismatch";
-    expect result.firstFailure != "";
+    expect contains(result.firstFailure, "With r0=9 and r1=2");
     expect result.cases[0].passed;
     expect result.cases[1].passed == false;
     expect result.cases[1].expectedR0 == 18;

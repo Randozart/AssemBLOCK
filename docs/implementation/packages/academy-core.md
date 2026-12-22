@@ -42,8 +42,8 @@ Apply the [shared delivery contract](../ACADEMY.md) and [acceptance gates](../AC
 - **Requires** LEARN-001 UI-001
 - **Files** `src/editor.bv`, `src/edits.bv`, `src/instructions.bv`
 - **Interface** job capabilities + editor selection → available block forms and one cue
-- **Deliver** Use the real picker, inline operand edits and undo. Surface motion control on the cue itself. Follow device by default. Keep a text cue and outline in steady mode.
-- **Pass** With manual closed find Add, choose, edit, cancel, reopen and run by touch and keyboard. Show real animation when enabled and no movement under reduced motion by default.
+- **Deliver** Use the real picker, inline operand edits and undo. Surface motion control on the cue itself. Default to Pulse; explicit Follow device respects the device preference. Keep a text cue and outline in steady mode.
+- **Pass** With manual closed find Add, choose, edit, cancel, reopen and run by touch and keyboard. Show pulse by default, no movement for explicit Follow device under reduced motion, and a steady outline in Steady mode.
 - **Reject or recover** No cue over an unavailable control, hidden action, operand answer or stuck focus after cancellation.
 
 ## LEARN-005

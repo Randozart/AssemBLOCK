@@ -115,20 +115,22 @@ defn academyUnsupportedGrade(
 };
 
 defn academyCaseFailureText(observation: AcademyCaseObservation) -> String {
+    let inputs: String = "With r0=" + to_string(observation.r0Before)
+        + " and r1=" + to_string(observation.r1Before) + ", ";
     when observation.failedCriterion == "budget-exhausted" {
-        term "Ran out of execution budget before halting.";
+        term inputs + "the program hit the timeout after exhausting its execution budget.";
     };
     when observation.failedCriterion == "execution-fault" {
         let detail: String = observation.fault;
         when detail::Length == 0 { detail = "unspecified fault"; };
-        term "The program faulted before halting: " + detail + ".";
+        term inputs + "the program faulted: " + detail + ".";
     };
     when observation.failedCriterion == "output-mismatch" {
-        term "Expected r0=" + to_string(observation.expectedR0)
+        term inputs + "expected r0=" + to_string(observation.expectedR0)
             + ", observed r0=" + to_string(observation.r0After) + ".";
     };
     when observation.failedCriterion == "preserved-r1" {
-        term "r1 should stay " + to_string(observation.expectedR1)
+        term inputs + "r1 should stay " + to_string(observation.expectedR1)
             + ", but ended at " + to_string(observation.r1After) + ".";
     };
     term "";
