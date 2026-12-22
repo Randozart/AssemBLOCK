@@ -19,7 +19,8 @@ import {
 import {
     ExpandedOperation,
     ExpansionResult,
-    expandDocument
+    expandDocument,
+    templateRegisterPlaceholder
 } from "../src/definitions.bv";
 import { emit } from "../src/emit.bv";
 import {
@@ -147,11 +148,20 @@ defn callableDocument() -> Document {
     entry <- abiIns("3", 1, 1, 0, 0, 3, "");
     entry <- abiIns("4", 10, 65536, 65537, 0, 2, "5");
     let outer: List<Instruction> = [];
-    outer <- abiIns("11", 2, 2, 2, 3, 0, "");
+    outer <- abiIns(
+        "11", 2, templateRegisterPlaceholder(0),
+        templateRegisterPlaceholder(0), templateRegisterPlaceholder(1), 0, ""
+    );
     outer <- abiIns("12", 10, 0 - 1, 0, 0, 1, "7");
-    outer <- abiIns("13", 2, 2, 2, 3, 0, "");
+    outer <- abiIns(
+        "13", 2, templateRegisterPlaceholder(0),
+        templateRegisterPlaceholder(0), templateRegisterPlaceholder(1), 0, ""
+    );
     let inner: List<Instruction> = [];
-    inner <- abiIns("14", 2, 2, 2, 2, 0, "");
+    inner <- abiIns(
+        "14", 2, templateRegisterPlaceholder(0),
+        templateRegisterPlaceholder(0), templateRegisterPlaceholder(0), 0, ""
+    );
     let bodies: List<Body> = [];
     bodies <- Body { id: "1", kind: "entry", name: "shipment", instructions: entry };
     bodies <- Body { id: "6", kind: "callable", name: "Outer", instructions: outer };
@@ -187,7 +197,7 @@ defn hasAbiCode(errors: List<Diagnostic>, code: String) -> Bool {
 };
 
 defn callableFixture() -> Fixture {
-    term Fixture { r0: 0, r1: 0, width: 32, signedness: 1 };
+    term Fixture { r0: 0, r1: 0, r2: 0, width: 32, signedness: 1 };
 };
 
 defn callablePortableSource() -> String {
@@ -284,7 +294,10 @@ test callable_model_rejects_bad_parameters_and_cross_kind_calls {
     let invalidParams: List<Parameter> = [];
     invalidParams <- abiParameter("n", "imm16");
     let inner: List<Instruction> = [];
-    inner <- abiIns("14", 2, 2, 2, 2, 0, "");
+    inner <- abiIns(
+        "14", 2, templateRegisterPlaceholder(0),
+        templateRegisterPlaceholder(0), templateRegisterPlaceholder(0), 0, ""
+    );
     let bodies: List<Body> = [];
     bodies <- Body { id: "1", kind: "entry", name: "shipment", instructions: [] };
     bodies <- Body { id: "6", kind: "callable", name: "Bad", instructions: inner };
@@ -385,7 +398,10 @@ defn mixedInlineCallableDocument() -> Document {
         when body.id != "1" { bodies <- body; };
     };
     let inlineInstructions: List<Instruction> = [];
-    inlineInstructions <- abiIns("20", 2, 2, 2, 2, 0, "");
+    inlineInstructions <- abiIns(
+        "20", 2, templateRegisterPlaceholder(0),
+        templateRegisterPlaceholder(0), templateRegisterPlaceholder(0), 0, ""
+    );
     bodies <- Body {
         id: "22", kind: "inline", name: "DoubleInline", instructions: inlineInstructions,
     };

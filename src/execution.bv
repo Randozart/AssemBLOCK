@@ -23,6 +23,7 @@ import {
     addressPlan,
     canonicalBits,
     evaluateEncoded,
+    evaluateEncodedRegs,
     memoryLookup,
     memoryStoreBits,
     resolveAddress,
@@ -75,6 +76,7 @@ import {
 struct Fixture {
     r0: Int;
     r1: Int;
+    r2: Int;
     width: Int;
     signedness: Int;
 };
@@ -107,6 +109,7 @@ struct Session {
     revision: Int;
     initialR0: Int;
     initialR1: Int;
+    initialR2: Int;
     width: Int;
     signedness: Int;
     profile: Int;
@@ -117,6 +120,7 @@ struct Session {
     overflowDefined: Bool;
     r0: Int;
     r1: Int;
+    r2: Int;
     blockIndex: Int;
     microIndex: Int;
     lastWrite: Int;
@@ -140,8 +144,10 @@ struct StepResult {
     eventIsCall: Bool;
     eventR0Before: Int;
     eventR1Before: Int;
+    eventR2Before: Int;
     eventR0: Int;
     eventR1: Int;
+    eventR2: Int;
     eventLastWrite: Int;
     eventBlockIndex: Int;
     eventUnit: Int;
@@ -170,6 +176,7 @@ struct ExecState {
     overflowDefined: Bool;
     r0: Int;
     r1: Int;
+    r2: Int;
     lastWrite: Int;
     stepsExecuted: Int;
     unitSteps: Int;
@@ -182,6 +189,7 @@ struct StepEval {
     ok: Bool;
     r0: Int;
     r1: Int;
+    r2: Int;
     machine: StackMachine;
     carry: Bool;
     overflow: Bool;
@@ -193,17 +201,17 @@ struct StepEval {
 };
 
 defn starterFixture() -> Fixture {
-    term Fixture { r0: 0, r1: 0, width: 32, signedness: 1 };
+    term Fixture { r0: 0, r1: 0, r2: 0, width: 32, signedness: 1 };
 };
 
 defn runtimeFixture(width: Int, signedness: Int) -> Fixture {
-    term Fixture { r0: 0, r1: 0, width: width, signedness: signedness };
+    term Fixture { r0: 0, r1: 0, r2: 0, width: width, signedness: signedness };
 };
 
 defn calculatorFixture(width: Int, signedness: Int) -> Fixture {
     let a: Int = 255;
     when signedness == 1 { a = 127; };
-    term Fixture { r0: a, r1: 1, width: width, signedness: signedness };
+    term Fixture { r0: a, r1: 1, r2: 0, width: width, signedness: signedness };
 };
 
 defn starterLimits() -> Limits {
@@ -371,6 +379,7 @@ defn prepareFault(
     fixture: Fixture,
     initialR0: Int,
     initialR1: Int,
+    initialR2: Int,
     budget: Int,
     message: String,
     profile: Int
@@ -378,11 +387,11 @@ defn prepareFault(
     let blocks: List<ExecBlock> = [];
     term Session {
         revision: document.revision,
-        initialR0: initialR0, initialR1: initialR1,
+        initialR0: initialR0, initialR1: initialR1, initialR2: initialR2,
         width: fixture.width, signedness: fixture.signedness,
         profile: profile, abiStack: newStackMachine(profile),
         carry: false, overflow: false, carryDefined: false, overflowDefined: false,
-        r0: initialR0, r1: initialR1, blockIndex: 0, microIndex: 0,
+        r0: initialR0, r1: initialR1, r2: initialR2, blockIndex: 0, microIndex: 0,
         lastWrite: 0 - 1, stepsExecuted: 0, unitSteps: 0, lastUnit: 0,
         blocks: blocks, budget: budget,
         halted: true, error: message,
@@ -397,20 +406,22 @@ defn prepareWithProfile(
 ) -> Session {
     let initialR0: Int = fixture.r0;
     let initialR1: Int = fixture.r1;
+    let initialR2: Int = fixture.r2;
     let configurationFault: String = fixtureFault(fixture.width, fixture.signedness);
     when configurationFault::Length == 0 {
         initialR0 = canonicalBits(fixture.r0, fixture.width);
         initialR1 = canonicalBits(fixture.r1, fixture.width);
+        initialR2 = canonicalBits(fixture.r2, fixture.width);
     };
     when configurationFault::Length > 0 {
         term prepareFault(
-            document, fixture, initialR0, initialR1, limits.runBudget,
+            document, fixture, initialR0, initialR1, initialR2, limits.runBudget,
             configurationFault, profile
         );
     };
     when !stackProfile(profile).known {
         term prepareFault(
-            document, fixture, initialR0, initialR1, limits.runBudget,
+            document, fixture, initialR0, initialR1, initialR2, limits.runBudget,
             "unknown-profile", profile
         );
     };
@@ -421,13 +432,14 @@ defn prepareWithProfile(
             _ => validationErrors[0].message,
         };
         term prepareFault(
-            document, fixture, initialR0, initialR1, limits.runBudget, message, profile
+            document, fixture, initialR0, initialR1, initialR2,
+            limits.runBudget, message, profile
         );
     };
     let bodyIndex: Int = findBodyIndex(document.bodies, document.entryBodyId);
     when bodyIndex < 0 {
         term prepareFault(
-            document, fixture, initialR0, initialR1, limits.runBudget,
+            document, fixture, initialR0, initialR1, initialR2, limits.runBudget,
             "entry body is missing", profile
         );
     };
@@ -437,7 +449,8 @@ defn prepareWithProfile(
         Err(errors) => {
             let message: String = match errors::Length { 0 => "expansion failed", _ => errors[0].message };
             term prepareFault(
-                document, fixture, initialR0, initialR1, limits.runBudget, message, profile
+                document, fixture, initialR0, initialR1, initialR2,
+                limits.runBudget, message, profile
             );
         },
     };
@@ -472,11 +485,11 @@ defn prepareWithProfile(
     let empty: Bool = blocks::Length == 0;
     term Session {
         revision: document.revision,
-        initialR0: initialR0, initialR1: initialR1,
+        initialR0: initialR0, initialR1: initialR1, initialR2: initialR2,
         width: fixture.width, signedness: fixture.signedness,
         profile: profile, abiStack: newStackMachine(profile),
         carry: false, overflow: false, carryDefined: false, overflowDefined: false,
-        r0: initialR0, r1: initialR1, blockIndex: 0, microIndex: 0,
+        r0: initialR0, r1: initialR1, r2: initialR2, blockIndex: 0, microIndex: 0,
         lastWrite: 0 - 1, stepsExecuted: 0, unitSteps: 0, lastUnit: 0,
         blocks: blocks, budget: limits.runBudget,
         halted: empty, error: "",
@@ -492,6 +505,7 @@ defn haltSession(session: Session, message: String) -> Session {
         revision: session.revision,
         initialR0: session.initialR0,
         initialR1: session.initialR1,
+        initialR2: session.initialR2,
         width: session.width,
         signedness: session.signedness,
         profile: session.profile,
@@ -502,6 +516,7 @@ defn haltSession(session: Session, message: String) -> Session {
         overflowDefined: session.overflowDefined,
         r0: session.r0,
         r1: session.r1,
+        r2: session.r2,
         blockIndex: session.blockIndex,
         microIndex: session.microIndex,
         lastWrite: session.lastWrite,
@@ -516,12 +531,12 @@ defn haltSession(session: Session, message: String) -> Session {
 };
 
 defn okEval(
-    r0: Int, r1: Int, carry: Bool, overflow: Bool,
+    r0: Int, r1: Int, r2: Int, carry: Bool, overflow: Bool,
     carryDefined: Bool, overflowDefined: Bool,
     lastWrite: Int, stepsDone: Int, machine: StackMachine
 ) -> StepEval {
     term StepEval {
-        ok: true, r0: r0, r1: r1, machine: machine,
+        ok: true, r0: r0, r1: r1, r2: r2, machine: machine,
         carry: carry, overflow: overflow,
         carryDefined: carryDefined, overflowDefined: overflowDefined,
         lastWrite: lastWrite, stepsDone: stepsDone, fault: "",
@@ -529,12 +544,12 @@ defn okEval(
 };
 
 defn faultEval(
-    r0: Int, r1: Int, carry: Bool, overflow: Bool,
+    r0: Int, r1: Int, r2: Int, carry: Bool, overflow: Bool,
     carryDefined: Bool, overflowDefined: Bool,
     lastWrite: Int, stepsDone: Int, machine: StackMachine, fault: String
 ) -> StepEval {
     term StepEval {
-        ok: false, r0: r0, r1: r1, machine: machine,
+        ok: false, r0: r0, r1: r1, r2: r2, machine: machine,
         carry: carry, overflow: overflow,
         carryDefined: carryDefined, overflowDefined: overflowDefined,
         lastWrite: lastWrite, stepsDone: stepsDone, fault: fault,
@@ -563,13 +578,13 @@ defn resolvedRhs(op: Int) -> Int {
 // Execute one expanded step. ABI call and return boundaries enter or leave the
 // profile frame before the normal instruction evaluator sees the step.
 defn executeStep(
-    step: ExecStep, r0: Int, r1: Int,
+    step: ExecStep, r0: Int, r1: Int, r2: Int,
     carry: Bool, overflow: Bool, carryDefined: Bool, overflowDefined: Bool,
     lastWrite: Int, width: Int, signedness: Int, profile: Int, machine: StackMachine
 ) -> StepEval {
     when step.fault::Length > 0 {
         term faultEval(
-            r0, r1, carry, overflow, carryDefined, overflowDefined,
+            r0, r1, r2, carry, overflow, carryDefined, overflowDefined,
             lastWrite, 0, machine, step.fault
         );
     };
@@ -577,12 +592,12 @@ defn executeStep(
         let left: StackEventResult = stackLeaveFrame(profile, machine);
         when !left.ok {
             term faultEval(
-                r0, r1, carry, overflow, carryDefined, overflowDefined,
+                r0, r1, r2, carry, overflow, carryDefined, overflowDefined,
                 lastWrite, 0, machine, left.fault
             );
         };
         term okEval(
-            r0, r1, carry, overflow, carryDefined, overflowDefined,
+            r0, r1, r2, carry, overflow, carryDefined, overflowDefined,
             lastWrite, 1, stackMachineAfter(machine, left)
         );
     };
@@ -596,56 +611,59 @@ defn executeStep(
         });
         when !entered.ok {
             term faultEval(
-                r0, r1, carry, overflow, carryDefined, overflowDefined,
+                r0, r1, r2, carry, overflow, carryDefined, overflowDefined,
                 lastWrite, 0, machine, entered.fault
             );
         };
-        let staged: (Int, Int) = abiStageArguments(r0, r1, step.callArguments);
+        let staged: (Int, Int, Int) = abiStageArguments(r0, r1, r2, step.callArguments);
         term okEval(
-            staged.0, staged.1, carry, overflow, carryDefined, overflowDefined,
+            staged.0, staged.1, staged.2, carry, overflow, carryDefined, overflowDefined,
             lastWrite, 1, stackMachineAfter(machine, entered)
         );
     };
     when step.isCall {
         term okEval(
-            r0, r1, carry, overflow, carryDefined, overflowDefined,
+            r0, r1, r2, carry, overflow, carryDefined, overflowDefined,
             lastWrite, 0, machine
         );
     };
     let stepKindValue: Int = resolvedKind(step.op);
     when stepKindValue == 11 || (stepKindValue >= 12 && stepKindValue <= 22) {
         term okEval(
-            r0, r1, carry, overflow, carryDefined, overflowDefined,
+            r0, r1, r2, carry, overflow, carryDefined, overflowDefined,
             lastWrite, 1, machine
         );
     };
-    let evaluated: EvalResult = evaluateEncoded(step.op, r0, r1, width, signedness);
+    let evaluated: EvalResult = evaluateEncodedRegs(step.op, r0, r1, r2, width, signedness);
     when !evaluated.ok {
         term faultEval(
-            r0, r1, carry, overflow, carryDefined, overflowDefined,
+            r0, r1, r2, carry, overflow, carryDefined, overflowDefined,
             lastWrite, 0, machine, evaluated.fault
         );
     };
     let nextR0: Int = r0;
     let nextR1: Int = r1;
+    let nextR2: Int = r2;
     let nextLastWrite: Int = lastWrite;
     let result: Int = evaluated.bits;
     let dst: Int = step.op / 10 % 10;
     when dst == 0 { nextR0 = result; nextLastWrite = 0; };
     when dst == 1 { nextR1 = result; nextLastWrite = 1; };
+    when dst == 2 { nextR2 = result; nextLastWrite = 2; };
     term okEval(
-        nextR0, nextR1, evaluated.flags.carry, evaluated.flags.overflow,
+        nextR0, nextR1, nextR2, evaluated.flags.carry, evaluated.flags.overflow,
         evaluated.flags.carryDefined, evaluated.flags.overflowDefined,
         nextLastWrite, 1, machine
     );
 };
 
-defn flowSuccessor(session: Session, step: ExecStep, r0: Int, r1: Int) -> FlowResult {
+defn flowSuccessor(session: Session, step: ExecStep, r0: Int, r1: Int, r2: Int) -> FlowResult {
     let cursor: FlowCursor = FlowCursor {
         pc: session.blockIndex,
         instructionCount: session.blocks::Length,
         r0: r0,
         r1: r1,
+        r2: r2,
         width: session.width,
     };
     let kind: Int = resolvedKind(step.op);
@@ -664,6 +682,7 @@ defn localFlowSuccessor(
     step: ExecStep,
     r0: Int,
     r1: Int,
+    r2: Int,
     width: Int
 ) -> FlowResult {
     let cursor: FlowCursor = FlowCursor {
@@ -671,6 +690,7 @@ defn localFlowSuccessor(
         instructionCount: block.steps::Length,
         r0: r0,
         r1: r1,
+        r2: r2,
         width: width,
     };
     let kind: Int = resolvedKind(step.op);
@@ -691,8 +711,8 @@ defn step(session: Session, unit: Int) -> StepResult {
             session: session, stop: stop,
             eventInstructionId: "", eventBodyId: "", eventOp: 0, eventCallPath: "",
             eventDepth: 0, eventIsCall: false,
-            eventR0Before: session.r0, eventR1Before: session.r1,
-            eventR0: session.r0, eventR1: session.r1,
+            eventR0Before: session.r0, eventR1Before: session.r1, eventR2Before: session.r2,
+            eventR0: session.r0, eventR1: session.r1, eventR2: session.r2,
             eventLastWrite: session.lastWrite, eventBlockIndex: session.blockIndex,
             eventUnit: unit, error: session.error,
         };
@@ -703,8 +723,8 @@ defn step(session: Session, unit: Int) -> StepResult {
             session: stopped, stop: "halted",
             eventInstructionId: "", eventBodyId: "", eventOp: 0, eventCallPath: "",
             eventDepth: 0, eventIsCall: false,
-            eventR0Before: session.r0, eventR1Before: session.r1,
-            eventR0: session.r0, eventR1: session.r1,
+            eventR0Before: session.r0, eventR1Before: session.r1, eventR2Before: session.r2,
+            eventR0: session.r0, eventR1: session.r1, eventR2: session.r2,
             eventLastWrite: session.lastWrite, eventBlockIndex: session.blockIndex,
             eventUnit: unit, error: "",
         };
@@ -713,6 +733,7 @@ defn step(session: Session, unit: Int) -> StepResult {
     when unit == 0 {
         let r0: Int = session.r0;
         let r1: Int = session.r1;
+        let r2: Int = session.r2;
         let lastWrite: Int = session.lastWrite;
         let carry: Bool = session.carry;
         let overflow: Bool = session.overflow;
@@ -728,13 +749,13 @@ defn step(session: Session, unit: Int) -> StepResult {
             when fault::Length == 0 && micro < block.steps::Length {
                 let currentStep: ExecStep = block.steps[micro];
                 let evaluated: StepEval = executeStep(
-                    currentStep, r0, r1, carry, overflow,
+                    currentStep, r0, r1, r2, carry, overflow,
                     carryDefined, overflowDefined, lastWrite,
                     session.width, session.signedness, session.profile, machine
                 );
                 when !evaluated.ok { fault = evaluated.fault; };
                 when evaluated.ok {
-                    r0 = evaluated.r0; r1 = evaluated.r1;
+                    r0 = evaluated.r0; r1 = evaluated.r1; r2 = evaluated.r2;
                     machine = evaluated.machine;
                     carry = evaluated.carry; overflow = evaluated.overflow;
                     carryDefined = evaluated.carryDefined;
@@ -745,7 +766,7 @@ defn step(session: Session, unit: Int) -> StepResult {
                     when currentKind >= 12 && currentKind <= 22
                         && currentStep.localTarget >= 0 {
                         let localFlow: FlowResult = localFlowSuccessor(
-                            block, micro, currentStep, r0, r1, session.width
+                            block, micro, currentStep, r0, r1, r2, session.width
                         );
                         when !localFlow.ok { fault = localFlow.fault; };
                         when localFlow.ok {
@@ -771,11 +792,13 @@ defn step(session: Session, unit: Int) -> StepResult {
         };
         when fault::Length > 0 {
             let failed: Session = Session {
-                revision: session.revision, initialR0: session.initialR0, initialR1: session.initialR1,
+                revision: session.revision,
+                initialR0: session.initialR0, initialR1: session.initialR1,
+                initialR2: session.initialR2,
                 width: session.width, signedness: session.signedness,
                 profile: session.profile, abiStack: machine,
                 carry: carry, overflow: overflow, carryDefined: carryDefined, overflowDefined: overflowDefined,
-                r0: r0, r1: r1, blockIndex: session.blockIndex, microIndex: session.microIndex,
+                r0: r0, r1: r1, r2: r2, blockIndex: session.blockIndex, microIndex: session.microIndex,
                 lastWrite: lastWrite, stepsExecuted: session.stepsExecuted + stepsDone,
                 unitSteps: session.unitSteps, lastUnit: session.lastUnit,
                 blocks: session.blocks, budget: session.budget,
@@ -785,8 +808,8 @@ defn step(session: Session, unit: Int) -> StepResult {
                 session: failed, stop: "fault",
                 eventInstructionId: block.blockId, eventBodyId: "", eventOp: 0,
                 eventCallPath: "", eventDepth: 0, eventIsCall: false,
-                eventR0Before: session.r0, eventR1Before: session.r1,
-                eventR0: r0, eventR1: r1, eventLastWrite: lastWrite,
+                eventR0Before: session.r0, eventR1Before: session.r1, eventR2Before: session.r2,
+                eventR0: r0, eventR1: r1, eventR2: r2, eventLastWrite: lastWrite,
                 eventBlockIndex: session.blockIndex, eventUnit: unit, error: fault,
             };
         };
@@ -794,14 +817,16 @@ defn step(session: Session, unit: Int) -> StepResult {
             0 => faultStep("empty executable block", "", 0),
             _ => block.steps[0],
         };
-        let flow: FlowResult = flowSuccessor(session, successorStep, r0, r1);
+        let flow: FlowResult = flowSuccessor(session, successorStep, r0, r1, r2);
         when !flow.ok {
             let failed: Session = Session {
-                revision: session.revision, initialR0: session.initialR0, initialR1: session.initialR1,
+                revision: session.revision,
+                initialR0: session.initialR0, initialR1: session.initialR1,
+                initialR2: session.initialR2,
                 width: session.width, signedness: session.signedness,
                 profile: session.profile, abiStack: machine,
                 carry: carry, overflow: overflow, carryDefined: carryDefined, overflowDefined: overflowDefined,
-                r0: r0, r1: r1, blockIndex: session.blockIndex, microIndex: session.microIndex,
+                r0: r0, r1: r1, r2: r2, blockIndex: session.blockIndex, microIndex: session.microIndex,
                 lastWrite: lastWrite, stepsExecuted: session.stepsExecuted + stepsDone,
                 unitSteps: session.unitSteps, lastUnit: session.lastUnit,
                 blocks: session.blocks, budget: session.budget,
@@ -811,17 +836,19 @@ defn step(session: Session, unit: Int) -> StepResult {
                 session: failed, stop: "fault",
                 eventInstructionId: block.blockId, eventBodyId: "", eventOp: 0,
                 eventCallPath: "", eventDepth: 0, eventIsCall: false,
-                eventR0Before: session.r0, eventR1Before: session.r1,
-                eventR0: r0, eventR1: r1, eventLastWrite: lastWrite,
+                eventR0Before: session.r0, eventR1Before: session.r1, eventR2Before: session.r2,
+                eventR0: r0, eventR1: r1, eventR2: r2, eventLastWrite: lastWrite,
                 eventBlockIndex: session.blockIndex, eventUnit: unit, error: flow.fault,
             };
         };
         let nextSession: Session = Session {
-            revision: session.revision, initialR0: session.initialR0, initialR1: session.initialR1,
+            revision: session.revision,
+            initialR0: session.initialR0, initialR1: session.initialR1,
+            initialR2: session.initialR2,
             width: session.width, signedness: session.signedness,
             profile: session.profile, abiStack: machine,
             carry: carry, overflow: overflow, carryDefined: carryDefined, overflowDefined: overflowDefined,
-            r0: r0, r1: r1, blockIndex: flow.nextPC, microIndex: 0,
+            r0: r0, r1: r1, r2: r2, blockIndex: flow.nextPC, microIndex: 0,
             lastWrite: lastWrite, stepsExecuted: session.stepsExecuted + stepsDone,
             unitSteps: session.unitSteps + 1, lastUnit: 0,
             blocks: session.blocks, budget: session.budget,
@@ -832,8 +859,8 @@ defn step(session: Session, unit: Int) -> StepResult {
             session: nextSession, stop: stop,
             eventInstructionId: block.blockId, eventBodyId: "", eventOp: 0,
             eventCallPath: "", eventDepth: 0, eventIsCall: false,
-            eventR0Before: session.r0, eventR1Before: session.r1,
-            eventR0: r0, eventR1: r1, eventLastWrite: lastWrite,
+            eventR0Before: session.r0, eventR1Before: session.r1, eventR2Before: session.r2,
+            eventR0: r0, eventR1: r1, eventR2: r2, eventLastWrite: lastWrite,
             eventBlockIndex: flow.nextPC, eventUnit: unit, error: "",
         };
     };
@@ -844,26 +871,28 @@ defn step(session: Session, unit: Int) -> StepResult {
             session: stopped, stop: "fault",
             eventInstructionId: block.blockId, eventBodyId: "", eventOp: 0,
             eventCallPath: "", eventDepth: 0, eventIsCall: false,
-            eventR0Before: session.r0, eventR1Before: session.r1,
-            eventR0: session.r0, eventR1: session.r1,
+            eventR0Before: session.r0, eventR1Before: session.r1, eventR2Before: session.r2,
+            eventR0: session.r0, eventR1: session.r1, eventR2: session.r2,
             eventLastWrite: session.lastWrite, eventBlockIndex: session.blockIndex,
             eventUnit: unit, error: "expanded-step-out-of-range",
         };
     };
     let currentStep: ExecStep = block.steps[session.microIndex];
     let evaluated: StepEval = executeStep(
-        currentStep, session.r0, session.r1, session.carry, session.overflow,
+        currentStep, session.r0, session.r1, session.r2, session.carry, session.overflow,
         session.carryDefined, session.overflowDefined, session.lastWrite,
         session.width, session.signedness, session.profile, session.abiStack
     );
     when !evaluated.ok {
         let failed: Session = Session {
-            revision: session.revision, initialR0: session.initialR0, initialR1: session.initialR1,
+            revision: session.revision,
+            initialR0: session.initialR0, initialR1: session.initialR1,
+            initialR2: session.initialR2,
             width: session.width, signedness: session.signedness,
             profile: session.profile, abiStack: session.abiStack,
             carry: session.carry, overflow: session.overflow,
             carryDefined: session.carryDefined, overflowDefined: session.overflowDefined,
-            r0: session.r0, r1: session.r1, blockIndex: session.blockIndex,
+            r0: session.r0, r1: session.r1, r2: session.r2, blockIndex: session.blockIndex,
             microIndex: session.microIndex, lastWrite: session.lastWrite,
             stepsExecuted: session.stepsExecuted + evaluated.stepsDone,
             unitSteps: session.unitSteps, lastUnit: session.lastUnit,
@@ -875,8 +904,8 @@ defn step(session: Session, unit: Int) -> StepResult {
             eventInstructionId: currentStep.instructionId, eventBodyId: currentStep.bodyId,
             eventOp: currentStep.op, eventCallPath: currentStep.callPath,
             eventDepth: currentStep.depth, eventIsCall: currentStep.isCall,
-            eventR0Before: session.r0, eventR1Before: session.r1,
-            eventR0: session.r0, eventR1: session.r1, eventLastWrite: session.lastWrite,
+            eventR0Before: session.r0, eventR1Before: session.r1, eventR2Before: session.r2,
+            eventR0: session.r0, eventR1: session.r1, eventR2: session.r2, eventLastWrite: session.lastWrite,
             eventBlockIndex: session.blockIndex, eventUnit: unit, error: evaluated.fault,
         };
     };
@@ -889,7 +918,7 @@ defn step(session: Session, unit: Int) -> StepResult {
         when currentStep.localTarget >= 0 {
             let localFlow: FlowResult = localFlowSuccessor(
                 block, session.microIndex, currentStep,
-                evaluated.r0, evaluated.r1, session.width
+                evaluated.r0, evaluated.r1, evaluated.r2, session.width
             );
             when !localFlow.ok { flowFault = localFlow.fault; };
             when localFlow.ok {
@@ -903,7 +932,7 @@ defn step(session: Session, unit: Int) -> StepResult {
         };
         when currentStep.localTarget < 0 {
             nextMicro = 0;
-            let flow: FlowResult = flowSuccessor(session, currentStep, evaluated.r0, evaluated.r1);
+            let flow: FlowResult = flowSuccessor(session, currentStep, evaluated.r0, evaluated.r1, evaluated.r2);
             when !flow.ok { flowFault = flow.fault; };
             when flow.ok { nextBlock = flow.nextPC; halted = flow.halted; };
         };
@@ -914,17 +943,19 @@ defn step(session: Session, unit: Int) -> StepResult {
             0 => faultStep("empty executable block", "", 0),
             _ => block.steps[0],
         };
-        let flow: FlowResult = flowSuccessor(session, successorStep, evaluated.r0, evaluated.r1);
+        let flow: FlowResult = flowSuccessor(session, successorStep, evaluated.r0, evaluated.r1, evaluated.r2);
         when !flow.ok { flowFault = flow.fault; };
         when flow.ok { nextBlock = flow.nextPC; halted = flow.halted; };
     };
     let nextSession: Session = Session {
-        revision: session.revision, initialR0: session.initialR0, initialR1: session.initialR1,
+        revision: session.revision,
+        initialR0: session.initialR0, initialR1: session.initialR1,
+        initialR2: session.initialR2,
         width: session.width, signedness: session.signedness,
         profile: session.profile, abiStack: evaluated.machine,
         carry: evaluated.carry, overflow: evaluated.overflow,
         carryDefined: evaluated.carryDefined, overflowDefined: evaluated.overflowDefined,
-        r0: evaluated.r0, r1: evaluated.r1,
+        r0: evaluated.r0, r1: evaluated.r1, r2: evaluated.r2,
         blockIndex: nextBlock, microIndex: nextMicro,
         lastWrite: evaluated.lastWrite,
         stepsExecuted: session.stepsExecuted + evaluated.stepsDone,
@@ -946,8 +977,10 @@ defn step(session: Session, unit: Int) -> StepResult {
         eventIsCall: currentStep.isCall,
         eventR0Before: session.r0,
         eventR1Before: session.r1,
+        eventR2Before: session.r2,
         eventR0: evaluated.r0,
         eventR1: evaluated.r1,
+        eventR2: evaluated.r2,
         eventLastWrite: evaluated.lastWrite,
         eventBlockIndex: nextBlock,
         eventUnit: unit,
@@ -962,6 +995,7 @@ defn initialSession(session: Session) -> Session {
         revision: session.revision,
         initialR0: session.initialR0,
         initialR1: session.initialR1,
+        initialR2: session.initialR2,
         width: session.width,
         signedness: session.signedness,
         profile: session.profile,
@@ -972,6 +1006,7 @@ defn initialSession(session: Session) -> Session {
         overflowDefined: false,
         r0: session.initialR0,
         r1: session.initialR1,
+        r2: session.initialR2,
         blockIndex: 0,
         microIndex: 0,
         lastWrite: 0 - 1,
@@ -1073,6 +1108,7 @@ defn execStateFromSession(session: Session) -> ExecState {
         overflowDefined: session.overflowDefined,
         r0: session.r0,
         r1: session.r1,
+        r2: session.r2,
         lastWrite: session.lastWrite,
         stepsExecuted: session.stepsExecuted,
         unitSteps: session.unitSteps,
@@ -1098,6 +1134,7 @@ defn execStateWithStop(state: ExecState, stop: String) -> ExecState {
         overflowDefined: state.overflowDefined,
         r0: state.r0,
         r1: state.r1,
+        r2: state.r2,
         lastWrite: state.lastWrite,
         stepsExecuted: state.stepsExecuted,
         unitSteps: state.unitSteps,
@@ -1146,6 +1183,7 @@ struct MemorySession {
     layoutGeneration: Int;
     r0: Int;
     r1: Int;
+    r2: Int;
     halted: Bool;
     error: String;
 };
@@ -1212,6 +1250,21 @@ defn makeMemorySession(
     r0: Int,
     r1: Int
 ) -> MemorySession {
+    term makeMemorySessionWithR2(
+        profile, space, layoutValue, layoutTypeId, layoutGeneration, r0, r1, 0
+    );
+};
+
+defn makeMemorySessionWithR2(
+    profile: Int,
+    space: AddressSpace,
+    layoutValue: Layout,
+    layoutTypeId: String,
+    layoutGeneration: Int,
+    r0: Int,
+    r1: Int,
+    r2: Int
+) -> MemorySession {
     term MemorySession {
         profile: profile,
         space: space,
@@ -1220,6 +1273,7 @@ defn makeMemorySession(
         layoutGeneration: layoutGeneration,
         r0: r0,
         r1: r1,
+        r2: r2,
         halted: false,
         error: "",
     };
@@ -1241,6 +1295,7 @@ defn memorySessionFault(
         layoutGeneration: session.layoutGeneration,
         r0: session.r0,
         r1: session.r1,
+        r2: session.r2,
         halted: true,
         error: message,
     };
@@ -1373,7 +1428,8 @@ defn validatePointer(
 
 defn sessionRegisterValue(session: MemorySession, register: Int) -> Int {
     when register == 0 { term session.r0; };
-    term session.r1;
+    when register == 1 { term session.r1; };
+    term session.r2;
 };
 
 // Execute one typed load or store over the immutable memory space. Successful
@@ -1439,7 +1495,9 @@ defn executeMemory(
             );
         };
     };
-    let registers: RegisterValues = RegisterValues { r0: session.r0, r1: session.r1 };
+    let registers: RegisterValues = RegisterValues {
+        r0: session.r0, r1: session.r1, r2: session.r2,
+    };
     let resolvedResult: Result<ResolvedAddress, List<Diagnostic>> = resolveAddress(
         instruction.address, registers, session.layout
     );
@@ -1491,6 +1549,7 @@ defn executeMemory(
             layoutGeneration: session.layoutGeneration,
             r0: session.r0,
             r1: session.r1,
+            r2: session.r2,
             halted: false,
             error: "",
         };
@@ -1526,8 +1585,10 @@ defn executeMemory(
     };
     let nextR0: Int = session.r0;
     let nextR1: Int = session.r1;
+    let nextR2: Int = session.r2;
     when instruction.register == 0 { nextR0 = value.value; };
     when instruction.register == 1 { nextR1 = value.value; };
+    when instruction.register == 2 { nextR2 = value.value; };
     let nextSession: MemorySession = MemorySession {
         profile: session.profile,
         space: session.space,
@@ -1536,6 +1597,7 @@ defn executeMemory(
         layoutGeneration: session.layoutGeneration,
         r0: nextR0,
         r1: nextR1,
+        r2: nextR2,
         halted: false,
         error: "",
     };
@@ -1572,6 +1634,7 @@ defn memorySnapshotForHistory(
         pc: pc,
         r0: session.r0,
         r1: session.r1,
+        r2: session.r2,
         space: session.space,
         stack: stack,
     };
@@ -1591,6 +1654,7 @@ defn memorySessionFromHistory(
         layoutGeneration: session.layoutGeneration,
         r0: snapshot.r0,
         r1: snapshot.r1,
+        r2: snapshot.r2,
         halted: false,
         error: "",
     };

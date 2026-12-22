@@ -16,6 +16,7 @@ struct HistorySnapshot {
     pc: Int;
     r0: Int;
     r1: Int;
+    r2: Int;
     space: AddressSpace;
     stack: StackMachine;
 };
@@ -28,6 +29,8 @@ struct HistoryDelta {
     r0After: Int;
     r1Before: Int;
     r1After: Int;
+    r2Before: Int;
+    r2After: Int;
     stackPointerBefore: Int;
     stackPointerAfter: Int;
     stackBytesBefore: List<Int>;
@@ -121,6 +124,8 @@ defn historyEventDelta(
         r0After: after.r0,
         r1Before: before.r1,
         r1After: after.r1,
+        r2Before: before.r2,
+        r2After: after.r2,
         stackPointerBefore: before.stack.pointer,
         stackPointerAfter: after.stack.pointer,
         stackBytesBefore: before.stack.bytes,

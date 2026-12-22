@@ -44,7 +44,7 @@ last write, carry/overflow and definedness, halt, stop and total blocks).
 execution, while non-semantic view changes (tracks, search, mode) leave
 readouts untouched. The REG-001 register inspector is generated from
 `src/profiles.bv`; it shows target aliases, bit ranges, ABI roles and reserved
-locations as metadata, but only tracked logical r0/r1 carry live values.
+locations as metadata, but only tracked logical r0/r1/r2 carry live values.
 Untracked physical registers are never synthesised from the simulator. This
 keeps the Session inside the execution module while the current RBV/WASM
 backend's imported-struct handle issues (`GAP-2026-12-17-02`, GitHub #300) are
@@ -54,7 +54,7 @@ unresolved.
 
 | Backend | Evidence and limits |
 |---|---|
-| Browser preview | Deterministic BV semantics. Initial r0 and r1 are zero in the starter fixture. A caller of exported code controls input values. Previewed assembly is labeled as such. |
+| Browser preview | Deterministic BV semantics. Initial r0, r1 and r2 are zero in the starter fixture. A caller of exported code controls input values. Previewed assembly is labeled as such. |
 | Compiler and disassembler | Compile the exact exported bytes. Record text, bytes, relocation and map provenance. No runtime claims. |
 | QEMU user mode | Link a profile-specific harness. Compare full declared registers, flags and memory where observable. A missing observable stays unverified. |
 | QEMU system mode | Explicit board, memory map, image layout, boot timeout and observable handoff signal. |

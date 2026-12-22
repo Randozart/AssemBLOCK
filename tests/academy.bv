@@ -15,6 +15,7 @@ import {
     academyJobKey,
     academyMasteryEarned,
     academyR1IsGoal,
+    academyR2IsGoal,
     academyLookupCurrentJob,
     academyLookupJob,
     academyOrderedJobIndex,
@@ -90,6 +91,20 @@ defn andIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
          id: id, kind: 4, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
          overrideMask: 0, symbol: "", authored: "",
      };
+};
+
+defn subIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+         id: id, kind: 3, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
+defn xorIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+         id: id, kind: 6, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
 };
 
 defn labelIns(id: String, name: String) -> Instruction {
@@ -173,8 +188,8 @@ defn endlessLoopProgram() -> Document {
     term program(instructions);
 };
 
-test catalog_has_nineteen_versioned_assignments {
-    expect assignmentCount() == 19;
+test catalog_has_twenty_two_versioned_assignments {
+    expect assignmentCount() == 22;
     expect assignmentAt(10).id == "saves";
     expect assignmentAt(11).id == "start-mov-write";
     expect assignmentAt(12).id == "start-mov-keep";
@@ -185,6 +200,9 @@ test catalog_has_nineteen_versioned_assignments {
     expect assignmentAt(17).id == "queue.join";
     expect assignmentAt(18).id == "double";
     expect assignmentAt(18).version == 2;
+    expect assignmentAt(19).id == "gate.change";
+    expect assignmentAt(20).id == "start-r2-backup";
+    expect assignmentAt(21).id == "start-swap";
     expect assignmentByKey("double", 2).version == 2;
     expect assignmentIndexByKey("double", 2) == 18;
     expect assignmentIndexBySelection("double") == 1;
@@ -203,10 +221,18 @@ test catalog_has_nineteen_versioned_assignments {
     expect fixtureCountAt("gate.reset", 1) == 4;
     expect fixtureCountAt("queue.join", 1) == 5;
     expect fixtureCountAt("double", 2) == 5;
+    expect fixtureCountAt("gate.change", 1) == 5;
+    expect fixtureCountAt("start-r2-backup", 1) == 4;
+    expect fixtureCountAt("start-swap", 1) == 5;
     expect academyR1IsGoal("gate.arrival") == false;
     expect academyR1IsGoal("gate.reset") == false;
     expect academyR1IsGoal("queue.join") == false;
     expect academyR1IsGoal("double") == false;
+    expect academyR1IsGoal("gate.change") == false;
+    expect academyR1IsGoal("start-r2-backup");
+    expect academyR1IsGoal("start-swap");
+    expect academyR2IsGoal("start-r2-backup");
+    expect academyR2IsGoal("start-swap") == false;
     expect assignmentAt(9).id == "crowds";
     expect assignmentAt(8).id == "world";
     expect assignmentAt(7).id == "arcade";
@@ -587,7 +613,7 @@ test academy_catalogue_preserves_legacy_ids_and_versions {
     let problem = academyCatalogDiagnostic(catalog);
     expect problem.code == "";
     let ordered: List<AcademyJobKey> = academyOrderedJobKeys(catalog.chapters);
-    expect ordered::Length == 19;
+    expect ordered::Length == 22;
     expect ordered[0].id == "mov";
     expect ordered[3].id == "guess";
     expect ordered[10].id == "saves";
@@ -598,6 +624,9 @@ test academy_catalogue_preserves_legacy_ids_and_versions {
     expect ordered[17].id == "queue.join";
     expect ordered[18].id == "double";
     expect ordered[18].version == 2;
+    expect ordered[19].id == "gate.change";
+    expect ordered[20].id == "start-r2-backup";
+    expect ordered[21].id == "start-swap";
     foreach i in 0..ordered::Length {
         let key: AcademyJobKey = ordered[i];
         let expected = assignmentAt(i);
@@ -904,7 +933,7 @@ test opening_counter_contract_and_279_pairs {
     foreach x in 0..31 {
         foreach y in 1..10 {
             let input: Fixture = Fixture {
-                r0: x, r1: y, width: 32, signedness: 1,
+                r0: x, r1: y, r2: 0, width: 32, signedness: 1,
             };
             let outcome: RunResult = run(prepare(program, input, starterLimits()), 0, 0);
             expect outcome.stop == "halted";
@@ -955,6 +984,76 @@ test opening_reset_queues_and_versioned_double {
     );
     expect doubleV2Wrong.stars == 0;
     expect doubleV2Wrong.fixtureName == "nine";
+};
+
+test opening_change_subtracts_in_order_and_preserves_price {
+    let exactResult: AcademyResult = evaluateAttempt(
+        "gate.change", 1, one(subIns("2", 0, 0, 1))
+    );
+    expect exactResult.valid;
+    expect exactResult.stars == 3;
+    expect exactResult.fixtureTotal == 5;
+    expect exactResult.firstFailure == "";
+
+    let reversed: AcademyResult = evaluateAttempt(
+        "gate.change", 1, one(subIns("2", 0, 1, 0))
+    );
+    expect reversed.stars == 0;
+    expect reversed.fixtureName == "one credit change";
+
+    let clobber: AcademyResult = evaluateAttempt(
+        "gate.change", 1,
+        two(subIns("2", 0, 0, 1), movIns("3", 1, 0))
+    );
+    expect clobber.criteria[0].earned;
+    expect clobber.criteria[1].earned == false;
+};
+
+test opening_scratch_register_backup_and_swap {
+    let backup: AcademyResult = evaluateAttempt(
+        "start-r2-backup", 1,
+        two(movRegIns("2", 2, 0), movIns("3", 0, 9))
+    );
+    expect backup.valid;
+    expect backup.stars == 3;
+    expect backup.fixtureTotal == 4;
+    expect backup.firstFailure == "";
+
+    let lostPrice: AcademyResult = evaluateAttempt(
+        "start-r2-backup", 1,
+        two(movIns("2", 0, 9), movRegIns("3", 2, 0))
+    );
+    expect lostPrice.stars == 0;
+    expect lostPrice.fixtureName == "back up zero";
+
+    let swap: AcademyResult = evaluateAttempt(
+        "start-swap", 1,
+        three(movRegIns("2", 2, 0), movRegIns("3", 0, 1), movRegIns("4", 1, 2))
+    );
+    expect swap.valid;
+    expect swap.stars == 3;
+    expect swap.fixtureTotal == 5;
+    expect swap.firstFailure == "";
+
+    let lostOriginal: AcademyResult = evaluateAttempt(
+        "start-swap", 1,
+        two(movRegIns("2", 0, 1), movRegIns("3", 1, 0))
+    );
+    expect lostOriginal.stars == 0;
+    expect lostOriginal.fixtureName == "three and eight";
+
+    let noScratch: AcademyResult = evaluateAttempt(
+        "start-swap", 1,
+        three(
+            xorIns("2", 0, 0, 1),
+            xorIns("3", 1, 1, 0),
+            xorIns("4", 0, 0, 1)
+        )
+    );
+    expect noScratch.stars == 2;
+    expect noScratch.criteria[0].earned;
+    expect noScratch.criteria[1].earned == false;
+    expect noScratch.criteria[2].earned;
 };
 
 test opening_counter_starter_is_a_broken_mov {

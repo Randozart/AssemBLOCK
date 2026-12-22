@@ -51,8 +51,10 @@ struct DebugEvent {
     isCall: Bool;
     r0Before: Int;
     r1Before: Int;
+    r2Before: Int;
     r0: Int;
     r1: Int;
+    r2: Int;
     lastWrite: Int;
     stop: String;
     error: String;
@@ -143,8 +145,10 @@ defn debugEvent(
         isCall: outcome.eventIsCall,
         r0Before: before.r0,
         r1Before: before.r1,
+        r2Before: before.r2,
         r0: outcome.eventR0,
         r1: outcome.eventR1,
+        r2: outcome.eventR2,
         lastWrite: outcome.eventLastWrite,
         stop: outcome.stop,
         error: outcome.error,
@@ -265,7 +269,8 @@ defn debugEventSummary(event: DebugEvent) -> String {
         + " · rev " + to_string(event.revision)
         + " · " + event.instructionId
         + " · r0 " + to_string(event.r0Before) + "→" + to_string(event.r0)
-        + " · r1 " + to_string(event.r1Before) + "→" + to_string(event.r1);
+        + " · r1 " + to_string(event.r1Before) + "→" + to_string(event.r1)
+        + " · r2 " + to_string(event.r2Before) + "→" + to_string(event.r2);
 };
 
 defn beginDebugRun(session: Session, runId: Int) -> DebugRun {

@@ -351,14 +351,14 @@ defn validate(opSpec: OpSpec, args: OpArgs) -> List<Diagnostic> {
     when args.supplied != opSpec.arity {
         errors <- instructionError("wrong-arity", "Instruction " + opSpec.key + " expects " + (opSpec.arity as String) + " operands.", opSpec.key);
     };
-    when opSpec.writesDst && (args.dst < 0 || args.dst > 1) {
-        errors <- instructionError("bad-register-class", "Destination register must be r0 or r1.", opSpec.key);
+    when opSpec.writesDst && (args.dst < 0 || args.dst > 2) {
+        errors <- instructionError("bad-register-class", "Destination register must be r0, r1 or r2.", opSpec.key);
     };
-    when opSpec.readsLhs && (args.lhs < 0 || args.lhs > 1) {
-        errors <- instructionError("bad-register-class", "Source A register must be r0 or r1.", opSpec.key);
+    when opSpec.readsLhs && (args.lhs < 0 || args.lhs > 2) {
+        errors <- instructionError("bad-register-class", "Source A register must be r0, r1 or r2.", opSpec.key);
     };
-    when opSpec.readsRhs && (args.rhs < 0 || args.rhs > 1) {
-        errors <- instructionError("bad-register-class", "Source B register must be r0 or r1.", opSpec.key);
+    when opSpec.readsRhs && (args.rhs < 0 || args.rhs > 2) {
+        errors <- instructionError("bad-register-class", "Source B register must be r0, r1 or r2.", opSpec.key);
     };
     when opSpec.usesLiteral && (args.literal < 0 || args.literal > 65535) {
         errors <- instructionError("literal-range", "Literal must be a decimal integer from 0 to 65535.", opSpec.key);
@@ -446,14 +446,22 @@ defn executeSpec(opSpec: OpSpec, fallback: Int, lhs: Int, rhs: Int, literal: Int
     term fallback;
 };
 
-defn executeEncoded(op: Int, x: Int, y: Int) -> Int {
-    when op == 0 || op == 10 { term x; };
+defn registerValueAt(r0: Int, r1: Int, r2: Int, register: Int) -> Int {
+    when register == 0 { term r0; };
+    when register == 1 { term r1; };
+    term r2;
+};
+
+defn executeEncodedRegs(op: Int, r0: Int, r1: Int, r2: Int) -> Int {
+    when op == 0 || op == 10 { term r0; };
     let opSpec: OpSpec = lookupByKind(op % 10, 0);
-    let lhs: Int = x;
-    let rhs: Int = x;
-    when op / 100 % 10 == 1 { lhs = y; };
-    when op / 1000 % 10 == 1 { rhs = y; };
-    term executeSpec(opSpec, x, lhs, rhs, op / 100);
+    let lhs: Int = registerValueAt(r0, r1, r2, op / 100 % 10);
+    let rhs: Int = registerValueAt(r0, r1, r2, op / 1000 % 10);
+    term executeSpec(opSpec, r0, lhs, rhs, op / 100);
+};
+
+defn executeEncoded(op: Int, x: Int, y: Int) -> Int {
+    term executeEncodedRegs(op, x, y, x);
 };
 
 // ── ISA-002: supported widths and fixed-width evaluation ───────────────────
@@ -785,20 +793,36 @@ defn evaluate(op: String, width: Int, signedness: Int, inputs: EvalInputs) -> Ev
 
 // Execution-facing wrapper: registers are already canonical width patterns.
 // Only MOV immediate literals are range-checked because they are authored.
-defn evaluateEncoded(op: Int, x: Int, y: Int, width: Int, signedness: Int) -> EvalResult {
+defn evaluateEncodedRegs(
+    op: Int,
+    r0: Int,
+    r1: Int,
+    r2: Int,
+    width: Int,
+    signedness: Int
+) -> EvalResult {
     when op == 0 || op == 10 { term evalFault("not-an-arithmetic-step"); };
     let opSpec: OpSpec = lookupByKind(op % 10, 0);
     let key: String = opSpec.key;
-    let lhs: Int = x;
-    let rhs: Int = x;
-    when op / 100 % 10 == 1 { lhs = y; };
-    when op / 1000 % 10 == 1 { rhs = y; };
+    let dstRegister: Int = op / 10 % 10;
+    when dstRegister < 0 || dstRegister > 2 { term evalFault("bad-register-class"); };
     when key == "mov.imm" {
         let literal: Int = op / 100;
         when width == 8 && literal > 255 { term evalFault("operand-out-of-range"); };
         term evaluateNormalized(key, width, EvalInputs { a: literal, b: 0, shift: 0 });
     };
+    let lhsRegister: Int = op / 100 % 10;
+    let rhsRegister: Int = op / 1000 % 10;
+    when lhsRegister < 0 || lhsRegister > 2 || rhsRegister < 0 || rhsRegister > 2 {
+        term evalFault("bad-register-class");
+    };
+    let lhs: Int = registerValueAt(r0, r1, r2, lhsRegister);
+    let rhs: Int = registerValueAt(r0, r1, r2, rhsRegister);
     term evaluateNormalized(key, width, EvalInputs { a: lhs, b: rhs, shift: 0 });
+};
+
+defn evaluateEncoded(op: Int, x: Int, y: Int, width: Int, signedness: Int) -> EvalResult {
+    term evaluateEncodedRegs(op, x, y, x, width, signedness);
 };
 
 defn registerName(target: Int, id: Int) -> String {
@@ -881,6 +905,7 @@ defn searchMatches(key: String, query: String) -> Bool {
 struct RegisterValues {
     r0: Int;
     r1: Int;
+    r2: Int;
 };
 
 // form 0 is a raw LEA (base + index*scale + displacement), with scale restricted
@@ -993,9 +1018,10 @@ defn memoryRegisterValue(
 ) -> Result<Int, List<Diagnostic>> {
     when register == 0 { term Ok(registers.r0); };
     when register == 1 { term Ok(registers.r1); };
+    when register == 2 { term Ok(registers.r2); };
     term Err(oneAddressError(
         "invalid-register",
-        role + " register must be r0 or r1.",
+        role + " register must be r0, r1 or r2.",
         to_string(register)
     ));
 };
@@ -1092,10 +1118,10 @@ defn addressPlan(
         ));
     };
     let hasIndexRegister: Bool = expression.indexReg >= 0;
-    when hasIndexRegister && expression.indexReg != 0 && expression.indexReg != 1 {
+    when hasIndexRegister && (expression.indexReg < 0 || expression.indexReg > 2) {
         term Err(oneAddressError(
             "invalid-index-register",
-            "Index register must be r0 or r1 when present.",
+            "Index register must be r0, r1 or r2 when present.",
             expression.blockId
         ));
     };
@@ -1498,10 +1524,10 @@ defn validateMemoryOp(
             instruction.id
         );
     };
-    when instruction.register != 0 && instruction.register != 1 {
+    when instruction.register < 0 || instruction.register > 2 {
         errors <- addressError(
             "bad-register-class",
-            "Memory value register must be r0 or r1.",
+            "Memory value register must be r0, r1 or r2.",
             instruction.id
         );
     };

@@ -57,25 +57,26 @@ instruction naming, editor inspector and operand-option labels:
   RV64 (LP64). `bankRegisters(profile)` returns the full-width target bank:
   AArch64 x0–x30 plus sp, xzr/wzr and pc; RV64 x0–x31 with their ABI names
   (zero, ra, sp, gp, tp, t0–t6, s0–s11, a0–a7), plus pc. Portable exposes
-  logical r0 and r1.
-- `resolveRegister(profile, operand)` accepts logical names (`r0`/`r1`),
+  logical r0, r1 and r2.
+- `resolveRegister(profile, operand)` accepts logical names (`r0`/`r1`/`r2`),
   canonical names and aliases and returns `ResolvedRegister` with `ok`,
   `profile`, requested `operand`, `name`, `canonical`, `storageId`, `logical`
   input, `bitLo`/`bitHi`, `access`, `aliases`, `reserved`,
   `destinationAllowed`, `tracked`, `preserved`, `abi`, `fault` and `message`.
   AArch64 x0/r0 shares storage with the overlapping w0 alias (bits 0–31);
-  RV64 a0/r0 shares storage with x10 (bits 0–63), and a1/r1 shares with x11.
+  RV64 a0/r0 shares storage with x10 (bits 0–63), a1/r1 with x11, and
+  a2/r2 with x12.
   Unknown profiles, cross-profile names, unknown aliases and malformed
   register names fail explicitly.
 - Reserved and special locations are described as metadata:
   AArch64 x18 (platform), sp, xzr/wzr (read-only zero) and pc; RV64 zero/x0
   (read-only), sp, gp, tp and pc. ABI roles record caller/callee preservation
-  and argument/result/return/frame/global roles. Only the logical r0/r1
+  and argument/result/return/frame/global roles. Only the logical r0/r1/r2
   aliases are `tracked`; untracked registers never receive invented live
   values in the UI or execution state.
 - `pinRegister(profile, operand, physical)` and `validatePin` accept a pin only
   when it names the selected profile's canonical full-width storage for that
-  logical input (portable r0/r1; AArch64 x0/x1; RV64 a0/x10 and a1/x11).
+  logical input (portable r0/r1/r2; AArch64 x0/x1/x2; RV64 a0/x10, a1/x11 and a2/x12).
   Partial aliases such as w0, wrong logical registers, unsupported remaps,
   unknown/cross-profile names and reserved or read-only destinations are
   rejected. `validatePinSet` additionally rejects duplicate storage pins.
@@ -110,7 +111,7 @@ Read the low digit first, handling the empty and call sentinels. Destination is 
 
 - Operands distinguish symbolic values, portable registers, physical registers scoped to a profile, special registers, integer literals with explicit width and signedness, label and definition references and structured addresses. Reject truncation and unresolved names. Unknown effects prevent unsupported execution and equivalence claims.
 - The prototype accepts one to five decimal digits from 0 to 65535 for MOV. Binary operations read both inputs before writing the destination. SEXTH sign-extends the low 16 bits. Keep publication of writes atomic, including when a source aliases the destination.
-- Portable r0 and r1 currently map to AArch64 x0 and x1 and RV64 a0 and a1 (x10 and x11). The draft inspector shows prospective reads and writes. The last-write marker belongs to execution. Show the low byte separately from full-width values. Never synthesize unseen registers.
+- Portable r0, r1 and r2 map to AArch64 x0/x1/x2 and RV64 a0/a1/a2 (x10/x11/x12). The draft inspector shows prospective reads and writes. The last-write marker belongs to execution. Show the low byte separately from full-width values. Never synthesize unseen registers.
 - An ADD with equal inputs may carry the existing LSL and SLLI alternatives. Changing one input must fail until all conflicting alternatives are removed. Check hidden targets too. The fact that two results agree does not establish matching live flags or clobbers.
 - Symbols are allocated by the compiler. Report the allocated register only where trace or allocation evidence exists. Account for aliasing, preservation across calls, spills and raw clobbers. Pinning a physical register constrains that target. Reject conflicts and profile changes that invalidate pins.
 - Specify fixed-width modular arithmetic, signed interpretation, shifts at and beyond width, rounding, saturation and floating-point exceptions per operation before exposing it. An implementation unable to represent the required width must report unsupported.

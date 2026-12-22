@@ -30,6 +30,7 @@ import {
     MemoryStepResult,
     executeMemory,
     makeMemorySession,
+    makeMemorySessionWithR2,
     validatePointer
 } from "../../src/execution.bv";
 import {
@@ -348,6 +349,7 @@ test hunger_read_saturate_store_preserves_surrounding_record {
             layoutGeneration: loaded.session.layoutGeneration,
             r0: increased,
             r1: loaded.session.r1,
+            r2: loaded.session.r2,
             halted: false,
             error: "",
         };
@@ -446,4 +448,67 @@ test saturation_helpers_clamp_before_store {
     expect saturatingAdd(0 - 128, 0 - 1, 1, 1) == 0 - 128;
     expect memoryStoreBits(0 - 1, 1) == 255;
     expect memoryStoreBits(0 - 1, 2) == 65535;
+};
+
+defn emptyPointerValue() -> Pointer {
+    term Pointer {
+        id: "", regionId: "", base: 0, regionStart: 0, regionLength: 0,
+        layoutTypeId: "", layoutGeneration: 0, stride: 0, count: 0,
+    };
+};
+
+test third_register_works_as_memory_value_base_and_loaded_destination {
+    let layoutValue: Layout = teachingLayout(0);
+    let mapped: AddressSpace = unwrap(map(
+        newAddressSpace("ram", 16),
+        ramRegion("ram", "RAM", 4096, 16)
+    ));
+    let baseExpression: AddressExpression = AddressExpression {
+        blockId: "third", form: 0, baseReg: 1, indexReg: 0 - 1,
+        indexImmediate: 0, scale: 1, displacement: 0,
+        layoutTypeId: "", fieldName: "", count: 0,
+    };
+    let session: MemorySession = makeMemorySessionWithR2(
+        0, mapped, layoutValue, "raw", 1, 0, 4096, 65
+    );
+    let storeInstruction: MemoryInstruction = MemoryInstruction {
+        id: "store-r2", blockId: "third", op: "store.u8", register: 2,
+        address: baseExpression,
+    };
+    let stored: MemoryStepResult = executeMemory(
+        session, storeInstruction, emptyPointerValue()
+    );
+    expect stored.ok;
+    expect stored.access.writtenBits == 65;
+
+    let loadSession: MemorySession = makeMemorySessionWithR2(
+        0, stored.session.space, layoutValue, "raw", 1, 0, 4096, 0
+    );
+    let loadInstruction: MemoryInstruction = MemoryInstruction {
+        id: "load-r2", blockId: "third", op: "load.u8", register: 2,
+        address: baseExpression,
+    };
+    let loaded: MemoryStepResult = executeMemory(
+        loadSession, loadInstruction, emptyPointerValue()
+    );
+    expect loaded.ok;
+    expect loaded.session.r2 == 65;
+
+    let r2BaseExpression: AddressExpression = AddressExpression {
+        blockId: "third-base", form: 0, baseReg: 2, indexReg: 0 - 1,
+        indexImmediate: 0, scale: 1, displacement: 0,
+        layoutTypeId: "", fieldName: "", count: 0,
+    };
+    let baseSession: MemorySession = makeMemorySessionWithR2(
+        0, stored.session.space, layoutValue, "raw", 1, 0, 0, 4096
+    );
+    let baseLoad: MemoryInstruction = MemoryInstruction {
+        id: "load-via-r2", blockId: "third-base", op: "load.u8", register: 0,
+        address: r2BaseExpression,
+    };
+    let viaR2: MemoryStepResult = executeMemory(
+        baseSession, baseLoad, emptyPointerValue()
+    );
+    expect viaR2.ok;
+    expect viaR2.session.r0 == 65;
 };

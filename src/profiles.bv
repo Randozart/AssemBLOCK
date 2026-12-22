@@ -1,7 +1,7 @@
 // REG-001: reviewed profile register banks, alias resolution, ABI roles and
 // pin checks. Profile 0 is the portable logical view; 1 is AArch64/AAPCS64;
 // 2 is RV64/LP64. Register facts are metadata until the simulator tracks a
-// live value; only r0/r1 aliases are marked `tracked`.
+// live value; only logical r0/r1/r2 aliases are marked `tracked`.
 import { starts_with, to_lower_str, to_string } from "std/string";
 import { Diagnostic } from "./program.bv";
 
@@ -321,7 +321,7 @@ defn parseSmallIndex(text: String) -> Int {
 // ── Portable logical bank ─────────────────────────────────────────────────
 
 defn portableRegister(logical: Int) -> RegisterSpec {
-    let canonical: String = match logical { 0 => "r0", _ => "r1", };
+    let canonical: String = match logical { 0 => "r0", 1 => "r1", _ => "r2", };
     term RegisterSpec {
         profile: 0,
         storageId: "portable." + canonical,
@@ -366,8 +366,9 @@ defn aarch64Register(index: Int) -> RegisterSpec {
     let logical: Int = 0 - 1;
     when index == 0 { logical = 0; };
     when index == 1 { logical = 1; };
+    when index == 2 { logical = 2; };
     let reserved: Bool = index == 18;
-    let tracked: Bool = index <= 1;
+    let tracked: Bool = index <= 2;
     term RegisterSpec {
         profile: 1,
         storageId: "aarch64.gpr." + to_string(index),
@@ -476,9 +477,10 @@ defn riscvRegister(index: Int) -> RegisterSpec {
     let logical: Int = 0 - 1;
     when index == 10 { logical = 0; };
     when index == 11 { logical = 1; };
+    when index == 12 { logical = 2; };
     let reserved: Bool = riscvReserved(index);
     let access: String = match index { 0 => "ro", _ => "rw", };
-    let tracked: Bool = index == 10 || index == 11;
+    let tracked: Bool = index >= 10 && index <= 12;
     term RegisterSpec {
         profile: 2,
         storageId: "riscv64.gpr." + to_string(index),
@@ -528,6 +530,7 @@ defn bankRegisters(profile: Int) -> List<RegisterSpec> {
         let bank: List<RegisterSpec> = [];
         bank <- portableRegister(0);
         bank <- portableRegister(1);
+        bank <- portableRegister(2);
         term bank;
     };
     when profile == 1 { term aarch64Bank(); };
@@ -567,16 +570,17 @@ defn findSpec(profile: Int, name: String) -> RegisterSpec {
     term emptyRegisterSpec(profile);
 };
 
-// Tracked logical lookups are on the editor hot path. Build only the two
+// Tracked logical lookups are on the editor hot path. Build only the three
 // descriptors directly instead of materialising the full 34-row target bank
 // on every keystroke/transaction.
 defn logicalRegisterSpec(profile: Int, logical: Int) -> RegisterSpec {
-    when logical != 0 && logical != 1 { term emptyRegisterSpec(profile); };
+    when logical < 0 || logical > 2 { term emptyRegisterSpec(profile); };
     when profile == 0 { term portableRegister(logical); };
     when profile == 1 { term aarch64Register(logical); };
     when profile == 2 {
         when logical == 0 { term riscvRegister(10); };
-        term riscvRegister(11);
+        when logical == 1 { term riscvRegister(11); };
+        term riscvRegister(12);
     };
     term emptyRegisterSpec(profile);
 };
@@ -668,8 +672,8 @@ defn resolveRegister(profile: Int, operand: String) -> ResolvedRegister {
     let lower: String = to_lower_str(operand);
     // Logical input names always resolve to the profile's canonical tracked
     // storage: r0 -> x0 on AArch64 and r0 -> a0 (x10) on RV64.
-    when lower == "r0" || lower == "r1" {
-        let logical: Int = match lower { "r0" => 0, _ => 1, };
+    when lower == "r0" || lower == "r1" || lower == "r2" {
+        let logical: Int = match lower { "r0" => 0, "r1" => 1, _ => 2, };
         let regSpec: RegisterSpec = findLogicalSpec(profile, logical);
         when regSpec.storageId::Length == 0 {
             term registerFault(profile, operand, "unknown-register", "Logical register r" + to_string(logical) + " is not mapped for this profile.");
@@ -763,8 +767,8 @@ defn pinRegister(profile: Int, operand: Int, physical: String) -> PinResult {
     when !profileSpec(profile).known {
         term pinFailure(profile, operand, physical, "unknown-profile", "The selected register profile is not defined.");
     };
-    when operand != 0 && operand != 1 {
-        term pinFailure(profile, operand, physical, "invalid-operand", "Only logical r0 and r1 can be pinned in this prototype.");
+    when operand < 0 || operand > 2 {
+        term pinFailure(profile, operand, physical, "invalid-operand", "Only logical r0, r1 and r2 can be pinned in this prototype.");
     };
     let selected: ResolvedRegister = resolveRegister(profile, physical);
     when !selected.ok {

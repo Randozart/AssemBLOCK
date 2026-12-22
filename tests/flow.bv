@@ -332,7 +332,7 @@ test next_pc_reports_explicit_successors_halt_and_missing_target {
     };
     let branch: Instruction = branchIns("4", 13, 0, 1, "6");
     let takenState: FlowState = FlowState {
-        pc: 2, instructionCount: body.instructions::Length, r0: 0, r1: 0,
+        pc: 2, instructionCount: body.instructions::Length, r0: 0, r1: 0, r2: 0,
         width: 32, labels: labelMap.labels,
     };
     let taken: FlowResult = nextPC(takenState, branch);
@@ -340,16 +340,32 @@ test next_pc_reports_explicit_successors_halt_and_missing_target {
     expect taken.halted == false;
     expect taken.nextPC == 4;
     let fallState: FlowState = FlowState {
-        pc: 2, instructionCount: body.instructions::Length, r0: 1, r1: 0,
+        pc: 2, instructionCount: body.instructions::Length, r0: 1, r1: 0, r2: 0,
         width: 32, labels: labelMap.labels,
     };
     let fellThrough: FlowResult = nextPC(fallState, branch);
     expect fellThrough.ok;
     expect fellThrough.nextPC == 3;
 
+    let r2Branch: Instruction = branchIns("4b", 13, 2, 0, "6");
+    let r2Equal: FlowState = FlowState {
+        pc: 2, instructionCount: body.instructions::Length, r0: 4, r1: 0, r2: 4,
+        width: 32, labels: labelMap.labels,
+    };
+    let r2Taken: FlowResult = nextPC(r2Equal, r2Branch);
+    expect r2Taken.ok;
+    expect r2Taken.nextPC == 4;
+    let r2Different: FlowState = FlowState {
+        pc: 2, instructionCount: body.instructions::Length, r0: 5, r1: 0, r2: 4,
+        width: 32, labels: labelMap.labels,
+    };
+    let r2FellThrough: FlowResult = nextPC(r2Different, r2Branch);
+    expect r2FellThrough.ok;
+    expect r2FellThrough.nextPC == 3;
+
     let lastState: FlowState = FlowState {
         pc: body.instructions::Length - 1, instructionCount: body.instructions::Length,
-        r0: 0, r1: 0, width: 32, labels: labelMap.labels,
+        r0: 0, r1: 0, r2: 0, width: 32, labels: labelMap.labels,
     };
     let halted: FlowResult = nextPC(lastState, movIns("7", 1, 9));
     expect halted.ok;
@@ -358,7 +374,7 @@ test next_pc_reports_explicit_successors_halt_and_missing_target {
 
     let emptyLabels: List<LabelBoundary> = [];
     let missingState: FlowState = FlowState {
-        pc: 2, instructionCount: body.instructions::Length, r0: 0, r1: 0,
+        pc: 2, instructionCount: body.instructions::Length, r0: 0, r1: 0, r2: 0,
         width: 32, labels: emptyLabels,
     };
     let missing: FlowResult = nextPC(missingState, branchIns("4", 13, 0, 1, "99"));

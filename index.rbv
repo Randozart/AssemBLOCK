@@ -120,7 +120,7 @@ import {
     expectedEffectTextFor,
     fixtureAt,
     fixtureCountAt,
-    fixtureInputSummary,
+    fixtureInputSummaryFor,
     inventoryFixture,
     inventoryLayout,
     maxAttempts,
@@ -615,6 +615,7 @@ let pc: Int = 0;
 let executed: Int = 0;
 let value: Int = 0;
 let other: Int = 0;
+let third: Int = 0;
 let source: String = "section .text\nglobal shipment\nshipment:\n    ret";
 let bit7: Int = 0;
 let bit6: Int = 0;
@@ -642,10 +643,13 @@ let supportText: String = "Calculator: 32-bit signed · export ok";
 let register_rows: List<RegisterRow> = [];
 let operandLabel0: String = "r0";
 let operandLabel1: String = "r1";
+let operandLabel2: String = "r2";
 let armReg0: String = "x0";
 let armReg1: String = "x1";
 let rvReg0: String = "a0";
 let rvReg1: String = "a1";
+let armReg2: String = "x2";
+let rvReg2: String = "a2";
 let armReservedText: String = "";
 let rvReservedText: String = "";
 
@@ -963,6 +967,9 @@ let academyBest15: Int = 0;
 let academyBest16: Int = 0;
 let academyBest17: Int = 0;
 let academyBest18: Int = 0;
+let academyBest19: Int = 0;
+let academyBest20: Int = 0;
+let academyBest21: Int = 0;
 let academyMastered1: Bool = false;
 let academyMastered2: Bool = false;
 let academyMastered3: Bool = false;
@@ -981,6 +988,9 @@ let academyMastered15: Bool = false;
 let academyMastered16: Bool = false;
 let academyMastered17: Bool = false;
 let academyMastered18: Bool = false;
+let academyMastered19: Bool = false;
+let academyMastered20: Bool = false;
+let academyMastered21: Bool = false;
 let academyStars0: String = "☆☆☆";
 let academyStars1: String = "☆☆☆";
 let academyStars2: String = "☆☆☆";
@@ -1000,9 +1010,15 @@ let academyStars15: String = "☆☆☆";
 let academyStars16: String = "☆☆☆";
 let academyStars17: String = "☆☆☆";
 let academyStars18: String = "☆☆☆";
+let academyStars19: String = "☆☆☆";
+let academyStars20: String = "☆☆☆";
+let academyStars21: String = "☆☆☆";
 
 let academyR0: String = "0";
 let academyR1: String = "0";
+let academyR2: String = "0";
+let r2Visible: Bool = true;
+let showSubManual: Bool = true;
 // Practice reuses the MOV workspace without adding scored assignments or save keys.
 let practiceStep: Int = 0;
 let practicePassed: Bool = false;
@@ -1766,10 +1782,13 @@ defn makeRegisterRow(logical: Int, currentValue: Int, lastWrite: Int, showArm: B
     };
 };
 
-defn buildRegisterRows(v0: Int, v1: Int, lastWrite: Int, showArm: Bool, showRv: Bool) -> List<RegisterRow> {
+defn buildRegisterRows(
+    v0: Int, v1: Int, v2: Int, lastWrite: Int, showArm: Bool, showRv: Bool
+) -> List<RegisterRow> {
     let rows: List<RegisterRow> = [];
     rows <- makeRegisterRow(0, v0, lastWrite, showArm, showRv);
     rows <- makeRegisterRow(1, v1, lastWrite, showArm, showRv);
+    rows <- makeRegisterRow(2, v2, lastWrite, showArm, showRv);
     term rows;
 };
 
@@ -2164,13 +2183,18 @@ txn sync_view(fullDocument: Int) [true][count >= 0] {
     visible_rows = buildEditorRows(
         documents[0], win, selectedId, slot, pc, armVisible, rvVisible, breakpoints
     );
-    register_rows = buildRegisterRows(value, other, lastWrite, armVisible, rvVisible);
+    register_rows = buildRegisterRows(value, other, third, lastWrite, armVisible, rvVisible);
     operandLabel0 = profileOperandLabel(0, armVisible, rvVisible);
     operandLabel1 = profileOperandLabel(1, armVisible, rvVisible);
+    operandLabel2 = profileOperandLabel(2, armVisible, rvVisible);
     armReg0 = registerCanonical(1, 0);
     armReg1 = registerCanonical(1, 1);
     rvReg0 = registerCanonical(2, 0);
     rvReg1 = registerCanonical(2, 1);
+    armReg2 = registerCanonical(1, 2);
+    rvReg2 = registerCanonical(2, 2);
+    r2Visible = mode == 1 || academyIndex >= 20;
+    showSubManual = academyIndex < 11 || academyIndex >= 19;
     when armReservedText == "" { armReservedText = reservedSummary(1); };
     when rvReservedText == "" { rvReservedText = reservedSummary(2); };
     rowOffset = to_string(win.topOffset) + "px";
@@ -3530,6 +3554,10 @@ txn refresh_calculator [true][width >= 0] {
         0 => unsignedText(other, calculatorWidth),
         _ => to_string(other),
     };
+    academyR2 = match fixture.signedness {
+        0 => unsignedText(third, calculatorWidth),
+        _ => to_string(third),
+    };
     exportAllowed = exportableWidth(calculatorWidth, fixture.signedness);
     supportText = widthSupportSummary(calculatorWidth, fixture.signedness);
     when exportAllowed {
@@ -3566,6 +3594,7 @@ txn reset_execution [true][pc >= 0] {
     executed = 0;
     value = 0;
     other = 0;
+    third = 0;
     lastWrite = 0 - 1;
     finished = false;
     stepTrace = "";
@@ -6096,6 +6125,9 @@ txn sync_stage_map [true][count >= 0] {
     academyStars16 = starText(academyBest16);
     academyStars17 = starText(academyBest17);
     academyStars18 = starText(academyBest18);
+    academyStars19 = starText(academyBest19);
+    academyStars20 = starText(academyBest20);
+    academyStars21 = starText(academyBest21);
     academyMastered0 = academyMasteryEarned(academyBest0);
     academyMastered1 = academyMasteryEarned(academyBest1);
     academyMastered2 = academyMasteryEarned(academyBest2);
@@ -6115,6 +6147,9 @@ txn sync_stage_map [true][count >= 0] {
     academyMastered16 = academyMasteryEarned(academyBest16);
     academyMastered17 = academyMasteryEarned(academyBest17);
     academyMastered18 = academyMasteryEarned(academyBest18);
+    academyMastered19 = academyMasteryEarned(academyBest19);
+    academyMastered20 = academyMasteryEarned(academyBest20);
+    academyMastered21 = academyMasteryEarned(academyBest21);
     let mastered: Int = 0;
     when academyMastered0 { mastered += 1; };
     when academyMastered1 { mastered += 1; };
@@ -6135,6 +6170,9 @@ txn sync_stage_map [true][count >= 0] {
     when academyMastered16 { mastered += 1; };
     when academyMastered17 { mastered += 1; };
     when academyMastered18 { mastered += 1; };
+    when academyMastered19 { mastered += 1; };
+    when academyMastered20 { mastered += 1; };
+    when academyMastered21 { mastered += 1; };
     academyMapSummary = to_string(mastered) + " of " + to_string(assignmentCount())
         + " lessons mastered · all chapters open";
     term;
@@ -6193,6 +6231,9 @@ txn sync_attempt_view [true][count >= 0] {
     when academyIndex == 16 { academyBest16 = stats.bestStars; };
     when academyIndex == 17 { academyBest17 = stats.bestStars; };
     when academyIndex == 18 { academyBest18 = stats.bestStars; };
+    when academyIndex == 19 { academyBest19 = stats.bestStars; };
+    when academyIndex == 20 { academyBest20 = stats.bestStars; };
+    when academyIndex == 21 { academyBest21 = stats.bestStars; };
     let rows: List<AcademyAttemptRow> = buildAcademyAttemptRows(
         current.id, current.version, stats.bestSlot
     );
@@ -6238,7 +6279,7 @@ txn sync_academy_stage [true][count >= 0] {
         );
         academy_fixture_rows = fixtures;
         let active: AcademyFixture = fixtureAt(current.id, current.version, academyFixtureIndex);
-        academyFixtureInput = fixtureInputSummary(active);
+        academyFixtureInput = fixtureInputSummaryFor(current.id, active);
         academyFixtureExpected = "Expected: " + expectedEffectTextFor(current.id, active);
     };
     when !academyHasFixtures {
@@ -6295,6 +6336,12 @@ txn sync_academy_progress [true][count >= 0] {
         "double", openingDoubleVersion
     );
     academyBest18 = openingDoubleStats.bestStars;
+    let changeStats: AttemptStats = attemptStats("gate.change", version);
+    academyBest19 = changeStats.bestStars;
+    let backupStats: AttemptStats = attemptStats("start-r2-backup", version);
+    academyBest20 = backupStats.bestStars;
+    let swapStats: AttemptStats = attemptStats("start-swap", version);
+    academyBest21 = swapStats.bestStars;
     sync_stage_map();
     let preferred: String = local_get(academySelectedKey(), "");
     let chosen: Int = assignmentIndexBySelection(preferred);
@@ -6369,7 +6416,7 @@ txn select_academy_fixture(n: Int) [true][count >= 0] {
         );
         academy_fixture_rows = rows;
         let active: AcademyFixture = fixtureAt(current.id, current.version, academyFixtureIndex);
-        academyFixtureInput = fixtureInputSummary(active);
+        academyFixtureInput = fixtureInputSummaryFor(current.id, active);
         academyFixtureExpected = "Expected: " + expectedEffectTextFor(current.id, active);
         advance(0);
     };
@@ -6397,16 +6444,21 @@ txn check_academy [true][count >= 0] {
 
 txn check_program_academy [true][count >= 0] {
     // Edits refresh criteria. Only Run or a return from Developer awards credit.
+    let current: AcademyAssignment = assignmentAt(academyIndex);
     runSummary = academyFailure;
     when academyCurrentStars > 0 {
         runSummary = "All " + to_string(academyFixtureCount) + " inputs passed.";
-        when !academyCriterion1Met { runSummary = "Correct result, but r1 changed. Keep its starting value."; };
+        when !academyCriterion1Met && current.id == "start-swap" {
+            runSummary = "Swap correct. For another star, retain one original value in r2.";
+        };
+        when !academyCriterion1Met && current.id != "start-swap" {
+            runSummary = "Correct result, but r1 changed. Keep its starting value.";
+        };
         when academyCriterion1Met && !academyCriterion2Met {
             runSummary = "Correct result. For the last star, try fewer instructions.";
         };
     };
     checkOutcome = match academyCurrentStars { 0 => 1, _ => 2 };
-    let current: AcademyAssignment = assignmentAt(academyIndex);
     let key: AcademyJobKey = academyJobKey(current.id, current.version);
     let projectText: String = currentProjectText();
     let saved: AcademyAutosaveResult = academyLocalSaveAttempt(key, projectText);
@@ -7787,6 +7839,7 @@ txn publish_exec_state(state: ExecState) [true][pc >= 0] {
     executed = state.unitSteps;
     value = state.r0;
     other = state.r1;
+    third = state.r2;
     lastWrite = state.lastWrite;
     finished = state.halted;
     carryLabel = flagText(state.carryDefined, state.carry);
@@ -8049,13 +8102,16 @@ defn stepTraceForEvent(document: Document, event: DebugEvent) -> String {
     let changed: String = match event.lastWrite {
         0 => "wrote r0",
         1 => "wrote r1",
+        2 => "wrote r2",
         _ => "no register write",
     };
     term "Step " + to_string(event.cursor) + " · " + current
         + " · read r0=" + to_string(event.r0Before)
         + ", r1=" + to_string(event.r1Before)
+        + ", r2=" + to_string(event.r2Before)
         + " → after r0=" + to_string(event.r0)
-        + ", r1=" + to_string(event.r1) + " · " + changed;
+        + ", r1=" + to_string(event.r1)
+        + ", r2=" + to_string(event.r2) + " · " + changed;
 };
 
 defn stepNextForEvent(document: Document, event: DebugEvent, halted: Bool) -> String {
@@ -8278,7 +8334,9 @@ hold true { reside; };
 <p b-show="academyIndex >= 11"><code>MOV</code> copies a register with a second source choice: <code>mov r1, r0</code> makes r1 equal r0 and leaves r0 unchanged.</p>
 <p class="addChoice" b-show="academyIndex < 11"><code>ADD r1, r1, r0</code> reads A and B before writing their sum. With 3 in r1 and 8 in r0, r1 becomes 11.</p>
 <p b-show="academyIndex >= 15"><code>ADD r0, r0, r1</code> reads both registers before writing their sum. To double a value, use <code>ADD r0, r0, r0</code>.</p>
-<p class="subChoice" b-show="academyIndex < 11"><code>SUB r1, r0, r1</code> subtracts B from A. With 8 in r0 and 3 in r1, r1 becomes 5.</p>
+<p class="subChoice" b-show="showSubManual"><code>SUB r0, r0, r1</code> subtracts B from A in that order. With 8 in r0 and 3 in r1, r0 becomes 5. <code>SUB r0, r1, r0</code> would produce a different result, so the operand order matters.</p>
+<p b-show="academyIndex >= 20"><code>r2</code> is a third scratch register. Copy a value into r2 before overwriting its source, then restore it after the other destination is ready.</p>
+<p b-show="academyIndex >= 21">To swap r0 and r1, save one in r2: <code>mov r2, r0</code>, <code>mov r0, r1</code>, <code>mov r1, r2</code>. The starting values cross registers without being lost.</p>
 <p b-show="academyIndex == 2">Eight bits hold 0 to 255 unsigned or −128 to 127 signed. The bits 11111110 mean 254 unsigned or −2 signed.</p>
 <p b-show="academyIndex == 2">Carry signals an extra unsigned bit on addition or a borrow on subtraction. Overflow signals that a signed result fell outside the signed range.</p>
 <div b-show="academyIndex == 3" class="flowManual">
@@ -8318,6 +8376,9 @@ hold true { reside; };
 <div class="academyMapCell"><button id="stage16" type="button" b-on:click="choose_assignment(16)" b-class="{ 'chosen': academyIndex == 16, 'mastered': academyMastered16 }"><span class="stageNo">17</span><span class="stageCopy"><b>Reset counter</b><small b-text="academyStars16"></small></span><span class="stageMastery" b-show="academyMastered16">✓</span></button><button id="challenge16" type="button" class="challengeBtn" b-on:click="start_challenge(16)">Challenge</button></div>
 <div class="academyMapCell"><button id="stage17" type="button" b-on:click="choose_assignment(17)" b-class="{ 'chosen': academyIndex == 17, 'mastered': academyMastered17 }"><span class="stageNo">18</span><span class="stageCopy"><b>Join queues</b><small b-text="academyStars17"></small></span><span class="stageMastery" b-show="academyMastered17">✓</span></button><button id="challenge17" type="button" class="challengeBtn" b-on:click="start_challenge(17)">Challenge</button></div>
 <div class="academyMapCell"><button id="stage18" type="button" b-on:click="choose_assignment(18)" b-class="{ 'chosen': academyIndex == 18, 'mastered': academyMastered18 }"><span class="stageNo">19</span><span class="stageCopy"><b>Double price</b><small b-text="academyStars18"></small></span><span class="stageMastery" b-show="academyMastered18">✓</span></button><button id="challenge18" type="button" class="challengeBtn" b-on:click="start_challenge(18)">Challenge</button></div>
+<div class="academyMapCell"><button id="stage19" type="button" b-on:click="choose_assignment(19)" b-class="{ 'chosen': academyIndex == 19, 'mastered': academyMastered19 }"><span class="stageNo">20</span><span class="stageCopy"><b>Give change</b><small b-text="academyStars19"></small></span><span class="stageMastery" b-show="academyMastered19">✓</span></button><button id="challenge19" type="button" class="challengeBtn" b-on:click="start_challenge(19)">Challenge</button></div>
+<div class="academyMapCell"><button id="stage20" type="button" b-on:click="choose_assignment(20)" b-class="{ 'chosen': academyIndex == 20, 'mastered': academyMastered20 }"><span class="stageNo">21</span><span class="stageCopy"><b>Back up in r2</b><small b-text="academyStars20"></small></span><span class="stageMastery" b-show="academyMastered20">✓</span></button><button id="challenge20" type="button" class="challengeBtn" b-on:click="start_challenge(20)">Challenge</button></div>
+<div class="academyMapCell"><button id="stage21" type="button" b-on:click="choose_assignment(21)" b-class="{ 'chosen': academyIndex == 21, 'mastered': academyMastered21 }"><span class="stageNo">22</span><span class="stageCopy"><b>Swap registers</b><small b-text="academyStars21"></small></span><span class="stageMastery" b-show="academyMastered21">✓</span></button><button id="challenge21" type="button" class="challengeBtn" b-on:click="start_challenge(21)">Challenge</button></div>
 </nav>
 </details>
 <button id="returnBookmarkInline" type="button" b-show="mode == 0 && academyBookmarkReady" b-on:click="return_to_bookmark">Return to bookmark</button>
@@ -8335,9 +8396,9 @@ hold true { reside; };
 </div>
 <input type="search" id="search" b-show="mode == 1" placeholder="Search · try double" aria-label="Filter instructions" b-bind:value="query" />
 <div class="operands">
-<label>Write <select id="dst" b-bind:value="destination"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option></select></label>
-<label class="readOperand">Read A <select id="lhs" b-bind:value="left"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option></select></label>
-<label class="readOperand">Read B <select id="rhs" b-bind:value="right"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option></select></label>
+<label>Write <select id="dst" b-bind:value="destination"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option><option value="2" b-show="r2Visible" b-text="operandLabel2"></option></select></label>
+<label class="readOperand">Read A <select id="lhs" b-bind:value="left"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option><option value="2" b-show="r2Visible" b-text="operandLabel2"></option></select></label>
+<label class="readOperand">Read B <select id="rhs" b-bind:value="right"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option><option value="2" b-show="r2Visible" b-text="operandLabel2"></option></select></label>
 <label><span b-show="mode == 1">Literal</span><span b-show="mode == 0">Number</span> <input type="text" inputmode="numeric" value="0" maxlength="6" id="imm" b-attr="value: literalDefault" b-bind:value="literal" /></label>
 
 </div>
@@ -8503,6 +8564,13 @@ hold true { reside; };
 <output id="liveRegister1" b-show="mode == 1" b-text="other"></output>
 <small class="tileAlias" b-show="mode == 1 && armVisible"><span>AArch64</span> <b b-text="armReg1"></b></small>
 <small class="tileAlias" b-show="mode == 1 && rvVisible"><span>RV64</span> <b b-text="rvReg1"></b></small>
+</div>
+<div class="registerTile" b-show="r2Visible" b-class="{ 'written': lastWrite == 2 }">
+<b>r2</b>
+<output id="academyR2" b-show="mode == 0" b-text="academyR2"></output>
+<output id="liveRegister2" b-show="mode == 1" b-text="third"></output>
+<small class="tileAlias" b-show="mode == 1 && armVisible"><span>AArch64</span> <b b-text="armReg2"></b></small>
+<small class="tileAlias" b-show="mode == 1 && rvVisible"><span>RV64</span> <b b-text="rvReg2"></b></small>
 </div>
 </div>
 <details class="registerExtras" b-show="showRegisterExtras">
@@ -8800,6 +8868,9 @@ hold true { reside; };
 <a href="#assignmentTitle" id="nextReset" b-class="{ 'tutorialTarget': tutorialNextTarget == 15 }" b-show="academyIndex == 15 && academyMastered15" b-on:click="choose_assignment(16)">Next · Reset counter</a>
 <a href="#assignmentTitle" id="nextQueues" b-class="{ 'tutorialTarget': tutorialNextTarget == 16 }" b-show="academyIndex == 16 && academyMastered16" b-on:click="choose_assignment(17)">Next · Join queues</a>
 <a href="#assignmentTitle" id="nextDoublePrice" b-class="{ 'tutorialTarget': tutorialNextTarget == 17 }" b-show="academyIndex == 17 && academyMastered17" b-on:click="choose_assignment(18)">Next · Double price</a>
+<a href="#assignmentTitle" id="nextChange" b-class="{ 'tutorialTarget': tutorialNextTarget == 18 }" b-show="academyIndex == 18 && academyMastered18" b-on:click="choose_assignment(19)">Next · Give change</a>
+<a href="#assignmentTitle" id="nextBackup" b-class="{ 'tutorialTarget': tutorialNextTarget == 19 }" b-show="academyIndex == 19 && academyMastered19" b-on:click="choose_assignment(20)">Next · Back up in r2</a>
+<a href="#assignmentTitle" id="nextSwap" b-class="{ 'tutorialTarget': tutorialNextTarget == 20 }" b-show="academyIndex == 20 && academyMastered20" b-on:click="choose_assignment(21)">Next · Swap registers</a>
 <button id="openDeveloper" type="button" b-on:click="open_lab(1)">Open in Developer</button>
 </div>
 <details id="academyAttemptsDisclosure" class="academyDisclosure attempts" b-show="academyHasAttempts">
@@ -8873,6 +8944,7 @@ hold true { reside; };
 </div>
 </section>
 <div class="other"><b>r1</b> <span b-text="other"></span><small>0x<span b-text="otherHex"></span></small></div>
+<div class="other" b-show="r2Visible"><b>r2</b> <span b-text="third"></span><small>scratch</small></div>
 <div class="secondByte" b-show="mode == 1"><code b-text="otherBits"></code><small>Low byte</small></div>
 <div class="status" role="status">Executed <span b-text="pc"></span> / <span b-text="count"></span></div>
 </article>
@@ -9155,9 +9227,9 @@ hold true { reside; };
 </div>
 <p id="blockTip" b-show="showBlockTip" b-text="blockTip"></p>
 <div class="composeFields">
-<label b-show="composeCmd < 60">Write to<select id="composeDst" b-class="{ 'tutorialTarget': tutorialTargetCode == 10 }" b-bind:value="composeDst"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option></select></label>
-<label b-show="composeReadA"><span b-show="composeCmd == 29">From</span><span b-hide="composeCmd == 29">Read A</span><select id="composeA" b-bind:value="composeA"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option></select></label>
-<label b-show="composeReadB">Read B<select id="composeB" b-bind:value="composeB"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option></select></label>
+<label b-show="composeCmd < 60">Write to<select id="composeDst" b-class="{ 'tutorialTarget': tutorialTargetCode == 10 }" b-bind:value="composeDst"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option><option value="2" b-show="r2Visible" b-text="operandLabel2"></option></select></label>
+<label b-show="composeReadA"><span b-show="composeCmd == 29">From</span><span b-hide="composeCmd == 29">Read A</span><select id="composeA" b-bind:value="composeA"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option><option value="2" b-show="r2Visible" b-text="operandLabel2"></option></select></label>
+<label b-show="composeReadB">Read B<select id="composeB" b-bind:value="composeB"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option><option value="2" b-show="r2Visible" b-text="operandLabel2"></option></select></label>
 <form id="draftFields">
 <label b-show="composeCmd == 11">Number<input id="composeNumber" b-class="{ 'tutorialTarget': tutorialTargetCode == 11 }" type="text" inputmode="numeric" b-attr="value: composeNumber" b-bind:value="composeNumber" /></label>
 <label b-show="composeCmd >= 60"><span b-show="composeCmd == 60">Label name</span><span b-show="composeCmd > 60">Target label</span><input id="composeName" b-class="{ 'tutorialTarget': tutorialTargetCode == 12 }" type="text" spellcheck="false" autocapitalize="none" maxlength="32" b-attr="value: composeName" b-bind:value="composeName" /></label>

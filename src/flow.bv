@@ -25,6 +25,7 @@ struct FlowState {
     instructionCount: Int;
     r0: Int;
     r1: Int;
+    r2: Int;
     width: Int;
     labels: List<LabelBoundary>;
 };
@@ -41,6 +42,7 @@ struct FlowCursor {
     instructionCount: Int;
     r0: Int;
     r1: Int;
+    r2: Int;
     width: Int;
 };
 
@@ -232,12 +234,14 @@ defn branchTaken(kind: Int, comparison: CompareResult) -> Bool {
 
 defn registerValue(state: FlowState, logical: Int) -> Int {
     when logical == 0 { term state.r0; };
-    term state.r1;
+    when logical == 1 { term state.r1; };
+    term state.r2;
 };
 
 defn cursorValue(cursor: FlowCursor, logical: Int) -> Int {
     when logical == 0 { term cursor.r0; };
-    term cursor.r1;
+    when logical == 1 { term cursor.r1; };
+    term cursor.r2;
 };
 
 defn nextPCResolved(cursor: FlowCursor, kind: Int, lhs: Int, rhs: Int, target: Int) -> FlowResult {
@@ -296,6 +300,7 @@ defn nextPCFields(state: FlowState, kind: Int, lhs: Int, rhs: Int, targetLabelId
         instructionCount: state.instructionCount,
         r0: state.r0,
         r1: state.r1,
+        r2: state.r2,
         width: state.width,
     };
     term nextPCResolved(cursor, kind, lhs, rhs, target);
@@ -339,8 +344,10 @@ defn validateControlShape(instruction: Instruction) -> List<Diagnostic> {
             errors <- flowError("missing-label-target", "A conditional branch needs a target label.", instruction.id);
         };
         when hasUnexpectedFields(instruction)
-            || instruction.lhs < 0 || instruction.lhs > 4
-            || instruction.rhs < 0 || instruction.rhs > 4 {
+            || instruction.lhs < 0
+            || (instruction.lhs > 2 && (instruction.lhs < 10 || instruction.lhs > 12))
+            || instruction.rhs < 0
+            || (instruction.rhs > 2 && (instruction.rhs < 10 || instruction.rhs > 12)) {
             errors <- flowError(
                 "invalid-branch-shape",
                 "A compare-and-branch needs register A, register B and a target label.",

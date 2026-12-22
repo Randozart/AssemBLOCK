@@ -156,6 +156,7 @@ defn recordWalletEvent(
         pc: pc,
         r0: value,
         r1: 4096,
+        r2: 0,
         space: stored.space,
         stack: before.stack,
     };
@@ -200,6 +201,7 @@ test history_rewinds_sale_and_restores_wallet_ledger_stack_and_uninitialized_byt
         pc: 20,
         r0: 60,
         r1: 4100,
+        r2: 0,
         space: ledgerSale.space,
         stack: soldStack,
     };

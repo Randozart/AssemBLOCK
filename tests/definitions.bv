@@ -18,6 +18,7 @@ import {
     parseDefinitionSignature,
     parameterizeInstructions,
     registerArgument,
+    templateRegisterPlaceholder,
     validateDefinitionModel
 } from "../src/definitions.bv";
 
@@ -143,8 +144,11 @@ test parameterized_mov_add_expands_with_typed_arguments {
     params <- Parameter { name: "x", typeName: "reg" };
     params <- Parameter { name: "n", typeName: "imm16" };
     let template: List<Instruction> = [];
-    template <- movIns("7", 2, 65537);
-    template <- addIns("8", 2, 2, 2);
+    template <- movIns("7", templateRegisterPlaceholder(0), 65537);
+    template <- addIns(
+        "8", templateRegisterPlaceholder(0),
+        templateRegisterPlaceholder(0), templateRegisterPlaceholder(0)
+    );
     let bodies: List<Body> = [];
     bodies <- Body { id: "6", kind: "inline", name: "SetDouble", instructions: template };
     let definitions: List<Definition> = [];
@@ -181,12 +185,15 @@ test nested_definitions_forward_parameters_and_repeat_with_distinct_ids {
     let innerParams: List<Parameter> = [];
     innerParams <- Parameter { name: "v", typeName: "reg" };
     let innerBodyInstructions: List<Instruction> = [];
-    innerBodyInstructions <- addIns("14", 2, 2, 2);
+    innerBodyInstructions <- addIns(
+        "14", templateRegisterPlaceholder(0),
+        templateRegisterPlaceholder(0), templateRegisterPlaceholder(0)
+    );
     let outerParams: List<Parameter> = [];
     outerParams <- Parameter { name: "x", typeName: "reg" };
     outerParams <- Parameter { name: "n", typeName: "imm16" };
     let outerBodyInstructions: List<Instruction> = [];
-    outerBodyInstructions <- movIns("12", 2, 65537);
+    outerBodyInstructions <- movIns("12", templateRegisterPlaceholder(0), 65537);
     let forwarded: List<Int> = [];
     forwarded <- 0 - 1;
     outerBodyInstructions <- callInstructionFor("13", "9", forwarded);
@@ -229,8 +236,11 @@ test repeated_labels_receive_distinct_hygienic_ids_and_names {
     params <- Parameter { name: "v", typeName: "reg" };
     let bodyInstructions: List<Instruction> = [];
     bodyInstructions <- labelIns("12", "loop");
-    bodyInstructions <- addIns("13", 2, 2, 2);
-    bodyInstructions <- jnzIns("14", 2, 2, "12");
+    bodyInstructions <- addIns(
+        "13", templateRegisterPlaceholder(0),
+        templateRegisterPlaceholder(0), templateRegisterPlaceholder(0)
+    );
+    bodyInstructions <- jnzIns("14", templateRegisterPlaceholder(0), templateRegisterPlaceholder(0), "12");
     let bodies: List<Body> = [];
     bodies <- Body { id: "11", kind: "inline", name: "LoopDouble", instructions: bodyInstructions };
     let definitions: List<Definition> = [];
@@ -267,7 +277,10 @@ test wrong_argument_types_and_recursive_cycles_are_rejected {
     let immParam: List<Parameter> = [];
     immParam <- Parameter { name: "n", typeName: "imm16" };
     let bodyInstructions: List<Instruction> = [];
-    bodyInstructions <- addIns("7", 2, 2, 2);
+    bodyInstructions <- addIns(
+        "7", templateRegisterPlaceholder(0),
+        templateRegisterPlaceholder(0), templateRegisterPlaceholder(0)
+    );
     let bodies: List<Body> = [];
     bodies <- Body { id: "6", kind: "inline", name: "Double", instructions: bodyInstructions };
     let definitions: List<Definition> = [];
@@ -314,9 +327,9 @@ test extraction_parameterization_maps_distinct_operands_in_order {
     expect body.arguments::Length == 2;
     expect body.arguments[0] == registerArgument(0);
     expect body.arguments[1] == 6;
-    expect body.instructions[0].dst == 2;
+    expect body.instructions[0].dst == templateRegisterPlaceholder(0);
     expect body.instructions[0].literal == 65537;
-    expect body.instructions[1].dst == 2;
-    expect body.instructions[1].lhs == 2;
-    expect body.instructions[1].rhs == 2;
+    expect body.instructions[1].dst == templateRegisterPlaceholder(0);
+    expect body.instructions[1].lhs == templateRegisterPlaceholder(0);
+    expect body.instructions[1].rhs == templateRegisterPlaceholder(0);
 };

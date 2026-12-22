@@ -1526,3 +1526,13 @@ Checks — `tests/academy.bv` 22/22 (including all 279 counter pairs and starter
 Evidence — logs outside the checkout (`/tmp/academy-start2.log`, `/tmp/grade-start2.log`, `/tmp/guide-start2.log`, `/tmp/store-start2b.log`, `/tmp/smoke-start2.log`); portrait browser flow at 390 px.
 Blockers — none.
 Next — START-003.
+
+## START-003 · done · 2026-12-22T15:39:09+01:00 · codex
+
+Baseline and plan — `cbe24b3`; plan [start-003-subtraction-scratch-swap](../plans/2026-12-22-132410-start-003-subtraction-scratch-swap.md).
+Scope — Append opening jobs 19–21: `gate.change@1` (ordered subtraction with exact, surplus and free-ticket cases), `start-r2-backup@1` (copy before overwrite into tracked r2) and `start-swap@1` (equal and unequal swaps through r2). Move definition/ABI template register placeholders to the explicit 10–12 sentinel range, then carry logical r2 through profiles, validation, execution, flow, debug/history, project serialization, emission, target lowering (`x2`/`a2`), picker, live register tiles, trace, guide, map progress, field manual and Academy grading. Legacy r0/r1 behavior and the two-lane ABI contract remain intact.
+Checks — `tests/academy.bv` 24/24, `tests/academy-grade.bv` 10/10, `tests/academy-guide.bv` 6/6, `tests/academy-store.bv` 5/5 (22 routes and 176 legacy migrations), `tests/project.bv` 16/16 (three-register save/reload and identical portable/AArch64/RV64 emission), `tests/execution.bv` 10/10, `tests/instructions.bv` 8/8, `tests/profiles.bv` 8/8, `tests/definitions.bv` 6/6, `tests/abi.bv` 11/11, `tests/emit.bv` 6/6, `tests/flow.bv` 11/11, `tests/debug.bv` 6/6, `tests/memory/address-pointer.bv` 8/8, `make build`, full Chromium + AArch64/RV64 smoke (including ordered subtraction, r2 trace, swap fixtures and three-register save/reload; 38 QEMU target runs), `make format-check`, queue check and `git diff --check` pass.
+Compiler-boundary note — A direct inline array literal returned from `startSwapFixtures` after adding r2 fixtures triggered Briev's invalid-array-dimension diagnostic; it was rewritten as a typed list built with append operations, with no behavior change. This is a compiler workaround, not a weaker test.
+Evidence — focused command outputs and final bundled build `build/index.html`; no remote deployment.
+Blockers — none.
+Next — START-004.

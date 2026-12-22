@@ -12,7 +12,9 @@ import {
     callArgumentAt,
     findBodyById,
     findDefinitionById,
-    registerArgument
+    isTemplateRegisterPlaceholder,
+    registerArgument,
+    templateRegisterIndex
 } from "./definitions.bv";
 import {
     RegisterSpec,
@@ -79,18 +81,18 @@ defn abiAddUnique(items: List<String>, value: String) -> List<String> {
 };
 
 defn abiAddLaneUnique(items: List<Int>, lane: Int) -> List<Int> {
-    when lane < 0 || lane > 1 || abiIntListContains(items, lane) { term items; };
+    when lane < 0 || lane > 2 || abiIntListContains(items, lane) { term items; };
     let result: List<Int> = [];
     foreach item in items { result <- item; };
     result <- lane;
     term result;
 };
 
-// The template stores parameter references in register slots 2..4. A callable
+// The template stores parameter references in sentinel slots 10..12. A callable
 // routine maps them to the profile's ABI argument lanes rather than copying
 // the caller's concrete register alias into the body.
 defn abiTemplateRegister(value: Int) -> Int {
-    when value >= 2 && value <= 4 { term value - 2; };
+    when isTemplateRegisterPlaceholder(value) { term templateRegisterIndex(value); };
     term value;
 };
 
@@ -130,23 +132,26 @@ defn abiRemapTemplateCall(instruction: Instruction) -> Instruction {
 };
 
 defn abiSourceLane(value: Int) -> Int {
-    when value >= 65536 && value <= 65537 { term value - 65536; };
+    when value >= 65536 && value <= 65538 { term value - 65536; };
     when value < 0 { term 0 - value - 1; };
     term 0 - 1;
 };
 
 // Return the caller's next scalar lane values without letting the first lane
 // assignment destroy a value still needed by the second assignment.
-defn abiStageArguments(r0: Int, r1: Int, args: List<Int>) -> (Int, Int) {
+defn abiStageArguments(r0: Int, r1: Int, r2: Int, args: List<Int>) -> (Int, Int, Int) {
     let nextR0: Int = r0;
     let nextR1: Int = r1;
+    let nextR2: Int = r2;
     let originalR0: Int = r0;
     let originalR1: Int = r1;
+    let originalR2: Int = r2;
     when args::Length > 0 {
         let raw: Int = args[0];
         let lane: Int = abiSourceLane(raw);
         when lane == 0 { nextR0 = originalR0; };
         when lane == 1 { nextR0 = originalR1; };
+        when lane == 2 { nextR0 = originalR2; };
         when lane < 0 && raw >= 0 && raw <= 65535 { nextR0 = raw; };
     };
     when args::Length > 1 {
@@ -154,9 +159,10 @@ defn abiStageArguments(r0: Int, r1: Int, args: List<Int>) -> (Int, Int) {
         let lane: Int = abiSourceLane(raw);
         when lane == 0 { nextR1 = originalR0; };
         when lane == 1 { nextR1 = originalR1; };
+        when lane == 2 { nextR1 = originalR2; };
         when lane < 0 && raw >= 0 && raw <= 65535 { nextR1 = raw; };
     };
-    term (nextR0, nextR1);
+    term (nextR0, nextR1, nextR2);
 };
 
 defn abiDestinationLane(instruction: Instruction) -> Int {
@@ -224,7 +230,7 @@ defn abiSignatureWork(
 };
 
 defn abiSourceLaneInName(name: String, profile: Int) -> Int {
-    foreach lane in 0..2 {
+    foreach lane in 0..3 {
         let spec: RegisterSpec = logicalRegisterSpec(profile, lane);
         when spec.canonical == name { term lane; };
     };

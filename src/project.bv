@@ -28,7 +28,10 @@ import {
     callArgumentAt,
     definitionModelErrors,
     findDefinitionById,
+    isTemplateRegisterPlaceholder,
     maxDefinitionParameters,
+    templateRegisterIndex,
+    templateRegisterPlaceholder,
     validParameterName,
     validParameterType
 } from "./definitions.bv";
@@ -585,7 +588,8 @@ defn decodeArgFields(fields: List<(String, JsonValue)>, path: String, limits: Pr
         };
         when text == "r0" { term Ok(DecodedArg { tag: "reg", regIndex: 0, text: "" }); };
         when text == "r1" { term Ok(DecodedArg { tag: "reg", regIndex: 1, text: "" }); };
-        term Err(oneError("invalid-register", "Register operand must be r0 or r1.", path + ".reg"));
+        when text == "r2" { term Ok(DecodedArg { tag: "reg", regIndex: 2, text: "" }); };
+        term Err(oneError("invalid-register", "Register operand must be r0, r1 or r2.", path + ".reg"));
     };
     when key == "imm" {
         let text: String = match expectString(value, path + ".imm") {
@@ -709,10 +713,10 @@ defn argAsRegisterOperand(arg: DecodedArg, path: String) -> Result<Int, List<Dia
     when arg.tag == "reg" { term Ok(arg.regIndex); };
     when arg.tag == "param" {
         let index: Int = to_int(arg.text);
-        when index < 0 || index > 3 {
-            term Err(oneError("invalid-parameter-reference", "Parameter placeholders support indices 0 to 3.", path));
+        when index < 0 || index >= maxDefinitionParameters() {
+            term Err(oneError("invalid-parameter-reference", "Parameter placeholders support indices 0 to 2.", path));
         };
-        term Ok(2 + index);
+        term Ok(templateRegisterPlaceholder(index));
     };
     term Err(oneError("expected-register", "Expected a register or reg parameter placeholder.", path));
 };
@@ -1821,7 +1825,7 @@ defn checkHeader(project: Project, limits: ProjectLimits) -> Diagnostic {
 };
 
 defn validRegisterField(value: Int) -> Bool {
-    term value >= 0 && value <= 4;
+    term (value >= 0 && value <= 2) || isTemplateRegisterPlaceholder(value);
 };
 
 defn validLiteralField(value: Int) -> Bool {
@@ -1829,7 +1833,7 @@ defn validLiteralField(value: Int) -> Bool {
 };
 
 defn validCallArgumentField(value: Int) -> Bool {
-    term value >= 0 - 3 && value <= 65537;
+    term value >= 0 - 3 && value <= 65538;
 };
 
 defn checkInstructionShape(instruction: Instruction, path: String, limits: ProjectLimits) -> Diagnostic {
@@ -1841,7 +1845,7 @@ defn checkInstructionShape(instruction: Instruction, path: String, limits: Proje
     };
     when instruction.kind == 1 {
         when !validRegisterField(instruction.dst) {
-            term projectDiagnostic("invalid-register", "MOV destination must be r0, r1 or a reg parameter placeholder.", path + ".args[0]");
+            term projectDiagnostic("invalid-register", "MOV destination must be r0, r1, r2 or a reg parameter placeholder.", path + ".args[0]");
         };
         when !validLiteralField(instruction.literal) {
             term projectDiagnostic("literal-range", "MOV literal must be between 0 and 65535.", path + ".args[1].imm");
@@ -1855,7 +1859,7 @@ defn checkInstructionShape(instruction: Instruction, path: String, limits: Proje
     when instruction.kind >= 2 && instruction.kind <= 6 {
         when !validRegisterField(instruction.dst) || !validRegisterField(instruction.lhs)
             || !validRegisterField(instruction.rhs) {
-            term projectDiagnostic("invalid-register", "Binary operation registers must be r0, r1 or reg placeholders.", path + ".args");
+            term projectDiagnostic("invalid-register", "Binary operation registers must be r0, r1, r2 or reg placeholders.", path + ".args");
         };
         when instruction.literal != 0 || instruction.overrideMask != 0 || instruction.symbol::Length > 0 {
             term projectDiagnostic("invalid-instruction-shape", "Binary operation has unused fields set.", path);
@@ -1864,7 +1868,7 @@ defn checkInstructionShape(instruction: Instruction, path: String, limits: Proje
     };
     when instruction.kind == 7 {
         when !validRegisterField(instruction.dst) || !validRegisterField(instruction.lhs) {
-            term projectDiagnostic("invalid-register", "SEXTH must use r0, r1 or reg placeholders.", path + ".args");
+            term projectDiagnostic("invalid-register", "SEXTH must use r0, r1, r2 or reg placeholders.", path + ".args");
         };
         when instruction.rhs != 0 || instruction.literal != 0
             || instruction.overrideMask != 0 || instruction.symbol::Length > 0 {
@@ -1875,7 +1879,7 @@ defn checkInstructionShape(instruction: Instruction, path: String, limits: Proje
     when instruction.kind == 8 {
         when !validRegisterField(instruction.dst) || !validRegisterField(instruction.lhs)
             || !validRegisterField(instruction.rhs) {
-            term projectDiagnostic("invalid-register", "Target-shift ADD must use r0, r1 or reg placeholders.", path + ".args");
+            term projectDiagnostic("invalid-register", "Target-shift ADD must use r0, r1, r2 or reg placeholders.", path + ".args");
         };
         when instruction.lhs != instruction.rhs {
             term projectDiagnostic("invalid-override-inputs", "Target shift overrides require matching ADD inputs.", path + ".args");
@@ -1890,7 +1894,7 @@ defn checkInstructionShape(instruction: Instruction, path: String, limits: Proje
     };
     when instruction.kind == 9 {
         when !validRegisterField(instruction.dst) || !validRegisterField(instruction.lhs) {
-            term projectDiagnostic("invalid-register", "Register MOV must use r0, r1 or reg placeholders.", path + ".args");
+            term projectDiagnostic("invalid-register", "Register MOV must use r0, r1, r2 or reg placeholders.", path + ".args");
         };
         when instruction.rhs != 0 || instruction.literal != 0
             || instruction.overrideMask != 0 || instruction.symbol::Length > 0 {
@@ -2446,10 +2450,10 @@ defn spaces(count: Int) -> String {
 };
 
 defn regArgText(index: Int) -> String {
-    when index >= 2 {
-        term "{\"param\":" + quoteJson(to_string(index - 2)) + "}";
+    when isTemplateRegisterPlaceholder(index) {
+        term "{\"param\":" + quoteJson(to_string(templateRegisterIndex(index))) + "}";
     };
-    let name: String = match index { 0 => "r0", _ => "r1", };
+    let name: String = match index { 0 => "r0", 1 => "r1", _ => "r2", };
     term "{\"reg\":\"" + name + "\"}";
 };
 
@@ -2465,7 +2469,7 @@ defn callArgText(value: Int) -> String {
         term "{\"param\":" + quoteJson(to_string(0 - value - 1)) + "}";
     };
     when value >= 65536 {
-        let name: String = match value - 65536 { 0 => "r0", _ => "r1", };
+        let name: String = match value - 65536 { 0 => "r0", 1 => "r1", _ => "r2", };
         term "{\"reg\":\"" + name + "\"}";
     };
     term "{\"imm\":" + quoteJson(to_string(value)) + "}";

@@ -61,7 +61,7 @@ omitted when empty, so legacy fixtures remain byte-identical.
   argument operands (`{"reg":"r0"}`, `{"imm":"6"}` or a forwarded
   `{"param":"0"}`).
 
-Each operand object has exactly one tagged payload: `{"reg":"r0"|"r1"}`, `{"imm":"<canonical-non-negative-decimal>"}` or `{"def":"<positive-id>"}`. `overrides` is required and is `{}` except for ADD-double alternatives. `authored` is an optional instruction string, omitted when empty; it preserves the symbolic cargo sample's source text.
+Each operand object has exactly one tagged payload: `{"reg":"r0"|"r1"|"r2"}`, `{"imm":"<canonical-non-negative-decimal>"}` or `{"def":"<positive-id>"}`. `overrides` is required and is `{}` except for ADD-double alternatives. `authored` is an optional instruction string, omitted when empty; it preserves the symbolic cargo sample's source text.
 
 ### Target overrides
 

@@ -41,6 +41,13 @@ defn addIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
     };
 };
 
+defn subIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: 3, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
 defn labelIns(id: String, name: String) -> Instruction {
     term Instruction {
         id: id, kind: 11, dst: 0, lhs: 0, rhs: 0, literal: 0,
@@ -271,4 +278,69 @@ test opening_double_version_uses_the_same_contract_without_crossing_keys {
     expect opening.assignmentVersion == 2;
     expect legacy.fixtureTotal == 5;
     expect opening.fixtureTotal == 5;
+};
+
+defn swapDocument() -> Document {
+    let instructions: List<Instruction> = [];
+    instructions <- movRegIns("2", 2, 0);
+    instructions <- movRegIns("3", 0, 1);
+    instructions <- movRegIns("4", 1, 2);
+    term programAt(instructions, 0);
+};
+
+test subtraction_scratch_and_swap_report_named_register_failures {
+    let changeGrade: AcademyGrade = academyGradeAttempt(
+        currentJobKey("gate.change"), academyFixtureVersion(),
+        one(subIns("2", 0, 0, 1))
+    );
+    expect changeGrade.supported && changeGrade.valid;
+    expect changeGrade.stars == 3;
+    expect changeGrade.cases[0].passed;
+    expect changeGrade.cases[0].r2Before == 0;
+
+    let reversed: AcademyGrade = academyGradeAttempt(
+        currentJobKey("gate.change"), academyFixtureVersion(),
+        one(subIns("2", 0, 1, 0))
+    );
+    expect reversed.stars == 0;
+    expect reversed.firstFailureCode == "output-mismatch";
+
+    let backupGrade: AcademyGrade = academyGradeAttempt(
+        currentJobKey("start-r2-backup"), academyFixtureVersion(),
+        two(movRegIns("2", 2, 0), movIns("3", 0, 9))
+    );
+    expect backupGrade.supported && backupGrade.valid;
+    expect backupGrade.stars == 3;
+    expect backupGrade.cases[0].r2After == 0;
+    expect backupGrade.cases[1].expectedR2 == 7;
+
+    let lostBackup: AcademyGrade = academyGradeAttempt(
+        currentJobKey("start-r2-backup"), academyFixtureVersion(),
+        two(movIns("2", 0, 9), movRegIns("3", 2, 0))
+    );
+    expect lostBackup.stars == 0;
+    expect lostBackup.firstFailureCase == "back up zero";
+    expect lostBackup.firstFailureCode == "r2-mismatch";
+
+    let swapGrade: AcademyGrade = academyGradeAttempt(
+        currentJobKey("start-swap"), academyFixtureVersion(),
+        swapDocument()
+    );
+    expect swapGrade.supported && swapGrade.valid;
+    expect swapGrade.stars == 3;
+    expect swapGrade.cases[0].name == "three and eight";
+    expect swapGrade.cases[0].expectedR0 == 8;
+    expect swapGrade.cases[0].expectedR1 == 3;
+    expect swapGrade.cases[0].r2After == 3;
+    expect swapGrade.cases[0].passed;
+    expect swapGrade.cases[1].name == "equal values";
+    expect swapGrade.cases[1].passed;
+
+    let lostOriginal: AcademyGrade = academyGradeAttempt(
+        currentJobKey("start-swap"), academyFixtureVersion(),
+        two(movRegIns("2", 0, 1), movRegIns("3", 1, 0))
+    );
+    expect lostOriginal.stars == 0;
+    expect lostOriginal.firstFailureCase == "three and eight";
+    expect lostOriginal.firstFailureCode == "receipt-mismatch";
 };

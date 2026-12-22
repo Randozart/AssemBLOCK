@@ -22,7 +22,8 @@ import {
     ExpandedOperation,
     ExpansionResult,
     expandDocument,
-    registerArgument
+    registerArgument,
+    templateRegisterPlaceholder
 } from "../src/definitions.bv";
 import {
     Project,
@@ -44,8 +45,10 @@ import {
     emptyModuleImports,
     makeModuleImport
 } from "../src/modules.bv";
+import { EmitResult, emit } from "../src/emit.bv";
 import {
     Fixture,
+    RunResult,
     prepare,
     run,
     starterLimits
@@ -315,16 +318,18 @@ defn parameterizedDocument() -> Document {
     };
     let doubleBody: List<Instruction> = [];
     doubleBody <- Instruction {
-        id: "8", kind: 2, dst: 2, lhs: 2, rhs: 2, literal: 0,
+        id: "8", kind: 2, dst: templateRegisterPlaceholder(0),
+        lhs: templateRegisterPlaceholder(0), rhs: templateRegisterPlaceholder(0), literal: 0,
         overrideMask: 0, symbol: "", authored: "",
     };
     let setBody: List<Instruction> = [];
     setBody <- Instruction {
-        id: "11", kind: 1, dst: 2, lhs: 0, rhs: 0, literal: 65537,
+        id: "11", kind: 1, dst: templateRegisterPlaceholder(0), lhs: 0, rhs: 0, literal: 65537,
         overrideMask: 0, symbol: "", authored: "",
     };
     setBody <- Instruction {
-        id: "12", kind: 2, dst: 2, lhs: 2, rhs: 2, literal: 0,
+        id: "12", kind: 2, dst: templateRegisterPlaceholder(0),
+        lhs: templateRegisterPlaceholder(0), rhs: templateRegisterPlaceholder(0), literal: 0,
         overrideMask: 0, symbol: "", authored: "",
     };
     let bodies: List<Body> = [];
@@ -718,7 +723,8 @@ defn twoModuleProject() -> Project {
     };
     let mathInstructions: List<Instruction> = [];
     mathInstructions <- Instruction {
-        id: "7", kind: 2, dst: 2, lhs: 2, rhs: 2, literal: 0,
+        id: "7", kind: 2, dst: templateRegisterPlaceholder(0),
+        lhs: templateRegisterPlaceholder(0), rhs: templateRegisterPlaceholder(0), literal: 0,
         overrideMask: 0, symbol: "", authored: "",
     };
     let mainBodies: List<Body> = [];
@@ -782,9 +788,32 @@ defn projectReplaceModule(
 };
 
 defn runProjectDocument(document: Document) -> Int {
-    let fixture: Fixture = Fixture { r0: 0, r1: 0, width: 32, signedness: 1 };
+    let fixture: Fixture = Fixture { r0: 0, r1: 0, r2: 0, width: 32, signedness: 1 };
     let result = run(prepare(document, fixture, starterLimits()), 1, 100);
     term result.session.r0;
+};
+
+defn threeRegisterSwapDocument() -> Document {
+    let instructions: List<Instruction> = [];
+    instructions <- Instruction {
+        id: "2", kind: 9, dst: 2, lhs: 0, rhs: 0, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+    instructions <- Instruction {
+        id: "3", kind: 9, dst: 0, lhs: 1, rhs: 0, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+    instructions <- Instruction {
+        id: "4", kind: 9, dst: 1, lhs: 2, rhs: 0, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "1", kind: "entry", name: "swap", instructions: instructions };
+    let definitions: List<Definition> = [];
+    term Document {
+        revision: 1, nextId: 20, entryBodyId: "1",
+        bodies: bodies, definitions: definitions,
+    };
 };
 
 test multi_module_project_round_trips_resolves_and_executes {
@@ -872,4 +901,42 @@ test multi_module_project_rejects_graph_collisions_and_unsafe_paths {
         base, "5", "main", "src/math.bad", emptyModuleImports()
     );
     expect errorCodeEncoding(encode(duplicateName)) == "duplicate-module-name";
+};
+
+test three_register_solution_round_trips_saves_and_emits_the_same_swap {
+    let document: Document = threeRegisterSwapDocument();
+    let profiles: List<String> = [];
+    profiles <- "aarch64";
+    profiles <- "riscv64";
+    let before: EmitResult = emit(document, profiles);
+    expect before.diagnostics::Length == 0;
+    expect contains(before.source, "    mov r2, r0\n    mov r0, r1\n    mov r1, r2");
+    expect contains(before.profiles[0].source, "    mov x2, x0\n    mov x0, x1\n    mov x1, x2");
+    expect contains(before.profiles[1].source, "    mv a2, a0\n    mv a0, a1\n    mv a1, a2");
+
+    let project: Project = unwrap(documentToProject(
+        document, "19", "main", [], [], []
+    ));
+    let encoded: String = unwrap(encode(project));
+    let decoded: Project = unwrap(decode(encoded, defaultProjectLimits()));
+    let reloaded: Document = unwrap(projectToDocument(decoded));
+    let after: EmitResult = emit(reloaded, profiles);
+    expect after.diagnostics::Length == 0;
+    expect after.source == before.source;
+    expect after.profiles[0].source == before.profiles[0].source;
+    expect after.profiles[1].source == before.profiles[1].source;
+
+    let input: Fixture = Fixture {
+        r0: 3, r1: 8, r2: 42, width: 32, signedness: 1,
+    };
+    let originalRun: RunResult = run(prepare(document, input, starterLimits()), 1, 10);
+    let reloadedRun: RunResult = run(prepare(reloaded, input, starterLimits()), 1, 10);
+    expect originalRun.stop == "halted";
+    expect reloadedRun.stop == "halted";
+    expect originalRun.session.r0 == 8;
+    expect originalRun.session.r1 == 3;
+    expect originalRun.session.r2 == 3;
+    expect reloadedRun.session.r0 == originalRun.session.r0;
+    expect reloadedRun.session.r1 == originalRun.session.r1;
+    expect reloadedRun.session.r2 == originalRun.session.r2;
 };

@@ -129,8 +129,8 @@ defn slotProblem(entrySlot: LegacySlot, callTarget: String, subject: String) -> 
     when kind == 1 {
         let dst: Int = encoded / 10 % 10;
         let literalValue: Int = encoded / 100;
-        when dst != 0 && dst != 1 {
-            term makeDiagnostic("invalid-register", "MOV destination must be r0 or r1.", subject);
+        when dst < 0 || dst > 2 {
+            term makeDiagnostic("invalid-register", "MOV destination must be r0, r1 or r2.", subject);
         };
         when literalValue > 65535 {
             term makeDiagnostic("literal-range", "MOV literal must be between 0 and 65535.", subject);
@@ -142,8 +142,8 @@ defn slotProblem(entrySlot: LegacySlot, callTarget: String, subject: String) -> 
         let lhs: Int = encoded / 100 % 10;
         let rhs: Int = encoded / 1000 % 10;
         let mask: Int = encoded / 10000;
-        when dst > 1 || lhs > 1 || rhs > 1 {
-            term makeDiagnostic("invalid-register", "A target override must use r0 or r1.", subject);
+        when dst > 2 || lhs > 2 || rhs > 2 {
+            term makeDiagnostic("invalid-register", "A target override must use r0, r1 or r2.", subject);
         };
         when mask < 0 || mask > 3 {
             term makeDiagnostic("invalid-override-mask", "Target override bits must fit in two bits.", subject);
@@ -160,8 +160,8 @@ defn slotProblem(entrySlot: LegacySlot, callTarget: String, subject: String) -> 
         when encoded / 10000 != 0 {
             term makeDiagnostic("invalid-encoding", "Only kind 8 operations may carry override bits.", subject);
         };
-        when dst > 1 || lhs > 1 || rhs > 1 {
-            term makeDiagnostic("invalid-register", "Binary operations must use r0 or r1.", subject);
+        when dst > 2 || lhs > 2 || rhs > 2 {
+            term makeDiagnostic("invalid-register", "Binary operations must use r0, r1 or r2.", subject);
         };
         term emptyDiagnostic();
     };
@@ -171,8 +171,8 @@ defn slotProblem(entrySlot: LegacySlot, callTarget: String, subject: String) -> 
         when encoded / 10000 != 0 {
             term makeDiagnostic("invalid-encoding", "Only kind 8 operations may carry override bits.", subject);
         };
-        when dst > 1 || lhs > 1 {
-            term makeDiagnostic("invalid-register", "Unary operations must use r0 or r1.", subject);
+        when dst > 2 || lhs > 2 {
+            term makeDiagnostic("invalid-register", "Unary operations must use r0, r1 or r2.", subject);
         };
         term emptyDiagnostic();
     };

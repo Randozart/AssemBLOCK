@@ -10,6 +10,7 @@ import {
     effects,
     emitEncoded,
     executeEncoded,
+    executeEncodedRegs,
     listingEncoded,
     lookup,
     lookupByKind,
@@ -97,10 +98,11 @@ test validate_rejects_bad_shape_and_profile {
     expect hasError(validate(addSpec, wrongArityArgs), "wrong-arity");
 
     let badDst: OpArgs = OpArgs {
-        dst: 2, lhs: 0, rhs: 0, literal: 0,
+        dst: 3, lhs: 0, rhs: 0, literal: 0,
         overrideMask: 0, supplied: 3, profile: 0,
     };
     expect hasError(validate(addSpec, badDst), "bad-register-class");
+    expect validate(addSpec, binaryArgs(2, 2, 2))::Length == 0;
 
     let unavailableSpec: OpSpec = lookup("add.double.aarch64", 2);
     expect hasError(validate(unavailableSpec, binaryArgs(0, 0, 0)), "unavailable-profile");
@@ -194,6 +196,9 @@ test interpretation_matches_core_001 {
     expect executeEncoded(20008, 6, 0) == 12;
     expect executeEncoded(109, 6, 12) == 12;
     expect executeEncoded(10, 99, 0) == 99;
+    expect executeEncodedRegs(1003, 12, 10, 20) == 2;
+    expect executeEncodedRegs(2002, 5, 6, 7) == 12;
+    expect executeEncodedRegs(1023, 5, 6, 7) == 0 - 1;
 };
 
 test catalogue_search_and_override_keys {

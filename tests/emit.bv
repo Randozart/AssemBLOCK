@@ -19,7 +19,8 @@ import {
 } from "../src/emit.bv";
 import {
     callInstructionFor,
-    registerArgument
+    registerArgument,
+    templateRegisterPlaceholder
 } from "../src/definitions.bv";
 
 defn movIns(id: String, dst: Int, literal: Int) -> Instruction {
@@ -280,8 +281,11 @@ defn parameterizedEmitDocument() -> Document {
     params <- Parameter { name: "x", typeName: "reg" };
     params <- Parameter { name: "n", typeName: "imm16" };
     let template: List<Instruction> = [];
-    template <- movIns("9", 2, 65537);
-    template <- addIns("10", 2, 2, 2);
+    template <- movIns("9", templateRegisterPlaceholder(0), 65537);
+    template <- addIns(
+        "10", templateRegisterPlaceholder(0),
+        templateRegisterPlaceholder(0), templateRegisterPlaceholder(0)
+    );
     let firstArgs: List<Int> = [];
     firstArgs <- registerArgument(0);
     firstArgs <- 6;
@@ -309,9 +313,13 @@ defn hygienicEmitDocument() -> Document {
         id: "12", kind: 11, dst: 0, lhs: 0, rhs: 0, literal: 0,
         overrideMask: 0, symbol: "local", authored: "",
     };
-    template <- addIns("13", 2, 2, 2);
+    template <- addIns(
+        "13", templateRegisterPlaceholder(0),
+        templateRegisterPlaceholder(0), templateRegisterPlaceholder(0)
+    );
     template <- Instruction {
-        id: "14", kind: 14, dst: 0, lhs: 2, rhs: 2, literal: 0,
+        id: "14", kind: 14, dst: 0, lhs: templateRegisterPlaceholder(0),
+        rhs: templateRegisterPlaceholder(0), literal: 0,
         overrideMask: 0, symbol: "12", authored: "",
     };
     let firstArgs: List<Int> = [];

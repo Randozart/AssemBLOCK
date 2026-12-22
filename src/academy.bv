@@ -56,7 +56,7 @@ import { AccessProfile, accessProfile } from "./profiles.bv";
 
 const ACADEMY_VERSION: Int = 1;
 const ACADEMY_FIXTURE_VERSION: Int = 1;
-const ACADEMY_ASSIGNMENT_COUNT: Int = 19;
+const ACADEMY_ASSIGNMENT_COUNT: Int = 22;
 const OPENING_DOUBLE_VERSION: Int = 2;
 const UNLOCK_STARS: Int = 2;
 const MAX_ATTEMPTS: Int = 8;
@@ -121,10 +121,12 @@ struct AcademyFixture {
     name: String;
     r0: Int;
     r1: Int;
+    r2: Int;
     width: Int;
     signedness: Int;
     expectedR0: Int;
     expectedR1: Int;
+    expectedR2: Int;
     checkFlags: Bool;
     expectedCarry: Bool;
     expectedOverflow: Bool;
@@ -191,8 +193,8 @@ defn emptyAssignment() -> AcademyAssignment {
 
 defn emptyFixture() -> AcademyFixture {
     term AcademyFixture {
-        name: "", r0: 0, r1: 0, width: 32, signedness: 1,
-        expectedR0: 0, expectedR1: 0, checkFlags: false,
+        name: "", r0: 0, r1: 0, r2: 0, width: 32, signedness: 1,
+        expectedR0: 0, expectedR1: 0, expectedR2: 0, checkFlags: false,
         expectedCarry: false, expectedOverflow: false,
     };
 };
@@ -436,6 +438,42 @@ defn assignmentAt(index: Int) -> AcademyAssignment {
             compactSteps: 1,
         };
     };
+    when index == 19 {
+        term AcademyAssignment {
+            id: "gate.change", version: ACADEMY_VERSION,
+            title: "Give the change", category: "Opening · Subtraction",
+            prompt: "r0 is the payment and r1 is the ticket price. Put the change r0 - r1 in r0. Keep the price in r1.",
+            hint: "SUB reads its left input first. Order matters: r0 - r1 is not r1 - r0.",
+            criterion0: "r0 is payment minus price on every input",
+            criterion1: "r1 keeps the ticket price",
+            criterion2: "One instruction or fewer",
+            compactSteps: 1,
+        };
+    };
+    when index == 20 {
+        term AcademyAssignment {
+            id: "start-r2-backup", version: ACADEMY_VERSION,
+            title: "Back up a value in r2", category: "Opening · Scratch register",
+            prompt: "Save the old price from r0 in r2, then put 9 in r0. Keep r1 unchanged.",
+            hint: "r2 is a third register. Copy r0 into r2 before replacing r0; otherwise the old price is lost.",
+            criterion0: "r2 holds the old price and r0 is 9 on every input",
+            criterion1: "r1 keeps its incoming value",
+            criterion2: "Two instructions or fewer",
+            compactSteps: 2,
+        };
+    };
+    when index == 21 {
+        term AcademyAssignment {
+            id: "start-swap", version: ACADEMY_VERSION,
+            title: "Swap two registers", category: "Opening · Scratch register",
+            prompt: "Swap the values in r0 and r1. Use r2 as scratch space. Both starting values must survive in the opposite register.",
+            hint: "Save one register in r2 before overwriting it, then copy the other and restore from r2.",
+            criterion0: "r0 and r1 are swapped on every input, including equal values",
+            criterion1: "r2 retains one original value after the swap",
+            criterion2: "Three instructions or fewer",
+            compactSteps: 3,
+        };
+    };
     term emptyAssignment();
 };
 
@@ -459,6 +497,9 @@ defn assignmentById(id: String) -> AcademyAssignment {
         "gate.arrival" => assignmentAt(15),
         "gate.reset" => assignmentAt(16),
         "queue.join" => assignmentAt(17),
+        "gate.change" => assignmentAt(19),
+        "start-r2-backup" => assignmentAt(20),
+        "start-swap" => assignmentAt(21),
         _ => emptyAssignment(),
     };
 };
@@ -483,6 +524,9 @@ defn assignmentIndexById(id: String) -> Int {
         "gate.arrival" => 15,
         "gate.reset" => 16,
         "queue.join" => 17,
+        "gate.change" => 19,
+        "start-r2-backup" => 20,
+        "start-swap" => 21,
         _ => 0 - 1,
     };
 };
@@ -604,7 +648,11 @@ defn academyChapterCatalogue() -> List<AcademyChapter> {
     let openingArithmeticJobs: List<AcademyJobKey> = [
         currentJobKey("gate.arrival"), currentJobKey("gate.reset"),
         currentJobKey("queue.join"),
-        academyJobKey("double", OPENING_DOUBLE_VERSION)
+        academyJobKey("double", OPENING_DOUBLE_VERSION),
+        currentJobKey("gate.change")
+    ];
+    let openingRegisterJobs: List<AcademyJobKey> = [
+        currentJobKey("start-r2-backup"), currentJobKey("start-swap")
     ];
     let chapters: List<AcademyChapter> = [];
     chapters <- makeChapter("register-basics", "Register basics", none, registerJobs);
@@ -620,6 +668,9 @@ defn academyChapterCatalogue() -> List<AcademyChapter> {
     chapters <- makeChapter(
         "opening-arithmetic", "Opening · Arithmetic", ["opening-mov"], openingArithmeticJobs
     );
+    chapters <- makeChapter(
+        "opening-registers", "Opening · Scratch registers", ["opening-arithmetic"], openingRegisterJobs
+    );
     term chapters;
 };
 
@@ -629,6 +680,8 @@ defn academySkillCatalogue() -> List<AcademySkill> {
         AcademySkill { id: "constants", title: "Place constants in registers" },
         AcademySkill { id: "copying", title: "Copy a register while preserving its source" },
         AcademySkill { id: "addition", title: "Add two register values" },
+        AcademySkill { id: "subtraction", title: "Subtract in the authored order" },
+        AcademySkill { id: "scratch", title: "Save a value in a scratch register" },
         AcademySkill { id: "widths", title: "Reason about finite integer widths" },
         AcademySkill { id: "flags", title: "Distinguish carry and overflow" },
         AcademySkill { id: "branching", title: "Compare and choose a path" },
@@ -723,6 +776,16 @@ defn academyJobCatalogue() -> List<AcademyJobDefinition> {
     jobs <- makeJobDefinitionKey(
         academyJobKey("double", OPENING_DOUBLE_VERSION),
         "opening-arithmetic", ["registers", "addition"], ["add"]
+    );
+    jobs <- makeJobDefinition(
+        "gate.change", "opening-arithmetic", ["registers", "subtraction"], ["sub"]
+    );
+    jobs <- makeJobDefinition(
+        "start-r2-backup", "opening-registers", ["registers", "copying", "scratch"],
+        ["mov.reg", "mov.imm"]
+    );
+    jobs <- makeJobDefinition(
+        "start-swap", "opening-registers", ["registers", "scratch"], ["mov.reg"]
     );
     term jobs;
 };
@@ -1037,13 +1100,42 @@ defn makeFixture(
         name: name,
         r0: r0,
         r1: r1,
+        r2: 0,
         width: width,
         signedness: signedness,
         expectedR0: expectedR0,
         expectedR1: expectedR1,
+        expectedR2: 0,
         checkFlags: checkFlags,
         expectedCarry: expectedCarry,
         expectedOverflow: expectedOverflow,
+    };
+};
+
+defn makeScratchFixture(
+    name: String,
+    r0: Int,
+    r1: Int,
+    r2: Int,
+    width: Int,
+    signedness: Int,
+    expectedR0: Int,
+    expectedR1: Int,
+    expectedR2: Int
+) -> AcademyFixture {
+    term AcademyFixture {
+        name: name,
+        r0: r0,
+        r1: r1,
+        r2: r2,
+        width: width,
+        signedness: signedness,
+        expectedR0: expectedR0,
+        expectedR1: expectedR1,
+        expectedR2: expectedR2,
+        checkFlags: false,
+        expectedCarry: false,
+        expectedOverflow: false,
     };
 };
 
@@ -1062,7 +1154,7 @@ defn practiceRegisters(r0: Int, r1: Int) -> String {
 };
 
 defn practiceLoads(step: Int, document: Document) -> String {
-    let inputs: Fixture = Fixture { r0: 0, r1: 0, width: 32, signedness: 1 };
+    let inputs: Fixture = Fixture { r0: 0, r1: 0, r2: 0, width: 32, signedness: 1 };
     let start: Session = prepare(document, inputs, starterLimits());
     when start.error != "" { term start.error; };
     let entry: Int = findBodyIndex(document.bodies, document.entryBodyId);
@@ -1097,10 +1189,10 @@ defn practiceFailure(step: Int, document: Document) -> String {
     when step == 1 || step == 2 { term practiceLoads(step, document); };
     when step != 3 { term "Unknown practice step."; };
     let cases: List<Fixture> = [];
-    cases <- Fixture { r0: 4, r1: 7, width: 32, signedness: 1 };
-    cases <- Fixture { r0: 6, r1: 9, width: 32, signedness: 1 };
-    cases <- Fixture { r0: 0, r1: 5, width: 32, signedness: 1 };
-    cases <- Fixture { r0: 8, r1: 0, width: 32, signedness: 1 };
+    cases <- Fixture { r0: 4, r1: 7, r2: 0, width: 32, signedness: 1 };
+    cases <- Fixture { r0: 6, r1: 9, r2: 0, width: 32, signedness: 1 };
+    cases <- Fixture { r0: 0, r1: 5, r2: 0, width: 32, signedness: 1 };
+    cases <- Fixture { r0: 8, r1: 0, r2: 0, width: 32, signedness: 1 };
     foreach inputs in cases {
         let start: Session = prepare(document, inputs, starterLimits());
         let result: RunResult = run(start, 1, 0);
@@ -1282,9 +1374,47 @@ defn queueJoinFixtures() -> List<AcademyFixture> {
     ];
 };
 
+defn gateChangeFixtures() -> List<AcademyFixture> {
+    term [
+        makeFixture("exact payment", 42, 42, 32, 1, 0, 42, false, false, false),
+        makeFixture("one credit change", 19, 18, 32, 1, 1, 18, false, false, false),
+        makeFixture("surplus change", 50, 42, 32, 1, 8, 42, false, false, false),
+        makeFixture("free ticket", 7, 0, 32, 1, 7, 0, false, false, false),
+        makeFixture("fifteen less four", 15, 4, 32, 1, 11, 4, false, false, false)
+    ];
+};
+
+defn startR2BackupFixtures() -> List<AcademyFixture> {
+    term [
+        makeScratchFixture("back up zero", 0, 5, 99, 32, 1, 9, 5, 0),
+        makeScratchFixture("back up seven", 7, 3, 7, 32, 1, 9, 3, 7),
+        makeScratchFixture("back up forty-two", 42, 0, 123, 32, 1, 9, 0, 42),
+        makeScratchFixture("back up ninety-nine", 99, 63, 1, 32, 1, 9, 63, 99)
+    ];
+};
+
+defn startSwapFixtures() -> List<AcademyFixture> {
+    let items: List<AcademyFixture> = [];
+    items <- makeScratchFixture("three and eight", 3, 8, 42, 32, 1, 8, 3, 0 - 1);
+    items <- makeScratchFixture("equal values", 7, 7, 99, 32, 1, 7, 7, 0 - 1);
+    items <- makeScratchFixture("eight and three", 8, 3, 0, 32, 1, 3, 8, 0 - 1);
+    items <- makeScratchFixture("zero and forty-two", 0, 42, 5, 32, 1, 42, 0, 0 - 1);
+    items <- makeScratchFixture("255 and 17", 255, 17, 0, 32, 1, 17, 255, 0 - 1);
+    term items;
+};
+
 defn academyR1IsGoal(id: String) -> Bool {
     term id == "start-mov-keep" || id == "start-mov-copy"
-        || id == "start-mov-copy-change";
+        || id == "start-mov-copy-change" || id == "start-r2-backup"
+        || id == "start-swap";
+};
+
+defn academyR2IsGoal(id: String) -> Bool {
+    term id == "start-r2-backup";
+};
+
+defn academyUsesR2(id: String) -> Bool {
+    term id == "start-r2-backup" || id == "start-swap";
 };
 
 // Starter programs are encoded instructions. The broken counter writes 1 into
@@ -1315,6 +1445,9 @@ defn fixturesFor(assignmentId: String, version: Int) -> List<AcademyFixture> {
         "gate.arrival" => gateArrivalFixtures(),
         "gate.reset" => gateResetFixtures(),
         "queue.join" => queueJoinFixtures(),
+        "gate.change" => gateChangeFixtures(),
+        "start-r2-backup" => startR2BackupFixtures(),
+        "start-swap" => startSwapFixtures(),
         _ => empty,
     };
 };
@@ -1342,8 +1475,13 @@ defn flagWord(defined: Bool, enabled: Bool) -> String {
 };
 
 defn fixtureInputSummary(f: AcademyFixture) -> String {
-    term "r0=" + to_string(f.r0) + ", r1=" + to_string(f.r1)
-        + " · " + widthModeText(f.width, f.signedness);
+    term fixtureInputSummaryFor("", f);
+};
+
+defn fixtureInputSummaryFor(job: String, f: AcademyFixture) -> String {
+    let text: String = "r0=" + to_string(f.r0) + ", r1=" + to_string(f.r1);
+    when academyUsesR2(job) { text = text + ", r2=" + to_string(f.r2); };
+    term text + " · " + widthModeText(f.width, f.signedness);
 };
 
 defn displayValue(value: Int, width: Int, signedness: Int) -> String {
@@ -1355,6 +1493,9 @@ defn expectedEffectTextFor(job: String, f: AcademyFixture) -> String {
     let text: String = "r0=" + displayValue(f.expectedR0, f.width, f.signedness);
     when f.expectedR1 != f.r1 || academyR1IsGoal(job) {
         text = text + ", r1=" + displayValue(f.expectedR1, f.width, f.signedness);
+    };
+    when academyR2IsGoal(job) || (f.expectedR2 >= 0 && f.expectedR2 != f.r2) {
+        text = text + ", r2=" + displayValue(f.expectedR2, f.width, f.signedness);
     };
     when f.checkFlags {
         text = text + ", carry=" + flagWord(true, f.expectedCarry)
@@ -1381,6 +1522,11 @@ defn actualEffectTextFor(job: String, outcome: RunResult, f: AcademyFixture) -> 
             outcome.session.r1, outcome.session.width, outcome.session.signedness
         );
     };
+    when academyR2IsGoal(job) || (f.expectedR2 >= 0 && f.expectedR2 != f.r2) {
+        text = text + ", r2=" + displayValue(
+            outcome.session.r2, outcome.session.width, outcome.session.signedness
+        );
+    };
     when f.checkFlags {
         text = text + ", carry=" + flagWord(outcome.session.carryDefined, outcome.session.carry)
             + ", overflow=" + flagWord(outcome.session.overflowDefined, outcome.session.overflow);
@@ -1394,7 +1540,7 @@ defn actualEffectText(outcome: RunResult, f: AcademyFixture) -> String {
 
 // Explain the failing input, which can differ from the one on the live track.
 defn explainMismatch(job: String, f: AcademyFixture, outcome: RunResult) -> String {
-    let inputs: String = fixtureInputSummary(f);
+    let inputs: String = fixtureInputSummaryFor(job, f);
     let actual: String = actualEffectTextFor(job, outcome, f);
     when outcome.session.error != "" || outcome.stop != "halted" {
         term "Starting with " + inputs + ", the program stopped (" + actual + ").";
@@ -1412,6 +1558,20 @@ defn explainMismatch(job: String, f: AcademyFixture, outcome: RunResult) -> Stri
         term "Starting with " + to_string(f.r0) + " in r0 and " + to_string(f.r1)
             + " arriving, the counter should reach " + goal + ". Your program left "
             + got + " in r0.";
+    };
+    when job == "gate.change" {
+        term "Starting with " + to_string(f.r0) + " in r0 and price " + to_string(f.r1)
+            + " in r1, the change should be " + goal + ". Your program left " + got
+            + " in r0. SUB reads r0 minus r1, so operand order matters.";
+    };
+    when job == "start-r2-backup" {
+        term "Starting with " + inputs + ", r2 should keep the old r0 and r0 should become 9. "
+            + "Your program produced " + actual + ".";
+    };
+    when job == "start-swap" {
+        term "Starting with r0=" + to_string(f.r0) + " and r1=" + to_string(f.r1)
+            + ", the swapped result should be " + expectedEffectTextFor(job, f)
+            + ". Your program produced " + actual + ".";
     };
     term "Starting with " + inputs + ", the goal was " + expectedEffectTextFor(job, f)
         + ". Your program produced " + actual + ".";
@@ -1504,7 +1664,7 @@ defn evaluateAttempt(
     foreach i in 0..total {
         let f: AcademyFixture = fixtures[i];
         let inputs: Fixture = Fixture {
-            r0: f.r0, r1: f.r1, width: f.width, signedness: f.signedness,
+            r0: f.r0, r1: f.r1, r2: f.r2, width: f.width, signedness: f.signedness,
         };
         let session: Session = prepare(program, inputs, assignmentLimits(assignmentId));
         let outcome: RunResult = run(session, 0, 0);
@@ -1513,7 +1673,8 @@ defn evaluateAttempt(
         let passedValues: Bool = outcome.session.error::Length == 0
             && outcome.stop == "halted"
             && outcome.session.r0 == f.expectedR0
-            && (!academyR1IsGoal(assignmentId) || outcome.session.r1 == f.expectedR1);
+            && (!academyR1IsGoal(assignmentId) || outcome.session.r1 == f.expectedR1)
+            && (!academyR2IsGoal(assignmentId) || outcome.session.r2 == f.expectedR2);
         when f.checkFlags {
             passedValues = passedValues
                 && outcome.session.carryDefined
@@ -1530,11 +1691,21 @@ defn evaluateAttempt(
             firstFailure = explainMismatch(assignmentId, f, outcome);
         };
         when outcome.session.error::Length == 0 && outcome.stop == "halted" {
-            when outcome.session.r1 != f.expectedR1 {
+            let preserveCase: Bool = outcome.session.r1 == f.expectedR1;
+            when assignmentId == "start-swap" {
+                preserveCase = outcome.session.r2 == f.r0 || outcome.session.r2 == f.r1;
+            };
+            when !preserveCase {
                 preserveOk = false;
                 when preserveFailure::Length == 0 {
-                    preserveFailure = f.name + " (r1 " + to_string(f.r1)
-                        + " -> " + to_string(outcome.session.r1) + ")";
+                    when assignmentId == "start-swap" {
+                        preserveFailure = f.name + " (r2=" + to_string(outcome.session.r2)
+                            + " kept neither original value)";
+                    };
+                    when assignmentId != "start-swap" {
+                        preserveFailure = f.name + " (r1 " + to_string(f.r1)
+                            + " -> " + to_string(outcome.session.r1) + ")";
+                    };
                 };
             };
             let steps: Int = outcome.session.stepsExecuted;
@@ -1952,6 +2123,7 @@ defn inventoryFixture(
         layoutGeneration: 1,
         r0: 0,
         r1: INVENTORY_BASE,
+        r2: 0,
         halted: false,
         error: "",
     };
@@ -2001,6 +2173,7 @@ defn inventoryFixture(
         layoutGeneration: 1,
         r0: afterQuantity,
         r1: INVENTORY_BASE,
+        r2: 0,
         halted: false,
         error: "",
     };

@@ -213,7 +213,7 @@ test event_keys_revision_bounds_and_summary {
     expect result.events[0].revision == 3;
     expect result.events[0].r0Before == 0;
     expect result.events[0].r0 == 6;
-    expect debugEventSummary(result.events[0]) == "unit 1 · rev 3 · 2 · r0 0→6 · r1 0→0";
+    expect debugEventSummary(result.events[0]) == "unit 1 · rev 3 · 2 · r0 0→6 · r1 0→0 · r2 0→0";
 
     let bounded: List<DebugEvent> = appendDebugEvents(result.events, emptyEvents(), 2);
     expect bounded::Length == 2;

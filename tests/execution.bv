@@ -19,7 +19,8 @@ import {
 } from "../src/edits.bv";
 import {
     callInstructionFor,
-    registerArgument
+    registerArgument,
+    templateRegisterPlaceholder
 } from "../src/definitions.bv";
 import {
     ExecState,
@@ -438,8 +439,11 @@ test parameterized_definition_executes_and_labels_stay_local {
     params <- Parameter { name: "x", typeName: "reg" };
     params <- Parameter { name: "n", typeName: "imm16" };
     let template: List<Instruction> = [];
-    template <- movIns("9", 2, 65537);
-    template <- addIns("10", 2, 2, 2);
+    template <- movIns("9", templateRegisterPlaceholder(0), 65537);
+    template <- addIns(
+        "10", templateRegisterPlaceholder(0),
+        templateRegisterPlaceholder(0), templateRegisterPlaceholder(0)
+    );
     let firstArgs: List<Int> = [];
     firstArgs <- registerArgument(0);
     firstArgs <- 6;
@@ -484,4 +488,36 @@ test parameterized_definition_executes_and_labels_stay_local {
     let spun: RunResult = run(prepare(loopDoc, starterFixture(), starterLimits()), 1, 5);
     expect spun.stop == "budget";
     expect spun.session.blockIndex == 0;
+};
+
+test third_register_executes_tracks_and_resets {
+    let instructions: List<Instruction> = [];
+    instructions <- movIns("2", 2, 7);
+    instructions <- addIns("3", 0, 2, 2);
+    instructions <- addIns("4", 1, 1, 2);
+    let doc: Document = entryDocument(instructions);
+    let input: Fixture = Fixture {
+        r0: 1, r1: 2, r2: 3, width: 32, signedness: 1,
+    };
+
+    let first: StepResult = step(prepare(doc, input, starterLimits()), 1);
+    expect first.stop == "";
+    expect first.session.r2 == 7;
+    expect first.session.lastWrite == 2;
+    expect first.eventR2Before == 3;
+    expect first.eventR2 == 7;
+
+    let result: RunResult = run(prepare(doc, input, starterLimits()), 0, 10);
+    expect result.stop == "halted";
+    expect result.session.r0 == 14;
+    expect result.session.r1 == 9;
+    expect result.session.r2 == 7;
+    expect result.session.lastWrite == 1;
+    expect result.session.stepsExecuted == 3;
+
+    let resetSession: Session = reset(result.session);
+    expect resetSession.r0 == 1;
+    expect resetSession.r1 == 2;
+    expect resetSession.r2 == 3;
+    expect resetSession.lastWrite == 0 - 1;
 };

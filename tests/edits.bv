@@ -42,7 +42,7 @@ import {
     historyUndo,
     validateDocument
 } from "../src/edits.bv";
-import { registerArgument } from "../src/definitions.bv";
+import { registerArgument, templateRegisterPlaceholder } from "../src/definitions.bv";
 
 defn raw(encoded: Int) -> LegacySlot {
     term LegacySlot { encoded: encoded, authored: "" };
@@ -405,7 +405,7 @@ test parameterized_extract_undo_redo_and_wrong_argument_rejection {
     expect extracted.changed;
     expect extracted.document.definitions::Length == 1;
     expect extracted.document.definitions[0].parameters::Length == 2;
-    expect extracted.document.bodies[1].instructions[0].dst == 2;
+    expect extracted.document.bodies[1].instructions[0].dst == templateRegisterPlaceholder(0);
     expect extracted.document.bodies[1].instructions[0].literal == 65537;
     let call: Instruction = entry(extracted.document)[0];
     expect call.kind == 10;
@@ -423,7 +423,7 @@ test parameterized_extract_undo_redo_and_wrong_argument_rejection {
     let redone: EditResult = applied(apply(restored.document, 2, restored.inverse));
     expect redone.document.definitions::Length == 1;
     expect entry(redone.document)[0].literal == 2;
-    expect redone.document.bodies[1].instructions[1].rhs == 2;
+    expect redone.document.bodies[1].instructions[1].rhs == templateRegisterPlaceholder(0);
 
     let badCall: Instruction = Instruction {
         id: entry(redone.document)[0].id, kind: 10, dst: 6, lhs: 6, rhs: 0,

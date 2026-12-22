@@ -486,10 +486,11 @@ async function inspectOperands(page) {
         await click('targets');
         await click(id);
     }
-    assert.deepEqual(await page.locator('.armBank b').allTextContents(), ['x0','x1']);
+    assert.deepEqual(await page.locator('.armBank b').allTextContents(), ['x0','x1','x2']);
     assert.deepEqual(await page.locator('.rvBank small').allTextContents(), [
         'x10 · 0–63 · arg 0 / ret 0 · caller',
         'x11 · 0–63 · arg 1 / ret 1 · caller',
+        'x12 · 0–63 · arg 2 · caller',
     ]);
     await armAt(page, 2).click();
     await rvAt(page, 2).click();
@@ -1979,9 +1980,9 @@ async function registerBanks(page) {
     );
     await click('dev');
 
-    assert.equal(await page.locator('.regRow').count(), 2);
-    assert.deepEqual(await page.locator('.regRow .regIdentity b').allTextContents(), ['0', '0']);
-    assert.deepEqual(await page.locator('#dst option').allTextContents(), ['r0', 'r1']);
+    assert.equal(await page.locator('.regRow').count(), 3);
+    assert.deepEqual(await page.locator('.regRow .regIdentity b').allTextContents(), ['0', '0', '0']);
+    assert.deepEqual(await page.locator('#dst option').allTextContents(), ['r0', 'r1', 'r2']);
     assert.equal(await page.locator('.armBank:visible').count(), 0);
     assert.equal(await page.locator('.rvBank:visible').count(), 0);
     assert.equal(await page.locator('.bankReserved:visible').count(), 0);
@@ -2011,12 +2012,13 @@ async function registerBanks(page) {
     // AArch64: logical r0/r1 map to x0/x1 and overlapping w0/w1 aliases.
     await click('targets');
     await click('armToggle');
-    await waitOptions('r0 · x0 (w0)|r1 · x1 (w1)');
-    assert.equal(await page.locator('.armBank:visible').count(), 2);
-    assert.deepEqual(await page.locator('.armBank b').allTextContents(), ['x0', 'x1']);
+    await waitOptions('r0 · x0 (w0)|r1 · x1 (w1)|r2 · x2 (w2)');
+    assert.equal(await page.locator('.armBank:visible').count(), 3);
+    assert.deepEqual(await page.locator('.armBank b').allTextContents(), ['x0', 'x1', 'x2']);
     assert.deepEqual(await page.locator('.armBank small').allTextContents(), [
         'w0 · 0–63 · arg 0 / ret 0 · caller',
         'w1 · 0–63 · arg 1 / ret 1 · caller',
+        'w2 · 0–63 · arg 2 · caller',
     ]);
     assert.equal(await page.locator('.bankReserved:visible').innerText(),
         'AArch64 · AAPCS64 · reserved: x18, sp, xzr, pc');
@@ -2024,18 +2026,19 @@ async function registerBanks(page) {
     // RV64: the same logical inputs map to a0/a1 with x10/x11 aliases.
     await click('targets');
     await click('rvToggle');
-    await waitOptions('r0 · x0 (w0) · a0 (x10)|r1 · x1 (w1) · a1 (x11)');
-    assert.equal(await page.locator('.rvBank:visible').count(), 2);
-    assert.deepEqual(await page.locator('.tileAlias:visible b').allTextContents(), ['x0', 'a0', 'x1', 'a1']);
+    await waitOptions('r0 · x0 (w0) · a0 (x10)|r1 · x1 (w1) · a1 (x11)|r2 · x2 (w2) · a2 (x12)');
+    assert.equal(await page.locator('.rvBank:visible').count(), 3);
+    assert.deepEqual(await page.locator('.tileAlias:visible b').allTextContents(), ['x0', 'a0', 'x1', 'a1', 'x2', 'a2']);
     await page.locator('.registerExtras summary').click();
     assert.match(await page.locator('.registerExtras').innerText(), /AArch64.*NZCV/s);
     assert.match(await page.locator('.registerExtras').innerText(), /RV64.*ra/s);
     await page.locator('.registerExtras summary').click();
 
-    assert.deepEqual(await page.locator('.rvBank b').allTextContents(), ['a0', 'a1']);
+    assert.deepEqual(await page.locator('.rvBank b').allTextContents(), ['a0', 'a1', 'a2']);
     assert.deepEqual(await page.locator('.rvBank small').allTextContents(), [
         'x10 · 0–63 · arg 0 / ret 0 · caller',
         'x11 · 0–63 · arg 1 / ret 1 · caller',
+        'x12 · 0–63 · arg 2 · caller',
     ]);
     const reserved = await page.locator('.bankReserved:visible').allInnerTexts();
     assert.equal(reserved.length, 2);
@@ -3188,7 +3191,7 @@ async function academyFirstActions(page) {
     await glow('step');
     assert.deepEqual(await lines(), ['mov r0, 0']);
     await tap('step');
-    assert.match(await page.innerText('#stepReads'), /Step 1 · mov r0, 0 · read r0=0, r1=0.*after r0=0, r1=0/);
+    assert.match(await page.innerText('#stepReads'), /Step 1 · mov r0, 0 · read r0=0, r1=0, r2=0 → after r0=0, r1=0, r2=0/);
     assert.match(await page.innerText('#stepNextText'), /Next: program finished/);
     await tap('reset');
     assert.deepEqual(await lines(), ['mov r0, 0']);
@@ -3305,7 +3308,7 @@ async function academyFirstActions(page) {
 
     // Reuse the ADD, changing one operand to solve Double for both example inputs.
     await page.locator('#fieldManual summary').tap();
-    assert.match(await page.innerText('#fieldManual'), /SUB r1, r0, r1/);
+    assert.match(await page.innerText('#fieldManual'), /SUB r0, r0, r1/);
     await page.locator('#fieldManual summary').tap();
     await tap('run');
     await registers(10, 4);
@@ -3519,7 +3522,7 @@ async function academyCampaign(page) {
     assert.equal(await page.locator('#academyJobsDisclosure').evaluate(el => el.open), false);
     assert.equal(await page.locator('#academyAttemptsDisclosure').evaluate(el => el.open), false);
     assert.equal(await page.locator('.academyStages .locked').count(), 0);
-    assert.match(await page.locator('#academyMapSummary').textContent(), /0 of 19 lessons mastered.*all chapters open/);
+    assert.match(await page.locator('#academyMapSummary').textContent(), /0 of 22 lessons mastered.*all chapters open/);
 
     // Expanded Jobs must remain in normal flow at every supported width.
     await openDisclosure('academyJobsDisclosure');
@@ -3593,7 +3596,7 @@ async function academyCampaign(page) {
     await page.waitForFunction(() => document.querySelector('#stage0')?.classList.contains('mastered'), undefined, { timeout: 15000 });
     assert.equal(await page.locator('.attemptBtn').count(), 2);
     assert.equal(await text('#stage0 .stageCopy small'), '★★★');
-    assert.match(await page.locator('#academyMapSummary').textContent(), /1 of 19 lessons mastered/);
+    assert.match(await page.locator('#academyMapSummary').textContent(), /1 of 22 lessons mastered/);
     assert.equal(await page.locator('.criteria li.met').count(), 3);
 
     // Reload keeps the credited attempt and unlock. Capture this project as a later import probe.
@@ -3618,10 +3621,10 @@ async function academyCampaign(page) {
     await compose(page, 'MOV', { Number: 6 });
     await compose(page, 'ADD', { B: 0 });
     await click('step');
-    assert.match(await page.innerText('#stepReads'), /Step 1 · mov r0, 6 · read r0=6, r1=4.*after r0=6, r1=4/);
+    assert.match(await page.innerText('#stepReads'), /Step 1 · mov r0, 6 · read r0=6, r1=4, r2=0 → after r0=6, r1=4, r2=0/);
     assert.match(await page.innerText('#stepNextText'), /Next: add r0, r0, r0/);
     await click('step');
-    assert.match(await page.innerText('#stepReads'), /Step 2 · add r0, r0, r0 · read r0=6, r1=4.*after r0=12, r1=4 · wrote r0/);
+    assert.match(await page.innerText('#stepReads'), /Step 2 · add r0, r0, r0 · read r0=6, r1=4, r2=0 → after r0=12, r1=4, r2=0 · wrote r0/);
     assert.match(await page.innerText('#stepNextText'), /Next: program finished/);
     await click('reset');
     assert(!(await page.isVisible('#stepTrace')));
@@ -4805,7 +4808,7 @@ async function academyChallengeBookmark(page) {
     await freshPage(page);
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await openDisclosure('academyJobsDisclosure');
-    assert.match(await text('#academyMapSummary'), /0 of 19 lessons mastered.*all chapters open/);
+    assert.match(await text('#academyMapSummary'), /0 of 22 lessons mastered.*all chapters open/);
     await page.locator('#challenge1').tap();
     await waitTitle('Double r0');
     assert(await page.isVisible('#academyChallengeBanner'));
@@ -4935,7 +4938,7 @@ async function academyOpeningMov(page) {
     await freshPage(page);
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await openDisclosure('academyJobsDisclosure');
-    assert.match(await text('#academyMapSummary'), /0 of 19 lessons mastered.*all chapters open/);
+    assert.match(await text('#academyMapSummary'), /0 of 22 lessons mastered.*all chapters open/);
 
     // Copy lesson: only MOV and MOV copy are offered, and copy reads a register.
     await page.click('#stage13');
@@ -5028,7 +5031,7 @@ async function academyOpeningMov(page) {
         undefined,
         { timeout: 15000 }
     );
-    assert.match(await text('#academyMapSummary'), /2 of 19 lessons mastered/);
+    assert.match(await text('#academyMapSummary'), /2 of 22 lessons mastered/);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     console.log('Passed opening MOV write/copy lessons, changed-input receipts, rejection examples and mastery');
 }
@@ -5069,7 +5072,7 @@ async function academyOpeningArithmetic(page) {
     await freshPage(page);
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await openDisclosure('academyJobsDisclosure');
-    assert.match(await text('#academyMapSummary'), /0 of 19 lessons mastered.*all chapters open/);
+    assert.match(await text('#academyMapSummary'), /0 of 22 lessons mastered.*all chapters open/);
 
     // The broken counter starter is supplied on fresh entry.
     await page.click('#stage15');
@@ -5136,7 +5139,7 @@ async function academyOpeningArithmetic(page) {
     await page.locator('#run').tap();
     await waitStars('★★★');
     await page.waitForFunction(() => document.querySelector('#stage18')?.classList.contains('mastered'));
-    assert.match(await text('#academyMapSummary'), /4 of 19 lessons mastered/);
+    assert.match(await text('#academyMapSummary'), /4 of 22 lessons mastered/);
 
     // The legacy Double mission remains accessible and its saved solution reopens.
     await openDisclosure('academyJobsDisclosure');
@@ -5156,7 +5159,7 @@ async function academyOpeningArithmetic(page) {
         { timeout: 15000 }
     );
     assert.match(await text('#source'), /add r0, r0, r0/);
-    assert.match(await text('#academyMapSummary'), /5 of 19 lessons mastered/);
+    assert.match(await text('#academyMapSummary'), /5 of 22 lessons mastered/);
 
     // Returning to the opening lesson keeps its own best; the starter button is explicit.
     await openDisclosure('academyJobsDisclosure');
@@ -5171,6 +5174,133 @@ async function academyOpeningArithmetic(page) {
     );
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     console.log('Passed opening arithmetic counter repair, reset, queues, versioned double and starter flow');
+}
+
+async function academyOpeningScratch(page) {
+    const openDisclosure = async id => {
+        const panel = page.locator('#' + id);
+        if (!(await panel.evaluate(el => el.open))) await panel.locator(':scope > summary').click();
+    };
+    const text = async sel => ((await page.textContent(sel)) || '').trim();
+    const waitTitle = title => page.waitForFunction(
+        t => ((document.querySelector('.academyContent h1')?.textContent) || '').trim() === t,
+        title,
+        { timeout: 15000 }
+    );
+    const waitStars = stars => page.waitForFunction(
+        v => ((document.querySelector('#academyStars')?.textContent) || '').trim() === v,
+        stars,
+        { timeout: 15000 }
+    );
+    const waitBest = best => page.waitForFunction(
+        v => ((document.querySelector('#academyBest')?.textContent) || '').trim() === v,
+        best,
+        { timeout: 15000 }
+    );
+    const waitRegister = (id, value) => page.waitForFunction(
+        ([selector, expected]) => document.querySelector(selector)?.textContent === expected,
+        [id, String(value)],
+        { timeout: 15000 }
+    );
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await freshPage(page);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await openDisclosure('academyJobsDisclosure');
+    assert.match(await text('#academyMapSummary'), /0 of 22 lessons mastered.*all chapters open/);
+
+    // Ordered subtraction: payment minus price, preserving the price.
+    await page.click('#stage19');
+    await waitTitle('Give the change');
+    assert(!(await page.isVisible('#academyR2')));
+    await page.locator('#clear').tap();
+    await compose(page, 'SUB', { Dst: 0, A: 0, B: 1 });
+    await page.locator('.fixtureBtn').nth(2).tap();
+    await page.waitForFunction(
+        () => (document.querySelector('#academyFixtureInput')?.textContent || '').includes('r0=50, r1=42'),
+        undefined,
+        { timeout: 15000 }
+    );
+    await page.locator('#step').tap();
+    await waitRegister('#academyR0', 8);
+    await page.locator('#run').tap();
+    await waitStars('★★★');
+    await waitBest('Best: ★★★');
+    await page.waitForFunction(() => document.querySelector('#stage19')?.classList.contains('mastered'));
+
+    // Third scratch register: copy before overwriting, then check the live tile.
+    await openDisclosure('academyJobsDisclosure');
+    await page.click('#stage20');
+    await waitTitle('Back up a value in r2');
+    assert(await page.isVisible('#academyR2'));
+    await page.locator('#clear').tap();
+    await compose(page, 'MOV copy', { Dst: 2, A: 0 });
+    await compose(page, 'MOV', { Dst: 0, Number: 9 });
+    await page.waitForFunction(
+        () => (document.querySelector('#source')?.textContent || '').includes('mov r2, r0')
+            && (document.querySelector('#source')?.textContent || '').includes('mov r0, 9'),
+        undefined,
+        { timeout: 15000 }
+    );
+    await page.locator('.fixtureBtn').nth(1).tap();
+    await page.locator('#step').tap();
+    await waitRegister('#academyR2', 7);
+    await waitRegister('#academyR0', 7);
+    await page.locator('#step').tap();
+    await waitRegister('#academyR0', 9);
+    await waitRegister('#academyR2', 7);
+    await page.locator('#run').tap();
+    await waitStars('★★★');
+    await page.waitForFunction(() => document.querySelector('#stage20')?.classList.contains('mastered'));
+
+    // Swap unequal values through r2, then verify the saved attempt reopens.
+    await openDisclosure('academyJobsDisclosure');
+    await page.click('#stage21');
+    await waitTitle('Swap two registers');
+    await page.locator('#clear').tap();
+    await compose(page, 'MOV copy', { Dst: 2, A: 0 });
+    await compose(page, 'MOV copy', { Dst: 0, A: 1 });
+    await compose(page, 'MOV copy', { Dst: 1, A: 2 });
+    await page.locator('.fixtureBtn').nth(0).tap();
+    await page.waitForFunction(
+        () => (document.querySelector('#academyFixtureInput')?.textContent || '').includes('r0=3, r1=8, r2=42'),
+        undefined,
+        { timeout: 15000 }
+    );
+    await page.locator('#step').tap();
+    await waitRegister('#academyR2', 3);
+    await page.locator('#run').tap();
+    await waitStars('★★★');
+    await waitBest('Best: ★★★');
+    await page.waitForFunction(() => document.querySelector('#stage21')?.classList.contains('mastered'));
+    assert.match(await text('#academyMapSummary'), /3 of 22 lessons mastered/);
+    const swapSource = await text('#source');
+    assert.match(swapSource, /mov r2, r0\n\s*mov r0, r1\n\s*mov r1, r2/);
+
+    await page.locator('#clear').tap();
+    await compose(page, 'MOV copy', { Dst: 2, A: 0 });
+    await compose(page, 'MOV copy', { Dst: 0, A: 1 });
+    await compose(page, 'MOV copy', { Dst: 1, A: 2 });
+    await page.locator('#run').tap();
+    await waitBest('Best: ★★★');
+    await openDisclosure('academyAttemptsDisclosure');
+    await page.locator('.attemptBtn').first().tap();
+    await page.waitForFunction(
+        () => (document.querySelector('#academyNotice')?.textContent || '').includes('Reopened attempt #1'),
+        undefined,
+        { timeout: 15000 }
+    );
+    assert.equal(await text('#source'), swapSource);
+
+    // A fresh browser reload keeps the saved three-register solution.
+    await reloadPage(page);
+    await openDisclosure('academyJobsDisclosure');
+    await page.click('#stage21');
+    await waitTitle('Swap two registers');
+    await waitBest('Best: ★★★');
+    assert.equal(await text('#source'), swapSource);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    console.log('Passed ordered subtraction, r2 scratch trace, swap fixtures and three-register save/reload');
 }
 
 async function main() {
@@ -5213,6 +5343,7 @@ async function main() {
         await academySaveRecovery(page);
         await academyOpeningMov(page);
         await academyOpeningArithmetic(page);
+        await academyOpeningScratch(page);
         await pixelWorkbench(page);
         for (const width of [320, 390, 768, 801, 1024, 1152, 1366]) {
             await page.setViewportSize({ width, height: 800 });

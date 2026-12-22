@@ -43,6 +43,8 @@ import {
     expandDocument,
     findDefinitionById,
     hygienicLabelName,
+    isTemplateRegisterPlaceholder,
+    templateRegisterIndex,
     validateDefinitionModel
 } from "./definitions.bv";
 import {
@@ -150,8 +152,8 @@ defn parameterNameAt(owner: Definition, index: Int) -> String {
 };
 
 defn templateRegisterName(owner: Definition, value: Int) -> String {
-    when value >= 2 && value <= 4 {
-        let name: String = parameterNameAt(owner, value - 2);
+    when isTemplateRegisterPlaceholder(value) {
+        let name: String = parameterNameAt(owner, templateRegisterIndex(value));
         when name::Length > 0 { term name; };
     };
     term registerName(0, value);
@@ -495,6 +497,7 @@ defn abiStageLines(instruction: Instruction, profile: Int) -> String {
     when args::Length == 1 {
         let lane: Int = abiSourceLane(args[0]);
         when lane == 1 { term abiMoveLine(profile, 0, 1); };
+        when lane == 2 { term abiMoveLine(profile, 0, 2); };
         term "";
     };
     let first: Int = abiSourceLane(args[0]);
@@ -503,6 +506,17 @@ defn abiStageLines(instruction: Instruction, profile: Int) -> String {
     when first == 1 && second == 0 {
         term abiMoveLine(profile, 2, 0) + abiMoveLine(profile, 0, 1)
             + abiMoveLine(profile, 1, 2);
+    };
+    when first == 0 && second == 2 { term abiMoveLine(profile, 1, 2); };
+    when first == 1 && second == 2 {
+        term abiMoveLine(profile, 0, 1) + abiMoveLine(profile, 1, 2);
+    };
+    when first == 2 && second == 0 {
+        term abiMoveLine(profile, 1, 0) + abiMoveLine(profile, 0, 2);
+    };
+    when first == 2 && second == 1 { term abiMoveLine(profile, 0, 2); };
+    when first == 2 && second == 2 {
+        term abiMoveLine(profile, 0, 2) + abiMoveLine(profile, 1, 2);
     };
     when first == 1 && second == 1 { term abiMoveLine(profile, 0, 1); };
     when first == 0 && second == 0 { term abiMoveLine(profile, 1, 0); };

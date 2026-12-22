@@ -17,6 +17,7 @@ import {
     AcademyJobKey,
     academyFixtureVersion,
     academyR1IsGoal,
+    academyR2IsGoal,
     academyLookupJob,
     assignmentLimits,
     fixtureAt,
@@ -32,10 +33,13 @@ struct AcademyCaseObservation {
     fault: String;
     r0Before: Int;
     r1Before: Int;
+    r2Before: Int;
     r0After: Int;
     r1After: Int;
+    r2After: Int;
     expectedR0: Int;
     expectedR1: Int;
+    expectedR2: Int;
     flagsChecked: Bool;
     flagsMatch: Bool;
     outputMatches: Bool;
@@ -66,8 +70,9 @@ struct AcademyGrade {
 defn academyEmptyCaseObservation() -> AcademyCaseObservation {
     term AcademyCaseObservation {
         id: "", name: "", fixtureVersion: 0, programRevision: 0,
-        stop: "", fault: "", r0Before: 0, r1Before: 0, r0After: 0, r1After: 0,
-        expectedR0: 0, expectedR1: 0, flagsChecked: false, flagsMatch: false,
+        stop: "", fault: "", r0Before: 0, r1Before: 0, r2Before: 0,
+        r0After: 0, r1After: 0, r2After: 0,
+        expectedR0: 0, expectedR1: 0, expectedR2: 0, flagsChecked: false, flagsMatch: false,
         outputMatches: false, preserved: false, goalMatches: false, withinBudget: false,
         steps: 0, passed: false, failedCriterion: "",
     };
@@ -135,6 +140,14 @@ defn academyCaseFailureText(observation: AcademyCaseObservation) -> String {
         term inputs + "expected r1=" + to_string(observation.expectedR1)
             + ", observed r1=" + to_string(observation.r1After) + ".";
     };
+    when observation.failedCriterion == "r2-mismatch" {
+        term inputs + "expected r2=" + to_string(observation.expectedR2)
+            + ", observed r2=" + to_string(observation.r2After) + ".";
+    };
+    when observation.failedCriterion == "scratch-not-retained" {
+        term inputs + "expected r2 to keep one original value, but it ended at "
+            + to_string(observation.r2After) + ".";
+    };
     when observation.failedCriterion == "preserved-r1" {
         term inputs + "r1 should stay " + to_string(observation.expectedR1)
             + ", but ended at " + to_string(observation.r1After) + ".";
@@ -161,6 +174,7 @@ defn academyObserveCase(
     let input: Fixture = Fixture {
         r0: fixture.r0,
         r1: fixture.r1,
+        r2: fixture.r2,
         width: fixture.width,
         signedness: fixture.signedness,
     };
@@ -172,7 +186,17 @@ defn academyObserveCase(
         && academyFlagsAgree(result, fixture);
     let preserved: Bool = finished && result.session.r1 == fixture.expectedR1;
     let r1Goal: Bool = academyR1IsGoal(key.id);
-    let goalMatches: Bool = outputMatches && (!r1Goal || preserved);
+    let r2Goal: Bool = academyR2IsGoal(key.id);
+    let r1Matches: Bool = result.session.r1 == fixture.expectedR1;
+    let r2Matches: Bool = result.session.r2 == fixture.expectedR2;
+    let goalMatches: Bool = outputMatches
+        && (!r1Goal || r1Matches)
+        && (!r2Goal || r2Matches);
+    let scratchMatches: Bool = result.session.r2 == fixture.r0 || result.session.r2 == fixture.r1;
+    let secondaryMatches: Bool = match key.id {
+        "start-swap" => scratchMatches,
+        _ => preserved,
+    };
     let withinBudget: Bool = finished && result.session.stepsExecuted <= assignment.compactSteps;
     let failed: String = "";
     when result.stop == "budget" { failed = "budget-exhausted"; };
@@ -180,8 +204,14 @@ defn academyObserveCase(
         failed = "execution-fault";
     };
     when failed::Length == 0 && !outputMatches { failed = "output-mismatch"; };
-    when failed::Length == 0 && r1Goal && !preserved { failed = "receipt-mismatch"; };
-    when failed::Length == 0 && !preserved { failed = "preserved-r1"; };
+    when failed::Length == 0 && r1Goal && !r1Matches { failed = "receipt-mismatch"; };
+    when failed::Length == 0 && r2Goal && !r2Matches { failed = "r2-mismatch"; };
+    when failed::Length == 0 && key.id == "start-swap" && !scratchMatches {
+        failed = "scratch-not-retained";
+    };
+    when failed::Length == 0 && key.id != "start-swap" && !preserved {
+        failed = "preserved-r1";
+    };
     term AcademyCaseObservation {
         id: "fixture-" + to_string(ordinal),
         name: fixture.name,
@@ -191,14 +221,17 @@ defn academyObserveCase(
         fault: result.session.error,
         r0Before: result.session.initialR0,
         r1Before: result.session.initialR1,
+        r2Before: result.session.initialR2,
         r0After: result.session.r0,
         r1After: result.session.r1,
+        r2After: result.session.r2,
         expectedR0: fixture.expectedR0,
         expectedR1: fixture.expectedR1,
+        expectedR2: fixture.expectedR2,
         flagsChecked: fixture.checkFlags,
         flagsMatch: academyFlagsAgree(result, fixture),
         outputMatches: outputMatches,
-        preserved: preserved,
+        preserved: secondaryMatches,
         goalMatches: goalMatches,
         withinBudget: withinBudget,
         steps: result.session.stepsExecuted,

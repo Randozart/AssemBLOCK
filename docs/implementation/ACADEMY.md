@@ -66,6 +66,16 @@ Proposed key `gate.arrival@1`. The trigger is the fifth opening task. Supply a b
 
 Run all 279 pairs in model tests against an independent sum. Use bounded representative cases in the browser. Both operand orders work. Correct output with r1 overwritten fails preservation. First mismatch example — “7 were inside and 1 arrived. Expected 8 in r0. Found 1. This block replaced 7.” Show the block only when identified by replay. Hints first ask which old value vanished, then which operation reads two inputs, then show an unrelated worked sum. The next reset job makes replacement useful again. The transfer task then removes the broken starter and changes context to joining queues.
 
+## Worked jobs for START-003
+
+The next three opening routes keep the same real editor and add the third logical register without aliasing it to r0.
+
+- `gate.change@1` gives r0 as payment and r1 as ticket price, asks for `r0 - r1` in r0, and preserves r1. Fixtures include exact payment, one-credit change, surplus, free ticket and one unequal pair. Reversing the subtraction order fails on a surplus input.
+- `start-r2-backup@1` starts with an old price in r0 and asks the learner to copy it into r2 before replacing r0 with 9. The r2 target is required, not an optional bystander; overwriting r0 first loses the backup.
+- `start-swap@1` swaps changing r0 and r1 values through r2. Equal and unequal fixtures prove the output contract while r2 is a scratch register; r2 retaining one original value earns the optional preservation star, and three instructions is the compact budget.
+
+The picker, live register strip, trace, project serialization and source emission all expose r2. Portable output uses `r2`, AArch64 lowers it to `x2` and RV64 to `a2`. Definition parameter placeholders use the explicit 10–12 sentinel range so a concrete r2 operand can never be mistaken for parameter zero.
+
 ## Migration and rollback
 
 At the baseline there are eleven version-1 jobs, eight attempt seats and mixed payloads. Storage keys use `assemblock:v1:academy:<id>:v<version>:attempt:<seat>`. Read the existing helper for selection preferences. Freeze actual browser fixtures before migration. Never put Academy metadata in exported portable projects.

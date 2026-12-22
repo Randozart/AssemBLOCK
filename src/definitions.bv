@@ -77,12 +77,32 @@ defn maxDefinitionParameters() -> Int {
     term 3;
 };
 
+// Register parameter placeholders occupy an explicit sentinel range. Concrete
+// logical registers are 0..2, so using 2..4 for parameters would make r2
+// indistinguishable from the first parameter after extraction.
+defn templateRegisterBase() -> Int {
+    term 10;
+};
+
+defn templateRegisterPlaceholder(index: Int) -> Int {
+    term templateRegisterBase() + index;
+};
+
+defn isTemplateRegisterPlaceholder(value: Int) -> Bool {
+    term value >= templateRegisterBase()
+        && value < templateRegisterBase() + maxDefinitionParameters();
+};
+
+defn templateRegisterIndex(value: Int) -> Int {
+    term value - templateRegisterBase();
+};
+
 defn registerArgument(regIndex: Int) -> Int {
     term 65536 + regIndex;
 };
 
 defn argumentIsRegister(value: Int) -> Bool {
-    term value >= 65536 && value <= 65537;
+    term value >= 65536 && value <= 65538;
 };
 
 defn argumentIsImmediate(value: Int) -> Bool {
@@ -436,7 +456,7 @@ defn parameterPlaceholderForValue(
     foreach i in 0..parameters::Length {
         when i < arguments::Length && parameters[i].typeName == typeName
             && parameterActualMatches(typeName, arguments[i], value) {
-            when typeName == "reg" { term 2 + i; };
+            when typeName == "reg" { term templateRegisterPlaceholder(i); };
             term 65536 + i;
         };
     };
@@ -607,8 +627,8 @@ defn resolveRegisterPlaceholder(
     parameters: List<Parameter>,
     arguments: List<Int>
 ) -> Int {
-    when value <= 1 { term value; };
-    let index: Int = value - 2;
+    when !isTemplateRegisterPlaceholder(value) { term value; };
+    let index: Int = templateRegisterIndex(value);
     when index >= 0 && index < parameters::Length && index < arguments::Length
         && parameters[index].typeName == "reg"
         && argumentIsRegister(arguments[index]) {
@@ -706,9 +726,9 @@ defn registerFieldProblem(
     owner: Definition,
     subject: String
 ) -> Diagnostic {
-    when value >= 0 && value <= 1 { term definitionError("", "", ""); };
-    when value >= 2 && value <= 4 {
-        let index: Int = value - 2;
+    when value >= 0 && value <= 2 { term definitionError("", "", ""); };
+    when isTemplateRegisterPlaceholder(value) {
+        let index: Int = templateRegisterIndex(value);
         when owner.id::Length == 0 {
             term definitionError(
                 "parameter-outside-definition",
@@ -732,7 +752,7 @@ defn registerFieldProblem(
         };
         term definitionError("", "", "");
     };
-    term definitionError("invalid-register", "Register operands must be r0, r1 or a reg parameter.", subject);
+    term definitionError("invalid-register", "Register operands must be r0, r1, r2 or a reg parameter.", subject);
 };
 
 defn literalFieldProblem(
@@ -801,8 +821,8 @@ defn callArgumentProblem(
         term definitionError("", "", "");
     };
     when value >= 65536 {
-        when value > 65537 {
-            term definitionError("invalid-argument", "A register argument must be r0 or r1.", subject);
+        when value > 65538 {
+            term definitionError("invalid-argument", "A register argument must be r0, r1 or r2.", subject);
         };
         when expectedType != "reg" {
             term definitionError(
@@ -1023,11 +1043,11 @@ defn lookupHygienicLabelId(originals: List<String>, hygienic: List<String>, valu
     term value;
 };
 
-// A callable body uses template register placeholders 2..4 as ABI argument
+// A callable body uses template register placeholders 10..12 as ABI argument
 // lanes; an inline body substitutes concrete arguments. Forwarded calls keep
 // the same lane selector so runtime argument staging sees the source lane.
 defn callableTemplateRegister(value: Int) -> Int {
-    when value >= 2 && value <= 4 { term value - 2; };
+    when isTemplateRegisterPlaceholder(value) { term templateRegisterIndex(value); };
     term value;
 };
 

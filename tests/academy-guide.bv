@@ -190,12 +190,11 @@ test opening_mov_exposes_immediate_and_copy_and_counts_blocks {
     expect nextFrom14.action == 6;
     expect nextFrom14.target == "next";
 
-    let finished: AcademyGuide = academyGuideFor(guideState(
+    let nextFromDouble: AcademyGuide = academyGuideFor(guideState(
         0, "double", 18, 1, 0, false, false, 2, 3, 1, false, 0, ""
     ));
-    expect finished.action == 14;
-    expect finished.target == "";
-    expect finished.text != "";
+    expect nextFromDouble.action == 6;
+    expect nextFromDouble.target == "next";
 };
 
 test opening_arithmetic_exposes_add_and_reaches_final_state {
@@ -237,4 +236,43 @@ test opening_arithmetic_exposes_add_and_reaches_final_state {
     ));
     expect finalStep.action == 3;
     expect finalStep.target == "step";
+};
+
+test opening_subtraction_and_scratch_expand_the_toolbox_and_cap_at_stage_21 {
+    expect academyGuideAllows(13, 18, 0) == false;
+    expect academyGuideAllows(13, 19, 0);
+    expect academyGuideAllows(12, 19, 0);
+    expect academyGuideAllows(29, 21, 0);
+    let forms: List<Int> = academyGuideAvailableCommands(19, 0);
+    expect forms::Length == 4;
+    expect forms[0] == 11;
+    expect forms[1] == 12;
+    expect forms[2] == 13;
+    expect forms[3] == 29;
+    expect academyGuideRecommendedCommand("gate.change") == 13;
+    expect academyGuideRecommendedCommand("start-r2-backup") == 29;
+    expect academyGuideRecommendedCommand("start-swap") == 29;
+
+    let secondBlock: AcademyGuide = academyGuideFor(guideState(
+        0, "start-r2-backup", 20, 1, 0, false, false, 0, 0, 0, false, 0, ""
+    ));
+    expect secondBlock.action == 2;
+    expect secondBlock.target == "add-append";
+    let secondPicker: AcademyGuide = academyGuideFor(guideState(
+        0, "start-r2-backup", 20, 1, 0, false, false, 0, 0, 0, true, 0, ""
+    ));
+    expect secondPicker.recommendedCommand == 11;
+
+    let thirdBlock: AcademyGuide = academyGuideFor(guideState(
+        0, "start-swap", 21, 2, 0, false, false, 0, 0, 0, false, 0, ""
+    ));
+    expect thirdBlock.action == 2;
+    expect thirdBlock.target == "add-append";
+
+    let finished: AcademyGuide = academyGuideFor(guideState(
+        0, "start-swap", 21, 3, 0, false, false, 2, 3, 3, false, 0, ""
+    ));
+    expect finished.action == 14;
+    expect finished.target == "";
+    expect finished.text != "";
 };
