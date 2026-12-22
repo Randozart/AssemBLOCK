@@ -126,3 +126,68 @@ test guide_advances_through_step_edit_practice_and_next_stage {
     expect developer.target == "";
     expect developer.text == "";
 };
+
+test opening_mov_exposes_immediate_and_copy_and_counts_blocks {
+    expect academyGuideAllows(11, 11, 0);
+    expect academyGuideAllows(29, 11, 0);
+    expect academyGuideAllows(12, 11, 0) == false;
+    expect academyGuideAllows(29, 14, 0);
+    let forms: List<Int> = academyGuideAvailableCommands(13, 0);
+    expect forms::Length == 2;
+    expect forms[0] == 11;
+    expect forms[1] == 29;
+    expect academyGuideRecommendedCommand("start-mov-write") == 11;
+    expect academyGuideRecommendedCommand("start-mov-keep") == 11;
+    expect academyGuideRecommendedCommand("start-mov-copy") == 29;
+    expect academyGuideRecommendedCommand("start-mov-copy-change") == 29;
+
+    let fresh: AcademyGuide = academyGuideFor(guideState(
+        0, "start-mov-copy", 13, 0, 0, false, false, 0, 0, 0, false, 0, ""
+    ));
+    expect fresh.action == 1;
+    expect fresh.target == "add-empty";
+    expect fresh.recommendedCommand == 29;
+
+    let keepSecond: AcademyGuide = academyGuideFor(guideState(
+        0, "start-mov-keep", 12, 1, 0, false, false, 0, 0, 0, false, 0, ""
+    ));
+    expect keepSecond.action == 2;
+    expect keepSecond.target == "add-append";
+
+    let secondPicker: AcademyGuide = academyGuideFor(guideState(
+        0, "start-mov-copy-change", 14, 1, 0, false, false, 0, 0, 0, true, 0, ""
+    ));
+    expect secondPicker.action == 8;
+    expect secondPicker.recommendedCommand == 11;
+
+    let step: AcademyGuide = academyGuideFor(guideState(
+        0, "start-mov-copy-change", 14, 2, 0, false, false, 0, 0, 0, false, 0, ""
+    ));
+    expect step.action == 3;
+    expect step.target == "step";
+
+    let fix: AcademyGuide = academyGuideFor(guideState(
+        0, "start-mov-copy-change", 14, 2, 0, false, false, 1, 0, 2, false, 0, ""
+    ));
+    expect fix.action == 7;
+    expect fix.target == "edit";
+
+    let next: AcademyGuide = academyGuideFor(guideState(
+        0, "start-mov-copy", 13, 1, 0, false, false, 2, 3, 1, false, 0, ""
+    ));
+    expect next.action == 6;
+    expect next.target == "next";
+
+    let partial: AcademyGuide = academyGuideFor(guideState(
+        0, "start-mov-copy", 13, 1, 0, false, false, 2, 1, 1, false, 0, ""
+    ));
+    expect partial.action == 7;
+    expect partial.target == "edit";
+
+    let finished: AcademyGuide = academyGuideFor(guideState(
+        0, "start-mov-copy-change", 14, 2, 0, false, false, 2, 3, 2, false, 0, ""
+    ));
+    expect finished.action == 14;
+    expect finished.target == "";
+    expect finished.text != "";
+};

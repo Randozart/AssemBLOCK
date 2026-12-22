@@ -115,6 +115,7 @@ import {
     academyMasteryEarned,
     evaluateAttempt,
     expectedEffectText,
+    expectedEffectTextFor,
     fixtureAt,
     fixtureCountAt,
     fixtureInputSummary,
@@ -738,6 +739,7 @@ let showXor: Bool = true;
 let showSign: Bool = true;
 let showArm: Bool = true;
 let showShift: Bool = true;
+let showCopy: Bool = true;
 let showSymbol: Bool = true;
 let noResults: Bool = false;
 let destination: Int = 0;
@@ -899,6 +901,7 @@ let autosaveTimer: Int = 0;
 // ACA-001: Academy campaign. Attempts and bests live in separate local keys
 // keyed by assignment version; portable project data never carries progress.
 let academyIndex: Int = 0;
+let academyProgramJob: Bool = true;
 let academyFixtureIndex: Int = 0;
 let academyFixtureCount: Int = 0;
 let academy_fixture_rows: List<AcademyFixtureRow> = [];
@@ -948,6 +951,10 @@ let academyBest7: Int = 0;
 let academyBest8: Int = 0;
 let academyBest9: Int = 0;
 let academyBest10: Int = 0;
+let academyBest11: Int = 0;
+let academyBest12: Int = 0;
+let academyBest13: Int = 0;
+let academyBest14: Int = 0;
 let academyMastered1: Bool = false;
 let academyMastered2: Bool = false;
 let academyMastered3: Bool = false;
@@ -958,6 +965,10 @@ let academyMastered7: Bool = false;
 let academyMastered8: Bool = false;
 let academyMastered9: Bool = false;
 let academyMastered10: Bool = false;
+let academyMastered11: Bool = false;
+let academyMastered12: Bool = false;
+let academyMastered13: Bool = false;
+let academyMastered14: Bool = false;
 let academyStars0: String = "☆☆☆";
 let academyStars1: String = "☆☆☆";
 let academyStars2: String = "☆☆☆";
@@ -969,6 +980,10 @@ let academyStars7: String = "☆☆☆";
 let academyStars8: String = "☆☆☆";
 let academyStars9: String = "☆☆☆";
 let academyStars10: String = "☆☆☆";
+let academyStars11: String = "☆☆☆";
+let academyStars12: String = "☆☆☆";
+let academyStars13: String = "☆☆☆";
+let academyStars14: String = "☆☆☆";
 
 let academyR0: String = "0";
 let academyR1: String = "0";
@@ -2050,8 +2065,8 @@ txn refresh_tutorial_guide() [true][academyIndex >= 0] {
         _ => 0,
     };
     tutorialNextTarget = 0 - 1;
-    when guide.target == "next" {
-        when academyIndex >= 0 && academyIndex <= 3 { tutorialNextTarget = academyIndex; };
+    when guide.target == "next" && academyProgramJob {
+        tutorialNextTarget = academyIndex;
     };
     tutorialChoiceTarget = "";
     when cueEnabled && guide.action == 8 && !blockQueryEmpty {
@@ -2112,8 +2127,8 @@ txn sync_view(fullDocument: Int) [true][count >= 0] {
     graphVisible = mode == 1 && view == 1;
     listingVisible = !graphVisible;
     showListingHead = mode == 1 && !graphVisible;
-    showListingActions = (mode == 1 || academyIndex <= 3) && !graphVisible;
-    showRegisterTiles = mode == 1 || academyIndex <= 3;
+    showListingActions = (mode == 1 || academyProgramJob) && !graphVisible;
+    showRegisterTiles = mode == 1 || academyProgramJob;
     showRegisterExtras = mode == 1 && (armVisible || rvVisible);
     showAppend = count > 0 && !graphVisible;
     showListingExit = mode == 1 && !graphVisible;
@@ -3719,6 +3734,7 @@ defn valid_name(text: String) -> Bool {
 defn searchableBlocks() -> List<BlockChoice> {
     term [
         BlockChoice { id: "mov.imm", command: 11, label: "MOV", help: "Load a literal" },
+        BlockChoice { id: "mov.reg", command: 29, label: "MOV copy", help: "Copy a register into another" },
         BlockChoice { id: "add", command: 12, label: "ADD", help: "Add two registers" },
         BlockChoice { id: "sub", command: 13, label: "SUB", help: "Subtract registers" },
         BlockChoice { id: "and", command: 14, label: "AND", help: "Keep matching set bits" },
@@ -3750,6 +3766,7 @@ defn academyBlockAvailable(command: Int, stage: Int) -> Bool {
 defn operandTip(cmd: Int) -> String {
     term match cmd {
         11 => "Choose where to write, then enter a number. For example, MOV r1, 5 replaces the old value in r1 with 5.",
+        29 => "Choose the destination and the source register. For example, MOV copy r1, r0 copies r0 into r1 and leaves r0 unchanged.",
         12 => "Choose two registers to read and one to write. If A holds 3 and B holds 4, the result is 7. Both are read before the write.",
         13 => "Subtract B from A, then write the result. If A holds 9 and B holds 4, the result is 5. Swapping them gives −5.",
         60 => "Name a spot in your program. Place the label before the block you want to jump to. A label changes no registers.",
@@ -3761,7 +3778,7 @@ defn operandTip(cmd: Int) -> String {
 };
 
 defn firstUse(cmd: Int) -> Bool {
-    term mode == 0 && academyIndex <= 3 && operandTip(cmd) != ""
+    term mode == 0 && academyProgramJob && operandTip(cmd) != ""
         && !stringInList(triedBlocks, to_string(cmd));
 };
 
@@ -3794,7 +3811,7 @@ defn matchingBlocks(text: String, showArmChoice: Bool, showRvChoice: Bool, stage
 
 txn filter_blocks(text: String) [true][blockQuery == text] {
     blockQuery = text;
-    let stage: Int = match mode == 0 && academyIndex <= 3 { true => academyIndex, _ => -1 };
+    let stage: Int = match mode == 0 && academyProgramJob { true => academyIndex, _ => -1 };
     let choices: List<PickerRow> = matchingBlocks(text, mode == 1 && armVisible, mode == 1 && rvVisible, stage);
     block_choices = choices;
     blockQueryEmpty = choices::Length == 0;
@@ -3803,9 +3820,10 @@ txn filter_blocks(text: String) [true][blockQuery == text] {
 };
 
 defn composeAllowed(cmd: Int) -> Bool {
-    when mode == 0 && academyIndex <= 3 { term academyBlockAvailable(cmd, academyIndex); };
+    when mode == 0 && academyProgramJob { term academyBlockAvailable(cmd, academyIndex); };
     when cmd == 28 { term mode == 1 && armVisible; };
     when cmd == 18 { term mode == 1 && rvVisible; };
+    when cmd == 29 { term mode == 1; };
     term (cmd >= 11 && cmd <= 17) || (cmd >= 60 && cmd <= 71);
 };
 
@@ -3850,6 +3868,7 @@ defn draftEffect() -> String {
     term match composeCmd {
         11 => dst + to_string(parse_literal(composeNumber)),
         12 => dst + a + " + " + b,
+        29 => dst + a,
         13 => dst + a + " − " + b,
         14 => dst + a + " AND " + b,
         15 => dst + a + " OR " + b,
@@ -3887,7 +3906,7 @@ txn compose_name(text: String) [true][composeName == text] { composeName = text;
 txn choose_block(cmd: Int) [true][composeCmd >= 0] {
     composeCmd = cmd;
     blockTip = "";
-    when mode == 0 && academyIndex <= 3 { blockTip = operandTip(cmd); };
+    when mode == 0 && academyProgramJob { blockTip = operandTip(cmd); };
     showBlockTip = firstUse(cmd);
     when cmd == 0 && blockQuery != "" { filter_blocks(""); };
     composeTitle = "Add a block";
@@ -3900,7 +3919,7 @@ txn choose_block(cmd: Int) [true][composeCmd >= 0] {
             composeHelp = choice.help;
         };
     };
-    composeReadA = (cmd >= 12 && cmd <= 18) || cmd == 28 || cmd >= 62;
+    composeReadA = (cmd >= 12 && cmd <= 18) || cmd == 28 || cmd == 29 || cmd >= 62;
     composeReadB = (cmd >= 12 && cmd <= 16) || cmd >= 62;
     preview_block();
     term;
@@ -3943,6 +3962,7 @@ txn begin_block(n: Int, replace: Bool) [true][composeCmd >= 0] {
     when replace {
         let kind: Int = instructionKindAt(documents[0], n);
         when kind >= 1 && kind <= 7 && composeAllowed(kind + 10) { cmd = kind + 10; };
+        when kind == 9 && composeAllowed(29) { cmd = 29; };
         when kind >= 11 && kind <= 22 && composeAllowed(kind + 49) {
             cmd = kind + 49;
             compose_name(flowOperandAt(documents[0], n));
@@ -4042,7 +4062,7 @@ txn track(n: Int) [true][targetMenu == false] {
     };
     targetMenu = false;
     noResults = !(showMove || showAdd || showSub || showAnd || showOr
-        || showXor || showSign || (showArm && armVisible)
+        || showXor || showSign || showCopy || (showArm && armVisible)
         || (showShift && rvVisible) || showSymbol);
     sync_view(0);
     term;
@@ -4057,11 +4077,12 @@ txn search(text: String) [true][query == text] {
     showOr = searchMatches("or", q);
     showXor = searchMatches("xor", q);
     showSign = searchMatches("sexth", q);
+    showCopy = searchMatches("mov.reg", q);
     showArm = searchMatches("add.double.aarch64", q);
     showShift = searchMatches("add.double.riscv64", q);
     showSymbol = searchMatches("sample.symbolic-cargo", q);
     noResults = !(showMove || showAdd || showSub || showAnd || showOr
-        || showXor || showSign || (showArm && armVisible)
+        || showXor || showSign || showCopy || (showArm && armVisible)
         || (showShift && rvVisible) || showSymbol);
     term;
 }
@@ -4111,7 +4132,7 @@ txn choose_position(n: Int, seam: Int) [true][slot >= 0] {
         selectedId = instructionIdAt(documents[0], n);
         inserting = seam == 1;
         let chosenKind: Int = instructionKindAt(documents[0], n);
-        editing = (mode == 1 || academyIndex <= 3) && seam != 1 && !symbolic && chosenKind != 10;
+        editing = (mode == 1 || academyProgramJob) && seam != 1 && !symbolic && chosenKind != 10;
         editError = "";
         typed = false;
         when editing {
@@ -4252,13 +4273,16 @@ defn operandOp(command: Int, dst: Int, a: Int, b: Int, imm: Int) -> Int {
     let profile: Int = 0;
     when command == 18 { kind = 8; profile = 2; };
     when command == 28 { kind = 8; profile = 1; };
-    op = block(kind, dst, a, b, imm);
+    when command == 29 { kind = 9; };
+    let sourceB: Int = b;
+    when command == 18 || command == 28 { sourceB = a; };
+    when command == 29 { sourceB = 0; };
+    op = block(kind, dst, a, sourceB, imm);
     when command == 18 { op = block(8, dst, a, a, 0) + 10000; };
     when command == 28 { op = block(8, dst, a, a, 0) + 20000; };
     let literalValue: Int = 0;
     when command == 11 { literalValue = imm; };
-    let rhsValue: Int = b;
-    when command == 18 || command == 28 { rhsValue = a; };
+    let rhsValue: Int = sourceB;
     let opSpec: OpSpec = lookupByKind(kind, profile);
     let args: OpArgs = OpArgs {
         dst: dst, lhs: a, rhs: rhsValue, literal: literalValue,
@@ -4275,7 +4299,7 @@ defn paletteOp(command: Int) -> Int {
     when command == 1 { op = block(1, 0, 0, 0, 6); };
     when command == 2 { op = 2; };
     when command == 3 { op = block(1, 0, 0, 0, 9); };
-    when (command >= 11 && command <= 18) || command == 28 {
+    when (command >= 11 && command <= 18) || command == 28 || command == 29 {
         op = operandOp(command, destination, left, right, imm);
     };
     when command == 45 && bodySize > 0 {
@@ -6048,6 +6072,10 @@ txn sync_stage_map [true][count >= 0] {
     academyStars8 = starText(academyBest8);
     academyStars9 = starText(academyBest9);
     academyStars10 = starText(academyBest10);
+    academyStars11 = starText(academyBest11);
+    academyStars12 = starText(academyBest12);
+    academyStars13 = starText(academyBest13);
+    academyStars14 = starText(academyBest14);
     academyMastered0 = academyMasteryEarned(academyBest0);
     academyMastered1 = academyMasteryEarned(academyBest1);
     academyMastered2 = academyMasteryEarned(academyBest2);
@@ -6059,6 +6087,10 @@ txn sync_stage_map [true][count >= 0] {
     academyMastered8 = academyMasteryEarned(academyBest8);
     academyMastered9 = academyMasteryEarned(academyBest9);
     academyMastered10 = academyMasteryEarned(academyBest10);
+    academyMastered11 = academyMasteryEarned(academyBest11);
+    academyMastered12 = academyMasteryEarned(academyBest12);
+    academyMastered13 = academyMasteryEarned(academyBest13);
+    academyMastered14 = academyMasteryEarned(academyBest14);
     let mastered: Int = 0;
     when academyMastered0 { mastered += 1; };
     when academyMastered1 { mastered += 1; };
@@ -6071,8 +6103,12 @@ txn sync_stage_map [true][count >= 0] {
     when academyMastered8 { mastered += 1; };
     when academyMastered9 { mastered += 1; };
     when academyMastered10 { mastered += 1; };
+    when academyMastered11 { mastered += 1; };
+    when academyMastered12 { mastered += 1; };
+    when academyMastered13 { mastered += 1; };
+    when academyMastered14 { mastered += 1; };
     academyMapSummary = to_string(mastered) + " of " + to_string(assignmentCount())
-        + " chapters mastered · all chapters open";
+        + " lessons mastered · all chapters open";
     term;
 };
 
@@ -6121,6 +6157,10 @@ txn sync_attempt_view [true][count >= 0] {
     when academyIndex == 8 { academyBest8 = stats.bestStars; };
     when academyIndex == 9 { academyBest9 = stats.bestStars; };
     when academyIndex == 10 { academyBest10 = stats.bestStars; };
+    when academyIndex == 11 { academyBest11 = stats.bestStars; };
+    when academyIndex == 12 { academyBest12 = stats.bestStars; };
+    when academyIndex == 13 { academyBest13 = stats.bestStars; };
+    when academyIndex == 14 { academyBest14 = stats.bestStars; };
     let rows: List<AcademyAttemptRow> = buildAcademyAttemptRows(
         current.id, current.version, stats.bestSlot
     );
@@ -6136,6 +6176,7 @@ txn sync_attempt_view [true][count >= 0] {
 
 txn sync_academy_stage [true][count >= 0] {
     let current: AcademyAssignment = assignmentAt(academyIndex);
+    academyProgramJob = !labAssignment(current.id);
     academyEyebrow = "Academy / " + to_string(academyIndex + 1) + " / " + current.category;
     academyTitle = current.title;
     checkOutcome = 0;
@@ -6160,7 +6201,7 @@ txn sync_academy_stage [true][count >= 0] {
         academy_fixture_rows = fixtures;
         let active: AcademyFixture = fixtureAt(current.id, current.version, academyFixtureIndex);
         academyFixtureInput = fixtureInputSummary(active);
-        academyFixtureExpected = "Expected: " + expectedEffectText(active);
+        academyFixtureExpected = "Expected: " + expectedEffectTextFor(current.id, active);
     };
     when !academyHasFixtures {
         academy_fixture_rows = [];
@@ -6196,6 +6237,14 @@ txn sync_academy_progress [true][count >= 0] {
     academyBest9 = crowdStats.bestStars;
     let savesStats: AttemptStats = attemptStats("saves", version);
     academyBest10 = savesStats.bestStars;
+    let openingWriteStats: AttemptStats = attemptStats("start-mov-write", version);
+    academyBest11 = openingWriteStats.bestStars;
+    let openingKeepStats: AttemptStats = attemptStats("start-mov-keep", version);
+    academyBest12 = openingKeepStats.bestStars;
+    let openingCopyStats: AttemptStats = attemptStats("start-mov-copy", version);
+    academyBest13 = openingCopyStats.bestStars;
+    let openingChangeStats: AttemptStats = attemptStats("start-mov-copy-change", version);
+    academyBest14 = openingChangeStats.bestStars;
     sync_stage_map();
     let preferred: String = local_get(academySelectedKey(), "");
     let chosen: Int = assignmentIndexById(preferred);
@@ -6246,7 +6295,7 @@ txn select_academy_fixture(n: Int) [true][count >= 0] {
         academy_fixture_rows = rows;
         let active: AcademyFixture = fixtureAt(current.id, current.version, academyFixtureIndex);
         academyFixtureInput = fixtureInputSummary(active);
-        academyFixtureExpected = "Expected: " + expectedEffectText(active);
+        academyFixtureExpected = "Expected: " + expectedEffectTextFor(current.id, active);
         advance(0);
     };
     term;
@@ -7324,11 +7373,13 @@ txn edit(command: Int) [true][count >= 0] {
                 let number: Int = original / 100;
                 when editKind == 1 && typed { number = parse_literal(editInput); };
                 let originalMask: Int = overrides(original);
-                let op: Int = block(editKind, editDst, editA, editB, number)
+                let rhs: Int = editB;
+                when editKind == 9 { rhs = 0; };
+                let op: Int = block(editKind, editDst, editA, rhs, number)
                     + originalMask * 10000;
                 let opSpec: OpSpec = lookupByKind(editKind, 0);
                 let args: OpArgs = OpArgs {
-                    dst: editDst, lhs: editA, rhs: editB, literal: number,
+                    dst: editDst, lhs: editA, rhs: rhs, literal: number,
                     overrideMask: originalMask, supplied: opSpec.arity, profile: 0,
                 };
                 let errors: List<Diagnostic> = validate(opSpec, args);
@@ -7522,7 +7573,7 @@ txn edit(command: Int) [true][count >= 0] {
             };
         },
         cmd == 1 || cmd == 2 || cmd == 3
-            || (cmd >= 11 && cmd <= 18) || cmd == 28 || cmd == 45 => {
+            || (cmd >= 11 && cmd <= 18) || cmd == 28 || cmd == 29 || cmd == 45 => {
             let op: Int = paletteOp(cmd);
             when {
                 op == 0 => {
@@ -7546,7 +7597,8 @@ txn edit(command: Int) [true][count >= 0] {
                 },
                 _ => {
                     let active: Int = 0;
-                    when (mode == 1 || academyIndex <= 3) && slot > 0 && selectedId::Length > 0 { active = 1; };
+                    when (mode == 1 || academyProgramJob) && slot > 0
+                        && selectedId::Length > 0 { active = 1; };
                     let targetId: String = selectedId;
                     let replacing: Int = 0;
                     when active == 1 && !inserting
@@ -7606,7 +7658,8 @@ txn edit(command: Int) [true][count >= 0] {
             when valid == 1 {
                 let instruction: Instruction = controlInstruction(documents[0], cmd);
                 let active: Int = 0;
-                when (mode == 1 || academyIndex <= 3) && slot > 0 && selectedId::Length > 0 { active = 1; };
+                when (mode == 1 || academyProgramJob) && slot > 0
+                    && selectedId::Length > 0 { active = 1; };
                 let replacing: Int = 0;
                 when active == 1 && !inserting
                     && slotOfId(documents[0], selectedId) > 0 {
@@ -7895,7 +7948,7 @@ txn begin_or_resume_debug [true][pc >= 0] {
 
 // Academy runs use the assignment budget and start at the selected input.
 // Developer keeps its resumable debugger, breakpoints and asynchronous slices.
-txn run_assignment [mode == 0 && academyIndex <= 3][pc >= 0] {
+txn run_assignment [mode == 0 && academyProgramJob][pc >= 0] {
     let job: AcademyAssignment = assignmentAt(academyIndex);
     let state: ExecState = replayPrefix(documents[0], executionFixture(), assignmentLimits(job.id), -1);
     notice = "";
@@ -7966,14 +8019,14 @@ txn advance(action: Int) [true][pc >= 0] {
         stepTrace = "";
         stepNext = "";
         when {
-            mode == 0 && academyIndex <= 3 => { run_assignment(); },
+            mode == 0 && academyProgramJob => { run_assignment(); },
             _ => { begin_or_resume_debug(); },
         };
     };
     when action != 4 {
         stepTrace = "";
         stepNext = "";
-        when mode == 0 && academyIndex <= 3 {
+        when mode == 0 && academyProgramJob {
             when checkOutcome > 0 { academyNotice = ""; };
             checkOutcome = 0;
             practicePassed = false;
@@ -8083,7 +8136,7 @@ txn calculator_preset(kind: Int) [true][width >= 0] {
 };
 hold true { reside; };
 <view>
-<main b-class="{ 'pulse-on': tutorialMotion == 1, 'pulse-off': tutorialMotion == 2, 'suggest-edit': tutorialAction == 7, 'suggest-next': tutorialAction == 6, 'studio': mode == 1, 'workbench': mode == 0, 'mov-job': academyIndex == 0, 'practice': practiceStep > 0, 'arithmetic': practiceStep >= 2, 'academy-programming': academyIndex <= 3, 'calculator-job': academyIndex == 2, 'guess-job': academyIndex == 3, 'theme-blueprint': workbenchTheme == 1, 'theme-digital': workbenchTheme == 2, 'hide-program': workspaceProgramVisible == false, 'hide-blocks': workspaceBlocksVisible == false, 'hide-inspect': workspaceInspectVisible == false }" b-window:load="boot_project" b-window:assemblock_autosave="autosave_from_timer" b-window:assemblock_debug_tick="debug_tick" b-window:pointerup="cancel_drag" b-window:pointercancel="cancel_drag" b-window:blur="cancel_drag">
+<main b-class="{ 'pulse-on': tutorialMotion == 1, 'pulse-off': tutorialMotion == 2, 'suggest-edit': tutorialAction == 7, 'suggest-next': tutorialAction == 6, 'studio': mode == 1, 'workbench': mode == 0, 'mov-job': academyIndex == 0, 'practice': practiceStep > 0, 'arithmetic': practiceStep >= 2, 'academy-programming': academyProgramJob, 'calculator-job': academyIndex == 2, 'guess-job': academyIndex == 3, 'theme-blueprint': workbenchTheme == 1, 'theme-digital': workbenchTheme == 2, 'hide-program': workspaceProgramVisible == false, 'hide-blocks': workspaceBlocksVisible == false, 'hide-inspect': workspaceInspectVisible == false }" b-window:load="boot_project" b-window:assemblock_autosave="autosave_from_timer" b-window:assemblock_debug_tick="debug_tick" b-window:pointerup="cancel_drag" b-window:pointercancel="cancel_drag" b-window:blur="cancel_drag">
 
 <div class="workspaceChrome">
 <header><div class="brand"><svg width="35" height="36" viewBox="0 0 32 32" fill="#ff8546" aria-hidden="true"><path d="M1 9L16 1L31 9L16 17Z M1 13L16 21L31 13V18L16 26L1 18Z M1 22L16 30L31 22V26L16 34L1 26Z"/></svg>Assem<b>BLOCK</b></div>
@@ -8136,14 +8189,15 @@ hold true { reside; };
 <span>Solve the goal directly. Guided steps are hidden.</span>
 <button id="returnChallengeBookmark" type="button" b-show="academyBookmarkReady" b-on:click="return_to_bookmark">Return to bookmark</button>
 </div>
-<p class="academyHint" b-show="academyIndex > 3" b-text="academyHint"></p>
+<p class="academyHint" b-show="academyProgramJob == false" b-text="academyHint"></p>
 <div class="academyLinks">
-<details id="fieldManual" class="academyDisclosure" b-show="academyIndex <= 3">
+<details id="fieldManual" class="academyDisclosure" b-show="academyProgramJob">
 <summary>Field manual</summary>
 <div class="manualBody">
 <p><code>MOV r1, 5</code> puts 5 in r1. The first register is where the result goes.</p>
-<p class="addChoice"><code>ADD r1, r1, r0</code> reads A and B before writing their sum. With 3 in r1 and 8 in r0, r1 becomes 11.</p>
-<p class="subChoice"><code>SUB r1, r0, r1</code> subtracts B from A. With 8 in r0 and 3 in r1, r1 becomes 5.</p>
+<p b-show="academyIndex >= 11"><code>MOV</code> copies a register with a second source choice: <code>mov r1, r0</code> makes r1 equal r0 and leaves r0 unchanged.</p>
+<p class="addChoice" b-show="academyIndex < 11"><code>ADD r1, r1, r0</code> reads A and B before writing their sum. With 3 in r1 and 8 in r0, r1 becomes 11.</p>
+<p class="subChoice" b-show="academyIndex < 11"><code>SUB r1, r0, r1</code> subtracts B from A. With 8 in r0 and 3 in r1, r1 becomes 5.</p>
 <p b-show="academyIndex == 2">Eight bits hold 0 to 255 unsigned or −128 to 127 signed. The bits 11111110 mean 254 unsigned or −2 signed.</p>
 <p b-show="academyIndex == 2">Carry signals an extra unsigned bit on addition or a borrow on subtraction. Overflow signals that a signed result fell outside the signed range.</p>
 <div b-show="academyIndex == 3" class="flowManual">
@@ -8175,6 +8229,10 @@ hold true { reside; };
 <div class="academyMapCell"><button id="stage8" type="button" b-on:click="choose_assignment(8)" b-class="{ 'chosen': academyIndex == 8, 'mastered': academyMastered8 }"><span class="stageNo">09</span><span class="stageCopy"><b>World</b><small b-text="academyStars8"></small></span><span class="stageMastery" b-show="academyMastered8">✓</span></button><button id="challenge8" type="button" class="challengeBtn" b-on:click="start_challenge(8)">Challenge</button></div>
 <div class="academyMapCell"><button id="stage9" type="button" b-on:click="choose_assignment(9)" b-class="{ 'chosen': academyIndex == 9, 'mastered': academyMastered9 }"><span class="stageNo">10</span><span class="stageCopy"><b>Crowds</b><small b-text="academyStars9"></small></span><span class="stageMastery" b-show="academyMastered9">✓</span></button><button id="challenge9" type="button" class="challengeBtn" b-on:click="start_challenge(9)">Challenge</button></div>
 <div class="academyMapCell"><button id="stage10" type="button" b-on:click="choose_assignment(10)" b-class="{ 'chosen': academyIndex == 10, 'mastered': academyMastered10 }"><span class="stageNo">11</span><span class="stageCopy"><b>Saves</b><small b-text="academyStars10"></small></span><span class="stageMastery" b-show="academyMastered10">✓</span></button><button id="challenge10" type="button" class="challengeBtn" b-on:click="start_challenge(10)">Challenge</button></div>
+<div class="academyMapCell"><button id="stage11" type="button" b-on:click="choose_assignment(11)" b-class="{ 'chosen': academyIndex == 11, 'mastered': academyMastered11 }"><span class="stageNo">12</span><span class="stageCopy"><b>Write value</b><small b-text="academyStars11"></small></span><span class="stageMastery" b-show="academyMastered11">✓</span></button><button id="challenge11" type="button" class="challengeBtn" b-on:click="start_challenge(11)">Challenge</button></div>
+<div class="academyMapCell"><button id="stage12" type="button" b-on:click="choose_assignment(12)" b-class="{ 'chosen': academyIndex == 12, 'mastered': academyMastered12 }"><span class="stageNo">13</span><span class="stageCopy"><b>Keep values</b><small b-text="academyStars12"></small></span><span class="stageMastery" b-show="academyMastered12">✓</span></button><button id="challenge12" type="button" class="challengeBtn" b-on:click="start_challenge(12)">Challenge</button></div>
+<div class="academyMapCell"><button id="stage13" type="button" b-on:click="choose_assignment(13)" b-class="{ 'chosen': academyIndex == 13, 'mastered': academyMastered13 }"><span class="stageNo">14</span><span class="stageCopy"><b>Copy price</b><small b-text="academyStars13"></small></span><span class="stageMastery" b-show="academyMastered13">✓</span></button><button id="challenge13" type="button" class="challengeBtn" b-on:click="start_challenge(13)">Challenge</button></div>
+<div class="academyMapCell"><button id="stage14" type="button" b-on:click="choose_assignment(14)" b-class="{ 'chosen': academyIndex == 14, 'mastered': academyMastered14 }"><span class="stageNo">15</span><span class="stageCopy"><b>Old receipt</b><small b-text="academyStars14"></small></span><span class="stageMastery" b-show="academyMastered14">✓</span></button><button id="challenge14" type="button" class="challengeBtn" b-on:click="start_challenge(14)">Challenge</button></div>
 </nav>
 </details>
 <button id="returnBookmarkInline" type="button" b-show="mode == 0 && academyBookmarkReady" b-on:click="return_to_bookmark">Return to bookmark</button>
@@ -8206,6 +8264,7 @@ hold true { reside; };
 <div b-show="mode == 1 && showOr"><button id="op15" b-on:pointerdown="pick(15)" b-on:click="edit(15)">OR<span>A or B</span></button></div>
 <div b-show="mode == 1 && showXor"><button id="op16" b-on:pointerdown="pick(16)" b-on:click="edit(16)">XOR<span>Toggle A with B</span></button></div>
 <div b-show="mode == 1 && showSign"><button id="op17" b-on:pointerdown="pick(17)" b-on:click="edit(17)">SEXTH<span>Sign-extend A · 16 bits</span></button></div>
+<div b-class="{ 'filteredBlock': showCopy == false }"><button id="op29" b-on:pointerdown="pick(29)" b-on:click="edit(29)">MOV copy<span>Copy a register</span></button></div>
 <div b-show="armVisible"><div b-show="mode == 1 && showArm"><button id="op28" b-on:pointerdown="pick(28)" b-on:click="edit(28)">LSL<span>AArch64 · double A</span></button></div></div>
 <div b-show="rvVisible"><div b-show="mode == 1 && showShift"><button id="op18" b-on:pointerdown="pick(18)" b-on:click="edit(18)">SLLI<span>RV64 · double A</span></button></div></div>
 <div b-show="mode == 1 && showSymbol"><button id="op19" b-on:pointerdown="pick(19)" b-on:click="edit(19)">cargo<span>Double literal</span></button></div>
@@ -8339,7 +8398,7 @@ hold true { reside; };
 <button id="editDst" b-on:click="choose_operand(1)">Write <b>r<span b-text="editDst"></span></b></button>
 <form id="numberForm" b-show="editKind == 1"><label>Literal <input id="editNumber" type="text" inputmode="numeric" maxlength="6" b-attr="value: editInitial" b-bind:value="editInput" /></label><input type="text" hidden /></form>
 <button id="editA" b-show="editKind != 1" b-on:click="choose_operand(2)">A <b>r<span b-text="editA"></span></b></button>
-<div b-show="editKind != 1"><button id="editB" b-show="editKind != 7" b-on:click="choose_operand(3)">B <b>r<span b-text="editB"></span></b></button></div>
+<div b-show="editKind != 1"><button id="editB" b-show="editKind != 7 && editKind != 9" b-on:click="choose_operand(3)">B <b>r<span b-text="editB"></span></b></button></div>
 <button id="applyEdit" b-on:click="edit(46)">Apply</button>
 </div>
 <div role="alert" b-text="editError"></div>
@@ -8642,12 +8701,15 @@ hold true { reside; };
 <p id="academyNotice" b-text="academyNotice"></p>
 </div>
 <div class="academyActions">
-<button id="checkAcademy" b-show="academyIndex > 3" type="button" b-on:click="check_academy">Check &amp; save attempt</button>
+<button id="checkAcademy" b-show="academyProgramJob == false" type="button" b-on:click="check_academy">Check &amp; save attempt</button>
 <button id="nextPractice" b-class="{ 'tutorialTarget': tutorialNextTarget == 0 }" b-show="academyIndex == 0 && academyMastered0" b-on:click="open_practice(1)">Next · Two registers</button>
 <a href="#assignmentTitle" id="nextDouble"  b-show="academyIndex == 0 && academyMastered0" b-on:click="choose_assignment(1)">Skip to Double</a>
 <a href="#assignmentTitle" id="nextCalc" b-class="{ 'tutorialTarget': tutorialNextTarget == 1 }" b-show="academyIndex == 1 && academyMastered1" b-on:click="choose_assignment(2)">Next · Calculator</a>
 <a href="#assignmentTitle" id="nextGuess" b-class="{ 'tutorialTarget': tutorialNextTarget == 2 }" b-show="academyIndex == 2 && academyMastered2" b-on:click="choose_assignment(3)">Next · Guess</a>
 <a href="#assignmentTitle" id="nextInventory" b-class="{ 'tutorialTarget': tutorialNextTarget == 3 }" b-show="academyIndex == 3 && academyMastered3" b-on:click="choose_assignment(4)">Next · Inventory</a>
+<button id="nextKeep" type="button" b-class="{ 'tutorialTarget': tutorialNextTarget == 11 }" b-show="academyIndex == 11 && academyMastered11" b-on:click="choose_assignment(12)">Next · Keep both</button>
+<a href="#assignmentTitle" id="nextCopy" b-class="{ 'tutorialTarget': tutorialNextTarget == 12 }" b-show="academyIndex == 12 && academyMastered12" b-on:click="choose_assignment(13)">Next · Copy a price</a>
+<a href="#assignmentTitle" id="nextCopyChange" b-class="{ 'tutorialTarget': tutorialNextTarget == 13 }" b-show="academyIndex == 13 && academyMastered13" b-on:click="choose_assignment(14)">Next · Keep old receipt</a>
 <button id="openDeveloper" type="button" b-on:click="open_lab(1)">Open in Developer</button>
 </div>
 <details id="academyAttemptsDisclosure" class="academyDisclosure attempts" b-show="academyHasAttempts">
@@ -9004,7 +9066,7 @@ hold true { reside; };
 <p id="blockTip" b-show="showBlockTip" b-text="blockTip"></p>
 <div class="composeFields">
 <label b-show="composeCmd < 60">Write to<select id="composeDst" b-class="{ 'tutorialTarget': tutorialTargetCode == 10 }" b-bind:value="composeDst"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option></select></label>
-<label b-show="composeReadA">Read A<select id="composeA" b-bind:value="composeA"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option></select></label>
+<label b-show="composeReadA"><span b-show="composeCmd == 29">From</span><span b-hide="composeCmd == 29">Read A</span><select id="composeA" b-bind:value="composeA"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option></select></label>
 <label b-show="composeReadB">Read B<select id="composeB" b-bind:value="composeB"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option></select></label>
 <form id="draftFields">
 <label b-show="composeCmd == 11">Number<input id="composeNumber" b-class="{ 'tutorialTarget': tutorialTargetCode == 11 }" type="text" inputmode="numeric" b-attr="value: composeNumber" b-bind:value="composeNumber" /></label>
@@ -9306,7 +9368,7 @@ summary{font:650 17px var(--editorial);cursor:pointer}
 .palette button,#call,.definitionCall{width:100%;justify-content:space-between;font:700 14px var(--mono);border:1px solid var(--block-edge,var(--flow));color:var(--block-ink,var(--flow));background:var(--block-fill,var(--flow-wash));padding:11px 12px;cursor:grab;user-select:none;position:relative;margin:0 0 10px}
 .palette button:after,.entry:after,.piece:after,.guideEdit:after{content:"";position:absolute;background:inherit;width:26px;height:7px;bottom:-6px;left:22px;border-radius:0 0 5px 5px;border-bottom:1px solid var(--block-edge,var(--flow));z-index:1}
 .palette span{font:13px system-ui;color:var(--block-ink,var(--flow))}
-#mov,#nine,#op11,.moveBlock{--block-fill:var(--signal-wash);--block-ink:var(--signal);--block-edge:var(--signal)}
+#mov,#nine,#op11,#op29,.moveBlock{--block-fill:var(--signal-wash);--block-ink:var(--signal);--block-edge:var(--signal)}
 #add,#op12,#op13,.mathBlock{--block-fill:var(--wash);--block-ink:var(--mark);--block-edge:var(--mark)}
 #op18,#op28,#op19,#call,.definitionCall,.userBlock{--block-fill:var(--note-wash);--block-ink:var(--note);--block-edge:var(--note)}
 .custom{border-top:1px solid var(--line);margin-top:20px;padding-top:16px}

@@ -56,7 +56,7 @@ import { AccessProfile, accessProfile } from "./profiles.bv";
 
 const ACADEMY_VERSION: Int = 1;
 const ACADEMY_FIXTURE_VERSION: Int = 1;
-const ACADEMY_ASSIGNMENT_COUNT: Int = 11;
+const ACADEMY_ASSIGNMENT_COUNT: Int = 15;
 const UNLOCK_STARS: Int = 2;
 const MAX_ATTEMPTS: Int = 8;
 
@@ -339,6 +339,54 @@ defn assignmentAt(index: Int) -> AcademyAssignment {
             compactSteps: 3,
         };
     };
+    when index == 11 {
+        term AcademyAssignment {
+            id: "start-mov-write", version: ACADEMY_VERSION,
+            title: "Write a value", category: "Opening · MOV",
+            prompt: "Put 7 in r0. Keep the incoming value in r1.",
+            hint: "MOV writes one value. Pick the destination first, then give it a value.",
+            criterion0: "r0 is 7 on every input",
+            criterion1: "r1 keeps its incoming value",
+            criterion2: "One instruction or fewer",
+            compactSteps: 1,
+        };
+    };
+    when index == 12 {
+        term AcademyAssignment {
+            id: "start-mov-keep", version: ACADEMY_VERSION,
+            title: "Keep both values", category: "Opening · MOV",
+            prompt: "Put 7 in r0 and 4 in r1. Every other value is overwritten.",
+            hint: "Each MOV writes one register. The order of two independent writes does not matter.",
+            criterion0: "r0=7 and r1=4 on every input",
+            criterion1: "Both registers hold the requested values",
+            criterion2: "Two instructions or fewer",
+            compactSteps: 2,
+        };
+    };
+    when index == 13 {
+        term AcademyAssignment {
+            id: "start-mov-copy", version: ACADEMY_VERSION,
+            title: "Copy the ticket price", category: "Opening · MOV",
+            prompt: "Copy the price in r0 into r1. Keep the price in r0 unchanged.",
+            hint: "Choose MOV copy to copy a register. The source stays; the destination receives the same value.",
+            criterion0: "r0=price and r1=price on every input",
+            criterion1: "The price survives in r0",
+            criterion2: "One instruction or fewer",
+            compactSteps: 1,
+        };
+    };
+    when index == 14 {
+        term AcademyAssignment {
+            id: "start-mov-copy-change", version: ACADEMY_VERSION,
+            title: "Keep the old receipt", category: "Opening · MOV",
+            prompt: "Copy the old price from r0 into r1, then replace r0 with 9. The receipt in r1 must keep the old price.",
+            hint: "Copy first. If you replace r0 first, the old price is gone.",
+            criterion0: "r0=9 and r1=old price on every input",
+            criterion1: "The old price survives in r1",
+            criterion2: "Two instructions or fewer",
+            compactSteps: 2,
+        };
+    };
     term emptyAssignment();
 };
 
@@ -355,6 +403,10 @@ defn assignmentById(id: String) -> AcademyAssignment {
         "world" => assignmentAt(8),
         "crowds" => assignmentAt(9),
         "saves" => assignmentAt(10),
+        "start-mov-write" => assignmentAt(11),
+        "start-mov-keep" => assignmentAt(12),
+        "start-mov-copy" => assignmentAt(13),
+        "start-mov-copy-change" => assignmentAt(14),
         _ => emptyAssignment(),
     };
 };
@@ -372,6 +424,10 @@ defn assignmentIndexById(id: String) -> Int {
         "world" => 8,
         "crowds" => 9,
         "saves" => 10,
+        "start-mov-write" => 11,
+        "start-mov-keep" => 12,
+        "start-mov-copy" => 13,
+        "start-mov-copy-change" => 14,
         _ => 0 - 1,
     };
 };
@@ -449,6 +505,10 @@ defn academyChapterCatalogue() -> List<AcademyChapter> {
         currentJobKey("world"), currentJobKey("crowds")
     ];
     let savesJobs: List<AcademyJobKey> = [currentJobKey("saves")];
+    let openingJobs: List<AcademyJobKey> = [
+        currentJobKey("start-mov-write"), currentJobKey("start-mov-keep"),
+        currentJobKey("start-mov-copy"), currentJobKey("start-mov-copy-change")
+    ];
     let chapters: List<AcademyChapter> = [];
     chapters <- makeChapter("register-basics", "Register basics", none, registerJobs);
     chapters <- makeChapter("arithmetic", "Arithmetic and width", ["register-basics"], arithmeticJobs);
@@ -459,13 +519,15 @@ defn academyChapterCatalogue() -> List<AcademyChapter> {
     chapters <- makeChapter("timing", "Timing and replay", ["graphics"], timingJobs);
     chapters <- makeChapter("park", "World and crowds", ["memory", "timing"], parkJobs);
     chapters <- makeChapter("persistence", "Saves and recovery", ["park"], savesJobs);
+    chapters <- makeChapter("opening-mov", "Opening · Register values", none, openingJobs);
     term chapters;
 };
 
 defn academySkillCatalogue() -> List<AcademySkill> {
     term [
         AcademySkill { id: "registers", title: "Read and write named registers" },
-        AcademySkill { id: "constants", title: "Place constants and copy values" },
+        AcademySkill { id: "constants", title: "Place constants in registers" },
+        AcademySkill { id: "copying", title: "Copy a register while preserving its source" },
         AcademySkill { id: "addition", title: "Add two register values" },
         AcademySkill { id: "widths", title: "Reason about finite integer widths" },
         AcademySkill { id: "flags", title: "Distinguish carry and overflow" },
@@ -536,6 +598,18 @@ defn academyJobCatalogue() -> List<AcademyJobDefinition> {
     );
     jobs <- makeJobDefinition(
         "saves", "persistence", ["persistence"], ["storage"]
+    );
+    jobs <- makeJobDefinition(
+        "start-mov-write", "opening-mov", ["registers", "constants"], ["mov.imm"]
+    );
+    jobs <- makeJobDefinition(
+        "start-mov-keep", "opening-mov", ["registers", "constants"], ["mov.imm"]
+    );
+    jobs <- makeJobDefinition(
+        "start-mov-copy", "opening-mov", ["registers", "copying"], ["mov.reg"]
+    );
+    jobs <- makeJobDefinition(
+        "start-mov-copy-change", "opening-mov", ["registers", "copying"], ["mov.imm", "mov.reg"]
     );
     term jobs;
 };
@@ -1012,6 +1086,45 @@ defn assignmentLimits(assignmentId: String) -> Limits {
     term base;
 };
 
+defn startMovWriteFixtures() -> List<AcademyFixture> {
+    term [
+        makeFixture("incoming zero", 0, 0, 32, 1, 7, 0, false, false, false),
+        makeFixture("incoming nine", 9, 3, 32, 1, 7, 3, false, false, false),
+        makeFixture("incoming 255", 255, 19, 32, 1, 7, 19, false, false, false)
+    ];
+};
+
+defn startMovKeepFixtures() -> List<AcademyFixture> {
+    term [
+        makeFixture("both zero", 0, 0, 32, 1, 7, 4, false, false, false),
+        makeFixture("unequal sentinels", 9, 3, 32, 1, 7, 4, false, false, false),
+        makeFixture("both nonzero", 255, 19, 32, 1, 7, 4, false, false, false)
+    ];
+};
+
+defn startMovCopyFixtures() -> List<AcademyFixture> {
+    term [
+        makeFixture("free copy", 0, 0, 32, 1, 0, 0, false, false, false),
+        makeFixture("seven credit price", 7, 0, 32, 1, 7, 7, false, false, false),
+        makeFixture("42 and sentinel", 42, 5, 32, 1, 42, 42, false, false, false),
+        makeFixture("99 and 63", 99, 63, 32, 1, 99, 99, false, false, false)
+    ];
+};
+
+defn startMovCopyChangeFixtures() -> List<AcademyFixture> {
+    term [
+        makeFixture("old price zero", 0, 5, 32, 1, 9, 0, false, false, false),
+        makeFixture("old price seven", 7, 3, 32, 1, 9, 7, false, false, false),
+        makeFixture("old price 42", 42, 0, 32, 1, 9, 42, false, false, false),
+        makeFixture("old price 99", 99, 63, 32, 1, 9, 99, false, false, false)
+    ];
+};
+
+defn academyR1IsGoal(id: String) -> Bool {
+    term id == "start-mov-keep" || id == "start-mov-copy"
+        || id == "start-mov-copy-change";
+};
+
 defn fixturesFor(assignmentId: String, version: Int) -> List<AcademyFixture> {
     let empty: List<AcademyFixture> = [];
     when version != ACADEMY_VERSION { term empty; };
@@ -1020,6 +1133,10 @@ defn fixturesFor(assignmentId: String, version: Int) -> List<AcademyFixture> {
         "double" => doubleFixtures(),
         "calculator" => calculatorFixtures(),
         "guess" => guessFixtures(),
+        "start-mov-write" => startMovWriteFixtures(),
+        "start-mov-keep" => startMovKeepFixtures(),
+        "start-mov-copy" => startMovCopyFixtures(),
+        "start-mov-copy-change" => startMovCopyChangeFixtures(),
         _ => empty,
     };
 };
@@ -1056,8 +1173,11 @@ defn displayValue(value: Int, width: Int, signedness: Int) -> String {
     term to_string(value);
 };
 
-defn expectedEffectText(f: AcademyFixture) -> String {
+defn expectedEffectTextFor(job: String, f: AcademyFixture) -> String {
     let text: String = "r0=" + displayValue(f.expectedR0, f.width, f.signedness);
+    when f.expectedR1 != f.r1 || academyR1IsGoal(job) {
+        text = text + ", r1=" + displayValue(f.expectedR1, f.width, f.signedness);
+    };
     when f.checkFlags {
         text = text + ", carry=" + flagWord(true, f.expectedCarry)
             + ", overflow=" + flagWord(true, f.expectedOverflow);
@@ -1065,13 +1185,24 @@ defn expectedEffectText(f: AcademyFixture) -> String {
     term text;
 };
 
-defn actualEffectText(outcome: RunResult, f: AcademyFixture) -> String {
+defn expectedEffectText(f: AcademyFixture) -> String {
+    term expectedEffectTextFor("", f);
+};
+
+defn actualEffectTextFor(job: String, outcome: RunResult, f: AcademyFixture) -> String {
     when outcome.session.error::Length > 0 {
         term "fault: " + outcome.session.error;
     };
     when outcome.stop == "budget" { term "timeout: execution budget exhausted"; };
     when outcome.stop != "halted" { term "stopped: " + outcome.stop; };
-    let text: String = "r0=" + displayValue(outcome.session.r0, outcome.session.width, outcome.session.signedness);
+    let text: String = "r0=" + displayValue(
+        outcome.session.r0, outcome.session.width, outcome.session.signedness
+    );
+    when f.expectedR1 != f.r1 || academyR1IsGoal(job) {
+        text = text + ", r1=" + displayValue(
+            outcome.session.r1, outcome.session.width, outcome.session.signedness
+        );
+    };
     when f.checkFlags {
         text = text + ", carry=" + flagWord(outcome.session.carryDefined, outcome.session.carry)
             + ", overflow=" + flagWord(outcome.session.overflowDefined, outcome.session.overflow);
@@ -1079,10 +1210,14 @@ defn actualEffectText(outcome: RunResult, f: AcademyFixture) -> String {
     term text;
 };
 
+defn actualEffectText(outcome: RunResult, f: AcademyFixture) -> String {
+    term actualEffectTextFor("", outcome, f);
+};
+
 // Explain the failing input, which can differ from the one on the live track.
 defn explainMismatch(job: String, f: AcademyFixture, outcome: RunResult) -> String {
     let inputs: String = fixtureInputSummary(f);
-    let actual: String = actualEffectText(outcome, f);
+    let actual: String = actualEffectTextFor(job, outcome, f);
     when outcome.session.error != "" || outcome.stop != "halted" {
         term "Starting with " + inputs + ", the program stopped (" + actual + ").";
     };
@@ -1095,7 +1230,7 @@ defn explainMismatch(job: String, f: AcademyFixture, outcome: RunResult) -> Stri
         term "Starting with " + to_string(f.r0) + " in r0, doubling it should give "
             + goal + ". Your program produced " + got + ".";
     };
-    term "Starting with " + inputs + ", the goal was " + expectedEffectText(f)
+    term "Starting with " + inputs + ", the goal was " + expectedEffectTextFor(job, f)
         + ". Your program produced " + actual + ".";
 };
 
@@ -1189,11 +1324,12 @@ defn evaluateAttempt(
         };
         let session: Session = prepare(program, inputs, assignmentLimits(assignmentId));
         let outcome: RunResult = run(session, 0, 0);
-        let expected: String = expectedEffectText(f);
-        let actual: String = actualEffectText(outcome, f);
+        let expected: String = expectedEffectTextFor(assignmentId, f);
+        let actual: String = actualEffectTextFor(assignmentId, outcome, f);
         let passedValues: Bool = outcome.session.error::Length == 0
             && outcome.stop == "halted"
-            && outcome.session.r0 == f.expectedR0;
+            && outcome.session.r0 == f.expectedR0
+            && (!academyR1IsGoal(assignmentId) || outcome.session.r1 == f.expectedR1);
         when f.checkFlags {
             passedValues = passedValues
                 && outcome.session.carryDefined
@@ -1239,10 +1375,10 @@ defn evaluateAttempt(
     when correct { deliverDetail = "All " + to_string(total) + " fixtures pass."; };
     let preserveDetail: String = "Earned when the assignment passes.";
     when correct && preserveOk {
-        preserveDetail = "r1 kept its incoming value in all " + to_string(total) + " fixtures.";
+        preserveDetail = challenge.criterion1 + " · matched all " + to_string(total) + " fixtures.";
     };
     when correct && !preserveOk {
-        preserveDetail = "r1 changed in " + preserveFailure + ".";
+        preserveDetail = challenge.criterion1 + " · differed in " + preserveFailure + ".";
     };
     let compactDetail: String = "Earned when the assignment passes.";
     when correct && compactOk {

@@ -16,6 +16,7 @@ import {
     AcademyFixture,
     AcademyJobKey,
     academyFixtureVersion,
+    academyR1IsGoal,
     academyLookupJob,
     assignmentLimits,
     fixtureAt,
@@ -39,6 +40,7 @@ struct AcademyCaseObservation {
     flagsMatch: Bool;
     outputMatches: Bool;
     preserved: Bool;
+    goalMatches: Bool;
     withinBudget: Bool;
     steps: Int;
     passed: Bool;
@@ -66,7 +68,7 @@ defn academyEmptyCaseObservation() -> AcademyCaseObservation {
         id: "", name: "", fixtureVersion: 0, programRevision: 0,
         stop: "", fault: "", r0Before: 0, r1Before: 0, r0After: 0, r1After: 0,
         expectedR0: 0, expectedR1: 0, flagsChecked: false, flagsMatch: false,
-        outputMatches: false, preserved: false, withinBudget: false,
+        outputMatches: false, preserved: false, goalMatches: false, withinBudget: false,
         steps: 0, passed: false, failedCriterion: "",
     };
 };
@@ -129,6 +131,10 @@ defn academyCaseFailureText(observation: AcademyCaseObservation) -> String {
         term inputs + "expected r0=" + to_string(observation.expectedR0)
             + ", observed r0=" + to_string(observation.r0After) + ".";
     };
+    when observation.failedCriterion == "receipt-mismatch" {
+        term inputs + "expected r1=" + to_string(observation.expectedR1)
+            + ", observed r1=" + to_string(observation.r1After) + ".";
+    };
     when observation.failedCriterion == "preserved-r1" {
         term inputs + "r1 should stay " + to_string(observation.expectedR1)
             + ", but ended at " + to_string(observation.r1After) + ".";
@@ -165,6 +171,8 @@ defn academyObserveCase(
         && result.session.r0 == fixture.expectedR0
         && academyFlagsAgree(result, fixture);
     let preserved: Bool = finished && result.session.r1 == fixture.expectedR1;
+    let r1Goal: Bool = academyR1IsGoal(key.id);
+    let goalMatches: Bool = outputMatches && (!r1Goal || preserved);
     let withinBudget: Bool = finished && result.session.stepsExecuted <= assignment.compactSteps;
     let failed: String = "";
     when result.stop == "budget" { failed = "budget-exhausted"; };
@@ -172,6 +180,7 @@ defn academyObserveCase(
         failed = "execution-fault";
     };
     when failed::Length == 0 && !outputMatches { failed = "output-mismatch"; };
+    when failed::Length == 0 && r1Goal && !preserved { failed = "receipt-mismatch"; };
     when failed::Length == 0 && !preserved { failed = "preserved-r1"; };
     term AcademyCaseObservation {
         id: "fixture-" + to_string(ordinal),
@@ -190,6 +199,7 @@ defn academyObserveCase(
         flagsMatch: academyFlagsAgree(result, fixture),
         outputMatches: outputMatches,
         preserved: preserved,
+        goalMatches: goalMatches,
         withinBudget: withinBudget,
         steps: result.session.stepsExecuted,
         passed: failed::Length == 0,
@@ -221,7 +231,7 @@ defn academyGradeAttempt(
     };
     let cases: List<AcademyCaseObservation> = [];
     let passedCount: Int = 0;
-    let allOutput: Bool = true;
+    let allGoal: Bool = true;
     let allPreserved: Bool = true;
     let allBudget: Bool = true;
     let firstFailure: String = "";
@@ -234,7 +244,7 @@ defn academyGradeAttempt(
         );
         cases <- observation;
         when observation.passed { passedCount += 1; };
-        when !observation.outputMatches { allOutput = false; };
+        when !observation.goalMatches { allGoal = false; };
         when !observation.preserved { allPreserved = false; };
         when !observation.withinBudget { allBudget = false; };
         when firstFailureCode::Length == 0 && observation.failedCriterion::Length > 0 {
@@ -244,7 +254,7 @@ defn academyGradeAttempt(
                 + academyCaseFailureText(observation);
         };
     };
-    let correct: Bool = allOutput;
+    let correct: Bool = allGoal;
     let stars: Int = 0;
     when correct {
         stars = 1;

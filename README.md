@@ -72,7 +72,7 @@ solution. Existing stage IDs, stars and attempts are preserved; chapters now ope
 See the [workbench design plan](docs/plans/2026-12-20-170836-academy-workbench-themes.md)
 for the theme rationale and usability checks.
 
-Academy uses the same typed `Document`, editor commands, source emitter and execution module as Developer for its first four jobs, plus dedicated Inventory through Save labs. Its campaign contains eleven versioned assignments in `src/academy.bv`:
+Academy uses the same typed `Document`, editor commands, source emitter and execution module as Developer for its original programming jobs and the four opening MOV lessons, plus dedicated Inventory through Save labs. Its campaign contains fifteen versioned assignments in `src/academy.bv`:
 
 | Stage | Job | Fixtures / goal | Extra stars |
 |---|---|---|---|
@@ -87,8 +87,14 @@ Academy uses the same typed `Document`, editor commands, source emitter and exec
 | 09 | World editor: first ride | Build a path and a connected ride | preserve footprint and credits, replay construction |
 | 10 | Crowd project: reopen the route | Hit the blocked-route breakpoint and watch the guest position after repair | board both guests within capacity and replay arrival order |
 | 11 | Save project: recover the park | Build a path and download a world checkpoint | damage the latest generation, then recover and compare replay state |
+| 12 | Write a value | Put 7 in r0 while the incoming r1 survives | preserve r1, at most one instruction |
+| 13 | Keep both values | Put 7 in r0 and 4 in r1; either order works | both destinations must hold the requested values, at most two instructions |
+| 14 | Copy the ticket price | Copy the unknown price in r0 into r1; r0 keeps the price | both registers end with the same dynamic price, at most one instruction |
+| 15 | Keep the old receipt | Copy r0 into r1, then replace r0 with 9; r1 must keep the old price | the old price survives in r1, at most two instructions |
 
 Every check shows the current stars and best score. The first star requires every correctness fixture to pass; the second and third require correctness plus the job's remaining criteria. The first failing fixture shows its input, expected effect and actual effect. Two stars record mastery. Navigation never depends on stars, so a perfect score is not required to explore later chapters and older jobs remain worth revisiting.
+
+The four opening MOV lessons are appended at indices 11–14 for the START-001 pilot, so legacy IDs and attempts stay unchanged until the START-004 cutover. They expose **MOV** (immediate) and **MOV copy** (register source) as separate picker choices; both write one destination while the copy form reads the source register and leaves it intact.
 
 The selected fixture drives Academy's live Step/Run inputs and flags. At most eight saved attempts per assignment/version occupy either legacy keys or versioned `assemblock:v2:academy:<id>:v<version>:attempt:<slot>` envelopes. Program assignments store canonical project snapshots and re-evaluate them from their own payload; legacy lab proofs remain readable through their domain scorers. Imported projects, Developer visits, fake progress keys and skipped chapters cannot award stars or mastery; only Academy Run, returning from Developer or a lab check records a credited attempt. For scored jobs, returning from Developer re-runs the evaluator on the shared program. Guided practice gives feedback without recording stars. Developer tools remain unrestricted and zero-initialised for its own word calculator.
 

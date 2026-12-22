@@ -3519,7 +3519,7 @@ async function academyCampaign(page) {
     assert.equal(await page.locator('#academyJobsDisclosure').evaluate(el => el.open), false);
     assert.equal(await page.locator('#academyAttemptsDisclosure').evaluate(el => el.open), false);
     assert.equal(await page.locator('.academyStages .locked').count(), 0);
-    assert.match(await page.locator('#academyMapSummary').textContent(), /0 of 11 chapters mastered.*all chapters open/);
+    assert.match(await page.locator('#academyMapSummary').textContent(), /0 of 15 lessons mastered.*all chapters open/);
 
     // Expanded Jobs must remain in normal flow at every supported width.
     await openDisclosure('academyJobsDisclosure');
@@ -3593,7 +3593,7 @@ async function academyCampaign(page) {
     await page.waitForFunction(() => document.querySelector('#stage0')?.classList.contains('mastered'), undefined, { timeout: 15000 });
     assert.equal(await page.locator('.attemptBtn').count(), 2);
     assert.equal(await text('#stage0 .stageCopy small'), '★★★');
-    assert.match(await page.locator('#academyMapSummary').textContent(), /1 of 11 chapters mastered/);
+    assert.match(await page.locator('#academyMapSummary').textContent(), /1 of 15 lessons mastered/);
     assert.equal(await page.locator('.criteria li.met').count(), 3);
 
     // Reload keeps the credited attempt and unlock. Capture this project as a later import probe.
@@ -4805,7 +4805,7 @@ async function academyChallengeBookmark(page) {
     await freshPage(page);
     await page.emulateMedia({ reducedMotion: 'no-preference' });
     await openDisclosure('academyJobsDisclosure');
-    assert.match(await text('#academyMapSummary'), /0 of 11 chapters mastered.*all chapters open/);
+    assert.match(await text('#academyMapSummary'), /0 of 15 lessons mastered.*all chapters open/);
     await page.locator('#challenge1').tap();
     await waitTitle('Double r0');
     assert(await page.isVisible('#academyChallengeBanner'));
@@ -4900,6 +4900,139 @@ async function academySaveRecovery(page) {
     console.log('Passed Academy autosave recovery with retry, export and preserved best evidence');
 }
 
+async function academyOpeningMov(page) {
+    const openDisclosure = async id => {
+        const panel = page.locator('#' + id);
+        if (!(await panel.evaluate(el => el.open))) await panel.locator(':scope > summary').click();
+    };
+    const text = async sel => ((await page.textContent(sel)) || '').trim();
+    const waitTitle = title => page.waitForFunction(
+        t => ((document.querySelector('.academyContent h1')?.textContent) || '').trim() === t,
+        title,
+        { timeout: 15000 }
+    );
+    const waitStars = stars => page.waitForFunction(
+        v => ((document.querySelector('#academyStars')?.textContent) || '').trim() === v,
+        stars,
+        { timeout: 15000 }
+    );
+    const waitBest = best => page.waitForFunction(
+        v => ((document.querySelector('#academyBest')?.textContent) || '').trim() === v,
+        best,
+        { timeout: 15000 }
+    );
+    const waitInput = part => page.waitForFunction(
+        p => ((document.querySelector('#academyFixtureInput')?.textContent) || '').includes(p),
+        part,
+        { timeout: 15000 }
+    );
+    const waitRegister = (id, value) => page.waitForFunction(
+        ([selector, expected]) => document.querySelector(selector)?.textContent === expected,
+        [id, String(value)],
+        { timeout: 15000 }
+    );
+    await page.setViewportSize({ width: 390, height: 844 });
+    await freshPage(page);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await openDisclosure('academyJobsDisclosure');
+    assert.match(await text('#academyMapSummary'), /0 of 15 lessons mastered.*all chapters open/);
+
+    // Copy lesson: only MOV and MOV copy are offered, and copy reads a register.
+    await page.click('#stage13');
+    await waitTitle('Copy the ticket price');
+    assert(await page.isVisible('#fieldManual'));
+    assert(!(await page.isVisible('#op12')));
+    await page.locator('#pickEmptyBlock').tap();
+    const panel = page.locator('#blockPicker');
+    await panel.waitFor();
+    const labels = (await panel.locator('.blockPickerResults strong').allTextContents()).map(s => s.trim());
+    assert.deepEqual(labels, ['MOV', 'MOV copy']);
+    await page.fill('#blockPickerQuery', 'copy');
+    assert.equal(await panel.locator('.blockPickerResults button').count(), 1);
+    await panel.getByText('MOV copy', { exact: true }).tap();
+    assert.match(await page.innerText('#blockTip'), /copies r0 into r1/);
+    assert(await page.isVisible('#composeA'));
+    assert(!(await page.isVisible('#composeB')));
+    assert(!(await page.isVisible('#composeNumber')));
+    await page.selectOption('#composeDst', '1');
+    await page.selectOption('#composeA', '0');
+    assert.equal(await page.innerText('#composePreview'), 'mov r1, r0');
+    assert.match(await page.innerText('.composeOutput'), /r1 ← r0/);
+    await page.tap('#placeBlock');
+    await page.waitForFunction(() => (document.querySelector('#source')?.textContent || '').includes('mov r1, r0'));
+
+    // Step a changed input first: the receipt changes, the source stays.
+    await page.locator('.fixtureBtn').nth(2).tap();
+    await waitInput('r0=42, r1=5');
+    assert.equal(await text('#academyR0'), '42');
+    assert.equal(await text('#academyR1'), '5');
+    await page.locator('#step').tap();
+    await waitRegister('#academyR1', 42);
+    assert.equal(await text('#academyR0'), '42');
+    await page.locator('#run').tap();
+    await waitStars('★★★');
+    await waitBest('Best: ★★★');
+    await page.waitForFunction(() => document.querySelector('#stage13')?.classList.contains('mastered'));
+
+    // A hardcoded receipt and a reversed copy must both fail delivery.
+    await page.locator('#clear').tap();
+    await compose(page, 'MOV', { Dst: 1, Number: 42 });
+    await page.locator('#run').tap();
+    await waitStars('☆☆☆');
+    await page.waitForFunction(
+        () => (document.querySelector('#runSummary')?.textContent || '').includes('expected r1=0, observed r1=42'),
+        undefined,
+        { timeout: 15000 }
+    );
+    await page.locator('#clear').tap();
+    await compose(page, 'MOV copy', { Dst: 0, A: 1 });
+    await page.locator('#run').tap();
+    await waitStars('☆☆☆');
+    await page.waitForFunction(
+        () => (document.querySelector('#runSummary')?.textContent || '').includes('expected r0=7, observed r0=0'),
+        undefined,
+        { timeout: 15000 }
+    );
+
+    // Copy-change: copy first, then replace the price; the old receipt stays.
+    await openDisclosure('academyJobsDisclosure');
+    await page.click('#stage14');
+    await waitTitle('Keep the old receipt');
+    await page.locator('#clear').tap();
+    await compose(page, 'MOV copy', { Dst: 1, A: 0 });
+    await compose(page, 'MOV', { Dst: 0, Number: 9 });
+    await page.waitForFunction(() => {
+        const source = document.querySelector('#source')?.textContent || '';
+        return source.includes('mov r1, r0') && source.includes('mov r0, 9')
+            && source.indexOf('mov r1, r0') < source.indexOf('mov r0, 9');
+    });
+    await page.locator('.fixtureBtn').nth(1).tap();
+    await waitInput('r0=7, r1=3');
+    await page.locator('#step').tap();
+    await waitRegister('#academyR1', 7);
+    await waitRegister('#academyR0', 7);
+    await page.locator('#step').tap();
+    await waitRegister('#academyR0', 9);
+    await waitRegister('#academyR1', 7);
+    await page.locator('#run').tap();
+    await waitStars('★★★');
+    await page.waitForFunction(() => document.querySelector('#stage14')?.classList.contains('mastered'));
+
+    await page.locator('#clear').tap();
+    await compose(page, 'MOV', { Dst: 0, Number: 9 });
+    await compose(page, 'MOV copy', { Dst: 1, A: 0 });
+    await page.locator('#run').tap();
+    await waitStars('☆☆☆');
+    await page.waitForFunction(
+        () => (document.querySelector('#runSummary')?.textContent || '').includes('observed r1=9'),
+        undefined,
+        { timeout: 15000 }
+    );
+    assert.match(await text('#academyMapSummary'), /2 of 15 lessons mastered/);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    console.log('Passed opening MOV write/copy lessons, changed-input receipts, rejection examples and mastery');
+}
+
 async function main() {
     const browser = await chromium.launch();
     try {
@@ -4938,6 +5071,7 @@ async function main() {
         await academyCampaign(page);
         await academyChallengeBookmark(page);
         await academySaveRecovery(page);
+        await academyOpeningMov(page);
         await pixelWorkbench(page);
         for (const width of [320, 390, 768, 801, 1024, 1152, 1366]) {
             await page.setViewportSize({ width, height: 800 });

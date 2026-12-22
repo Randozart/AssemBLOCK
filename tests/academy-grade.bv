@@ -26,6 +26,13 @@ defn movIns(id: String, dst: Int, literal: Int) -> Instruction {
     };
 };
 
+defn movRegIns(id: String, dst: Int, lhs: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: 9, dst: dst, lhs: lhs, rhs: 0, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
 defn addIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
     term Instruction {
         id: id, kind: 2, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
@@ -212,4 +219,36 @@ test result_is_bound_to_revision_job_and_fixture_version {
     expect academyGradeStaleReason(
         graded, key, document, academyFixtureVersion() + 1
     ) == "fixture-changed";
+};
+
+test copy_goal_wrong_receipt_is_not_partial_credit {
+    let result: AcademyGrade = academyGradeAttempt(
+        currentJobKey("start-mov-copy"), academyFixtureVersion(),
+        one(movRegIns("2", 0, 0))
+    );
+    expect result.supported && result.valid;
+    expect result.stars == 0;
+    expect result.fixturePassed == 1;
+    expect result.firstFailureCode == "receipt-mismatch";
+    expect result.firstFailureCase == "seven credit price";
+    expect result.cases[1].outputMatches;
+    expect result.cases[1].preserved == false;
+    expect result.cases[1].goalMatches == false;
+    expect result.cases[1].passed == false;
+    expect result.cases[1].failedCriterion == "receipt-mismatch";
+    expect contains(result.firstFailure, "expected r1=7, observed r1=0");
+};
+
+test reversed_copy_change_fails_the_source_value_not_only_preservation {
+    let result: AcademyGrade = academyGradeAttempt(
+        currentJobKey("start-mov-copy-change"), academyFixtureVersion(),
+        two(movIns("2", 0, 9), movRegIns("3", 1, 0))
+    );
+    expect result.supported;
+    expect result.stars == 0;
+    expect result.fixturePassed == 0;
+    expect result.firstFailureCode == "receipt-mismatch";
+    expect result.cases[0].outputMatches;
+    expect result.cases[0].goalMatches == false;
+    expect result.cases[0].preserved == false;
 };

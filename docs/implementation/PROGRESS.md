@@ -1506,3 +1506,13 @@ Checks — Type-check, format check and expanded browser smoke pass. Full reposi
 Evidence — portable label `learn-006-open-chapters`; logs remain outside the checkout.
 Blockers — none.
 Next — run final validation and continue START-001.
+
+
+## START-001 · done · 2026-12-22T11:54:46+01:00 · codex
+
+Baseline and plan — `267f84b`; plan: [start-001-mov-opening](../plans/2026-12-22-104531-start-001-mov-opening.md).
+Scope — Append four opening MOV assignments at stable indices 11–14; expose MOV immediate (command 11) and MOV copy (command 29 → kind 9) as distinct picker and Developer forms; keep legacy IDs, order and attempt keys unchanged. Fixtures vary zero and unequal sentinel prices. `academyR1IsGoal` makes keep/copy/copy-change require the receipt, so wrong or reversed copies fail with `receipt-mismatch` and zero stars; write keeps r1 as a preserved bystander. Add map cells, persisted bests, guide block counts/recommendations and opening field-manual isolation.
+Checks — `tests/academy.bv` 19/19, `tests/academy-grade.bv` 8/8, `tests/academy-guide.bv` 4/4, `tests/academy-store.bv` 5/5, `make build`, full Chromium + AArch64/RV64 smoke (38 QEMU target runs, including opening MOV entry, Step, Run and rejection examples), format, Praetor, queue and diff checks pass.
+Evidence — logs outside the checkout (`/tmp/academy*-test.log`, `/tmp/smoke3.log`); portrait browser flow at 390 px.
+Blockers — none.
+Next — START-002.

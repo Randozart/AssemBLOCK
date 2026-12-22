@@ -14,6 +14,7 @@ import {
     academyCatalogDiagnostic,
     academyJobKey,
     academyMasteryEarned,
+    academyR1IsGoal,
     academyLookupCurrentJob,
     academyLookupJob,
     academyOrderedJobIndex,
@@ -54,6 +55,13 @@ defn movIns(id: String, dst: Int, literal: Int) -> Instruction {
          id: id, kind: 1, dst: dst, lhs: 0, rhs: 0, literal: literal,
          overrideMask: 0, symbol: "", authored: "",
      };
+};
+
+defn movRegIns(id: String, dst: Int, lhs: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: 9, dst: dst, lhs: lhs, rhs: 0, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
 };
 
 defn addIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
@@ -151,9 +159,21 @@ defn endlessLoopProgram() -> Document {
     term program(instructions);
 };
 
-test catalog_has_eleven_versioned_assignments {
-    expect assignmentCount() == 11;
+test catalog_has_fifteen_versioned_assignments {
+    expect assignmentCount() == 15;
     expect assignmentAt(10).id == "saves";
+    expect assignmentAt(11).id == "start-mov-write";
+    expect assignmentAt(12).id == "start-mov-keep";
+    expect assignmentAt(13).id == "start-mov-copy";
+    expect assignmentAt(14).id == "start-mov-copy-change";
+    expect academyR1IsGoal("start-mov-write") == false;
+    expect academyR1IsGoal("start-mov-keep");
+    expect academyR1IsGoal("start-mov-copy");
+    expect academyR1IsGoal("start-mov-copy-change");
+    expect fixtureCountAt("start-mov-write", 1) == 3;
+    expect fixtureCountAt("start-mov-keep", 1) == 3;
+    expect fixtureCountAt("start-mov-copy", 1) == 4;
+    expect fixtureCountAt("start-mov-copy-change", 1) == 4;
     expect assignmentAt(9).id == "crowds";
     expect assignmentAt(8).id == "world";
     expect assignmentAt(7).id == "arcade";
@@ -534,10 +554,12 @@ test academy_catalogue_preserves_legacy_ids_and_versions {
     let problem = academyCatalogDiagnostic(catalog);
     expect problem.code == "";
     let ordered: List<AcademyJobKey> = academyOrderedJobKeys(catalog.chapters);
-    expect ordered::Length == 11;
+    expect ordered::Length == 15;
     expect ordered[0].id == "mov";
     expect ordered[3].id == "guess";
     expect ordered[10].id == "saves";
+    expect ordered[11].id == "start-mov-write";
+    expect ordered[14].id == "start-mov-copy-change";
     foreach i in 0..ordered::Length {
         let key: AcademyJobKey = ordered[i];
         let expected = assignmentAt(i);
@@ -712,4 +734,89 @@ test academy_catalogue_accepts_a_new_job_in_the_order_without_rekeying_others {
     let result: AcademyResult = evaluateAttempt("guess", 1, decisionProgram());
     expect result.valid;
     expect result.stars == 3;
+};
+
+test mov_write_and_keep_teach_independent_registers {
+    let write: AcademyResult = evaluateAttempt(
+        "start-mov-write", 1, one(movIns("2", 0, 7))
+    );
+    expect write.valid;
+    expect write.stars == 3;
+    expect write.fixtureTotal == 3;
+    expect write.firstFailure == "";
+
+    let wrong: AcademyResult = evaluateAttempt(
+        "start-mov-write", 1, one(movIns("2", 0, 6))
+    );
+    expect wrong.stars == 0;
+
+    let clobber: AcademyResult = evaluateAttempt(
+        "start-mov-write", 1,
+        two(movIns("2", 0, 7), movIns("3", 1, 0))
+    );
+    expect clobber.stars == 1;
+    expect clobber.criteria[0].earned;
+    expect clobber.criteria[1].earned == false;
+
+    let keep: AcademyResult = evaluateAttempt(
+        "start-mov-keep", 1,
+        two(movIns("2", 0, 7), movIns("3", 1, 4))
+    );
+    expect keep.stars == 3;
+    expect keep.firstFailure == "";
+
+    let reversed: AcademyResult = evaluateAttempt(
+        "start-mov-keep", 1,
+        two(movIns("3", 1, 4), movIns("2", 0, 7))
+    );
+    expect reversed.stars == 3;
+
+    let incomplete: AcademyResult = evaluateAttempt(
+        "start-mov-keep", 1, one(movIns("2", 0, 7))
+    );
+    expect incomplete.stars == 0;
+    expect incomplete.criteria[0].earned == false;
+};
+
+test mov_copy_uses_a_real_source_and_rejects_hardcoded_or_reversed {
+    let copy: AcademyResult = evaluateAttempt(
+        "start-mov-copy", 1, one(movRegIns("2", 1, 0))
+    );
+    expect copy.valid;
+    expect copy.stars == 3;
+    expect copy.fixtureTotal == 4;
+    expect copy.firstFailure == "";
+
+    let hardcoded: AcademyResult = evaluateAttempt(
+        "start-mov-copy", 1, one(movIns("2", 1, 42))
+    );
+    expect hardcoded.stars == 0;
+    expect hardcoded.fixturePassed == 1;
+
+    let reversed: AcademyResult = evaluateAttempt(
+        "start-mov-copy", 1, one(movRegIns("2", 0, 1))
+    );
+    expect reversed.stars == 0;
+
+    let change: AcademyResult = evaluateAttempt(
+        "start-mov-copy-change", 1,
+        two(movRegIns("2", 1, 0), movIns("3", 0, 9))
+    );
+    expect change.stars == 3;
+    expect change.firstFailure == "";
+
+    let reversedOrder: AcademyResult = evaluateAttempt(
+        "start-mov-copy-change", 1,
+        two(movIns("2", 0, 9), movRegIns("3", 1, 0))
+    );
+    expect reversedOrder.stars == 0;
+
+    let slow: AcademyResult = evaluateAttempt(
+        "start-mov-copy-change", 1,
+        three(movRegIns("2", 1, 0), movIns("3", 0, 9), andIns("4", 1, 1, 1))
+    );
+    expect slow.stars == 2;
+    expect slow.criteria[0].earned;
+    expect slow.criteria[1].earned;
+    expect slow.criteria[2].earned == false;
 };

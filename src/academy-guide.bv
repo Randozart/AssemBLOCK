@@ -27,6 +27,9 @@ struct AcademyGuide {
 };
 
 defn academyGuideAllows(command: Int, stage: Int, practiceStep: Int) -> Bool {
+    when stage >= 11 && stage <= 14 {
+        term command == 11 || command == 29;
+    };
     term (stage >= 0 && stage <= 3 && command == 11)
         || (stage == 0 && practiceStep >= 2 && command == 12)
         || (stage >= 1 && stage <= 3 && (command == 12 || command == 13))
@@ -35,7 +38,7 @@ defn academyGuideAllows(command: Int, stage: Int, practiceStep: Int) -> Bool {
 
 defn academyGuideAvailableCommands(stage: Int, practiceStep: Int) -> List<Int> {
     let commands: List<Int> = [];
-    let candidates: List<Int> = [11, 12, 13, 60, 61, 64, 66];
+    let candidates: List<Int> = [11, 12, 13, 29, 60, 61, 64, 66];
     foreach command in candidates {
         when academyGuideAllows(command, stage, practiceStep) {
             commands <- command;
@@ -44,12 +47,24 @@ defn academyGuideAvailableCommands(stage: Int, practiceStep: Int) -> List<Int> {
     term commands;
 };
 
+defn academyGuideRequiredBlocks(stage: Int) -> Int {
+    term match stage {
+        12 => 2,
+        14 => 2,
+        _ => 1,
+    };
+};
+
 defn academyGuideRecommendedCommand(jobId: String) -> Int {
     term match jobId {
         "mov" => 11,
         "double" => 12,
         "calculator" => 12,
         "guess" => 60,
+        "start-mov-write" => 11,
+        "start-mov-keep" => 11,
+        "start-mov-copy" => 29,
+        "start-mov-copy-change" => 29,
         _ => 0,
     };
 };
@@ -97,6 +112,9 @@ defn academyGuideText(action: Int, target: String) -> String {
     when action == 9 {
         term "Set the operands, then place the block.";
     };
+    when action == 14 {
+        term "This lesson is complete. Open another chapter or revisit a saved attempt.";
+    };
     term match action {
         1 => "Open Add a block to choose an instruction.";
         2 => "Add the next block with plus beside or below it.";
@@ -111,7 +129,8 @@ defn academyGuideText(action: Int, target: String) -> String {
 
 defn academyGuideFor(state: AcademyGuideState) -> AcademyGuide {
     let action: Int = 0;
-    when state.mode == 0 && state.stage >= 0 && state.stage <= 3 {
+    let opening: Bool = state.stage >= 11 && state.stage <= 14;
+    when state.mode == 0 && ((state.stage >= 0 && state.stage <= 3) || opening) {
         when state.pickerOpen {
             when state.composeCmd == 0 { action = 8; };
             when state.composeCmd > 0 { action = 9; };
@@ -119,16 +138,26 @@ defn academyGuideFor(state: AcademyGuideState) -> AcademyGuide {
         when !state.pickerOpen {
             when state.practicePassed { action = 5; };
             when action == 0 && state.checkOutcome == 2 && state.currentStars >= unlockStars() {
-                action = 6;
+                when state.stage < 14 { action = 6; };
+                when state.stage == 14 { action = 14; };
             };
             when action == 0 && state.count == 0 { action = 1; };
+            when action == 0 && opening
+                && state.count < academyGuideRequiredBlocks(state.stage) {
+                action = 2;
+            };
             when action == 0 && ((state.practiceStep == 1 && state.count < 2)
                 || (state.practiceStep == 2 && state.count < 3)) {
                 action = 2;
             };
             when action == 0 && (state.checkOutcome == 1 || state.practiceFailed) {
-                when state.count == 1 { action = 7; };
+                when state.count == 1 || opening { action = 7; };
             };
+            when action == 0 && opening && state.checkOutcome == 2
+                && state.currentStars < unlockStars() && state.count > 0 {
+                action = 7;
+            };
+            when action == 0 && opening && state.executed == 0 { action = 3; };
             when action == 0 && state.stage == 0 && state.practiceStep == 0
                 && state.executed == 0 {
                 action = 3;
@@ -139,10 +168,14 @@ defn academyGuideFor(state: AcademyGuideState) -> AcademyGuide {
     let target: String = academyGuideTarget(
         action, state.pickerOpen, state.composeCmd, state.composeError
     );
+    let recommended: Int = academyGuideRecommendedCommand(state.jobId);
+    when state.jobId == "start-mov-copy-change" && state.count >= 1 {
+        recommended = 11;
+    };
     term AcademyGuide {
         action: action,
         target: target,
         text: academyGuideText(action, target),
-        recommendedCommand: academyGuideRecommendedCommand(state.jobId),
+        recommendedCommand: recommended,
     };
 };
