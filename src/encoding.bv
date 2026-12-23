@@ -1,0 +1,358 @@
+// ISAED-001: a tiny trusted encoding fixture for the ticket-booth program.
+// Bytes and disassembly below were captured from the cross assemblers named in
+// the fixture provenance. This module displays evidence; it never executes
+// native bytes and never invents disassembly for an unassembled preview.
+import { to_string } from "std/string";
+import { ResolvedRegister, resolveRegister } from "./profiles.bv";
+
+struct EncodedPiece {
+    id: String;
+    blockId: String;
+    sourceText: String;
+    address: Int;
+    bytes: List<Int>;
+    disassembly: String;
+    expansion: String;
+    status: String;
+    isData: Bool;
+}
+
+struct EncodingFieldSpec {
+    id: String;
+    label: String;
+    sourceText: String;
+    bytes: List<Int>;
+    lo: Int;
+    hi: Int;
+    kind: String;
+}
+
+struct EncodingField {
+    id: String;
+    label: String;
+    bits: String;
+    value: Int;
+    meaning: String;
+}
+
+struct EncodingFixture {
+    id: String;
+    title: String;
+    profile: Int;
+    summary: String;
+    provenance: String;
+    note: String;
+    pieces: List<EncodedPiece>;
+    fields: List<EncodingFieldSpec>;
+}
+
+defn encodingPow2(n: Int) -> Int {
+    let value: Int = 1;
+    foreach i in 0..n { value = value * 2; };
+    term value;
+};
+
+defn encodingHexDigit(n: Int) -> String {
+    term match n {
+        0 => "0", 1 => "1", 2 => "2", 3 => "3", 4 => "4", 5 => "5",
+        6 => "6", 7 => "7", 8 => "8", 9 => "9", 10 => "a", 11 => "b",
+        12 => "c", 13 => "d", 14 => "e", _ => "f",
+    };
+};
+
+defn encodingHexByte(value: Int) -> String {
+    let byte: Int = value % 256;
+    when byte < 0 { byte += 256; };
+    term encodingHexDigit(byte / 16) + encodingHexDigit(byte % 16);
+};
+
+defn encodingBytesText(bytes: List<Int>) -> String {
+    let text: String = "";
+    foreach i in 0..bytes::Length {
+        when i > 0 { text = text + " "; };
+        text = text + encodingHexByte(bytes[i]);
+    };
+    term text;
+};
+
+defn encodingBitAt(bytes: List<Int>, index: Int) -> Int {
+    let byteIndex: Int = index / 8;
+    when byteIndex < 0 || byteIndex >= bytes::Length { term 0; };
+    let bit: Int = index % 8;
+    term (bytes[byteIndex] / encodingPow2(bit)) % 2;
+};
+
+defn encodingFieldBits(bytes: List<Int>, lo: Int, hi: Int) -> Int {
+    let value: Int = 0;
+    foreach i in 0..(hi - lo + 1) {
+        when encodingBitAt(bytes, lo + i) == 1 { value += encodingPow2(i); };
+    };
+    term value;
+};
+
+defn encodingRegisterLabel(value: Int, profile: Int) -> String {
+    when profile == 1 {
+        when value == 31 { term "xzr (zero register)"; };
+        term "x" + to_string(value);
+    };
+    when value == 0 { term "zero (x0, read-only)"; };
+    when value >= 10 && value <= 17 { term "a" + to_string(value - 10); };
+    term "x" + to_string(value);
+};
+
+defn encodingDecodeField(spec: EncodingFieldSpec, profile: Int) -> EncodingField {
+    let value: Int = encodingFieldBits(spec.bytes, spec.lo, spec.hi);
+    let meaning: String = match spec.kind {
+        "a64-reg" => encodingRegisterLabel(value, 1),
+        "a64-cond" => match value {
+            11 => "LT (signed less than)",
+            _ => "condition " + to_string(value),
+        },
+        "rv-reg" => encodingRegisterLabel(value, 2),
+        "rv-imm" => to_string(value),
+        "rv-opcode" => match value {
+            19 => "OP-IMM (0x13)",
+            _ => "0x" + encodingHexByte(value),
+        },
+        _ => to_string(value),
+    };
+    term EncodingField {
+        id: spec.id,
+        label: spec.label,
+        bits: to_string(spec.lo) + ":" + to_string(spec.hi),
+        value: value,
+        meaning: meaning,
+    };
+};
+
+defn encodingRegisterNote(profile: Int) -> String {
+    let r0: ResolvedRegister = resolveRegister(profile, "r0");
+    let r1: ResolvedRegister = resolveRegister(profile, "r1");
+    let r2: ResolvedRegister = resolveRegister(profile, "r2");
+    when profile == 1 {
+        let zero: ResolvedRegister = resolveRegister(1, "xzr");
+        term "logical r0 → " + r0.canonical + ", r1 → " + r1.canonical
+            + ", r2 → " + r2.canonical + ". " + zero.canonical
+            + " is " + zero.access + " and cannot be a destination.";
+    };
+    let zero: ResolvedRegister = resolveRegister(2, "x0");
+    term "logical r0 → " + r0.canonical + " (" + r0.aliases[0] + "), r1 → "
+        + r1.canonical + " (" + r1.aliases[0] + "), r2 → " + r2.canonical
+        + " (" + r2.aliases[0] + "). Physical " + zero.aliases[0] + " resolves to "
+        + zero.canonical + " (" + zero.access + "); destinationAllowed="
+        + match zero.destinationAllowed { true => "true", false => "false" }
+        + ", so portable r0 cannot mean physical x0.";
+};
+
+defn encodingAarch64Fields() -> List<EncodingFieldSpec> {
+    let orr: List<Int> = [0xe1, 0x03, 0x00, 0xaa];
+    let branch: List<Int> = [0x4b, 0x00, 0x00, 0x54];
+    term [
+        EncodingFieldSpec {
+            id: "Rd", label: "Rd", sourceText: "mov r1, r0", bytes: orr,
+            lo: 0, hi: 4, kind: "a64-reg",
+        },
+        EncodingFieldSpec {
+            id: "Rn", label: "Rn", sourceText: "mov r1, r0", bytes: orr,
+            lo: 5, hi: 9, kind: "a64-reg",
+        },
+        EncodingFieldSpec {
+            id: "Rm", label: "Rm", sourceText: "mov r1, r0", bytes: orr,
+            lo: 16, hi: 20, kind: "a64-reg",
+        },
+        EncodingFieldSpec {
+            id: "cond", label: "cond", sourceText: "b.lt less", bytes: branch,
+            lo: 0, hi: 3, kind: "a64-cond",
+        }
+    ];
+};
+
+defn encodingRiscvFields() -> List<EncodingFieldSpec> {
+    let addi: List<Int> = [0x13, 0x05, 0xa0, 0x02];
+    term [
+        EncodingFieldSpec {
+            id: "rd", label: "rd", sourceText: "mov r0, 42", bytes: addi,
+            lo: 7, hi: 11, kind: "rv-reg",
+        },
+        EncodingFieldSpec {
+            id: "rs1", label: "rs1", sourceText: "mov r0, 42", bytes: addi,
+            lo: 15, hi: 19, kind: "rv-reg",
+        },
+        EncodingFieldSpec {
+            id: "imm", label: "imm", sourceText: "mov r0, 42", bytes: addi,
+            lo: 20, hi: 31, kind: "rv-imm",
+        },
+        EncodingFieldSpec {
+            id: "opcode", label: "opcode", sourceText: "mov r0, 42", bytes: addi,
+            lo: 0, hi: 6, kind: "rv-opcode",
+        }
+    ];
+};
+
+defn encodingAarch64Fixture() -> EncodingFixture {
+    let pieces: List<EncodedPiece> = [
+        EncodedPiece {
+            id: "a64-const", blockId: "2", sourceText: "mov r0, 42", address: 0,
+            bytes: [0x00, 0x01, 0x00, 0x58],
+            disassembly: "ldr x0, 20 <less+0xc>",
+            expansion: "1 instruction + literal at 0x20",
+            status: "assembled", isData: false,
+        },
+        EncodedPiece {
+            id: "a64-const-data", blockId: "2", sourceText: "literal 42", address: 32,
+            bytes: [0x2a, 0x00, 0x00, 0x00],
+            disassembly: ".word 0x0000002a",
+            expansion: "literal pool piece",
+            status: "assembled", isData: true,
+        },
+        EncodedPiece {
+            id: "a64-copy", blockId: "3", sourceText: "mov r1, r0", address: 4,
+            bytes: [0xe1, 0x03, 0x00, 0xaa],
+            disassembly: "orr x1, xzr, x0",
+            expansion: "1 instruction (MOV alias)",
+            status: "assembled", isData: false,
+        },
+        EncodedPiece {
+            id: "a64-compare", blockId: "4", sourceText: "jlt r0, r1, less", address: 8,
+            bytes: [0x1f, 0x00, 0x01, 0xeb],
+            disassembly: "subs xzr, x0, x1",
+            expansion: "1 of 2: compare",
+            status: "assembled", isData: false,
+        },
+        EncodedPiece {
+            id: "a64-branch", blockId: "4", sourceText: "jlt r0, r1, less", address: 12,
+            bytes: [0x4b, 0x00, 0x00, 0x54],
+            disassembly: "b.lt 14 <less>",
+            expansion: "2 of 2: branch",
+            status: "assembled", isData: false,
+        },
+        EncodedPiece {
+            id: "a64-seven", blockId: "5", sourceText: "mov r2, 7", address: 16,
+            bytes: [0xc2, 0x00, 0x00, 0x58],
+            disassembly: "ldr x2, 28 <less+0x14>",
+            expansion: "1 instruction + literal at 0x28",
+            status: "assembled", isData: false,
+        },
+        EncodedPiece {
+            id: "a64-seven-data", blockId: "5", sourceText: "literal 7", address: 40,
+            bytes: [0x07, 0x00, 0x00, 0x00],
+            disassembly: ".word 0x00000007",
+            expansion: "literal pool piece",
+            status: "assembled", isData: true,
+        },
+        EncodedPiece {
+            id: "a64-nine", blockId: "6", sourceText: "mov r2, 9", address: 20,
+            bytes: [0xe2, 0x00, 0x00, 0x58],
+            disassembly: "ldr x2, 30 <less+0x1c>",
+            expansion: "1 instruction + literal at 0x30",
+            status: "assembled", isData: false,
+        },
+        EncodedPiece {
+            id: "a64-nine-data", blockId: "6", sourceText: "literal 9", address: 48,
+            bytes: [0x09, 0x00, 0x00, 0x00],
+            disassembly: ".word 0x00000009",
+            expansion: "literal pool piece",
+            status: "assembled", isData: true,
+        },
+        EncodedPiece {
+            id: "a64-ret", blockId: "7", sourceText: "ret", address: 24,
+            bytes: [0xc0, 0x03, 0x5f, 0xd6],
+            disassembly: "ret",
+            expansion: "1 instruction",
+            status: "assembled", isData: false,
+        }
+    ];
+    term EncodingFixture {
+        id: "booth-aarch64",
+        title: "Ticket booth on AArch64",
+        profile: 1,
+        summary: "AArch64 turns MOV into a literal load and JLT into a compare plus branch. x0/x1/x2 are physical registers; xzr is a zero sink.",
+        provenance: "aarch64-linux-gnu-as + aarch64-linux-gnu-objdump -d -M no-aliases",
+        note: "Trusted fixture · assembled bytes only · display only, never executed.",
+        pieces: pieces,
+        fields: encodingAarch64Fields(),
+    };
+};
+
+defn encodingRiscvFixture() -> EncodingFixture {
+    let pieces: List<EncodedPiece> = [
+        EncodedPiece {
+            id: "rv-const", blockId: "2", sourceText: "mov r0, 42", address: 0,
+            bytes: [0x13, 0x05, 0xa0, 0x02],
+            disassembly: "addi a0, zero, 42",
+            expansion: "1 instruction",
+            status: "assembled", isData: false,
+        },
+        EncodedPiece {
+            id: "rv-copy", blockId: "3", sourceText: "mov r1, r0", address: 4,
+            bytes: [0x93, 0x05, 0x05, 0x00],
+            disassembly: "addi a1, a0, 0",
+            expansion: "1 instruction (mv alias)",
+            status: "assembled", isData: false,
+        },
+        EncodedPiece {
+            id: "rv-branch", blockId: "4", sourceText: "jlt r0, r1, less", address: 8,
+            bytes: [0x63, 0x44, 0xb5, 0x00],
+            disassembly: "blt a0, a1, 10 <less>",
+            expansion: "1 instruction",
+            status: "assembled", isData: false,
+        },
+        EncodedPiece {
+            id: "rv-seven", blockId: "5", sourceText: "mov r2, 7", address: 12,
+            bytes: [0x13, 0x06, 0x70, 0x00],
+            disassembly: "addi a2, zero, 7",
+            expansion: "1 instruction",
+            status: "assembled", isData: false,
+        },
+        EncodedPiece {
+            id: "rv-nine", blockId: "6", sourceText: "mov r2, 9", address: 16,
+            bytes: [0x13, 0x06, 0x90, 0x00],
+            disassembly: "addi a2, zero, 9",
+            expansion: "1 instruction",
+            status: "assembled", isData: false,
+        },
+        EncodedPiece {
+            id: "rv-ret", blockId: "7", sourceText: "ret", address: 20,
+            bytes: [0x67, 0x80, 0x00, 0x00],
+            disassembly: "jalr zero, 0(ra)",
+            expansion: "1 instruction",
+            status: "assembled", isData: false,
+        }
+    ];
+    term EncodingFixture {
+        id: "booth-riscv64",
+        title: "Ticket booth on RV64",
+        profile: 2,
+        summary: "RV64 compares inside BLT and materialises constants with ADDI. a0/a1/a2 are x10/x11/x12; x0 is the read-only zero register.",
+        provenance: "riscv64-linux-gnu-as -march=rv64i + riscv64-linux-gnu-objdump -d -M no-aliases",
+        note: "Trusted fixture · assembled bytes only · display only, never executed.",
+        pieces: pieces,
+        fields: encodingRiscvFields(),
+    };
+};
+
+defn encodingFixtures() -> List<EncodingFixture> {
+    term [encodingAarch64Fixture(), encodingRiscvFixture()];
+};
+
+defn encodingFixtureFor(profile: Int) -> EncodingFixture {
+    when profile == 1 { term encodingAarch64Fixture(); };
+    term encodingRiscvFixture();
+};
+
+defn encodingFixtureById(id: String) -> EncodingFixture {
+    foreach fixture in encodingFixtures() {
+        when fixture.id == id { term fixture; };
+    };
+    term encodingRiscvFixture();
+};
+
+defn encodingFieldFor(fixture: EncodingFixture, id: String) -> EncodingFieldSpec {
+    foreach field in fixture.fields {
+        when field.id == id { term field; };
+    };
+    let empty: List<Int> = [];
+    term EncodingFieldSpec {
+        id: "", label: "", sourceText: "", bytes: empty, lo: 0, hi: 0, kind: "",
+    };
+};

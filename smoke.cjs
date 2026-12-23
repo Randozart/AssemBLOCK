@@ -650,6 +650,44 @@ async function canvas(page) {
     await click('clear');
 }
 
+async function encodingLab(page) {
+    const text = async sel => ((await page.textContent(sel)) || '').trim();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await freshPage(page);
+    await page.click('#dev');
+    await page.click('#openEncodingLab');
+    const details = page.locator('#encodingLab');
+    if (!(await details.evaluate(el => el.open))) await details.locator(':scope > summary').click();
+    assert.match(await text('#encodingTitle'), /AArch64/);
+    assert.match(await text('#encodingProvenance'), /aarch64-linux-gnu-as/);
+    assert.match(await text('#encodingNote'), /never executed/);
+    const armRows = await page.locator('#encodingLab .encodingPiece').allTextContents();
+    assert(armRows.some(row => row.includes('00 01 00 58') && row.includes('ldr x0')));
+    assert(armRows.some(row => row.includes('subs xzr, x0, x1')));
+    assert(armRows.some(row => row.includes('b.lt 14 <less>')));
+    assert.equal(await page.locator('#encodingLab .encodingPiece:not(.encodingHead) .encBlock').filter({ hasText: /^4$/ }).count(), 2);
+    assert.match(await text('#encodingFieldResult'), /x1/);
+
+    await page.locator('#encodingRv').click();
+    assert.match(await text('#encodingTitle'), /RV64/);
+    assert.match(await text('#encodingProvenance'), /riscv64-linux-gnu-as/);
+    const rvRows = await page.locator('#encodingLab .encodingPiece').allTextContents();
+    assert(rvRows.some(row => row.includes('13 05 a0 02') && row.includes('addi a0, zero, 42')));
+    assert(rvRows.some(row => row.includes('blt a0, a1, 10 <less>')));
+    assert.match(await text('#encodingRegisterNote'), /x0/);
+    assert.match(await text('#encodingRegisterNote'), /destinationAllowed=false/);
+    await page.getByRole('button', { name: 'rs1', exact: true }).click();
+    assert.match(await text('#encodingFieldResult'), /zero \(x0, read-only\)/);
+
+    await page.locator('#encodingArm').click();
+    await page.getByRole('button', { name: 'cond', exact: true }).click();
+    assert.match(await text('#encodingFieldResult'), /LT \(signed less than\)/);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.setViewportSize({ width: 320, height: 780 });
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    console.log('Passed encoding lab: trusted booth bytes, expansions, field decode and RV64 x0');
+}
+
 async function definitionsLab(page) {
     const click = id => page.click('#' + id);
     const sourceHas = async text => page.waitForFunction(
@@ -6260,6 +6298,7 @@ async function main() {
         await canvas(page);
         await developer(page);
         await registerBanks(page);
+        await encodingLab(page);
         await definitionsLab(page);
         await libraryLab(page);
         await abiLab(page);

@@ -1644,3 +1644,15 @@ Compiler-boundary note — Verification used the validated Dec 22 release binary
 Evidence — portable label `path-004-loops-and-interactive-guessing`; private logs remain outside the checkout.
 Blockers — none.
 Next — ISAED-001: from blocks to instruction bytes.
+
+
+## ISAED-001 · done · 2026-12-24T00:15:00+01:00 · codex
+
+Baseline and plan — `31c97c5`; plan [isaed-001-from-blocks-to-bytes](../plans/2026-12-23-235429-isaed-001-from-blocks-to-bytes.md); PATH-004 and SYS-002 complete.
+Scope — Add a trusted encoding fixture for the ticket-booth program with real cross-assembled AArch64 and RV64 bytes, addresses, disassembly and source-block mapping; decode documented fields from the bytes; expose physical register mapping and RV64 x0; add the *From blocks to bytes* panel in Inspect. Never execute native fixture bytes and never fabricate disassembly.
+Behavior — `src/encoding.bv` records ten AArch64 pieces (including literal-pool words and JLT's `subs`+`b.lt` expansion) and six RV64 pieces (`addi`/`blt`). The panel shows provenance, an explicit assembled/display-only note, row bytes and disassembly, field decoding for AArch64 `Rd/Rn/Rm/cond` and RV64 `rd/rs1/imm/opcode`, and a register note proving logical `r0` maps to `a0 (x10)` while physical `x0` resolves to read-only `zero`. The panel is opened from Inspect in Developer and appears automatically from Academy stage 37.
+Checks — `tests/encoding.bv` 2/2; `brievc check index.rbv` printed `OK`; `make build` wrote `build/index.html`, `build/index.ll` and `build/index.wasm`; `make format-check` passed (135 files); `praetor validate --warn` passed; `node --check smoke.cjs`, queue check and `git diff --check` pass. Full Chromium `smoke.cjs` passed, including `Passed encoding lab: trusted booth bytes, expansions, field decode and RV64 x0` and the portrait/editor/target checks.
+Compiler-boundary note — Verification used the validated Dec 22 release binary `../briev-lang/target/release/deps/brievc-997cd94a0f8bef01` with `BRIEV_HOME=../briev-lang`; the current sibling release binary enforces the in-progress integer-division proof migration and rejects unchanged baseline AssemBLOCK. No compiler or baseline behavior was weakened.
+Evidence — portable label `isaed-001-from-blocks-to-bytes`; private logs remain outside the checkout.
+Blockers — none.
+Next — ISAED-002: port the booth with `.bad`.

@@ -1,0 +1,88 @@
+// ISAED-001: trusted booth fixture bytes, field decoding and physical register
+// mapping. Expected bytes and disassembly are captured from the cross tools.
+import { contains } from "std/string";
+import {
+    EncodingField,
+    EncodingFieldSpec,
+    EncodingFixture,
+    EncodedPiece,
+    encodingBytesText,
+    encodingDecodeField,
+    encodingFieldFor,
+    encodingFixtureById,
+    encodingFixtureFor,
+    encodingFixtures,
+    encodingRegisterNote
+} from "../src/encoding.bv";
+import { ResolvedRegister, resolveRegister } from "../src/profiles.bv";
+
+test booth_fixture_has_trusted_bytes_and_real_expansions {
+    let fixtures: List<EncodingFixture> = encodingFixtures();
+    expect fixtures::Length == 2;
+    let arm: EncodingFixture = encodingFixtureFor(1);
+    let rv: EncodingFixture = encodingFixtureFor(2);
+    expect arm.id == "booth-aarch64" && rv.id == "booth-riscv64";
+    expect contains(arm.provenance, "aarch64-linux-gnu-as");
+    expect contains(rv.provenance, "riscv64-linux-gnu-as");
+    expect contains(arm.note, "never executed");
+    expect contains(rv.note, "never executed");
+    expect encodingFixtureById("booth-aarch64").title == "Ticket booth on AArch64";
+
+    let armConst: EncodedPiece = arm.pieces[0];
+    expect armConst.blockId == "2";
+    expect armConst.address == 0;
+    expect encodingBytesText(armConst.bytes) == "00 01 00 58";
+    expect armConst.disassembly == "ldr x0, 20 <less+0xc>";
+    let armData: EncodedPiece = arm.pieces[1];
+    expect armData.blockId == "2" && armData.isData;
+    expect armData.address == 32 && encodingBytesText(armData.bytes) == "2a 00 00 00";
+
+    // AArch64 expands JLT into compare + branch; RV64 keeps one BLT.
+    let armBranch: List<EncodedPiece> = [];
+    let rvBranch: List<EncodedPiece> = [];
+    foreach piece in arm.pieces { when piece.blockId == "4" { armBranch <- piece; }; };
+    foreach piece in rv.pieces { when piece.blockId == "4" { rvBranch <- piece; }; };
+    expect armBranch::Length == 2;
+    expect armBranch[0].disassembly == "subs xzr, x0, x1";
+    expect armBranch[1].disassembly == "b.lt 14 <less>";
+    expect rvBranch::Length == 1;
+    expect rvBranch[0].disassembly == "blt a0, a1, 10 <less>";
+
+    let rvConst: EncodedPiece = rv.pieces[0];
+    expect encodingBytesText(rvConst.bytes) == "13 05 a0 02";
+    expect rvConst.disassembly == "addi a0, zero, 42";
+    expect rv.pieces[1].disassembly == "addi a1, a0, 0";
+};
+
+test documented_fields_decode_physical_registers_and_rv64_x0 {
+    let arm: EncodingFixture = encodingFixtureFor(1);
+    let rd: EncodingField = encodingDecodeField(encodingFieldFor(arm, "Rd"), 1);
+    let rn: EncodingField = encodingDecodeField(encodingFieldFor(arm, "Rn"), 1);
+    let rm: EncodingField = encodingDecodeField(encodingFieldFor(arm, "Rm"), 1);
+    let cond: EncodingField = encodingDecodeField(encodingFieldFor(arm, "cond"), 1);
+    expect rd.bits == "0:4" && rd.value == 1 && rd.meaning == "x1";
+    expect rn.bits == "5:9" && rn.value == 31 && rn.meaning == "xzr (zero register)";
+    expect rm.bits == "16:20" && rm.value == 0 && rm.meaning == "x0";
+    expect cond.bits == "0:3" && cond.value == 11 && cond.meaning == "LT (signed less than)";
+
+    let rv: EncodingFixture = encodingFixtureFor(2);
+    let rdv: EncodingField = encodingDecodeField(encodingFieldFor(rv, "rd"), 2);
+    let rs1: EncodingField = encodingDecodeField(encodingFieldFor(rv, "rs1"), 2);
+    let imm: EncodingField = encodingDecodeField(encodingFieldFor(rv, "imm"), 2);
+    let opcode: EncodingField = encodingDecodeField(encodingFieldFor(rv, "opcode"), 2);
+    expect rdv.bits == "7:11" && rdv.value == 10 && rdv.meaning == "a0";
+    expect rs1.bits == "15:19" && rs1.value == 0;
+    expect rs1.meaning == "zero (x0, read-only)";
+    expect imm.bits == "20:31" && imm.value == 42;
+    expect opcode.value == 19 && opcode.meaning == "OP-IMM (0x13)";
+
+    let physicalZero: ResolvedRegister = resolveRegister(2, "x0");
+    expect physicalZero.canonical == "zero";
+    expect physicalZero.access == "ro" && physicalZero.destinationAllowed == false;
+    let logicalZero: ResolvedRegister = resolveRegister(2, "r0");
+    expect logicalZero.canonical == "a0" && logicalZero.aliases[0] == "x10";
+    let note: String = encodingRegisterNote(2);
+    expect contains(note, "x0");
+    expect contains(note, "destinationAllowed=false");
+    expect contains(encodingRegisterNote(1), "xzr");
+};

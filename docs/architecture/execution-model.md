@@ -595,3 +595,21 @@ program error. This supports immediate wins, misses then wins, exhausted input
 and deterministic replay from Reset without pretending that AArch64 or RV64 has
 a portable stream instruction. The Academy surfaces the input stream, output log
 and stop reason for `io.double` and `guess.interactive`.
+
+## Trusted encoding fixture (ISAED-001, 2026-12-23)
+
+`src/encoding.bv` records a small ticket-booth program with real machine bytes
+and disassembly captured from `aarch64-linux-gnu-as`/`objdump` and
+`riscv64-linux-gnu-as`/`objdump`. Each row carries a source block ID, byte
+address, little-endian bytes, disassembly and an explicit `assembled` status.
+AArch64 shows a constant as a literal load plus literal-pool word, a register
+copy as `orr x1, xzr, x0`, and JLT as `subs` plus `b.lt`; RV64 shows the
+equivalent `addi`, register copy and `blt`. Unknown or unassembled text is a
+source preview and is never presented as machine code.
+
+The encoding panel decodes documented bit fields from the fixture bytes
+(AArch64 Rd/Rn/Rm/cond and RV64 rd/rs1/imm/opcode) and displays the physical
+register mapping from `src/profiles.bv`. RV64 `x0` resolves to `zero` with
+read-only access and `destinationAllowed=false`, while logical `r0` maps to
+`a0 (x10)`. The fixture is display-only: the browser never executes these
+native bytes.
