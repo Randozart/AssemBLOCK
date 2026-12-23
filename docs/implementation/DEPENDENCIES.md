@@ -79,7 +79,7 @@ Allowed states are queued, active, review, blocked and done. Transition from que
 | BITS-002 | I | START-003 | done | [Represent one value three ways](packages/academy-machine.md#bits-002) |
 | BITS-003 | I | BITS-002 | done | [Shift, mask and pack](packages/academy-machine.md#bits-003) |
 | BITS-004 | I | BITS-001 BITS-003 | done | [Finite width and Calculator](packages/academy-machine.md#bits-004) |
-| CHIP-001 | I | BITS-004 | queued | [Follow data through the processor](packages/academy-machine.md#chip-001) |
+| CHIP-001 | I | BITS-004 | done | [Follow data through the processor](packages/academy-machine.md#chip-001) |
 | PATH-001 | II | CHIP-001 FLOW-001 | queued | [Next, labels and detours](packages/academy-machine.md#path-001) |
 | PATH-002 | II | PATH-001 DBG-001 | queued | [Compare, branch and rejoin](packages/academy-machine.md#path-002) |
 | PATH-003 | II | PATH-002 ACA-002 | queued | [First independent programs](packages/academy-machine.md#path-003) |

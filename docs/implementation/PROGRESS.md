@@ -1576,3 +1576,24 @@ Scope — Add `SAR` (arithmetic right shift) as high-coded instruction kind 30 w
 Checks — `tests/instructions.bv` 15/15, `tests/execution.bv` 14/14, `tests/inspect.bv` 16/16, `tests/emit.bv` 12/12, `tests/project.bv` 19/19, `tests/definitions.bv` 9/9, `tests/abi.bv` 13/13, `tests/calculator.bv` 6/6, `tests/academy.bv` 26/26, `tests/academy-guide.bv` 8/8, `tests/academy-grade.bv` 12/12, `tests/academy-store.bv` 5/5; `brievc check index.rbv`, `make build`; full Chromium + AArch64/RV64 smoke passes including finite-width Academy, SAR/preset interactions, legacy/QEMU and 512-instruction checks; `make format-check`, `praetor validate --warn`, queue check and `git diff --check` pass.
 Compiler-boundary note — Adding fields to `BitShiftFrame` triggered a Briev invalid-array-dimension diagnostic naming `BitStep`; the frame shape was left unchanged and a separate `bitArithmeticShiftFrame` path added.
 Next — CHIP-001: follow data through the processor.
+
+## CHIP-001 · active · 2026-12-23T07:50:00+01:00 · codex
+
+Baseline and plan — `5cfaec3`; BITS-004 complete; plan [chip-001-machine-lens](../plans/2026-12-23-074941-chip-001-machine-lens.md).
+Scope — Add a pure step-trace machine lens and full-adder/ripple models in `src/trace.bv` backed by catalogue read/write helpers in `src/instructions.bv`; expose a collapsible progressive lens in `index.rbv` inside Inspect from the finite-width chapter onward and in Developer. Preserve the 28-job catalog, attempt keys and execution semantics.
+Checks — BITS-004 baseline green; CHIP-001 focused and full gates pending.
+Evidence — portable label `chip-001-machine-lens`; private logs remain outside the checkout.
+Blockers — none.
+Next — Implement the pure models, wire the lens into the view and run focused plus full verification.
+
+
+## CHIP-001 · done · 2026-12-23T10:30:00+01:00 · codex
+
+Baseline and plan — `5cfaec3`; plan [chip-001-machine-lens](../plans/2026-12-23-074941-chip-001-machine-lens.md).
+Scope — Add catalogue-backed read/write projections (`instructionReads`, `instructionWrites`, `instructionEffectKnown`, `instructionIsBypass`) and pure step-lens/full-adder/ripple models in `src/trace.bv`; expose a collapsible progressive **Inside the processor** lens in `index.rbv` at the top of Inspect for Developer and finite-width Academy stages. Preserve the 28-job catalogue, attempt keys, legacy fixtures and execution semantics.
+Behavior — The Data path stage follows the selected block's latest `DebugEvent`, lists register reads with duplicate aliased lanes, distinguishes immediate/ALU/MOV-register bypass and effect-unknown call boundaries, reports writeback only when the catalogue says the instruction writes, marks labels/branches/jumps write-free and shows logical slot transitions. Additional stages show all eight full-adder input triples, four-bit ripple carry with toggleable nibble bits/carry-in and presets, and Fetch → Decode → Read → Execute → Writeback → Next-slot. Display values use the active fixture width/signedness (unsigned 8-bit 255, not raw -1); collapsing retains the selected stage.
+Checks — `tests/trace.bv` 6/6; `make build` wrote `build/index.html`, `build/index.wasm` and `build/index.ll`; `make -o build test` passed the full Briev suite, Chromium smoke including `Passed machine lens`, 38 legacy QEMU target runs, boot/isolation, target ABI/arithmetic/shift/control tests and portrait/overflow checks; `brievc check index.rbv` on the validated Dec 22 release binary printed `OK`; `make format-check`, `praetor validate --warn`, queue check and `git diff --check` pass.
+Compiler-boundary note — The sibling Briev checkout contains unrelated in-progress integer-division proof work (uncommitted typechecker changes and a release binary built 09:00). That binary rejects unchanged baseline AssemBLOCK HEAD with unproven-divisor diagnostics; verification used the existing validated Dec 22 release binary `../briev-lang/target/release/deps/brievc-997cd94a0f8bef01` with `BRIEV_HOME=../briev-lang`. No baseline or compiler work was weakened; division-proof migration remains separate.
+Evidence — portable label `chip-001-machine-lens`; private logs remain outside the checkout.
+Blockers — none for CHIP-001; the sibling compiler's in-progress division-proof migration is a separate baseline dependency.
+Next — PATH-001: labels, movable detours and stable instruction identity.

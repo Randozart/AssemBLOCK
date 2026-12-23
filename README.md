@@ -221,6 +221,18 @@ interpretation.
   and the versioned Calculator capstone `calculator@2` with carry-versus-overflow
   fixtures across both widths. The legacy `calculator@1` key and fixtures remain
   intact for existing attempts.
+- **Inside the processor** adds a collapsible machine lens in Inspect from the
+  finite-width chapter onward and in Developer. Its Data path stage follows the
+  selected block's latest Step: it lists register reads (keeping both reads when
+  an ADD aliases one register), distinguishes MOV-register bypass from ALU and
+  immediate paths, shows writeback and the logical slot transition, and marks a
+  label, jump or branch as write-free. Further stages show all eight one-bit
+  full-adder inputs with carry-out as majority, a four-bit ripple carry chain
+  with toggleable nibble bits, carry-in and presets, and the Fetch → Decode →
+  Read → Execute → Writeback → Next-slot sequence. Values are displayed in the active fixture's
+  width and signedness; collapsing the details preserves the chosen stage.
+  This is an instructional model: it never claims clock timings, pipelines or
+  physical addresses.
 
 ## Edit a placed instruction
 

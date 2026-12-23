@@ -227,6 +227,18 @@ import {
     instructionLine,
     renderPreview
 } from "./src/emit.bv";
+import {
+    FullAdder,
+    MachineLens,
+    MachinePhase,
+    MachineRead,
+    Ripple4Result,
+    fullAdder,
+    latestTraceEventIndex,
+    machineLensForEvent,
+    machineLensForInstruction,
+    rippleAdd4
+} from "./src/trace.bv";
 import { nativeExport } from "./src/trace.bv";
 import { PixelColor } from "./lib/graphics/framebuffer.bv";
 import {
@@ -560,6 +572,49 @@ obj BitNibbleRow {
     a3: String;
 };
 
+// CHIP-001: local view rows for the machine lens. Pure trace structs stay out
+// of b-each; all displayed values are already formatted.
+obj MachineReadRow {
+    id: String;
+    label: String;
+    value: String;
+    role: String;
+};
+
+obj MachinePhaseRow {
+    id: String;
+    label: String;
+    detail: String;
+    active: Bool;
+};
+
+obj MachineAdderRow {
+    id: String;
+    a: String;
+    b: String;
+    carryIn: String;
+    sum: String;
+    carryOut: String;
+    current: Bool;
+};
+
+obj MachineRippleRow {
+    id: String;
+    bit: String;
+    a: String;
+    b: String;
+    carryIn: String;
+    sum: String;
+    carryOut: String;
+};
+
+obj MachineRippleBitRow {
+    id: String;
+    bit: Int;
+    label: String;
+    on: Bool;
+};
+
 obj AcademyFixtureRow {
     id: String;
     ordinal: Int;
@@ -691,6 +746,42 @@ let bitFrameOther: String = "";
 let bitFrameAfter: String = "";
 let bitFrameSummary: String = "";
 let bitFrameNeighbor: String = "";
+// CHIP-001: the machine lens is a view over the latest step event and the
+// selected block. Stage 0 follows data; stage 1 is a one-bit full adder;
+// stage 2 is a four-bit ripple; stage 3 is the fetch/decode sequence.
+let machineLensVisible: Bool = false;
+let machineLensStage: Int = 0;
+let machineStagePathSelected: Bool = true;
+let machineStageOneSelected: Bool = false;
+let machineStageRippleSelected: Bool = false;
+let machineStageFetchSelected: Bool = false;
+let machineLensHasReads: Bool = false;
+let machineLensHasStep: Bool = false;
+let machineLensEffectKnown: Bool = false;
+let machineLensInstruction: String = "Select a block, then Step to trace its data path.";
+let machineLensSummary: String = "No step event yet.";
+let machineLensAlu: String = "No ALU operation observed.";
+let machineLensWrite: String = "No register write observed.";
+let machineLensPc: String = "Step to observe PC movement.";
+let machineLensDetail: String = "";
+let machine_lens_reads: List<MachineReadRow> = [];
+let machine_lens_phases: List<MachinePhaseRow> = [];
+let machineAdderA: Int = 1;
+let machineAdderB: Int = 1;
+let machineAdderCarry: Int = 0;
+let machineAdderSum: Int = 0;
+let machineAdderCarryOut: Int = 0;
+let machineAdderText: String = "1 + 1 + carry 0";
+let machine_adder_rows: List<MachineAdderRow> = [];
+let machineRippleA: Int = 6;
+let machineRippleB: Int = 7;
+let machineRippleCarry: Int = 0;
+let machineRippleSum: Int = 13;
+let machineRippleCarryOut: Int = 0;
+let machineRippleSummary: String = "6 + 7 + carry 0 = 13 · carry-out 0";
+let machine_ripple_rows: List<MachineRippleRow> = [];
+let machine_ripple_a_bits: List<MachineRippleBitRow> = [];
+let machine_ripple_b_bits: List<MachineRippleBitRow> = [];
 // REG-001: inspector data and profile-resolved operand labels are derived
 // from the same bank metadata used by listing/emission.
 let register_rows: List<RegisterRow> = [];
@@ -2304,6 +2395,7 @@ txn sync_view(fullDocument: Int) [true][count >= 0] {
         when graph.diagnostics::Length > 0 { graphNotice = graph.diagnostics[0].message; };
         when graph.diagnostics::Length == 0 && graphPending == 0 { graphNotice = ""; };
     };
+    refresh_machine_lens();
     term;
 };
 
@@ -3670,6 +3762,282 @@ txn refresh_bit_lab [true][calculatorWidth >= 0] {
     bitLabSummary = view.summary;
     bit_lab_tiles = buildBitNibbleRows(view.nibbles);
     bitLabVisible = mode == 1 || (mode == 0 && (academyIndex == 2 || (academyIndex >= 25 && academyIndex <= 27)));
+    term;
+};
+
+// CHIP-001: pure row builders keep imported trace structs out of b-each.
+// Trace values are canonical signed Int bits; the view formats them in the
+// active fixture's width and signedness so an 8-bit 255 never reads as -1.
+defn machineValueText(raw: Int, width: Int, signedness: Int) -> String {
+    when signedness == 0 { term unsignedText(raw, width); };
+    term to_string(raw);
+};
+
+defn buildMachineReadRows(
+    reads: List<MachineRead>,
+    width: Int,
+    signedness: Int
+) -> List<MachineReadRow> {
+    let rows: List<MachineReadRow> = [];
+    foreach read in reads {
+        rows <- MachineReadRow {
+            id: read.id,
+            label: "r" + to_string(read.register),
+            value: machineValueText(read.value, width, signedness),
+            role: read.role,
+        };
+    };
+    term rows;
+};
+
+defn buildMachinePhaseRows(phases: List<MachinePhase>) -> List<MachinePhaseRow> {
+    let rows: List<MachinePhaseRow> = [];
+    foreach phase in phases {
+        rows <- MachinePhaseRow {
+            id: phase.id,
+            label: phase.label,
+            detail: phase.detail,
+            active: phase.active,
+        };
+    };
+    term rows;
+};
+
+defn buildMachineAdderRows(a: Int, b: Int, carryIn: Int) -> List<MachineAdderRow> {
+    let rows: List<MachineAdderRow> = [];
+    foreach ai in 0..2 {
+        foreach bi in 0..2 {
+            foreach ci in 0..2 {
+                let result: FullAdder = fullAdder(ai, bi, ci);
+                rows <- MachineAdderRow {
+                    id: to_string(ai) + to_string(bi) + to_string(ci),
+                    a: to_string(ai),
+                    b: to_string(bi),
+                    carryIn: to_string(ci),
+                    sum: to_string(result.sum),
+                    carryOut: to_string(result.carryOut),
+                    current: ai == a && bi == b && ci == carryIn,
+                };
+            };
+        };
+    };
+    term rows;
+};
+
+defn buildMachineRippleRows(result: Ripple4Result) -> List<MachineRippleRow> {
+    let rows: List<MachineRippleRow> = [];
+    foreach column in result.columns {
+        rows <- MachineRippleRow {
+            id: column.id,
+            bit: to_string(column.bit),
+            a: to_string(column.aBit),
+            b: to_string(column.bBit),
+            carryIn: to_string(column.carryIn),
+            sum: to_string(column.sum),
+            carryOut: to_string(column.carryOut),
+        };
+    };
+    term rows;
+};
+
+defn rippleBitMask(bit: Int) -> Int {
+    term match bit { 0 => 1, 1 => 2, 2 => 4, _ => 8 };
+};
+
+defn buildMachineRippleBitRows(
+    value: Int,
+    prefix: String
+) -> List<MachineRippleBitRow> {
+    let rows: List<MachineRippleBitRow> = [];
+    foreach bit in 0..4 {
+        let mask: Int = rippleBitMask(bit);
+        rows <- MachineRippleBitRow {
+            id: prefix + to_string(bit),
+            bit: bit,
+            label: prefix + to_string(bit),
+            on: (value & mask) != 0,
+        };
+    };
+    term rows;
+};
+
+defn machineLensInstructionLabel(lens: MachineLens) -> String {
+    when lens.instructionText::Length > 0 { term lens.instructionText; };
+    when lens.fault::Length > 0 { term lens.fault; };
+    term "No selected block";
+};
+
+defn machineLensAluLabel(
+    lens: MachineLens,
+    width: Int,
+    signedness: Int
+) -> String {
+    when !lens.ok { term lens.fault; };
+    when !lens.hasStep { term "Step to observe the ALU/bypass path."; };
+    when !lens.effectKnown { term "Call boundary · routine body has its own register path"; };
+    let aText: String = machineValueText(lens.aluA, width, signedness);
+    let bText: String = machineValueText(lens.aluB, width, signedness);
+    let resultText: String = machineValueText(lens.aluResult, width, signedness);
+    when lens.bypass {
+        let source: Int = 0;
+        when lens.reads::Length > 0 { source = lens.reads[0].register; };
+        term "Bypass r" + to_string(source) + " → r" + to_string(lens.writeRegister);
+    };
+    when lens.mnemonic == "mov" && lens.readCount == 0 {
+        term "Immediate " + machineValueText(lens.writeValue, width, signedness)
+            + " → r" + to_string(lens.writeRegister);
+    };
+    when lens.mnemonic == "label" { term "Label marker · no register path"; };
+    when lens.mnemonic == "jmp" { term "Jump · choose the target logical slot"; };
+    when lens.aluActive && !lens.writeback {
+        term "Compare " + aText + " with " + bText + " · no stored flags";
+    };
+    when lens.aluActive && lens.readCount >= 2 {
+        term lens.mnemonic + " " + aText + ", " + bText + " → " + resultText;
+    };
+    when lens.aluActive {
+        term lens.mnemonic + " " + aText + " → " + resultText;
+    };
+    term "No ALU operation.";
+};
+
+defn machineLensWriteLabel(
+    lens: MachineLens,
+    width: Int,
+    signedness: Int
+) -> String {
+    when !lens.ok { term lens.fault; };
+    when !lens.hasStep { term "Step to observe writeback."; };
+    when !lens.effectKnown { term "Not fixed by this block."; };
+    when lens.writeback {
+        term "r" + to_string(lens.writeRegister) + " ← "
+            + machineValueText(lens.writeValue, width, signedness);
+    };
+    term "No register write.";
+};
+
+defn machineLensSummaryLabel(
+    lens: MachineLens,
+    width: Int,
+    signedness: Int
+) -> String {
+    when !lens.ok { term lens.fault; };
+    when !lens.hasStep {
+        term "Selected block · " + lens.instructionText + " · Step to trace it.";
+    };
+    let aluText: String = machineLensAluLabel(lens, width, signedness);
+    let writeText: String = machineLensWriteLabel(lens, width, signedness);
+    term aluText + " · " + writeText + " · PC " + lens.pcText;
+};
+
+txn refresh_machine_adder [true][machineAdderA >= 0 && machineAdderA <= 1] {
+    let result: FullAdder = fullAdder(machineAdderA, machineAdderB, machineAdderCarry);
+    machineAdderSum = result.sum;
+    machineAdderCarryOut = result.carryOut;
+    machineAdderText = to_string(machineAdderA) + " + " + to_string(machineAdderB)
+        + " + carry " + to_string(machineAdderCarry);
+    machine_adder_rows = buildMachineAdderRows(
+        machineAdderA, machineAdderB, machineAdderCarry
+    );
+    term;
+};
+
+txn refresh_machine_ripple [true][machineRippleA >= 0 && machineRippleA <= 15] {
+    let result: Ripple4Result = rippleAdd4(machineRippleA, machineRippleB, machineRippleCarry);
+    when result.ok {
+        machineRippleSum = result.sum;
+        machineRippleCarryOut = result.carryOut;
+        machineRippleSummary = to_string(machineRippleA) + " + " + to_string(machineRippleB)
+            + " + carry " + to_string(machineRippleCarry) + " = "
+            + to_string(result.sum) + " · carry-out " + to_string(result.carryOut);
+        machine_ripple_rows = buildMachineRippleRows(result);
+        machine_ripple_a_bits = buildMachineRippleBitRows(machineRippleA, "A");
+        machine_ripple_b_bits = buildMachineRippleBitRows(machineRippleB, "B");
+    };
+    term;
+};
+
+txn refresh_machine_lens [true][academyIndex >= 0 && mode >= 0] {
+    machineLensVisible = mode == 1 || (mode == 0 && academyIndex >= 25);
+    let revisionNow: Int = documentRevision();
+    let eventIndex: Int = latestTraceEventIndex(debug_events, selectedId, revisionNow);
+    let lens: MachineLens = machineLensForInstruction(documents[0], selectedId);
+    when eventIndex >= 0 {
+        lens = machineLensForEvent(documents[0], debug_events[eventIndex]);
+    };
+    let activeFixture: Fixture = executionFixture();
+    let activeWidth: Int = activeFixture.width;
+    let activeSignedness: Int = activeFixture.signedness;
+    machineLensHasStep = lens.hasStep;
+    machineLensEffectKnown = lens.effectKnown;
+    machineLensHasReads = lens.readCount > 0;
+    machineStagePathSelected = machineLensStage == 0;
+    machineStageOneSelected = machineLensStage == 1;
+    machineStageRippleSelected = machineLensStage == 2;
+    machineStageFetchSelected = machineLensStage == 3;
+    machineLensInstruction = machineLensInstructionLabel(lens);
+    machineLensAlu = machineLensAluLabel(lens, activeWidth, activeSignedness);
+    machineLensWrite = machineLensWriteLabel(lens, activeWidth, activeSignedness);
+    machineLensPc = lens.pcText;
+    machineLensSummary = machineLensSummaryLabel(lens, activeWidth, activeSignedness);
+    machineLensDetail = machineLensSummary;
+    machine_lens_reads = buildMachineReadRows(lens.reads, activeWidth, activeSignedness);
+    machine_lens_phases = buildMachinePhaseRows(lens.phases);
+    refresh_machine_adder();
+    refresh_machine_ripple();
+    term;
+};
+
+txn machine_select_stage(stage: Int) [true][machineLensStage >= 0] {
+    when stage >= 0 && stage <= 3 { machineLensStage = stage; };
+    machineStagePathSelected = machineLensStage == 0;
+    machineStageOneSelected = machineLensStage == 1;
+    machineStageRippleSelected = machineLensStage == 2;
+    machineStageFetchSelected = machineLensStage == 3;
+    term;
+};
+
+txn machine_toggle_adder(which: Int) [true][machineAdderA >= 0 && machineAdderA <= 1] {
+    when which == 0 { machineAdderA = 1 - machineAdderA; };
+    when which == 1 { machineAdderB = 1 - machineAdderB; };
+    when which == 2 { machineAdderCarry = 1 - machineAdderCarry; };
+    refresh_machine_adder();
+    term;
+};
+
+txn machine_ripple_toggle_a(bit: Int) [true][machineRippleA >= 0 && machineRippleA <= 15] {
+    when bit >= 0 && bit <= 3 {
+        machineRippleA = machineRippleA ^ rippleBitMask(bit);
+        refresh_machine_ripple();
+    };
+    term;
+};
+
+txn machine_ripple_toggle_b(bit: Int) [true][machineRippleB >= 0 && machineRippleB <= 15] {
+    when bit >= 0 && bit <= 3 {
+        machineRippleB = machineRippleB ^ rippleBitMask(bit);
+        refresh_machine_ripple();
+    };
+    term;
+};
+
+txn machine_ripple_carry_toggle [true][machineRippleCarry >= 0 && machineRippleCarry <= 1] {
+    machineRippleCarry = 1 - machineRippleCarry;
+    refresh_machine_ripple();
+    term;
+};
+
+txn machine_ripple_preset(kind: Int) [true][machineRippleA >= 0 && machineRippleA <= 15] {
+    when kind == 0 {
+        machineRippleA = 6; machineRippleB = 7; machineRippleCarry = 0;
+    };
+    when kind == 1 {
+        machineRippleA = 15; machineRippleB = 1; machineRippleCarry = 0;
+    };
+    when kind == 2 {
+        machineRippleA = 9; machineRippleB = 3; machineRippleCarry = 1;
+    };
+    refresh_machine_ripple();
     term;
 };
 
@@ -8332,6 +8700,9 @@ txn begin_or_resume_debug [true][pc >= 0] {
 txn run_assignment [mode == 0 && academyProgramJob][pc >= 0] {
     let job: AcademyAssignment = assignmentAt(academyIndex);
     let state: ExecState = replayPrefix(documents[0], executionFixture(), assignmentLimits(job.id), -1);
+    debug_events = [];
+    debug_trace = [];
+    hasDebugTrace = false;
     notice = "";
     publish_exec_state(state);
     when {
@@ -9281,6 +9652,70 @@ hold true { reside; };
 </details>
 </div>
 <aside id="inspectPanel">
+<details id="machineLens" class="machineLens" b-show="machineLensVisible">
+<summary>Inside the processor <small id="machineLensSummary" b-text="machineLensSummary"></small></summary>
+<div class="machineLensTarget"><small>Selected block</small><code id="machineLensInstruction" b-text="machineLensInstruction"></code></div>
+<div class="machineLensStages" role="tablist" aria-label="Machine lens stage">
+<button id="machineStagePath" type="button" role="tab" b-attr="aria-selected: machineStagePathSelected" b-class="{ 'chosen': machineLensStage == 0 }" b-on:click="machine_select_stage(0)">Data path</button>
+<button id="machineStageOne" type="button" role="tab" b-attr="aria-selected: machineStageOneSelected" b-class="{ 'chosen': machineLensStage == 1 }" b-on:click="machine_select_stage(1)">1-bit carry</button>
+<button id="machineStageRipple" type="button" role="tab" b-attr="aria-selected: machineStageRippleSelected" b-class="{ 'chosen': machineLensStage == 2 }" b-on:click="machine_select_stage(2)">4-bit ripple</button>
+<button id="machineStageFetch" type="button" role="tab" b-attr="aria-selected: machineStageFetchSelected" b-class="{ 'chosen': machineLensStage == 3 }" b-on:click="machine_select_stage(3)">Fetch/decode</button>
+</div>
+<div class="machineLensPanel" b-show="machineLensStage == 0">
+<div class="machineLensGrid">
+<div><small>Reads before write</small><div class="machineReads" id="machineLensReads"><span b-show="!machineLensHasReads">No fixed register read</span><code b-each:read="machine_lens_reads" b-key="read.id"><b b-text="read.label"></b>=<span b-text="read.value"></span><em b-text="read.role"></em></code></div></div>
+<div><small>ALU / bypass</small><b id="machineLensAlu" b-text="machineLensAlu"></b></div>
+<div><small>Writeback</small><b id="machineLensWrite" b-text="machineLensWrite"></b></div>
+<div><small>Logical PC</small><b id="machineLensPc" b-text="machineLensPc"></b></div>
+</div>
+<p id="machineLensDetail" class="supportText" b-text="machineLensDetail"></p>
+</div>
+<div class="machineLensPanel" b-show="machineLensStage == 1">
+<p class="machineLensIntro">A full adder adds three bits. Carry-out is the <b>majority</b> of A, B and carry-in; sum is 1 when an odd number of inputs are 1.</p>
+<div class="machineAdderBits" role="group" aria-label="Full adder inputs">
+<button id="machineAdderA" type="button" b-class="{ 'chosen': machineAdderA == 1 }" b-on:click="machine_toggle_adder(0)">A · <b b-text="machineAdderA"></b></button>
+<button id="machineAdderB" type="button" b-class="{ 'chosen': machineAdderB == 1 }" b-on:click="machine_toggle_adder(1)">B · <b b-text="machineAdderB"></b></button>
+<button id="machineAdderCarry" type="button" b-class="{ 'chosen': machineAdderCarry == 1 }" b-on:click="machine_toggle_adder(2)">carry-in · <b b-text="machineAdderCarry"></b></button>
+</div>
+<div class="machineLensGrid">
+<div><small>Inputs</small><b id="machineAdderText" b-text="machineAdderText"></b></div>
+<div><small>Sum</small><b id="machineAdderSum" b-text="machineAdderSum"></b></div>
+<div><small>Carry-out (majority)</small><b id="machineAdderCarryOut" b-text="machineAdderCarryOut"></b></div>
+</div>
+<div class="machineAdderTable" id="machineAdderTable" aria-label="All eight full-adder inputs">
+<div class="machineAdderHead"><span>A</span><span>B</span><span>Carry in</span><span>Sum</span><span>Carry out</span></div>
+<div b-each:row="machine_adder_rows" b-key="row.id"><div class="machineAdderRow" b-class="{ 'current': row.current }"><span b-text="row.a"></span><span b-text="row.b"></span><span b-text="row.carryIn"></span><b b-text="row.sum"></b><b b-text="row.carryOut"></b></div></div>
+</div>
+</div>
+<div class="machineLensPanel" b-show="machineLensStage == 2">
+<p class="machineLensIntro">A four-bit ripple adder chains four full adders. Each column's carry-out becomes the next column's carry-in, from bit 0 to bit 3.</p>
+<div class="machineRippleInputs">
+<div class="machineRippleNibble"><small>A · <b id="machineRippleAValue" b-text="machineRippleA"></b></small><div class="machineRippleBits" role="group" aria-label="First nibble bits">
+<div b-each:bit="machine_ripple_a_bits" b-key="bit.id"><button type="button" class="machineRippleBitBtn" b-class="{ 'chosen': bit.on }" b-on:click="machine_ripple_toggle_a(bit.bit)" b-text="bit.label"></button></div>
+</div></div>
+<div class="machineRippleNibble"><small>B · <b id="machineRippleBValue" b-text="machineRippleB"></b></small><div class="machineRippleBits" role="group" aria-label="Second nibble bits">
+<div b-each:bit="machine_ripple_b_bits" b-key="bit.id"><button type="button" class="machineRippleBitBtn" b-class="{ 'chosen': bit.on }" b-on:click="machine_ripple_toggle_b(bit.bit)" b-text="bit.label"></button></div>
+</div></div>
+<button id="machineRippleCarryToggle" type="button" class="machineRippleCarryBtn" b-class="{ 'chosen': machineRippleCarry == 1 }" b-on:click="machine_ripple_carry_toggle">Carry in · <b b-text="machineRippleCarry"></b></button>
+</div>
+<div class="machineRipplePresets" role="group" aria-label="Ripple presets">
+<button id="machineRipplePreset0" type="button" b-on:click="machine_ripple_preset(0)">6 + 7</button>
+<button id="machineRipplePreset1" type="button" b-on:click="machine_ripple_preset(1)">15 + 1</button>
+<button id="machineRipplePreset2" type="button" b-on:click="machine_ripple_preset(2)">9 + 3 + carry</button>
+</div>
+<div class="machineRippleResult"><small>Result</small><b id="machineRippleSummary" b-text="machineRippleSummary"></b></div>
+<div class="machineRippleColumns" id="machineRippleColumns">
+<div class="machineRippleHead"><span>Bit</span><span>A</span><span>B</span><span>Carry in</span><span>Sum</span><span>Carry out</span></div>
+<div b-each:col="machine_ripple_rows" b-key="col.id"><div class="machineRippleRow"><span b-text="col.bit"></span><span b-text="col.a"></span><span b-text="col.b"></span><span b-text="col.carryIn"></span><b b-text="col.sum"></b><b b-text="col.carryOut"></b></div></div>
+</div>
+</div>
+<div class="machineLensPanel" b-show="machineLensStage == 3">
+<ol class="machinePhases" id="machineLensPhases">
+<li b-each:phase="machine_lens_phases" b-key="phase.id"><div class="machinePhaseItem" b-class="{ 'active': phase.active }"><b b-text="phase.label"></b><small b-text="phase.detail"></small></div></li>
+</ol>
+</div>
+<p class="machineLensNote">Instructional model: one Step is one logical operation. No clock frequency, pipeline delay or physical address is implied.</p>
+</details>
 <article class="register">
 <div class="label"><h2><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5H19V19H5ZM9 9H15V15H9ZM9 2V5M15 2V5M9 19V22M15 19V22M2 9H5M2 15H5M19 9H22M19 15H22"/></svg> Register</h2><small><i></i>Simulated</small></div>
 <div class="bank" aria-label="Register inspector" b-show="mode == 1">
@@ -11242,4 +11677,75 @@ main.theme-blueprint #drop :is(.guideEdit,.piece,.graphBlock) code{overflow-wrap
     .studio.theme-blueprint .editor>.trackRegisters{grid-column:1/-1}
     .studio.theme-blueprint .editor>.controls{grid-row:8}
 }
+
+/* CHIP-001: progressive instructional machine lens. */
+.machineLens{
+    flex:none;min-width:0;max-width:100%;margin:0;padding:0;overflow:hidden;
+    background:var(--paper);border:1px solid var(--rule);border-radius:8px;
+    color:var(--ink);font:13px/1.4 system-ui;
+}
+.machineLens>summary{
+    display:list-item;min-height:44px;padding:10px 12px;cursor:pointer;
+    color:var(--ink);background:var(--wash);
+}
+.machineLens>summary small{display:block;margin-top:3px;font:10px/1.35 var(--mono);color:var(--soft-ink);overflow-wrap:anywhere}
+.machineLensTarget{display:flex;flex-wrap:wrap;gap:5px;align-items:baseline;padding:8px 10px;border-block:1px solid var(--rule);background:var(--sheet)}
+.machineLensTarget small{font:600 10px system-ui;letter-spacing:.06em;text-transform:uppercase;color:var(--soft-ink)}
+.machineLensTarget code{font:600 12px/1.35 var(--mono);color:var(--flow);overflow-wrap:anywhere;min-width:0}
+.machineLensStages{display:flex;flex-wrap:wrap;gap:4px;padding:8px 10px 0}
+.machineLensStages button{
+    min-height:36px;padding:4px 8px;border:1px solid var(--rule);border-radius:4px;
+    background:var(--sheet);color:var(--ink);font:600 12px system-ui;cursor:pointer;
+}
+.machineLensStages button.chosen{border-color:var(--mark);background:var(--signal-wash);color:var(--mark)}
+.machineLensPanel{display:grid;gap:8px;min-width:0;padding:8px 10px 10px}
+.machineLensIntro,.machineLensNote{margin:0;color:var(--soft-ink);font:12px/1.45 system-ui}
+.machineLensNote{padding:7px 10px 10px;border-top:1px solid var(--rule)}
+.machineLensGrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:6px;min-width:0}
+.machineLensGrid>div{min-width:0;padding:7px 8px;background:var(--sheet);border:1px solid var(--rule);border-radius:6px}
+.machineLensGrid small{display:block;margin-bottom:3px;font:600 9px system-ui;letter-spacing:.06em;text-transform:uppercase;color:var(--soft-ink)}
+.machineLensGrid b{display:block;font:600 13px/1.35 var(--mono);color:var(--signal);overflow-wrap:anywhere}
+.machineReads{display:flex;flex-wrap:wrap;gap:5px;min-width:0}
+.machineReads>span{font:11px/1.35 var(--mono);color:var(--soft-ink)}
+.machineReads code{display:inline-flex;align-items:baseline;gap:2px;padding:3px 5px;background:var(--paper);border:1px solid var(--rule);border-radius:4px;font:600 12px/1.2 var(--mono);color:var(--flow);overflow-wrap:anywhere;min-width:0}
+.machineReads em{font:9px system-ui;font-style:normal;text-transform:uppercase;color:var(--soft-ink)}
+.machineAdderBits,.machineRipplePresets{display:flex;flex-wrap:wrap;gap:5px}
+.machineAdderBits button,.machineRippleInputs button,.machineRipplePresets button{
+    min-height:36px;padding:4px 9px;border:1px solid var(--rule);border-radius:4px;
+    background:var(--sheet);color:var(--ink);font:600 12px system-ui;cursor:pointer;
+}
+.machineAdderBits button.chosen{border-color:var(--signal);background:var(--signal-wash);color:var(--signal)}
+.machineAdderTable,.machineRippleColumns{display:grid;gap:2px;min-width:0;overflow-x:auto;border:1px solid var(--rule);border-radius:6px;background:var(--sheet);padding:4px}
+.machineAdderHead,.machineAdderRow{display:grid;grid-template-columns:repeat(5,minmax(32px,1fr));gap:2px;min-width:210px;align-items:center;text-align:center;font:11px/1.3 var(--mono)}
+.machineAdderHead{color:var(--soft-ink);font:600 9px system-ui;text-transform:uppercase;letter-spacing:.04em;padding:2px}
+.machineAdderRow{padding:4px;border-radius:4px}
+.machineAdderRow b{color:var(--signal)}
+.machineAdderRow.current{background:var(--signal-wash);box-shadow:inset 3px 0 var(--signal);color:var(--ink)}
+.machineRippleInputs{display:flex;flex-wrap:wrap;align-items:flex-end;gap:8px;min-width:0}
+.machineRippleNibble{display:grid;gap:3px;min-width:0}
+.machineRippleNibble small{font:600 10px system-ui;color:var(--soft-ink)}
+.machineRippleNibble small b{font:700 12px var(--mono);color:var(--signal)}
+.machineRippleBits{display:flex;gap:3px}
+.machineRippleBitBtn{min-width:38px;padding-inline:6px}
+.machineRippleBitBtn.chosen{border-color:var(--signal);background:var(--signal-wash);color:var(--signal)}
+.machineRippleCarryBtn.chosen{border-color:var(--signal);background:var(--signal-wash);color:var(--signal)}
+.machineRippleResult{display:flex;flex-wrap:wrap;gap:6px;align-items:baseline;padding:6px 8px;background:var(--wash);border:1px solid var(--rule);border-radius:6px}
+.machineRippleResult small{font:600 9px system-ui;letter-spacing:.06em;text-transform:uppercase;color:var(--soft-ink)}
+.machineRippleResult b{font:600 13px/1.35 var(--mono);color:var(--signal);overflow-wrap:anywhere}
+.machineRippleHead,.machineRippleRow{display:grid;grid-template-columns:repeat(6,minmax(34px,1fr));gap:2px;min-width:260px;align-items:center;text-align:center;font:11px/1.3 var(--mono)}
+.machineRippleHead{color:var(--soft-ink);font:600 9px system-ui;text-transform:uppercase;letter-spacing:.04em;padding:2px}
+.machineRippleRow{padding:4px;border-radius:4px}
+.machineRippleRow b{color:var(--signal)}
+.machinePhases{display:grid;gap:5px;margin:0;padding:0;list-style:none;counter-reset:machine-phase}
+.machinePhaseItem{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 8px;padding:6px 8px;background:var(--sheet);border:1px solid var(--rule);border-radius:6px;opacity:.6}
+.machinePhaseItem:before{counter-increment:machine-phase;content:counter(machine-phase);grid-row:1/3;align-self:center;display:grid;place-items:center;width:23px;height:23px;border-radius:50%;background:var(--wash);color:var(--soft-ink);font:700 11px var(--mono)}
+.machinePhaseItem.active{opacity:1;border-color:var(--signal);box-shadow:inset 3px 0 var(--signal)}
+.machinePhaseItem.active:before{background:var(--signal);color:var(--sheet)}
+.machinePhaseItem b{font:600 12px system-ui;color:var(--ink)}
+.machinePhaseItem small{font:11px/1.4 system-ui;color:var(--soft-ink)}
+@media(max-width:420px){
+    .machineLensGrid{grid-template-columns:1fr}
+    .machineLensStages button{flex:1 1 calc(50% - 4px)}
+}
+
 </style>

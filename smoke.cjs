@@ -5623,6 +5623,121 @@ async function finiteWidth(page) {
     console.log('Passed finite-width Academy: wrap, SAR and versioned Calculator');
 }
 
+async function machineLens(page) {
+    const openDisclosure = async id => {
+        const panel = page.locator('#' + id);
+        if (!(await panel.evaluate(el => el.open))) await panel.locator(':scope > summary').click();
+    };
+    const waitText = (selector, expected) => page.waitForFunction(
+        ([sel, value]) => (document.querySelector(sel)?.textContent || '').trim() === value,
+        [selector, expected],
+        { timeout: 15000 }
+    );
+    const waitIncludes = (selector, expected) => page.waitForFunction(
+        ([sel, value]) => (document.querySelector(sel)?.textContent || '').includes(value),
+        [selector, expected],
+        { timeout: 15000 }
+    );
+
+    await page.setViewportSize({ width: 390, height: 844 });
+    await freshPage(page);
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    await openDisclosure('academyJobsDisclosure');
+    await page.click('#stage25');
+    await page.waitForFunction(
+        () => ((document.querySelector('.academyContent h1')?.textContent) || '').trim()
+            === 'Wrap at the register width',
+        undefined,
+        { timeout: 15000 }
+    );
+    assert(await page.locator('#machineLens').isVisible());
+    await page.locator('#machineLens > summary').tap();
+    assert(await page.locator('#machineLens').evaluate(el => el.open));
+    await page.locator('#clear').tap();
+    await compose(page, 'ADD', { Dst: 0, A: 0, B: 1 });
+    await waitIncludes('#machineLensInstruction', 'add r0, r0, r1');
+
+    // One Step creates the event. The 8-bit unsigned fixture must read 255,
+    // not its canonical internal -1, and must report the write and logical PC.
+    await page.locator('#step').tap();
+    await waitText('#academyR0', '0');
+    await waitIncludes('#machineLensReads', 'r0=255');
+    await waitIncludes('#machineLensReads', 'r1=1');
+    await waitIncludes('#machineLensAlu', 'add 255, 1 → 0');
+    await waitIncludes('#machineLensWrite', 'r0 ← 0');
+    await waitIncludes('#machineLensPc', 'slot 1 → program end');
+
+    // One-bit stage: all eight triples, toggle and majority carry.
+    await page.locator('#machineStageOne').tap();
+    await page.waitForFunction(
+        () => document.querySelectorAll('#machineAdderTable .machineAdderRow').length === 8,
+        undefined,
+        { timeout: 15000 }
+    );
+    await waitText('#machineAdderSum', '0');
+    await waitText('#machineAdderCarryOut', '1');
+    await page.locator('#machineAdderA').tap();
+    await waitText('#machineAdderSum', '1');
+    await waitText('#machineAdderCarryOut', '0');
+
+    // Four-bit ripple: carry crosses each column; 15 + 1 wraps with carry-out.
+    await page.locator('#machineStageRipple').tap();
+    await page.locator('#machineRipplePreset0').tap();
+    await waitIncludes('#machineRippleSummary', '6 + 7 + carry 0 = 13 · carry-out 0');
+    assert.equal(await page.locator('#machineRippleColumns .machineRippleRow').count(), 4);
+    await page.locator('#machineRipplePreset1').tap();
+    await waitIncludes('#machineRippleSummary', '15 + 1 + carry 0 = 0 · carry-out 1');
+    await page.locator('#machineRipplePreset0').tap();
+    await waitText('#machineRippleAValue', '6');
+    await page.getByRole('button', { name: 'A0', exact: true }).tap();
+    await waitText('#machineRippleAValue', '7');
+    await waitIncludes('#machineRippleSummary', '7 + 7 + carry 0 = 14 · carry-out 0');
+    await page.locator('#machineRippleCarryToggle').tap();
+    await waitIncludes('#machineRippleSummary', '7 + 7 + carry 1 = 15 · carry-out 0');
+
+    // Fetch/decode sequence stays linked to the selected block.
+    await page.locator('#machineStageFetch').tap();
+    assert.equal(await page.locator('#machineLensPhases li').count(), 6);
+    for (const phase of ['Fetch', 'Decode', 'Read registers', 'Execute', 'Writeback', 'Next logical slot']) {
+        await waitIncludes('#machineLensPhases', phase);
+    }
+
+    // Collapsing the native details preserves the selected stage.
+    await page.locator('#machineStageOne').tap();
+    await page.locator('#machineLens > summary').tap();
+    assert.equal(await page.locator('#machineLens').evaluate(el => el.open), false);
+    await page.locator('#machineLens > summary').tap();
+    assert(await page.locator('#machineStageOne').evaluate(el => el.classList.contains('chosen')));
+
+    // Developer also exposes the same lens and keeps the selected block.
+    await page.locator('#dev').tap();
+    assert(await page.locator('#machineLens').isVisible());
+    await waitIncludes('#machineLensInstruction', 'add r0, r0, r1');
+
+    for (const width of [320, 390, 1280]) {
+        await page.setViewportSize({ width, height: 900 });
+        await page.waitForTimeout(150);
+        const geometry = await page.evaluate(() => {
+            const lens = document.querySelector('#machineLens');
+            if (!lens) return { missing: true };
+            const box = lens.getBoundingClientRect();
+            const controls = [...lens.querySelectorAll('button, input, code')]
+                .filter(el => el.offsetParent !== null)
+                .map(el => el.getBoundingClientRect());
+            return {
+                missing: false,
+                overflow: document.documentElement.scrollWidth > innerWidth,
+                inside: controls.every(r => r.left >= box.left - 1 && r.right <= box.right + 1),
+            };
+        });
+        assert.equal(geometry.missing, false, 'machine lens missing at ' + width);
+        assert.equal(geometry.overflow, false, 'machine lens page overflow at ' + width);
+        assert.equal(geometry.inside, true, 'machine lens control escapes at ' + width);
+    }
+    await page.setViewportSize({ width: 390, height: 844 });
+    console.log('Passed machine lens: reads, ALU/bypass, writeback, PC, full adder, ripple, fetch/decode and collapse');
+}
+
 async function bitMovement(page) {
     const click = id => page.click('#' + id);
     const waitText = (selector, expected) => page.waitForFunction(
@@ -5812,6 +5927,7 @@ async function main() {
         await academyOpeningScratch(page);
         await academyWorkshop(page);
         await finiteWidth(page);
+        await machineLens(page);
         await pixelWorkbench(page);
         for (const width of [320, 390, 768, 801, 1024, 1152, 1366]) {
             await page.setViewportSize({ width, height: 800 });

@@ -324,6 +324,30 @@ replaying with a moved revision cancels the timer and clears the active run
 and trace through `reset_execution`; source breakpoints keep their stable IDs.
 The visible trace is bounded to the newest 12 events.
 
+## Instructional machine lens (CHIP-001, 2026-12-23)
+
+`src/trace.bv` projects one existing `DebugEvent` step into `MachineLens`:
+catalogue-derived register reads, ALU/bypass label, optional writeback, logical
+PC before/after and the Fetch → Decode → Read → Execute → Writeback → Next
+sequence. `machineLensForInstruction(document, instructionId)` supplies the
+selected-block anchor before a Step and never invents a read or write.
+`latestTraceEventIndex(events, instructionId, revision)` selects the newest
+event for the selected block (or the newest event when nothing is selected), so
+stale-revision events are ignored. `MachineLens` keeps raw canonical integer
+values; `index.rbv` formats them in the active fixture's width and signedness
+(for example, raw `-1` at unsigned 8 bits displays as `255`).
+
+`src/instructions.bv` now exposes the same catalogue read/write projection used
+by the lens: `instructionReads` preserves duplicate reads for aliased inputs such
+as `ADD r0, r0, r0`, `instructionWrites` reports a destination only when the
+catalogue says it writes, and `instructionEffectKnown` keeps calls and unknown
+forms explicit rather than claiming zero effects. A MOV-register step reports
+the bypass path; a label, jump or conditional branch reports `writeFree` when
+its effects are known; a call boundary reports an unknown fixed register path.
+There is no fabricated timing or address: PC fields are source-block indices
+shown as logical slots, and `FullAdder`/`Ripple4Result` are arithmetic models,
+not cycle-accurate hardware.
+
 ## Academy guess evaluation and bounded timeout (ACA-002, 2026-12-18)
 
 `guessFixture(seed, guesses)` replays a seeded secret sequence and returns the

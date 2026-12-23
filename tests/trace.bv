@@ -1,0 +1,210 @@
+// CHIP-001: the machine lens projects one ordered step into register reads,
+// ALU/bypass, writeback and logical PC. The full-adder and ripple models are
+// independent of execution and are checked against explicit arithmetic.
+import { contains } from "std/string";
+import { Body, Definition, Document, Instruction } from "../src/program.bv";
+import { Fixture, prepare, starterLimits, step } from "../src/execution.bv";
+import { DebugEvent, debugEvent } from "../src/debug.bv";
+import {
+    FullAdder,
+    MachineLens,
+    Ripple4Result,
+    fullAdder,
+    latestTraceEventIndex,
+    machineLensForEvent,
+    machineLensForInstruction,
+    rippleAdd4
+} from "../src/trace.bv";
+
+defn movIns(id: String, dst: Int, literal: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: 1, dst: dst, lhs: 0, rhs: 0, literal: literal,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
+defn movRegIns(id: String, dst: Int, lhs: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: 9, dst: dst, lhs: lhs, rhs: 0, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
+defn addIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: 2, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
+defn labelIns(id: String, name: String) -> Instruction {
+    term Instruction {
+        id: id, kind: 11, dst: 0, lhs: 0, rhs: 0, literal: 0,
+        overrideMask: 0, symbol: name, authored: "",
+    };
+};
+
+defn callIns(id: String, name: String) -> Instruction {
+    term Instruction {
+        id: id, kind: 10, dst: 0, lhs: 0, rhs: 0, literal: 0,
+        overrideMask: 0, symbol: name, authored: "",
+    };
+};
+
+defn entryDocument(instructions: List<Instruction>) -> Document {
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "1", kind: "entry", name: "shipment", instructions: instructions };
+    let definitions: List<Definition> = [];
+    term Document {
+        revision: 7,
+        nextId: 100,
+        entryBodyId: "1",
+        bodies: bodies,
+        definitions: definitions,
+    };
+};
+
+defn fixture(r0: Int, r1: Int, r2: Int) -> Fixture {
+    term Fixture { r0: r0, r1: r1, r2: r2, width: 32, signedness: 1 };
+};
+
+defn eventFor(document: Document, start: Fixture) -> DebugEvent {
+    let before = prepare(document, start, starterLimits());
+    let outcome = step(before, 0);
+    term debugEvent(before, outcome, 1);
+};
+
+defn fakeEvent(
+    instructionId: String,
+    blockIndex: Int,
+    nextBlockIndex: Int,
+    r0Before: Int,
+    r1Before: Int,
+    r2Before: Int,
+    r0: Int,
+    r1: Int,
+    r2: Int
+) -> DebugEvent {
+    term DebugEvent {
+        key: "7:1:" + instructionId,
+        sequence: 1,
+        cursor: 1,
+        revision: 7,
+        instructionId: instructionId,
+        blockIndex: blockIndex,
+        nextBlockIndex: nextBlockIndex,
+        op: 0,
+        callPath: "",
+        depth: 0,
+        isCall: false,
+        r0Before: r0Before,
+        r1Before: r1Before,
+        r2Before: r2Before,
+        r0: r0,
+        r1: r1,
+        r2: r2,
+        lastWrite: 0 - 1,
+        stop: "",
+        error: "",
+    };
+};
+
+test full_adder_exercises_all_eight_inputs {
+    let seen: List<Int> = [];
+    foreach a in 0..2 {
+        foreach b in 0..2 {
+            foreach carryIn in 0..2 {
+                let result: FullAdder = fullAdder(a, b, carryIn);
+                expect result.ok && result.a == a && result.b == b && result.carryIn == carryIn;
+                expect result.sum == (a + b + carryIn) % 2;
+                let expectedCarry: Int = match a + b + carryIn >= 2 { true => 1, false => 0, };
+                expect result.carryOut == expectedCarry;
+                expect result.majority == expectedCarry;
+                seen <- result.sum + result.carryOut * 2;
+            };
+        };
+    };
+    expect seen::Length == 8;
+    expect fullAdder(2, 0, 0).ok == false;
+    expect fullAdder(0, 0, 0 - 1).fault == "full-adder input must be a bit";
+};
+
+test four_bit_ripple_chains_each_carry {
+    let sixPlusSeven: Ripple4Result = rippleAdd4(6, 7, 0);
+    expect sixPlusSeven.ok && sixPlusSeven.sum == 13 && sixPlusSeven.carryOut == 0;
+    expect sixPlusSeven.columns::Length == 4;
+    expect sixPlusSeven.columns[0].sum == 1 && sixPlusSeven.columns[0].carryOut == 0;
+    expect sixPlusSeven.columns[1].sum == 0 && sixPlusSeven.columns[1].carryOut == 1;
+    expect sixPlusSeven.columns[2].sum == 1 && sixPlusSeven.columns[2].carryOut == 1;
+    expect sixPlusSeven.columns[3].sum == 1 && sixPlusSeven.columns[3].carryOut == 0;
+    let carryIn: Ripple4Result = rippleAdd4(1, 1, 1);
+    expect carryIn.ok && carryIn.sum == 3 && carryIn.carryOut == 0;
+    let overflow: Ripple4Result = rippleAdd4(15, 1, 0);
+    expect overflow.ok && overflow.sum == 0 && overflow.carryOut == 1;
+    expect rippleAdd4(16, 0, 0).ok == false;
+    expect rippleAdd4(0, 0, 2).fault == "carry-in must be 0 or 1";
+};
+
+test machine_lens_traces_register_copy_bypass {
+    let document: Document = entryDocument([movRegIns("2", 1, 0)]);
+    let event: DebugEvent = eventFor(document, fixture(9, 3, 0));
+    let lens: MachineLens = machineLensForEvent(document, event);
+    expect lens.ok && lens.hasStep && lens.effectKnown;
+    expect lens.readCount == 1;
+    expect lens.reads[0].register == 0 && lens.reads[0].value == 9;
+    expect lens.bypass;
+    expect lens.aluActive == false;
+    expect lens.writeback;
+    expect lens.writeRegister == 1 && lens.writeValue == 9;
+    expect lens.writeFree == false;
+    expect lens.pcBefore == 0 && lens.pcAfter == 1;
+    expect contains(lens.instructionText, "mov r1, r0");
+    expect contains(lens.summary, "Copy bypass");
+};
+
+test machine_lens_keeps_both_reads_for_aliased_addition {
+    let document: Document = entryDocument([addIns("2", 0, 0, 0)]);
+    let event: DebugEvent = eventFor(document, fixture(6, 4, 0));
+    let lens: MachineLens = machineLensForEvent(document, event);
+    expect lens.ok && lens.hasStep;
+    expect lens.readCount == 2;
+    expect lens.reads[0].register == 0 && lens.reads[0].value == 6;
+    expect lens.reads[1].register == 0 && lens.reads[1].value == 6;
+    expect lens.aluActive && lens.aluA == 6 && lens.aluB == 6 && lens.aluResult == 12;
+    expect lens.writeback && lens.writeRegister == 0 && lens.writeValue == 12;
+    expect lens.bypass == false;
+    expect lens.writeFree == false;
+};
+
+test write_free_label_and_selection_lenses_stay_truthful {
+    let document: Document = entryDocument([labelIns("2", "start"), movIns("3", 0, 6)]);
+    let event: DebugEvent = eventFor(document, fixture(0, 0, 0));
+    let labelLens: MachineLens = machineLensForEvent(document, event);
+    expect labelLens.ok && labelLens.hasStep;
+    expect labelLens.readCount == 0 && labelLens.aluActive == false;
+    expect labelLens.writeback == false && labelLens.writeFree;
+    expect labelLens.pcBefore == 0 && labelLens.pcAfter == 1;
+    expect labelLens.phases::Length == 6;
+    expect labelLens.phases[0].active && labelLens.phases[1].active;
+    expect labelLens.phases[3].active == false;
+
+    let beforeStep: MachineLens = machineLensForInstruction(document, "2");
+    expect beforeStep.ok && beforeStep.hasStep == false;
+    expect contains(beforeStep.instructionText, "start:");
+    expect beforeStep.phases[0].active && beforeStep.phases[2].active == false;
+
+    expect latestTraceEventIndex([event], "2", 7) == 0;
+    expect latestTraceEventIndex([event], "99", 7) == 0 - 1;
+    expect latestTraceEventIndex([event], "", 7) == 0;
+    expect latestTraceEventIndex([event], "2", 8) == 0 - 1;
+};
+
+test call_boundary_does_not_claim_a_write_free_step {
+    let document: Document = entryDocument([callIns("2", "Double")]);
+    let event: DebugEvent = fakeEvent("2", 0, 1, 6, 0, 0, 6, 0, 0);
+    let lens: MachineLens = machineLensForEvent(document, event);
+    expect lens.ok && lens.hasStep;
+    expect lens.effectKnown == false;
+    expect lens.writeback == false && lens.writeFree == false;
+    expect contains(lens.summary, "Call boundary");
+};

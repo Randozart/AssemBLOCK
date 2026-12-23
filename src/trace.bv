@@ -1,10 +1,588 @@
-// Source provenance is relative to the portable .bad bytes. Native
-// disassembly addresses are not mapped back to these spans by this emitter.
+// CHIP-001: a pure instructional projection from one execution step to the
+// register reads, ALU/bypass path, writeback and logical PC. The projection
+// consumes the existing debug step event; it never invents clocks, pipelines
+// or physical addresses. Source provenance for native exports remains below.
 import { to_string } from "std/string.bv";
 import { StringBuilder, append_str, into_string, new_builder } from "std/string_builder";
-import { Document } from "./program.bv";
-import { EmitResult, SourceSpan, emit } from "./emit.bv";
+import { Body, Document, Instruction, findBodyIndex, findInstructionIndex } from "./program.bv";
+import {
+    OpSpec,
+    instructionEffectKnown,
+    instructionIsBypass,
+    instructionReads,
+    instructionWrites,
+    lookupByKind,
+    registerValueAt
+} from "./instructions.bv";
+import { DebugEvent } from "./debug.bv";
+import { EmitResult, SourceSpan, emit, instructionLine } from "./emit.bv";
 import { runnerQuote } from "./runner.bv";
+
+struct MachineRead {
+    id: String;
+    register: Int;
+    value: Int;
+    role: String;
+};
+
+struct MachinePhase {
+    id: String;
+    label: String;
+    detail: String;
+    active: Bool;
+};
+
+struct MachineLens {
+    ok: Bool;
+    hasStep: Bool;
+    effectKnown: Bool;
+    fault: String;
+    instructionId: String;
+    instructionText: String;
+    mnemonic: String;
+    reads: List<MachineRead>;
+    readCount: Int;
+    aluActive: Bool;
+    aluLabel: String;
+    aluA: Int;
+    aluB: Int;
+    aluResult: Int;
+    bypass: Bool;
+    writeback: Bool;
+    writeRegister: Int;
+    writeValue: Int;
+    writeFree: Bool;
+    control: Bool;
+    pcBefore: Int;
+    pcAfter: Int;
+    pcText: String;
+    phases: List<MachinePhase>;
+    summary: String;
+};
+
+struct FullAdder {
+    ok: Bool;
+    fault: String;
+    a: Int;
+    b: Int;
+    carryIn: Int;
+    sum: Int;
+    carryOut: Int;
+    majority: Int;
+};
+
+struct RippleColumn {
+    id: String;
+    bit: Int;
+    aBit: Int;
+    bBit: Int;
+    carryIn: Int;
+    sum: Int;
+    carryOut: Int;
+};
+
+struct Ripple4Result {
+    ok: Bool;
+    fault: String;
+    a: Int;
+    b: Int;
+    carryIn: Int;
+    sum: Int;
+    carryOut: Int;
+    columns: List<RippleColumn>;
+};
+
+defn emptyInstruction() -> Instruction {
+    term Instruction {
+        id: "", kind: 0, dst: 0, lhs: 0, rhs: 0, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
+defn entryInstruction(document: Document, instructionId: String) -> Instruction {
+    let bodyIndex: Int = findBodyIndex(document.bodies, document.entryBodyId);
+    when bodyIndex < 0 { term emptyInstruction(); };
+    let body: Body = document.bodies[bodyIndex];
+    let index: Int = findInstructionIndex(body.instructions, instructionId);
+    when index < 0 { term emptyInstruction(); };
+    term body.instructions[index];
+};
+
+defn entryInstructionCount(document: Document) -> Int {
+    let bodyIndex: Int = findBodyIndex(document.bodies, document.entryBodyId);
+    when bodyIndex < 0 { term 0; };
+    term document.bodies[bodyIndex].instructions::Length;
+};
+
+defn emptyMachineReads() -> List<MachineRead> {
+    let reads: List<MachineRead> = [];
+    term reads;
+};
+
+defn emptyMachinePhases() -> List<MachinePhase> {
+    let phases: List<MachinePhase> = [];
+    term phases;
+};
+
+defn machineReadName(register: Int) -> String {
+    when register == 0 { term "r0"; };
+    when register == 1 { term "r1"; };
+    when register == 2 { term "r2"; };
+    term "r?";
+};
+
+defn machineReadRole(index: Int, count: Int) -> String {
+    when count == 1 { term "source"; };
+    when index == 0 { term "A"; };
+    when index == 1 { term "B"; };
+    term "extra";
+};
+
+defn buildMachineReads(
+    instruction: Instruction,
+    r0Before: Int,
+    r1Before: Int,
+    r2Before: Int
+) -> List<MachineRead> {
+    let registers: List<Int> = instructionReads(instruction);
+    let count: Int = registers::Length;
+    let reads: List<MachineRead> = [];
+    foreach i in 0..count {
+        let register: Int = registers[i];
+        let value: Int = registerValueAt(r0Before, r1Before, r2Before, register);
+        reads <- MachineRead {
+            id: "read-" + to_string(i),
+            register: register,
+            value: value,
+            role: machineReadRole(i, count),
+        };
+    };
+    term reads;
+};
+
+defn machineLensFault(instructionId: String, message: String) -> MachineLens {
+    term MachineLens {
+        ok: false,
+        hasStep: false,
+        effectKnown: false,
+        fault: message,
+        instructionId: instructionId,
+        instructionText: "",
+        mnemonic: "",
+        reads: emptyMachineReads(),
+        readCount: 0,
+        aluActive: false,
+        aluLabel: "",
+        aluA: 0,
+        aluB: 0,
+        aluResult: 0,
+        bypass: false,
+        writeback: false,
+        writeRegister: 0 - 1,
+        writeValue: 0,
+        writeFree: false,
+        control: false,
+        pcBefore: 0 - 1,
+        pcAfter: 0 - 1,
+        pcText: "",
+        phases: emptyMachinePhases(),
+        summary: message,
+    };
+};
+
+defn machineLensPhase(
+    id: String,
+    label: String,
+    detail: String,
+    active: Bool
+) -> MachinePhase {
+    term MachinePhase { id: id, label: label, detail: detail, active: active };
+};
+
+defn machineLensBuildPhases(
+    hasStep: Bool,
+    readCount: Int,
+    aluActive: Bool,
+    writeback: Bool,
+    nextText: String
+) -> List<MachinePhase> {
+    let phases: List<MachinePhase> = [];
+    phases <- machineLensPhase(
+        "fetch", "Fetch",
+        "Identify the selected instruction in its logical program slot.",
+        true
+    );
+    phases <- machineLensPhase(
+        "decode", "Decode",
+        "Read the opcode and operand roles from the instruction catalogue.",
+        true
+    );
+    phases <- machineLensPhase(
+        "read", "Read registers",
+        match hasStep {
+            true => match readCount {
+                0 => "This step has no fixed register read.",
+                _ => "Read " + to_string(readCount) + " register operand lane(s) before writeback.",
+            },
+            false => "Step this block to observe the actual values.",
+        },
+        hasStep && readCount > 0
+    );
+    phases <- machineLensPhase(
+        "execute", "Execute",
+        match hasStep {
+            true => match aluActive {
+                true => "Route the read values through the selected ALU/comparison path.",
+                false => "Use the immediate or bypass path; no stored flag is invented.",
+            },
+            false => "Execute runs only after a step event.",
+        },
+        hasStep && aluActive
+    );
+    phases <- machineLensPhase(
+        "writeback", "Writeback",
+        match hasStep {
+            true => match writeback {
+                true => "Commit the selected destination register after the read.",
+                false => "No register write occurs on this step.",
+            },
+            false => "Writeback is shown only when the step actually writes.",
+        },
+        hasStep && writeback
+    );
+    phases <- machineLensPhase(
+        "next", "Next logical slot",
+        match hasStep {
+            true => nextText,
+            false => "Step to see the logical PC transition.",
+        },
+        hasStep
+    );
+    term phases;
+};
+
+defn logicalPcText(
+    pcBefore: Int,
+    pcAfter: Int,
+    instructionCount: Int,
+    hasStep: Bool
+) -> String {
+    when !hasStep { term "Step to observe PC movement"; };
+    let beforeText: String = "slot " + to_string(pcBefore + 1);
+    let afterText: String = match pcAfter >= instructionCount {
+        true => "program end",
+        false => "slot " + to_string(pcAfter + 1),
+    };
+    term beforeText + " → " + afterText;
+};
+
+defn nextSlotText(pcAfter: Int, instructionCount: Int) -> String {
+    when pcAfter >= instructionCount { term "The program ends after this step."; };
+    term "Continue to logical slot " + to_string(pcAfter + 1) + ".";
+};
+
+defn machineReadsText(reads: List<MachineRead>) -> String {
+    let text: String = "";
+    foreach i in 0..reads::Length {
+        let read: MachineRead = reads[i];
+        when text::Length > 0 { text = text + ", "; };
+        text = text + machineReadName(read.register) + "=" + to_string(read.value);
+    };
+    when text::Length == 0 { term "no register read"; };
+    term text;
+};
+
+defn machineLensForInstruction(document: Document, instructionId: String) -> MachineLens {
+    when instructionId::Length == 0 {
+        term machineLensFault("", "Select a block, then Step to trace its data path.");
+    };
+    let instruction: Instruction = entryInstruction(document, instructionId);
+    when instruction.id::Length == 0 {
+        term machineLensFault(instructionId, "The selected block is not in the current program.");
+    };
+    let opSpec: OpSpec = lookupByKind(instruction.kind, 0);
+    let line: String = instructionLine(document, instruction);
+    let effectKnown: Bool = instructionEffectKnown(instruction);
+    let phases: List<MachinePhase> = machineLensBuildPhases(
+        false, 0, false, false, "Step to see the logical PC transition."
+    );
+    let summary: String = "Selected block · " + line + " · Step to trace its data path.";
+    when !effectKnown {
+        summary = "Selected boundary · " + line + " · its fixed register path is not known.";
+    };
+    term MachineLens {
+        ok: true,
+        hasStep: false,
+        effectKnown: effectKnown,
+        fault: "",
+        instructionId: instruction.id,
+        instructionText: line,
+        mnemonic: opSpec.mnemonic,
+        reads: emptyMachineReads(),
+        readCount: 0,
+        aluActive: false,
+        aluLabel: "Step this block to observe the path.",
+        aluA: 0,
+        aluB: 0,
+        aluResult: 0,
+        bypass: false,
+        writeback: false,
+        writeRegister: 0 - 1,
+        writeValue: 0,
+        writeFree: false,
+        control: instruction.kind >= 10 && instruction.kind <= 22,
+        pcBefore: 0 - 1,
+        pcAfter: 0 - 1,
+        pcText: "Step to observe PC movement",
+        phases: phases,
+        summary: summary,
+    };
+};
+
+defn machineLensForEvent(document: Document, event: DebugEvent) -> MachineLens {
+    let instruction: Instruction = entryInstruction(document, event.instructionId);
+    when instruction.id::Length == 0 {
+        term machineLensFault(
+            event.instructionId,
+            "The stepped block is not in the current entry program."
+        );
+    };
+    let opSpec: OpSpec = lookupByKind(instruction.kind, 0);
+    when !opSpec.known {
+        term machineLensFault(instruction.id, "No catalogue entry describes this step.");
+    };
+    let line: String = instructionLine(document, instruction);
+    let effectKnown: Bool = instructionEffectKnown(instruction);
+    let reads: List<MachineRead> = buildMachineReads(
+        instruction, event.r0Before, event.r1Before, event.r2Before
+    );
+    let readsCount: Int = reads::Length;
+    let writes: List<Int> = instructionWrites(instruction);
+    let writeback: Bool = writes::Length > 0;
+    let writeRegister: Int = 0 - 1;
+    when writeback { writeRegister = writes[0]; };
+    let writeValue: Int = 0;
+    when writeback {
+        writeValue = registerValueAt(
+            event.r0, event.r1, event.r2, writeRegister
+        );
+    };
+    let bypass: Bool = instructionIsBypass(instruction);
+    let aluActive: Bool = effectKnown
+        && !bypass
+        && instruction.kind != 1
+        && instruction.kind != 10
+        && instruction.kind != 11
+        && instruction.kind != 12;
+    let firstValue: Int = 0;
+    let secondValue: Int = 0;
+    when readsCount > 0 { firstValue = reads[0].value; };
+    when readsCount > 1 { secondValue = reads[1].value; };
+    let aluA: Int = firstValue;
+    let aluB: Int = secondValue;
+    when instruction.kind == 1 {
+        aluA = instruction.literal;
+        aluB = 0;
+    };
+    let aluLabel: String = "";
+    when instruction.kind == 1 {
+        aluLabel = "Immediate " + to_string(instruction.literal) + " → r" + to_string(instruction.dst);
+    };
+    when bypass {
+        aluLabel = "Bypass " + machineReadName(instruction.lhs)
+            + "=" + to_string(firstValue) + " → " + machineReadName(instruction.dst);
+    };
+    when aluActive && instruction.kind >= 13 && instruction.kind <= 22 {
+        aluLabel = "Compare " + machineReadName(instruction.lhs)
+            + "=" + to_string(firstValue) + " with "
+            + machineReadName(instruction.rhs) + "=" + to_string(secondValue);
+    };
+    when aluActive && instruction.kind <= 9 && instruction.kind >= 2 {
+        aluLabel = opSpec.mnemonic + " " + to_string(firstValue) + ", "
+            + to_string(secondValue) + " → " + to_string(writeValue);
+    };
+    when aluActive && (instruction.kind < 2 || instruction.kind > 9) {
+        aluLabel = opSpec.mnemonic + " " + to_string(firstValue) + ", "
+            + to_string(secondValue) + " → " + to_string(writeValue);
+    };
+    when instruction.kind == 7 || instruction.kind == 29 {
+        aluLabel = opSpec.mnemonic + " " + to_string(firstValue)
+            + " → " + to_string(writeValue);
+    };
+    when instruction.kind == 10 {
+        aluLabel = "Call boundary · routine body has its own register path";
+    };
+    when instruction.kind == 11 {
+        aluLabel = "Label marker · no register path";
+    };
+    when instruction.kind == 12 {
+        aluLabel = "Jump · choose the target logical slot";
+    };
+    let writeState: String = "no register write";
+    when writeback {
+        writeState = machineReadName(writeRegister) + " ← " + to_string(writeValue);
+    };
+    let nextText: String = nextSlotText(event.nextBlockIndex, entryInstructionCount(document));
+    let pcText: String = logicalPcText(
+        event.blockIndex, event.nextBlockIndex, entryInstructionCount(document), true
+    );
+    let phases: List<MachinePhase> = machineLensBuildPhases(
+        true, readsCount, aluActive, writeback, nextText
+    );
+    let writeFree: Bool = effectKnown && !writeback;
+    let summary: String = "";
+    when bypass {
+        summary = "Copy bypass " + machineReadsText(reads) + " → "
+            + writeState + " · PC " + pcText;
+    };
+    when instruction.kind == 1 {
+        summary = "Immediate " + to_string(instruction.literal) + " → "
+            + writeState + " · PC " + pcText;
+    };
+    when aluActive {
+        summary = opSpec.mnemonic + " " + machineReadsText(reads) + " → "
+            + writeState + " · PC " + pcText;
+    };
+    when instruction.kind >= 13 && instruction.kind <= 22 {
+        summary = "Compare " + machineReadsText(reads) + " · " + writeState
+            + " · PC " + pcText;
+    };
+    when instruction.kind == 11 {
+        summary = "Label marker · no register write · PC " + pcText;
+    };
+    when instruction.kind == 12 {
+        summary = "Jump · no register write · PC " + pcText;
+    };
+    when instruction.kind == 10 {
+        summary = "Call boundary · register effects are defined by the called routine"
+            + " · PC " + pcText;
+    };
+    when summary::Length == 0 {
+        summary = opSpec.mnemonic + " · " + writeState + " · PC " + pcText;
+    };
+    term MachineLens {
+        ok: true,
+        hasStep: true,
+        effectKnown: effectKnown,
+        fault: "",
+        instructionId: instruction.id,
+        instructionText: line,
+        mnemonic: opSpec.mnemonic,
+        reads: reads,
+        readCount: readsCount,
+        aluActive: aluActive,
+        aluLabel: aluLabel,
+        aluA: aluA,
+        aluB: aluB,
+        aluResult: writeValue,
+        bypass: bypass,
+        writeback: writeback,
+        writeRegister: writeRegister,
+        writeValue: writeValue,
+        writeFree: writeFree,
+        control: instruction.kind >= 10 && instruction.kind <= 22,
+        pcBefore: event.blockIndex,
+        pcAfter: event.nextBlockIndex,
+        pcText: pcText,
+        phases: phases,
+        summary: summary,
+    };
+};
+
+// Index of the newest step event for a selected block, or for the whole
+// program when no block is selected. -1 means no event belongs to this view.
+defn latestTraceEventIndex(
+    events: List<DebugEvent>,
+    instructionId: String,
+    revision: Int
+) -> Int {
+    let found: Int = 0 - 1;
+    foreach i in 0..events::Length {
+        let event: DebugEvent = events[i];
+        let revisionMatches: Bool = event.revision == revision;
+        let instructionMatches: Bool = instructionId::Length == 0
+            || event.instructionId == instructionId;
+        when revisionMatches && instructionMatches { found = i; };
+    };
+    term found;
+};
+
+defn fullAdderFault(a: Int, b: Int, carryIn: Int, message: String) -> FullAdder {
+    term FullAdder {
+        ok: false, fault: message, a: a, b: b, carryIn: carryIn,
+        sum: 0, carryOut: 0, majority: 0,
+    };
+};
+
+// One-bit full adder. Carry-out is the majority of the three input bits and
+// sum is their odd parity; only literal 0/1 inputs are accepted.
+defn fullAdder(a: Int, b: Int, carryIn: Int) -> FullAdder {
+    when (a != 0 && a != 1) || (b != 0 && b != 1) || (carryIn != 0 && carryIn != 1) {
+        term fullAdderFault(a, b, carryIn, "full-adder input must be a bit");
+    };
+    let total: Int = a + b + carryIn;
+    let carry: Int = match total >= 2 { true => 1, false => 0, };
+    let sum: Int = total % 2;
+    term FullAdder {
+        ok: true,
+        fault: "",
+        a: a,
+        b: b,
+        carryIn: carryIn,
+        sum: sum,
+        carryOut: carry,
+        majority: carry,
+    };
+};
+
+defn rippleFault(a: Int, b: Int, carryIn: Int, message: String) -> Ripple4Result {
+    let columns: List<RippleColumn> = [];
+    term Ripple4Result {
+        ok: false, fault: message, a: a, b: b, carryIn: carryIn,
+        sum: 0, carryOut: 0, columns: columns,
+    };
+};
+
+// Four-bit ripple-carry adder. Column 0 is the least-significant bit; each
+// carry-out feeds the next column's carry-in.
+defn rippleAdd4(a: Int, b: Int, carryIn: Int) -> Ripple4Result {
+    when a < 0 || a > 15 { term rippleFault(a, b, carryIn, "first operand must be 0–15"); };
+    when b < 0 || b > 15 { term rippleFault(a, b, carryIn, "second operand must be 0–15"); };
+    when carryIn < 0 || carryIn > 1 {
+        term rippleFault(a, b, carryIn, "carry-in must be 0 or 1");
+    };
+    let columns: List<RippleColumn> = [];
+    let carry: Int = carryIn;
+    let sum: Int = 0;
+    let mask: Int = 1;
+    foreach bit in 0..4 {
+        let aBit: Int = (a / mask) % 2;
+        let bBit: Int = (b / mask) % 2;
+        let column: FullAdder = fullAdder(aBit, bBit, carry);
+        when column.ok && column.sum == 1 { sum += mask; };
+        columns <- RippleColumn {
+            id: "ripple-" + to_string(bit),
+            bit: bit,
+            aBit: aBit,
+            bBit: bBit,
+            carryIn: carry,
+            sum: column.sum,
+            carryOut: column.carryOut,
+        };
+        carry = column.carryOut;
+        mask = mask * 2;
+    };
+    term Ripple4Result {
+        ok: true,
+        fault: "",
+        a: a,
+        b: b,
+        carryIn: carryIn,
+        sum: sum,
+        carryOut: carry,
+        columns: columns,
+    };
+};
 
 defn encodeSourceSpan(span: SourceSpan) -> String {
     term "{\"instructionId\":" + runnerQuote(span.instructionId)

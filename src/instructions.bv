@@ -3,7 +3,7 @@
 // keeps its CORE-001 legacy encoding (kind digit) while the stable operation
 // key is the interface used by new code.
 import { contains, to_string } from "std/string";
-import { Diagnostic } from "./program.bv";
+import { Diagnostic, Instruction } from "./program.bv";
 import { RegisterSpec, logicalRegisterSpec } from "./profiles.bv";
 import {
     FieldAddress,
@@ -483,6 +483,36 @@ defn roleForKind(kind: Int, dst: Int, lhs: Int, rhs: Int, id: Int) -> String {
         overrideMask: 0, supplied: opSpec.arity, profile: 0,
     };
     term roleForEffects(effects(opSpec, args), id);
+};
+
+// CHIP-001: one catalogue-backed read/write projection for trace and teaching
+// views. Duplicate reads are preserved when both operands name one register.
+defn instructionEffectKnown(instruction: Instruction) -> Bool {
+    let opSpec: OpSpec = lookupByKind(instruction.kind, 0);
+    term opSpec.known && opSpec.effectKnown;
+};
+
+defn instructionReads(instruction: Instruction) -> List<Int> {
+    let opSpec: OpSpec = lookupByKind(instruction.kind, 0);
+    let reads: List<Int> = [];
+    when opSpec.known && opSpec.effectKnown {
+        when opSpec.readsLhs { reads <- instruction.lhs; };
+        when opSpec.readsRhs { reads <- instruction.rhs; };
+    };
+    term reads;
+};
+
+defn instructionWrites(instruction: Instruction) -> List<Int> {
+    let opSpec: OpSpec = lookupByKind(instruction.kind, 0);
+    let writes: List<Int> = [];
+    when opSpec.known && opSpec.effectKnown && opSpec.writesDst {
+        writes <- instruction.dst;
+    };
+    term writes;
+};
+
+defn instructionIsBypass(instruction: Instruction) -> Bool {
+    term instruction.kind == 9;
 };
 
 defn overrideMask(op: Int) -> Int {

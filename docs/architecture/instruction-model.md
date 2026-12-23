@@ -78,6 +78,16 @@ storage keys remain unchanged. Academy grading compares expected and actual
 register values by active-width bit pattern, so unsigned expectations such as
 255 are not rewritten as canonical signed −1.
 
+### Catalogue-backed step projection (CHIP-001, 2026-12-23)
+
+The same catalogue now exposes four small pure projections for trace consumers:
+`instructionReads`, `instructionWrites`, `instructionEffectKnown` and
+`instructionIsBypass`. They retain both operand reads when an instruction aliases
+the same register in A and B, report a destination write only when the catalogue
+marks `writesDst`, and leave calls or unknown forms explicitly effect-unknown.
+`src/trace.bv` uses these helpers to build the instructional machine lens; no
+second effect table or per-architecture special case was added.
+
 ## Logical shifts, masks and static movement (BITS-003, 2026-12-22)
 
 Instruction kinds 27–29 extend the high-coded form with `shl`, `shr` and `not`.
