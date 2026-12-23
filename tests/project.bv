@@ -1106,3 +1106,69 @@ test shift_mask_and_complement_round_trip_save_and_emit_all_targets {
     expect is_err(badResult);
     expect errorCodeProject(badResult) == "invalid-register";
 };
+
+defn arithmeticShiftDocument() -> Document {
+    let instructions: List<Instruction> = [];
+    instructions <- Instruction {
+        id: "3", kind: 1, dst: 0, lhs: 0, rhs: 0, literal: 252,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+    instructions <- Instruction {
+        id: "4", kind: 1, dst: 1, lhs: 0, rhs: 0, literal: 1,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+    instructions <- Instruction {
+        id: "5", kind: 30, dst: 0, lhs: 0, rhs: 1, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "1", kind: "entry", name: "shipment", instructions: instructions };
+    let definitions: List<Definition> = [];
+    term Document {
+        revision: 1, nextId: 20, entryBodyId: "1",
+        bodies: bodies, definitions: definitions,
+    };
+};
+
+test arithmetic_shift_round_trip_save_and_emit_all_targets {
+    let document: Document = arithmeticShiftDocument();
+    let profiles: List<String> = [];
+    profiles <- "aarch64";
+    profiles <- "riscv64";
+    let before: EmitResult = emit(document, profiles);
+    expect before.diagnostics::Length == 0;
+    expect contains(before.source, "    sar r0, r0, r1\n");
+    expect contains(before.profiles[0].source, "    asr x0, x0, x1\n");
+    expect contains(before.profiles[1].source, "    sra a0, a0, a1\n");
+
+    let project: Project = unwrap(documentToProject(document, "19", "main", [], [], []));
+    let encoded: String = unwrap(encode(project));
+    expect contains(encoded, "\"op\":\"sar\"");
+    let decoded: Project = unwrap(decode(encoded, defaultProjectLimits()));
+    let reloaded: Document = unwrap(projectToDocument(decoded));
+    expect reloaded.bodies[0].instructions[2].kind == 30;
+    expect reloaded.bodies[0].instructions[2].dst == 0;
+    expect reloaded.bodies[0].instructions[2].lhs == 0;
+    expect reloaded.bodies[0].instructions[2].rhs == 1;
+    let after: EmitResult = emit(reloaded, profiles);
+    expect after.source == before.source;
+    expect after.profiles[0].source == before.profiles[0].source;
+    expect after.profiles[1].source == before.profiles[1].source;
+
+    let input: Fixture = Fixture { r0: 0, r1: 0, r2: 0, width: 8, signedness: 1 };
+    let originalRun: RunResult = run(prepare(document, input, starterLimits()), 1, 20);
+    let reloadedRun: RunResult = run(prepare(reloaded, input, starterLimits()), 1, 20);
+    expect originalRun.stop == "halted" && reloadedRun.stop == "halted";
+    expect originalRun.session.r0 == 0 - 2;
+    expect reloadedRun.session.r0 == originalRun.session.r0;
+    expect reloadedRun.session.r1 == originalRun.session.r1;
+
+    let badShift: String = replace(
+        shipmentJson(),
+        "{\"id\":\"3\",\"op\":\"mov\",\"args\":[{\"reg\":\"r0\"},{\"imm\":\"6\"}],\"overrides\":{}}",
+        "{\"id\":\"3\",\"op\":\"sar\",\"args\":[{\"reg\":\"r3\"},{\"reg\":\"r0\"},{\"reg\":\"r1\"}],\"overrides\":{}}"
+    );
+    let badResult: Result<Project, List<Diagnostic>> = decode(badShift, defaultProjectLimits());
+    expect is_err(badResult);
+    expect errorCodeProject(badResult) == "invalid-register";
+};

@@ -121,6 +121,20 @@ defn modIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
     };
 };
 
+defn shrIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+         id: id, kind: 28, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
+defn sarIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+         id: id, kind: 30, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
 defn xorIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
     term Instruction {
          id: id, kind: 6, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
@@ -209,8 +223,8 @@ defn endlessLoopProgram() -> Document {
     term program(instructions);
 };
 
-test catalog_has_twenty_five_versioned_assignments {
-    expect assignmentCount() == 25;
+test catalog_has_twenty_eight_versioned_assignments {
+    expect assignmentCount() == 28;
     expect assignmentAt(10).id == "saves";
     expect assignmentAt(11).id == "start-mov-write";
     expect assignmentAt(12).id == "start-mov-keep";
@@ -227,7 +241,14 @@ test catalog_has_twenty_five_versioned_assignments {
     expect assignmentAt(22).id == "workshop.price";
     expect assignmentAt(23).id == "workshop.cars";
     expect assignmentAt(24).id == "workshop.leftovers";
+    expect assignmentAt(25).id == "width.wrap";
+    expect assignmentAt(26).id == "width.sar";
+    expect assignmentAt(27).id == "calculator";
+    expect assignmentAt(27).version == 2;
     expect assignmentByKey("double", 2).version == 2;
+    expect assignmentByKey("calculator", 1).version == 1;
+    expect assignmentByKey("calculator", 2).version == 2;
+    expect assignmentIndexByKey("calculator", 2) == 27;
     expect assignmentIndexByKey("double", 2) == 18;
     expect assignmentIndexBySelection("double") == 1;
     expect assignmentIndexBySelection("double@v2") == 18;
@@ -643,7 +664,7 @@ test academy_catalogue_preserves_legacy_ids_and_versions {
     let problem = academyCatalogDiagnostic(catalog);
     expect problem.code == "";
     let ordered: List<AcademyJobKey> = academyOrderedJobKeys(catalog.chapters);
-    expect ordered::Length == 25;
+    expect ordered::Length == 28;
     expect ordered[0].id == "mov";
     expect ordered[3].id == "guess";
     expect ordered[10].id == "saves";
@@ -660,6 +681,10 @@ test academy_catalogue_preserves_legacy_ids_and_versions {
     expect ordered[22].id == "workshop.price";
     expect ordered[23].id == "workshop.cars";
     expect ordered[24].id == "workshop.leftovers";
+    expect ordered[25].id == "width.wrap";
+    expect ordered[26].id == "width.sar";
+    expect ordered[27].id == "calculator";
+    expect ordered[27].version == 2;
     foreach i in 0..ordered::Length {
         let key: AcademyJobKey = ordered[i];
         let expected = assignmentAt(i);
@@ -1154,4 +1179,45 @@ test arithmetic_workshop_grades_products_quotients_and_remainders {
     expect clobberCapacity.criteria[0].earned;
     expect clobberCapacity.criteria[1].earned == false;
     expect clobberCapacity.criteria[2].earned == false;
+};
+
+test finite_width_jobs_grade_wrap_sar_and_versioned_calculator {
+    expect assignmentAt(25).id == "width.wrap";
+    expect assignmentAt(26).id == "width.sar";
+    expect assignmentAt(27).id == "calculator" && assignmentAt(27).version == 2;
+    expect assignmentSelectionToken("calculator", 2) == "calculator@v2";
+    expect fixtureCountAt("calculator", 1) == 4;
+    expect fixtureCountAt("calculator", 2) == 9;
+
+    let wrap: AcademyResult = evaluateAttempt(
+        "width.wrap", 1, one(addIns("2", 0, 0, 1))
+    );
+    expect wrap.stars == 3 && wrap.fixtureTotal == 4 && wrap.firstFailure == "";
+    let wrapWrong: AcademyResult = evaluateAttempt(
+        "width.wrap", 1, one(movIns("2", 0, 1))
+    );
+    expect wrapWrong.stars == 0;
+
+    let arithmetic: AcademyResult = evaluateAttempt(
+        "width.sar", 1, one(sarIns("2", 0, 0, 1))
+    );
+    expect arithmetic.stars == 3 && arithmetic.fixtureTotal == 6;
+    let logical: AcademyResult = evaluateAttempt(
+        "width.sar", 1, one(shrIns("2", 0, 0, 1))
+    );
+    expect logical.stars == 0;
+
+    let finite: AcademyResult = evaluateAttempt(
+        "calculator", 2, one(addIns("2", 0, 0, 1))
+    );
+    expect finite.stars == 3 && finite.fixtureTotal == 9 && finite.firstFailure == "";
+    let legacy: AcademyResult = evaluateAttempt(
+        "calculator", 1, one(addIns("2", 0, 0, 1))
+    );
+    expect legacy.stars == 3 && legacy.fixtureTotal == 4;
+    let wrong: AcademyResult = evaluateAttempt(
+        "calculator", 2, one(addIns("2", 0, 0, 0))
+    );
+    expect wrong.stars == 0 && wrong.fixtureName == "8-bit unsigned wrap";
+    expect wrong.expected == "r0=0, carry=set, overflow=clear";
 };

@@ -31,6 +31,7 @@ import {
     inspectUpdateGuestHunger,
     inspectWorkspace,
     bitLogicResult,
+    bitArithmeticShiftFrame,
     bitShiftFrame,
     bitView,
     packNibbles,
@@ -433,6 +434,32 @@ test bit_shift_frames_trace_six_left_thirteen_right_and_neighbors {
     expect rightOne.source == 2 && rightOne.bit == 1 && rightOne.neighbor == 2;
     let rightTwo: BitStep = bitStepAt(right.steps, 2);
     expect rightTwo.source == 3 && rightTwo.bit == 1;
+};
+
+test bit_arithmetic_shift_frames_fill_from_sign_bit {
+    let frame: BitShiftFrame = bitArithmeticShiftFrame(0 - 4, 8, 1);
+    expect frame.ok && frame.resultValue == 0 - 2;
+    expect frame.sourceBinary == "11111100" && frame.resultBinary == "11111110";
+    expect frame.movedPositions == 7 && frame.zeroFilled == 0 && frame.shiftedOut == 1;
+    expect contains(frame.summary, "-4 >>a 1 = -2");
+    expect contains(frame.summary, "sign bit 1 enters bit 7");
+    expect contains(frame.summary, "logical SHR = 126");
+    let top: BitStep = bitStepAt(frame.steps, 7);
+    expect top.source == 0 - 1 && top.bit == 1 && contains(top.title, "sign fill");
+    let six: BitStep = bitStepAt(frame.steps, 6);
+    expect six.source == 7 && six.bit == 1;
+    let zero: BitShiftFrame = bitArithmeticShiftFrame(4, 8, 1);
+    expect zero.ok && zero.resultValue == 2 && zero.zeroFilled == 1;
+    expect contains(zero.summary, "sign bit 0 enters bit 7");
+    let topZero: BitStep = bitStepAt(zero.steps, 7);
+    expect topZero.source == 0 - 1 && topZero.bit == 0;
+    let identity: BitShiftFrame = bitArithmeticShiftFrame(0 - 4, 8, 0);
+    expect identity.ok && identity.resultValue == 0 - 4;
+    expect contains(identity.summary, "count 0 leaves every bit in place");
+    expect bitArithmeticShiftFrame(0 - 4, 8, 8).fault == "illegal-shift";
+    expect bitArithmeticShiftFrame(0 - 4, 8, 0 - 1).fault == "illegal-shift";
+    expect bitArithmeticShiftFrame(0 - 4, 64, 1).fault == "unsupported-width";
+    expect bitArithmeticShiftFrame(300, 8, 1).fault == "value-out-of-width";
 };
 
 test bit_shift_counts_zero_width_beyond_and_invalid_samples_are_explicit {

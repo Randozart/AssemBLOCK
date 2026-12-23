@@ -275,8 +275,14 @@ test opening_subtraction_and_scratch_expand_the_toolbox_through_stage_24 {
     expect next.action == 6;
     expect next.target == "next";
 
-    let finished: AcademyGuide = academyGuideFor(guideState(
+    let continueFinite: AcademyGuide = academyGuideFor(guideState(
         0, "workshop.leftovers", 24, 1, 0, false, false, 2, 3, 1, false, 0, ""
+    ));
+    expect continueFinite.action == 6;
+    expect continueFinite.target == "next";
+
+    let finished: AcademyGuide = academyGuideFor(guideState(
+        0, "calculator", 27, 1, 0, false, false, 2, 3, 1, false, 0, ""
     ));
     expect finished.action == 14;
     expect finished.target == "";
@@ -317,4 +323,33 @@ test arithmetic_workshop_unlocks_multiply_divide_and_remainder_in_order {
     ));
     expect freshLeftover.action == 1;
     expect freshLeftover.recommendedCommand == 22;
+};
+
+test finite_width_unlocks_bitwise_tools_then_sar_and_calculator {
+    expect academyGuideAllows(26, 25, 0) == false;
+    expect academyGuideAllows(23, 25, 0);
+    expect academyGuideAllows(24, 25, 0);
+    expect academyGuideAllows(25, 25, 0);
+    expect academyGuideAllows(26, 26, 0);
+    expect academyGuideAllows(26, 27, 0);
+    expect academyGuideRecommendedCommand("width.wrap") == 12;
+    expect academyGuideRecommendedCommand("width.sar") == 26;
+    expect academyGuideRecommendedCommand("calculator") == 12;
+
+    let wrapForms: List<Int> = academyGuideAvailableCommands(25, 0);
+    expect wrapForms::Length == 13;
+    expect wrapForms[11] == 25 && wrapForms[12] == 29;
+    let sarForms: List<Int> = academyGuideAvailableCommands(26, 0);
+    expect sarForms::Length == 14;
+    expect sarForms[12] == 26 && sarForms[13] == 29;
+
+    let fresh: AcademyGuide = academyGuideFor(guideState(
+        0, "width.sar", 26, 0, 0, false, false, 0, 0, 0, false, 0, ""
+    ));
+    expect fresh.action == 1;
+    expect fresh.recommendedCommand == 26;
+    let final: AcademyGuide = academyGuideFor(guideState(
+        0, "calculator", 27, 1, 0, false, false, 2, 3, 1, false, 0, ""
+    ));
+    expect final.action == 14;
 };

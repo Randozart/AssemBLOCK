@@ -492,3 +492,36 @@ test workshop_arithmetic_tracks_destination_lane_and_clobber {
     };
     expect hasR2;
 };
+
+test arithmetic_shift_tracks_destination_lane_and_clobber {
+    let params: List<Parameter> = [];
+    params <- abiParameter("x", "reg");
+    let template: List<Instruction> = [];
+    template <- abiIns(
+        "9", 30, 2, templateRegisterPlaceholder(0),
+        templateRegisterPlaceholder(0), 0, ""
+    );
+    let bodies: List<Body> = [];
+    bodies <- Body {
+        id: "1", kind: "entry", name: "shipment",
+        instructions: [abiIns("2", 10, 65536, 0, 0, 1, "5")],
+    };
+    bodies <- Body {
+        id: "6", kind: "callable", name: "ShiftSigned", instructions: template,
+    };
+    let definitions: List<Definition> = [];
+    definitions <- Definition {
+        id: "5", name: "ShiftSigned", bodyId: "6", parameters: params,
+    };
+    let document: Document = Document {
+        revision: 1, nextId: 20, entryBodyId: "1", bodies: bodies, definitions: definitions,
+    };
+    let signature: AbiSignature = abiSignatureForDefinition(document, "5", 1);
+    expect signature.argumentCount == 1;
+    expect signature.returnsValue;
+    let hasR2 = false;
+    foreach clobber in signature.clobbers {
+        when clobber == "x2" { hasR2 = true; };
+    };
+    expect hasR2;
+};

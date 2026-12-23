@@ -423,3 +423,40 @@ test logical_shifts_mask_and_bounded_complement_follow_width_rules {
     expect executeEncodedRegs(shiftOp, 6, 1, 0) == 12;
     expect executeEncodedRegs(notOp, 0x26, 0, 0) == 0 - 39;
 };
+
+test arithmetic_shift_catalogue_target_and_width_rules {
+    let sarSpec: OpSpec = lookup("sar", 0);
+    expect sarSpec.known && sarSpec.available && sarSpec.kind == 30 && sarSpec.arity == 3;
+    expect sarSpec.readsLhs && sarSpec.readsRhs && sarSpec.writesDst;
+    expect searchMatches("sar", "sign fill");
+    expect validate(sarSpec, binaryArgs(0, 0, 1))::Length == 0;
+    let sarOp: Int = wideOp(30, 0, 2, 1);
+    expect isHighCodedOp(sarOp);
+    expect isWideArithmeticOp(sarOp) == false;
+    expect encodedDestination(sarOp) == 0;
+    expect listingEncoded(sarOp, 0) == "sar r0, r2, r1";
+    expect listingEncoded(sarOp, 1) == "asr x0, x2, x1";
+    expect listingEncoded(sarOp, 2) == "sra a0, a2, a1";
+    expect emitEncoded(sarOp, "") == "    sar r0, r2, r1\n";
+    let decoded = decodeSlot(LegacySlot { encoded: sarOp, authored: "" }, "9", "");
+    expect decoded.kind == 30 && decoded.dst == 0 && decoded.lhs == 2 && decoded.rhs == 1;
+    expect encodeInstruction(decoded) == sarOp;
+
+    let negative: EvalResult = evaluate("sar", 8, 1, evalInputs(0 - 4, 0, 1));
+    expect negative.ok && negative.bits == 0 - 2;
+    expect negative.binary == "11111110";
+    expect negative.flags.carryDefined == false && negative.flags.overflowDefined == false;
+    let positive: EvalResult = evaluate("sar", 8, 1, evalInputs(4, 0, 1));
+    expect positive.ok && positive.bits == 2;
+    let wideNegative: EvalResult = evaluate("sar", 16, 1, evalInputs(0 - 4, 0, 1));
+    expect wideNegative.ok && wideNegative.bits == 0 - 2;
+    let zeroCount: EvalResult = evaluate("sar", 8, 1, evalInputs(0 - 4, 0, 0));
+    expect zeroCount.ok && zeroCount.bits == 0 - 4;
+    expect evaluate("sar", 8, 1, evalInputs(0 - 4, 0, 8)).fault == "illegal-shift";
+    expect evaluate("sar", 8, 1, evalInputs(0 - 4, 0, 0 - 1)).fault == "illegal-shift";
+
+    let sarRegOp: Int = wideOp(30, 0, 0, 1);
+    let encoded: EvalResult = evaluateEncodedRegs(sarRegOp, 0 - 4, 1, 0, 8, 1);
+    expect encoded.ok && encoded.bits == 0 - 2;
+    expect executeEncodedRegs(sarRegOp, 0 - 4, 1, 0) == 0 - 2;
+};

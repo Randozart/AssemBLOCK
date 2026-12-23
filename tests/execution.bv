@@ -90,6 +90,13 @@ defn shrIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
      };
 };
 
+defn sarIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+         id: id, kind: 30, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+         overrideMask: 0, symbol: "", authored: "",
+     };
+};
+
 defn notIns(id: String, dst: Int, lhs: Int) -> Instruction {
     term Instruction {
          id: id, kind: 29, dst: dst, lhs: lhs, rhs: 0, literal: 0,
@@ -703,4 +710,42 @@ test shifts_and_complement_execute_with_width_aware_faults {
     );
     expect negativeCount.stop == "fault";
     expect negativeCount.session.error == "illegal-shift";
+};
+
+test arithmetic_shift_executes_with_sign_fill_and_fault_preservation {
+    let items: List<Instruction> = [];
+    items <- sarIns("2", 0, 0, 1);
+    let negative: Fixture = Fixture {
+        r0: 0 - 4, r1: 1, r2: 9, width: 8, signedness: 1,
+    };
+    let shifted: RunResult = run(
+        prepare(entryDocument(items), negative, starterLimits()), 0, 10
+    );
+    expect shifted.stop == "halted";
+    expect shifted.session.r0 == 0 - 2;
+    expect shifted.session.r1 == 1;
+    expect shifted.session.r2 == 9;
+    expect shifted.session.stepsExecuted == 1;
+    expect shifted.session.carryDefined == false;
+    expect shifted.session.overflowDefined == false;
+
+    let positive: Fixture = Fixture {
+        r0: 4, r1: 1, r2: 0, width: 8, signedness: 1,
+    };
+    let positiveRun: RunResult = run(
+        prepare(entryDocument(items), positive, starterLimits()), 0, 10
+    );
+    expect positiveRun.stop == "halted" && positiveRun.session.r0 == 2;
+
+    let tooFar: Fixture = Fixture {
+        r0: 0 - 4, r1: 8, r2: 55, width: 8, signedness: 1,
+    };
+    let faulted: RunResult = run(
+        prepare(entryDocument(items), tooFar, starterLimits()), 0, 10
+    );
+    expect faulted.stop == "fault";
+    expect faulted.session.error == "illegal-shift";
+    expect faulted.session.r0 == 0 - 4;
+    expect faulted.session.r2 == 55;
+    expect faulted.session.stepsExecuted == 0;
 };

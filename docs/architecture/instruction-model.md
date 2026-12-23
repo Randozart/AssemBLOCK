@@ -48,6 +48,36 @@ boundaries. A 32-bit signed result still reports its full unsigned decimal
 interpretation (for example `-1` also reads as `4294967295`) without claiming
 that an unsigned 32-bit input range is supported.
 
+## Finite width and arithmetic shift (BITS-004, 2026-12-22)
+
+Instruction kind 30 adds `sar` (arithmetic right shift) beside kinds 24–29. It
+uses the three-register `(destination, value, count)` layout with the same
+high-coded encoding and project/definition/ABI/emission paths. Counts obey the
+shift contract: zero is identity, negative or at/beyond-width counts return
+`illegal-shift` without writing, and widths 8/16/32 are handled by the
+evaluator rather than host shift defaults. `sar` fills vacated high bits from
+the active width's sign bit; signedness controls interpretation, not the bit
+movement. Carry and overflow remain explicitly undefined for `sar`.
+
+Target lowering is portable `sar`, AArch64 `asr`, and RV64 `sra`. The compiled
+target forms are accepted wherever another high-coded three-register operation
+is accepted.
+
+`src/inspect.bv` adds `bitArithmeticShiftFrame(value, width, count)` without
+changing the existing `BitShiftFrame` shape. Its `BitStep` rows identify sign
+fill as `1 (sign fill)` or `0 (zero fill)`, and its summary contrasts the
+arithmetic result with logical `SHR` (at 8 bits, −4 >>a 1 is −2; logical SHR
+would give 126). The Developer bit builder exposes SAR and a static sign-fill
+frame; the Calculator adds `127 + 1 · s16` and `−4 SAR 1 · s8` presets.
+
+Academy BITS-004 adds the *Opening · Finite width* chapter at stable indices
+25–27: `width.wrap@1`, `width.sar@1`, and the versioned opening capstone
+`calculator@2`. The latter compares 255+1 and 127+1 at eight and sixteen bits
+with carry and overflow expectations, while legacy `calculator@1` fixtures and
+storage keys remain unchanged. Academy grading compares expected and actual
+register values by active-width bit pattern, so unsigned expectations such as
+255 are not rewritten as canonical signed −1.
+
 ## Logical shifts, masks and static movement (BITS-003, 2026-12-22)
 
 Instruction kinds 27–29 extend the high-coded form with `shl`, `shr` and `not`.

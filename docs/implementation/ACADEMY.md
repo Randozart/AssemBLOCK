@@ -86,6 +86,16 @@ Three further opening routes introduce exact arithmetic without turning the work
 
 Each new instruction unlocks when the workshop stage needs it: MUL first, DIV next, MOD last. Earlier tools remain available. MUL and DIV are direct target instructions; AArch64 MOD is SDIV plus MSUB and a destination aliasing either source is rejected with `unqualified-remainder-alias` rather than emitting incorrect code.
 
+## Worked jobs for BITS-004
+
+The **Opening · Finite width** chapter extends the opening line after the arithmetic workshop without rescoring legacy routes.
+
+- `width.wrap@1` adds r0+r1 at 8 and 16 bits unsigned. The stored register keeps only the active width (255+1 is 0 at 8 bits, 256 at 16 bits), the carry records the extra unsigned bit, and r1 is preserved.
+- `width.sar@1` introduces arithmetic right shift. Fixtures cover −4 → −2, −1 → −1, positive values, count two, count zero and 16-bit −4 → −2; logical SHR is the deliberate wrong answer because it gives 126 at 8 bits.
+- `calculator@2` restores the legacy Calculator challenge as a versioned opening capstone. It expands the fixtures to 8/16-bit unsigned wrap, unsigned carry without overflow, signed overflow, and same-width no-overflow cases. The legacy `calculator@1` key, prompts and four fixtures remain untouched.
+
+The picker exposes SHL, SHR, SAR, NOT and the bitwise masks in the finite-width chapter; SAR appears only when the signed-shift job needs it. The bit builder and Calculator share static frames and presets for `127 + 1 · s16` and `−4 SAR 1 · s8`. Shift/bitwise operations continue to display carry and overflow as `—` rather than false.
+
 ## Migration and rollback
 
 At the baseline there are eleven version-1 jobs, eight attempt seats and mixed payloads. Storage keys use `assemblock:v1:academy:<id>:v<version>:attempt:<seat>`. Read the existing helper for selection preferences. Freeze actual browser fixtures before migration. Never put Academy metadata in exported portable projects.

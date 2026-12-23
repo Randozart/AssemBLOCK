@@ -114,6 +114,11 @@ test shift_semantics_and_illegal_shifts {
     expect arithmetic.ok;
     expect arithmetic.bits == 0 - 64;
     expect arithmetic.binary == "11000000";
+    expect arithmetic.flags.carryDefined == false;
+    expect arithmetic.flags.overflowDefined == false;
+    let arithmeticFour: EvalResult = evaluate("sar", 8, 1, inputs(0 - 4, 0, 1));
+    expect arithmeticFour.ok && arithmeticFour.bits == 0 - 2;
+    expect arithmeticFour.binary == "11111110";
 
     let tooFar: EvalResult = evaluate("shl", 8, 0, inputs(1, 0, 8));
     expect tooFar.ok == false;

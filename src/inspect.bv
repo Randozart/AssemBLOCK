@@ -1148,6 +1148,87 @@ defn bitShiftFrame(
     };
 };
 
+defn bitArithmeticStepFor(value: Int, width: Int, count: Int, dest: Int) -> BitStep {
+    let source: Int = 0 - 1;
+    when dest + count < width { source = dest + count; };
+    let signBit: Int = 0;
+    when value < 0 { signBit = 1; };
+    let bit: Int = signBit;
+    when source >= 0 { bit = bitAt(value, width, source); };
+    let neighbor: Int = dest + 1;
+    when neighbor >= width { neighbor = 0 - 1; };
+    let title: String = "Bit " + to_string(dest) + " ← ";
+    when source >= 0 { title = title + "bit " + to_string(source); };
+    when source < 0 && signBit == 1 { title = title + "1 (sign fill)"; };
+    when source < 0 && signBit == 0 { title = title + "0 (zero fill)"; };
+    term BitStep {
+        dest: dest,
+        source: source,
+        bit: bit,
+        neighbor: neighbor,
+        title: title,
+    };
+};
+
+defn bitArithmeticShiftFrame(value: Int, width: Int, count: Int) -> BitShiftFrame {
+    when !bitWidthSupported(width) {
+        term emptyBitShiftFrame(width, false, count, value, "unsupported-width");
+    };
+    when !bitValueFitsWidth(value, width) {
+        term emptyBitShiftFrame(width, false, count, value, "value-out-of-width");
+    };
+    when count < 0 || count >= width {
+        term emptyBitShiftFrame(width, false, count, value, "illegal-shift");
+    };
+    let canonical: Int = canonicalBits(value, width);
+    let evaluated = evaluate("sar", width, 1, EvalInputs {
+        a: canonical, b: 0, shift: count,
+    });
+    when !evaluated.ok {
+        term emptyBitShiftFrame(width, false, count, value, evaluated.fault);
+    };
+    let steps: List<BitStep> = [];
+    foreach ordinal in 0..width {
+        let dest: Int = width - 1 - ordinal;
+        steps <- bitArithmeticStepFor(canonical, width, count, dest);
+    };
+    let signBit: Int = 0;
+    when canonical < 0 { signBit = 1; };
+    let zeroFilled: Int = count;
+    when signBit == 1 { zeroFilled = 0; };
+    let entryText: String = match signBit {
+        1 => "sign bit 1 enters bit " + to_string(width - 1),
+        _ => "sign bit 0 enters bit " + to_string(width - 1),
+    };
+    let summary: String = to_string(canonical) + " >>a " + to_string(count)
+        + " = " + to_string(evaluated.bits) + " · " + entryText + " · bit 0 leaves";
+    let logical = evaluate("shr", width, 1, EvalInputs {
+        a: canonical, b: 0, shift: count,
+    });
+    when logical.ok {
+        summary = summary + " · logical SHR = " + to_string(logical.bits);
+    };
+    when count == 0 {
+        summary = to_string(canonical) + " · count 0 leaves every bit in place";
+    };
+    term BitShiftFrame {
+        ok: true,
+        fault: "",
+        width: width,
+        left: false,
+        count: count,
+        sourceValue: canonical,
+        resultValue: evaluated.bits,
+        sourceBinary: bitString(canonical, width),
+        resultBinary: bitString(evaluated.bits, width),
+        steps: steps,
+        movedPositions: width - count,
+        zeroFilled: zeroFilled,
+        shiftedOut: count,
+        summary: summary,
+    };
+};
+
 defn emptyBitLogicResult(
     width: Int,
     op: String,

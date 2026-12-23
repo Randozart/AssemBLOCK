@@ -69,6 +69,13 @@ defn modIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
     };
 };
 
+defn sarIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: 30, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
 defn labelIns(id: String, name: String) -> Instruction {
     term Instruction {
         id: id, kind: 11, dst: 0, lhs: 0, rhs: 0, literal: 0,
@@ -411,4 +418,39 @@ test arithmetic_workshop_grade_reports_product_quotient_and_remainder_cases {
     );
     expect wrongDestination.stars == 0;
     expect wrongDestination.firstFailureCode == "r2-mismatch";
+};
+
+test finite_width_grade_uses_width_patterns_and_live_calculator_version {
+    let wrap: AcademyGrade = academyGradeAttempt(
+        currentJobKey("width.wrap"), academyFixtureVersion(),
+        one(addIns("2", 0, 0, 1))
+    );
+    expect wrap.supported && wrap.valid;
+    expect wrap.stars == 3;
+    expect wrap.fixtureTotal == 4;
+    expect wrap.cases[1].name == "8-bit no wrap";
+    expect wrap.cases[1].expectedR0 == 255;
+    expect wrap.cases[1].r0After == 0 - 1;
+    expect wrap.cases[1].outputMatches;
+
+    let shifted: AcademyGrade = academyGradeAttempt(
+        currentJobKey("width.sar"), academyFixtureVersion(),
+        one(sarIns("2", 0, 0, 1))
+    );
+    expect shifted.supported && shifted.valid;
+    expect shifted.stars == 3;
+    expect shifted.fixtureTotal == 6;
+    expect shifted.cases[0].r0After == 0 - 2;
+    expect shifted.cases[0].outputMatches;
+
+    let calculator: AcademyGrade = academyGradeAttempt(
+        academyJobKey("calculator", 2), academyFixtureVersion(),
+        one(addIns("2", 0, 0, 1))
+    );
+    expect calculator.supported && calculator.valid;
+    expect calculator.stars == 3;
+    expect calculator.fixtureTotal == 9;
+    expect calculator.cases[0].outputMatches;
+    expect calculator.cases[5].name == "8-bit signed overflow";
+    expect calculator.cases[5].flagsMatch;
 };

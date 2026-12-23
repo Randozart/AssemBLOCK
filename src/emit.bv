@@ -229,7 +229,7 @@ defn templateInstructionLine(
             + ", " + templateRegisterName(owner, instruction.lhs);
     };
     when instruction.kind >= 2 && instruction.kind <= 6 || instruction.kind == 8
-        || (instruction.kind >= 24 && instruction.kind <= 28) {
+        || ((instruction.kind >= 24 && instruction.kind <= 28) || instruction.kind == 30) {
         let opSpec: OpSpec = lookupByKind(instruction.kind, 0);
         term opSpec.mnemonic + " " + templateRegisterName(owner, instruction.dst)
             + ", " + templateRegisterName(owner, instruction.lhs)
@@ -619,7 +619,7 @@ defn abiRoutineFragment(
                 kind = "branch";
             };
             when instruction.kind < 11
-                || (instruction.kind >= 24 && instruction.kind <= 29) {
+                || (instruction.kind >= 24 && instruction.kind <= 30) {
                 piece = indentBlock(line);
             };
             spans <- SourceSpan {
@@ -765,7 +765,7 @@ defn expandedOperationsFragment(
                 kind = "branch";
             };
             when instruction.kind < 11
-                || (instruction.kind >= 24 && instruction.kind <= 29) {
+                || (instruction.kind >= 24 && instruction.kind <= 30) {
                 piece = indentBlock(line);
             };
             when piece::Length > 0 {
@@ -994,7 +994,7 @@ defn buildProfileSource(
                 kind = "branch";
             };
             when operation.instruction.kind < 11
-                || (operation.instruction.kind >= 24 && operation.instruction.kind <= 29) {
+                || (operation.instruction.kind >= 24 && operation.instruction.kind <= 30) {
                 text = indentBlock(line);
             };
             spans <- SourceSpan {

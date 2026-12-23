@@ -448,3 +448,35 @@ test parameterized_shifts_and_complement_expand_three_and_two_registers {
     expect negate.instruction.kind == 29 && negate.instruction.dst == 2
         && negate.instruction.lhs == 0 && negate.instruction.rhs == 0;
 };
+
+test parameterized_arithmetic_shift_expands_three_registers {
+    let params: List<Parameter> = [];
+    params <- Parameter { name: "x", typeName: "reg" };
+    params <- Parameter { name: "y", typeName: "reg" };
+    params <- Parameter { name: "z", typeName: "reg" };
+    let template: List<Instruction> = [];
+    template <- workshopIns(
+        "7", 30, templateRegisterPlaceholder(0),
+        templateRegisterPlaceholder(1), templateRegisterPlaceholder(2)
+    );
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "6", kind: "inline", name: "ShiftSigned", instructions: template };
+    let definitions: List<Definition> = [];
+    definitions <- defWithParameters("5", "ShiftSigned", "6", params);
+    let args: List<Int> = [];
+    args <- registerArgument(0);
+    args <- registerArgument(1);
+    args <- registerArgument(2);
+    let entry: List<Instruction> = [];
+    entry <- callInstructionFor("3", "5", args);
+    let program: Document = doc(entry, bodies, definitions);
+    let expanded: Result<ExpansionResult, List<Diagnostic>> = expandDocument(program);
+    let result: ExpansionResult = match expanded {
+        Ok(value) => value,
+        Err(_) => ExpansionResult { operations: [], labels: [] },
+    };
+    expect result.operations::Length == 2;
+    let shifted: ExpandedOperation = operationById(result, "7", "3:7");
+    expect shifted.instruction.kind == 30 && shifted.instruction.dst == 0
+        && shifted.instruction.lhs == 1 && shifted.instruction.rhs == 2;
+};

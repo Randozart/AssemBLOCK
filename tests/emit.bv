@@ -86,6 +86,13 @@ defn notIns(id: String, dst: Int, lhs: Int) -> Instruction {
      };
 };
 
+defn sarIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+         id: id, kind: 30, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+         overrideMask: 0, symbol: "", authored: "",
+     };
+};
+
 defn sexthIns(id: String, dst: Int, lhs: Int) -> Instruction {
     term Instruction {
          id: id, kind: 7, dst: dst, lhs: lhs, rhs: 0, literal: 0,
@@ -563,4 +570,22 @@ test parameterized_shift_and_complement_emit_template_and_targets {
     expect result.source == "section .text\nglobal shipment\nshipment:\n    ShiftBits(r0, r1)\n    ret\n\ndefn ShiftBits(x: reg, y: reg)\n    shl x, x, y\n    not y, x\n";
     expect profileNamed(result, "aarch64").source == "section .text\nglobal shipment\nshipment:\n    lsl x0, x0, x1\n    mvn x1, x0\n    ret";
     expect profileNamed(result, "riscv64").source == "section .text\nglobal shipment\nshipment:\n    sll a0, a0, a1\n    xori a1, a0, -1\n    ret";
+};
+
+test arithmetic_shift_emits_all_three_targets {
+    let profiles: List<String> = [];
+    profiles <- "aarch64";
+    profiles <- "riscv64";
+    let instructions: List<Instruction> = [];
+    instructions <- movIns("2", 0, 252);
+    instructions <- movIns("3", 1, 1);
+    instructions <- sarIns("4", 0, 0, 1);
+    let result: EmitResult = emit(entryDocument(instructions), profiles);
+    expect result.diagnostics::Length == 0;
+    expect result.source == "section .text\nglobal shipment\nshipment:\n    mov r0, 252\n    mov r1, 1\n    sar r0, r0, r1\n    ret";
+    expect result.spans::Length == 3;
+    expect spansWithin(result.source, result.spans);
+    expect spanText(result.source, findSpan(result.spans, "4", "portable")) == "    sar r0, r0, r1\n";
+    expect profileNamed(result, "aarch64").source == "section .text\nglobal shipment\nshipment:\n    ldr x0, =252\n    ldr x1, =1\n    asr x0, x0, x1\n    ret";
+    expect profileNamed(result, "riscv64").source == "section .text\nglobal shipment\nshipment:\n    li a0, 252\n    li a1, 1\n    sra a0, a0, a1\n    ret";
 };

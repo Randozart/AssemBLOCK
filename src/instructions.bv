@@ -191,6 +191,12 @@ defn baseCatalogue() -> List<OpSpec> {
         profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
     };
     ops <- OpSpec {
+        key: "sar", kind: 30, mnemonic: "sar", aarch64: "asr", riscv64: "sra",
+        category: "shift", search: "sar arithmetic shift right signed sign fill", arity: 3,
+        usesLiteral: false, readsLhs: true, readsRhs: true, writesDst: true,
+        profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
+    };
+    ops <- OpSpec {
         key: "not", kind: 29, mnemonic: "not", aarch64: "mvn", riscv64: "xori",
         category: "bitwise", search: "not complement invert bits bounded", arity: 2,
         usesLiteral: false, readsLhs: true, readsRhs: false, writesDst: true,
@@ -377,7 +383,7 @@ defn keyForKind(kind: Int) -> String {
         14 => "jnz", 15 => "jlt", 16 => "jle", 17 => "jgt", 18 => "jge",
         19 => "jlo", 20 => "jls", 21 => "jhi", 22 => "jhs",
         24 => "mul", 25 => "div", 26 => "mod",
-        27 => "shl", 28 => "shr", 29 => "not", _ => "unknown",
+        27 => "shl", 28 => "shr", 29 => "not", 30 => "sar", _ => "unknown",
     };
 };
 
@@ -491,7 +497,7 @@ defn highCodedKind(op: Int) -> Int {
 };
 
 defn isHighCodedOp(op: Int) -> Bool {
-    term op >= 24 * 50000000 && op < 30 * 50000000;
+    term op >= 24 * 50000000 && op < 31 * 50000000;
 };
 
 defn isWideArithmeticOp(op: Int) -> Bool {
@@ -510,9 +516,9 @@ defn highCodedRhs(op: Int) -> Int {
     term op % 100;
 };
 
-// Kinds 24–29 use the same high-coded operand layout as control flow because
+// Kinds 24–30 use the same high-coded operand layout as control flow because
 // the legacy low-digit encoding only has room for kinds 1–9. The base stays
-// inside the signed 32-bit Int range (29 * 50,000,000 = 1.45B).
+// inside the signed 32-bit Int range (30 * 50,000,000 = 1.5B).
 defn wideArithmeticKind(op: Int) -> Int {
     term highCodedKind(op);
 };
@@ -554,6 +560,7 @@ defn executeSpec(opSpec: OpSpec, fallback: Int, lhs: Int, rhs: Int, literal: Int
     when opSpec.key == "xor" { term lhs ^ rhs; };
     when opSpec.key == "shl" { term lhs << rhs; };
     when opSpec.key == "shr" { term lhs >> rhs; };
+    when opSpec.key == "sar" { term lhs >> rhs; };
     when opSpec.key == "not" { term lhs ^ (0 - 1); };
     when opSpec.key == "sexth" {
         let low: Int = lhs & 65535;
@@ -577,9 +584,12 @@ defn executeEncodedRegs(op: Int, r0: Int, r1: Int, r2: Int) -> Int {
         let lhs: Int = registerValueAt(r0, r1, r2, highCodedLhs(op));
         let rhs: Int = registerValueAt(r0, r1, r2, highCodedRhs(op));
         let shiftCount: Int = 0;
-        when opSpec.key == "shl" || opSpec.key == "shr" { shiftCount = rhs; };
+        when opSpec.key == "shl" || opSpec.key == "shr" || opSpec.key == "sar" {
+            shiftCount = rhs;
+        };
         let second: Int = rhs;
-        when opSpec.key == "shl" || opSpec.key == "shr" || opSpec.key == "not" {
+        when opSpec.key == "shl" || opSpec.key == "shr" || opSpec.key == "sar"
+            || opSpec.key == "not" {
             second = 0;
         };
         let evaluated: EvalResult = evaluateNormalizedMode(
@@ -1003,9 +1013,12 @@ defn evaluateEncodedRegs(
         let lhs: Int = registerValueAt(r0, r1, r2, lhsRegister);
         let rhs: Int = registerValueAt(r0, r1, r2, rhsRegister);
         let shiftCount: Int = 0;
-        when opSpec.key == "shl" || opSpec.key == "shr" { shiftCount = rhs; };
+        when opSpec.key == "shl" || opSpec.key == "shr" || opSpec.key == "sar" {
+            shiftCount = rhs;
+        };
         let second: Int = rhs;
-        when opSpec.key == "shl" || opSpec.key == "shr" || opSpec.key == "not" {
+        when opSpec.key == "shl" || opSpec.key == "shr" || opSpec.key == "sar"
+            || opSpec.key == "not" {
             second = 0;
         };
         term evaluateNormalizedMode(

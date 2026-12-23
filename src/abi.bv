@@ -171,7 +171,7 @@ defn abiDestinationLane(instruction: Instruction) -> Int {
         term abiTemplateRegister(instruction.dst);
     };
     when instruction.kind >= 2 && instruction.kind <= 6 || instruction.kind == 8
-        || (instruction.kind >= 24 && instruction.kind <= 28) {
+        || (instruction.kind >= 24 && instruction.kind <= 28) || instruction.kind == 30 {
         term abiTemplateRegister(instruction.dst);
     };
     term 0 - 1;

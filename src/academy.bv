@@ -9,6 +9,7 @@ import {
     AddressExpression,
     MemoryInstruction,
     Pointer,
+    canonicalBits,
     hexString,
     unsignedText
 } from "./instructions.bv";
@@ -56,8 +57,9 @@ import { AccessProfile, accessProfile } from "./profiles.bv";
 
 const ACADEMY_VERSION: Int = 1;
 const ACADEMY_FIXTURE_VERSION: Int = 1;
-const ACADEMY_ASSIGNMENT_COUNT: Int = 25;
+const ACADEMY_ASSIGNMENT_COUNT: Int = 28;
 const OPENING_DOUBLE_VERSION: Int = 2;
+const OPENING_CALCULATOR_VERSION: Int = 2;
 const UNLOCK_STARS: Int = 2;
 const MAX_ATTEMPTS: Int = 8;
 
@@ -510,6 +512,42 @@ defn assignmentAt(index: Int) -> AcademyAssignment {
             compactSteps: 1,
         };
     };
+    when index == 25 {
+        term AcademyAssignment {
+            id: "width.wrap", version: ACADEMY_VERSION,
+            title: "Wrap at the register width", category: "Opening · Finite width",
+            prompt: "Add r0 and r1 into r0. At 8 bits, 255 + 1 stores 0 and sets carry; at 16 bits the same sum is 256. Keep r1 unchanged.",
+            hint: "The register keeps only the active width. Carry records the extra unsigned bit; it is not the same as signed overflow.",
+            criterion0: "r0 is the wrapped sum and carry matches every width",
+            criterion1: "r1 keeps its incoming value",
+            criterion2: "One instruction or fewer",
+            compactSteps: 1,
+        };
+    };
+    when index == 26 {
+        term AcademyAssignment {
+            id: "width.sar", version: ACADEMY_VERSION,
+            title: "Shift a signed value", category: "Opening · Finite width",
+            prompt: "Arithmetic-shift r0 right by the count in r1. Keep r1 unchanged. The sign bit fills the vacated high bits.",
+            hint: "SAR copies the sign bit into the top positions. At 8 bits, 11111100 (-4) shifted right once becomes 11111110 (-2); logical SHR would become 01111110 (126).",
+            criterion0: "r0 is the arithmetic right shift on every signed fixture",
+            criterion1: "r1 keeps its shift count",
+            criterion2: "One instruction or fewer",
+            compactSteps: 1,
+        };
+    };
+    when index == 27 {
+        term AcademyAssignment {
+            id: "calculator", version: OPENING_CALCULATOR_VERSION,
+            title: "Calculator: carry and overflow", category: "Opening · Finite width",
+            prompt: "Put the sum of r0 and r1 in r0. Keep r1 unchanged. The same program must set carry and overflow correctly at 8 and 16 bits, signed and unsigned.",
+            hint: "Carry is the unsigned extra bit: 255 + 1 wraps to 0 and sets carry. Overflow is signed: 127 + 1 becomes -128 and sets overflow, not carry. Compare both widths.",
+            criterion0: "r0 and both flags match every width and signedness case",
+            criterion1: "r1 keeps its incoming value",
+            criterion2: "One instruction or fewer",
+            compactSteps: 1,
+        };
+    };
     term emptyAssignment();
 };
 
@@ -539,6 +577,8 @@ defn assignmentById(id: String) -> AcademyAssignment {
         "workshop.price" => assignmentAt(22),
         "workshop.cars" => assignmentAt(23),
         "workshop.leftovers" => assignmentAt(24),
+        "width.wrap" => assignmentAt(25),
+        "width.sar" => assignmentAt(26),
         _ => emptyAssignment(),
     };
 };
@@ -569,12 +609,17 @@ defn assignmentIndexById(id: String) -> Int {
         "workshop.price" => 22,
         "workshop.cars" => 23,
         "workshop.leftovers" => 24,
+        "width.wrap" => 25,
+        "width.sar" => 26,
         _ => 0 - 1,
     };
 };
 
 defn assignmentByKey(id: String, version: Int) -> AcademyAssignment {
     when id == "double" && version == OPENING_DOUBLE_VERSION { term assignmentAt(18); };
+    when id == "calculator" && version == OPENING_CALCULATOR_VERSION {
+        term assignmentAt(27);
+    };
     let direct: AcademyAssignment = assignmentById(id);
     when direct.version == version { term direct; };
     term emptyAssignment();
@@ -582,6 +627,7 @@ defn assignmentByKey(id: String, version: Int) -> AcademyAssignment {
 
 defn assignmentIndexByKey(id: String, version: Int) -> Int {
     when id == "double" && version == OPENING_DOUBLE_VERSION { term 18; };
+    when id == "calculator" && version == OPENING_CALCULATOR_VERSION { term 27; };
     term assignmentIndexById(id);
 };
 
@@ -700,6 +746,10 @@ defn academyChapterCatalogue() -> List<AcademyChapter> {
         currentJobKey("workshop.price"), currentJobKey("workshop.cars"),
         currentJobKey("workshop.leftovers")
     ];
+    let openingWidthJobs: List<AcademyJobKey> = [
+        currentJobKey("width.wrap"), currentJobKey("width.sar"),
+        academyJobKey("calculator", OPENING_CALCULATOR_VERSION)
+    ];
     let chapters: List<AcademyChapter> = [];
     chapters <- makeChapter("register-basics", "Register basics", none, registerJobs);
     chapters <- makeChapter("arithmetic", "Arithmetic and width", ["register-basics"], arithmeticJobs);
@@ -721,6 +771,10 @@ defn academyChapterCatalogue() -> List<AcademyChapter> {
         "opening-workshop", "Opening · Arithmetic workshop", ["opening-registers"],
         openingWorkshopJobs
     );
+    chapters <- makeChapter(
+        "opening-width", "Opening · Finite width", ["opening-workshop"],
+        openingWidthJobs
+    );
     term chapters;
 };
 
@@ -737,6 +791,7 @@ defn academySkillCatalogue() -> List<AcademySkill> {
         AcademySkill { id: "scratch", title: "Save a value in a scratch register" },
         AcademySkill { id: "widths", title: "Reason about finite integer widths" },
         AcademySkill { id: "flags", title: "Distinguish carry and overflow" },
+        AcademySkill { id: "signed-shift", title: "Shift signed values arithmetically" },
         AcademySkill { id: "branching", title: "Compare and choose a path" },
         AcademySkill { id: "memory-layout", title: "Locate fields in a record" },
         AcademySkill { id: "watch-history", title: "Inspect and rewind a write" },
@@ -759,6 +814,7 @@ defn academyCapabilityCatalogue() -> List<AcademyCapability> {
         AcademyCapability { id: "div", title: "Divide into whole groups" },
         AcademyCapability { id: "mod", title: "Keep the remainder" },
         AcademyCapability { id: "flags", title: "Inspect width-dependent flags" },
+        AcademyCapability { id: "sar", title: "Arithmetic right shift" },
         AcademyCapability { id: "branch", title: "Compare and branch" },
         AcademyCapability { id: "memory", title: "Load and store through an address" },
         AcademyCapability { id: "watchpoint", title: "Observe a memory write" },
@@ -852,6 +908,16 @@ defn academyJobCatalogue() -> List<AcademyJobDefinition> {
     jobs <- makeJobDefinition(
         "workshop.leftovers", "opening-workshop",
         ["registers", "scratch", "remainder"], ["mod"]
+    );
+    jobs <- makeJobDefinition(
+        "width.wrap", "opening-width", ["widths", "addition"], ["add", "flags"]
+    );
+    jobs <- makeJobDefinition(
+        "width.sar", "opening-width", ["widths", "signed-shift"], ["sar", "flags"]
+    );
+    jobs <- makeJobDefinitionKey(
+        academyJobKey("calculator", OPENING_CALCULATOR_VERSION),
+        "opening-width", ["widths", "flags"], ["add", "flags"]
     );
     term jobs;
 };
@@ -1300,6 +1366,40 @@ defn calculatorFixtures() -> List<AcademyFixture> {
     term items;
 };
 
+defn widthWrapFixtures() -> List<AcademyFixture> {
+    let items: List<AcademyFixture> = [];
+    items <- makeFixture("8-bit wrap", 255, 1, 8, 0, 0, 1, true, true, false);
+    items <- makeFixture("8-bit no wrap", 254, 1, 8, 0, 255, 1, true, false, false);
+    items <- makeFixture("16-bit no wrap", 255, 1, 16, 0, 256, 1, true, false, false);
+    items <- makeFixture("16-bit wrap", 65535, 1, 16, 0, 0, 1, true, true, false);
+    term items;
+};
+
+defn widthSarFixtures() -> List<AcademyFixture> {
+    let items: List<AcademyFixture> = [];
+    items <- makeFixture("8-bit negative four", 0 - 4, 1, 8, 1, 0 - 2, 1, false, false, false);
+    items <- makeFixture("8-bit negative one", 0 - 1, 1, 8, 1, 0 - 1, 1, false, false, false);
+    items <- makeFixture("8-bit positive four", 4, 1, 8, 1, 2, 1, false, false, false);
+    items <- makeFixture("8-bit negative eight by two", 0 - 8, 2, 8, 1, 0 - 2, 2, false, false, false);
+    items <- makeFixture("8-bit count zero", 0 - 4, 0, 8, 1, 0 - 4, 0, false, false, false);
+    items <- makeFixture("16-bit negative four", 0 - 4, 1, 16, 1, 0 - 2, 1, false, false, false);
+    term items;
+};
+
+defn calculatorFiniteFixtures() -> List<AcademyFixture> {
+    let items: List<AcademyFixture> = [];
+    items <- makeFixture("8-bit unsigned wrap", 255, 1, 8, 0, 0, 1, true, true, false);
+    items <- makeFixture("8-bit unsigned carry", 200, 100, 8, 0, 44, 100, true, true, false);
+    items <- makeFixture("8-bit unsigned no carry", 254, 1, 8, 0, 255, 1, true, false, false);
+    items <- makeFixture("16-bit unsigned no wrap", 255, 1, 16, 0, 256, 1, true, false, false);
+    items <- makeFixture("16-bit unsigned wrap", 65535, 1, 16, 0, 0, 1, true, true, false);
+    items <- makeFixture("8-bit signed overflow", 127, 1, 8, 1, 0 - 128, 1, true, false, true);
+    items <- makeFixture("8-bit signed no overflow", 100, 20, 8, 1, 120, 20, true, false, false);
+    items <- makeFixture("16-bit signed overflow", 32767, 1, 16, 1, 0 - 32768, 1, true, false, true);
+    items <- makeFixture("16-bit signed no overflow", 1000, 2000, 16, 1, 3000, 2000, true, false, false);
+    term items;
+};
+
 // ACA-002: deterministic seeded guessing. A guess sequence replays against the
 // secret until the first exact guess; the trace records each compared branch
 // and whether the campaign ended on exact or exhausted the supplied guesses.
@@ -1530,6 +1630,9 @@ defn fixturesFor(assignmentId: String, version: Int) -> List<AcademyFixture> {
     when assignmentId == "double" && version == OPENING_DOUBLE_VERSION {
         term doubleFixtures();
     };
+    when assignmentId == "calculator" && version == OPENING_CALCULATOR_VERSION {
+        term calculatorFiniteFixtures();
+    };
     when version != ACADEMY_VERSION { term empty; };
     term match assignmentId {
         "mov" => movFixtures(),
@@ -1549,6 +1652,8 @@ defn fixturesFor(assignmentId: String, version: Int) -> List<AcademyFixture> {
         "workshop.price" => workshopPriceFixtures(),
         "workshop.cars" => workshopCarsFixtures(),
         "workshop.leftovers" => workshopLeftoverFixtures(),
+        "width.wrap" => widthWrapFixtures(),
+        "width.sar" => widthSarFixtures(),
         _ => empty,
     };
 };
@@ -1725,6 +1830,10 @@ defn failedResult(
     };
 };
 
+defn sameWidthValue(actual: Int, expected: Int, width: Int) -> Bool {
+    term canonicalBits(actual, width) == canonicalBits(expected, width);
+};
+
 defn evaluateAttempt(
     assignmentId: String,
     assignmentVersion: Int,
@@ -1788,9 +1897,11 @@ defn evaluateAttempt(
         let actual: String = actualEffectTextFor(assignmentId, outcome, f);
         let passedValues: Bool = outcome.session.error::Length == 0
             && outcome.stop == "halted"
-            && outcome.session.r0 == f.expectedR0
-            && (!academyR1IsGoal(assignmentId) || outcome.session.r1 == f.expectedR1)
-            && (!academyR2IsGoal(assignmentId) || outcome.session.r2 == f.expectedR2);
+            && sameWidthValue(outcome.session.r0, f.expectedR0, f.width)
+            && (!academyR1IsGoal(assignmentId)
+                || sameWidthValue(outcome.session.r1, f.expectedR1, f.width))
+            && (!academyR2IsGoal(assignmentId)
+                || sameWidthValue(outcome.session.r2, f.expectedR2, f.width));
         when f.checkFlags {
             passedValues = passedValues
                 && outcome.session.carryDefined
@@ -1807,9 +1918,12 @@ defn evaluateAttempt(
             firstFailure = explainMismatch(assignmentId, f, outcome);
         };
         when outcome.session.error::Length == 0 && outcome.stop == "halted" {
-            let preserveCase: Bool = outcome.session.r1 == f.expectedR1;
+            let preserveCase: Bool = sameWidthValue(
+                outcome.session.r1, f.expectedR1, f.width
+            );
             when assignmentId == "start-swap" {
-                preserveCase = outcome.session.r2 == f.r0 || outcome.session.r2 == f.r1;
+                preserveCase = sameWidthValue(outcome.session.r2, f.r0, f.width)
+                    || sameWidthValue(outcome.session.r2, f.r1, f.width);
             };
             when !preserveCase {
                 preserveOk = false;

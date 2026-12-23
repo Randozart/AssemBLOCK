@@ -11,6 +11,7 @@ import {
     prepare,
     run
 } from "./execution.bv";
+import { canonicalBits } from "./instructions.bv";
 import {
     AcademyAssignment,
     AcademyFixture,
@@ -20,6 +21,7 @@ import {
     academyR2IsGoal,
     academyLookupJob,
     assignmentLimits,
+    displayValue,
     fixtureAt,
     fixtureCountAt
 } from "./academy.bv";
@@ -37,6 +39,8 @@ struct AcademyCaseObservation {
     r0After: Int;
     r1After: Int;
     r2After: Int;
+    width: Int;
+    signedness: Int;
     expectedR0: Int;
     expectedR1: Int;
     expectedR2: Int;
@@ -71,7 +75,7 @@ defn academyEmptyCaseObservation() -> AcademyCaseObservation {
     term AcademyCaseObservation {
         id: "", name: "", fixtureVersion: 0, programRevision: 0,
         stop: "", fault: "", r0Before: 0, r1Before: 0, r2Before: 0,
-        r0After: 0, r1After: 0, r2After: 0,
+        r0After: 0, r1After: 0, r2After: 0, width: 0, signedness: 0,
         expectedR0: 0, expectedR1: 0, expectedR2: 0, flagsChecked: false, flagsMatch: false,
         outputMatches: false, preserved: false, goalMatches: false, withinBudget: false,
         steps: 0, passed: false, failedCriterion: "",
@@ -121,9 +125,16 @@ defn academyUnsupportedGrade(
     };
 };
 
+defn gradeSameWidthValue(actual: Int, expected: Int, width: Int) -> Bool {
+    term canonicalBits(actual, width) == canonicalBits(expected, width);
+};
+
 defn academyCaseFailureText(observation: AcademyCaseObservation) -> String {
-    let inputs: String = "With r0=" + to_string(observation.r0Before)
-        + " and r1=" + to_string(observation.r1Before) + ", ";
+    let inputs: String = "With r0=" + displayValue(
+        observation.r0Before, observation.width, observation.signedness
+    ) + " and r1=" + displayValue(
+        observation.r1Before, observation.width, observation.signedness
+    ) + ", ";
     when observation.failedCriterion == "budget-exhausted" {
         term inputs + "the program hit the timeout after exhausting its execution budget.";
     };
@@ -133,24 +144,36 @@ defn academyCaseFailureText(observation: AcademyCaseObservation) -> String {
         term inputs + "the program faulted: " + detail + ".";
     };
     when observation.failedCriterion == "output-mismatch" {
-        term inputs + "expected r0=" + to_string(observation.expectedR0)
-            + ", observed r0=" + to_string(observation.r0After) + ".";
+        term inputs + "expected r0=" + displayValue(
+            observation.expectedR0, observation.width, observation.signedness
+        ) + ", observed r0=" + displayValue(
+            observation.r0After, observation.width, observation.signedness
+        ) + ".";
     };
     when observation.failedCriterion == "receipt-mismatch" {
-        term inputs + "expected r1=" + to_string(observation.expectedR1)
-            + ", observed r1=" + to_string(observation.r1After) + ".";
+        term inputs + "expected r1=" + displayValue(
+            observation.expectedR1, observation.width, observation.signedness
+        ) + ", observed r1=" + displayValue(
+            observation.r1After, observation.width, observation.signedness
+        ) + ".";
     };
     when observation.failedCriterion == "r2-mismatch" {
-        term inputs + "expected r2=" + to_string(observation.expectedR2)
-            + ", observed r2=" + to_string(observation.r2After) + ".";
+        term inputs + "expected r2=" + displayValue(
+            observation.expectedR2, observation.width, observation.signedness
+        ) + ", observed r2=" + displayValue(
+            observation.r2After, observation.width, observation.signedness
+        ) + ".";
     };
     when observation.failedCriterion == "scratch-not-retained" {
         term inputs + "expected r2 to keep one original value, but it ended at "
             + to_string(observation.r2After) + ".";
     };
     when observation.failedCriterion == "preserved-r1" {
-        term inputs + "r1 should stay " + to_string(observation.expectedR1)
-            + ", but ended at " + to_string(observation.r1After) + ".";
+        term inputs + "r1 should stay " + displayValue(
+            observation.expectedR1, observation.width, observation.signedness
+        ) + ", but ended at " + displayValue(
+            observation.r1After, observation.width, observation.signedness
+        ) + ".";
     };
     term "";
 };
@@ -182,17 +205,24 @@ defn academyObserveCase(
     let result: RunResult = run(session, 0, 0);
     let finished: Bool = result.stop == "halted" && result.session.error::Length == 0;
     let outputMatches: Bool = finished
-        && result.session.r0 == fixture.expectedR0
+        && gradeSameWidthValue(result.session.r0, fixture.expectedR0, fixture.width)
         && academyFlagsAgree(result, fixture);
-    let preserved: Bool = finished && result.session.r1 == fixture.expectedR1;
+    let preserved: Bool = finished
+        && gradeSameWidthValue(result.session.r1, fixture.expectedR1, fixture.width);
     let r1Goal: Bool = academyR1IsGoal(key.id);
     let r2Goal: Bool = academyR2IsGoal(key.id);
-    let r1Matches: Bool = result.session.r1 == fixture.expectedR1;
-    let r2Matches: Bool = result.session.r2 == fixture.expectedR2;
+    let r1Matches: Bool = gradeSameWidthValue(
+        result.session.r1, fixture.expectedR1, fixture.width
+    );
+    let r2Matches: Bool = gradeSameWidthValue(
+        result.session.r2, fixture.expectedR2, fixture.width
+    );
     let goalMatches: Bool = outputMatches
         && (!r1Goal || r1Matches)
         && (!r2Goal || r2Matches);
-    let scratchMatches: Bool = result.session.r2 == fixture.r0 || result.session.r2 == fixture.r1;
+    let scratchMatches: Bool = gradeSameWidthValue(
+        result.session.r2, fixture.r0, fixture.width
+    ) || gradeSameWidthValue(result.session.r2, fixture.r1, fixture.width);
     let secondaryMatches: Bool = match key.id {
         "start-swap" => scratchMatches,
         _ => preserved,
@@ -225,6 +255,8 @@ defn academyObserveCase(
         r0After: result.session.r0,
         r1After: result.session.r1,
         r2After: result.session.r2,
+        width: fixture.width,
+        signedness: fixture.signedness,
         expectedR0: fixture.expectedR0,
         expectedR1: fixture.expectedR1,
         expectedR2: fixture.expectedR2,
