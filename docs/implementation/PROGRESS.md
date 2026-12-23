@@ -1632,3 +1632,15 @@ Compiler-boundary note — Verification used the validated Dec 22 release binary
 Evidence — portable label `path-003-first-independent-programs`; private logs remain outside the checkout.
 Blockers — none.
 Next — PATH-004: loops and interactive guessing.
+
+
+## PATH-004 · done · 2026-12-23T23:05:00+01:00 · codex
+
+Baseline and plan — `15159be`; plan [path-004-loops-and-interactive-guessing](../plans/2026-12-23-211628-path-004-loops-and-interactive-guessing.md); PATH-003 and INPUT-001 complete.
+Scope — Add `djnz rN, label` (kind 31) as the portable decrement-and-branch loop primitive; add `loop.countdown`, `loop.sum`, `loop.multiply`, `io.double` and `guess.interactive` as the *Opening · Loops and input* chapter (indices 37–41); add a bounded `runStream` execution boundary, stream grading, guide gating, stream UI and project format support. Preserve all prior jobs, attempt keys and target semantics.
+Behavior — `djnz` writes the decremented register, counts as one executed step, leaves carry/overflow undefined and branches while non-zero; AArch64 emits `subs`+`b.ne`, RV64 emits `addi -1`+`bnez`. Loop jobs use explicit zero-trip guards and show backward edges, queue sums and repeated addition. `runStream` executes the current program once per input from a fresh fixture, records `r0` outputs and distinguishes `halted`, `input`, `budget` and `fault` while preserving the last session. `io.double` doubles each stream value; `guess.interactive` stops on output 1, reports exhausted input and replays deterministically. `academyAttemptStars` and browser grading both score stream jobs.
+Checks — `tests/instructions.bv` 16/16, `tests/flow.bv` 15/15, `tests/execution.bv` 16/16, `tests/emit.bv` 13/13, `tests/project.bv` 20/20, `tests/academy.bv` 31/31, `tests/academy-grade.bv` 15/15, `tests/academy-guide.bv` 12/12, `tests/academy-store.bv` 5/5. `brievc check index.rbv` printed `OK`; `make build` wrote `build/index.html`, `build/index.ll` and `build/index.wasm`; `make format-check` passed (133 files); `praetor validate --warn` passed; `node --check smoke.cjs`, queue check and `git diff --check` pass. Full Chromium `smoke.cjs` passed, including `Passed loop and interactive Academy: DJNZ, sum, multiply and bounded stream` and the portrait editor/target checks.
+Compiler-boundary note — Verification used the validated Dec 22 release binary `../briev-lang/target/release/deps/brievc-997cd94a0f8bef01` with `BRIEV_HOME=../briev-lang`; the current sibling release binary enforces the in-progress integer-division proof migration and rejects unchanged baseline AssemBLOCK. No compiler or baseline behavior was weakened.
+Evidence — portable label `path-004-loops-and-interactive-guessing`; private logs remain outside the checkout.
+Blockers — none.
+Next — ISAED-001: from blocks to instruction bytes.

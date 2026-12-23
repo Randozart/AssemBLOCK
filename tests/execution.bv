@@ -24,6 +24,7 @@ import {
 } from "../src/definitions.bv";
 import {
     ExecState,
+    Limits,
     RunResult,
     Session,
     StepResult,
@@ -35,6 +36,7 @@ import {
     reset,
     revisionMatches,
     run,
+    runStream,
     sessionAt,
     starterFixture,
     starterLimits,
@@ -108,6 +110,17 @@ defn labelIns(id: String, name: String) -> Instruction {
     term Instruction {
         id: id, kind: 11, dst: 0, lhs: 0, rhs: 0, literal: 0,
         overrideMask: 0, symbol: name, authored: "",
+    };
+};
+
+defn smallLimits() -> Limits {
+    term Limits { runBudget: 32, maxCallDepth: 16 };
+};
+
+defn djnzIns(id: String, reg: Int, target: String) -> Instruction {
+    term Instruction {
+        id: id, kind: 31, dst: reg, lhs: reg, rhs: 0, literal: 0,
+        overrideMask: 0, symbol: target, authored: "",
     };
 };
 
@@ -748,4 +761,91 @@ test arithmetic_shift_executes_with_sign_fill_and_fault_preservation {
     expect faulted.session.r0 == 0 - 4;
     expect faulted.session.r2 == 55;
     expect faulted.session.stepsExecuted == 0;
+};
+
+test djnz_decrements_writes_and_branches_on_a_backward_edge {
+    let items: List<Instruction> = [];
+    items <- labelIns("2", "loop");
+    items <- Instruction {
+        id: "3", kind: 15, dst: 0, lhs: 0, rhs: 2, literal: 0,
+        overrideMask: 0, symbol: "5", authored: "",
+    };
+    items <- djnzIns("4", 0, "2");
+    items <- labelIns("5", "done");
+    let positive: Fixture = Fixture { r0: 3, r1: 0, r2: 1, width: 32, signedness: 1 };
+    let counted: RunResult = run(
+        prepare(entryDocument(items), positive, starterLimits()), 0, 20
+    );
+    expect counted.stop == "halted";
+    expect counted.session.r0 == 0;
+    expect counted.session.r1 == 0;
+    expect counted.session.r2 == 1;
+    expect counted.session.stepsExecuted == 6;
+    expect counted.session.carryDefined == false;
+    expect counted.session.overflowDefined == false;
+
+    let zero: Fixture = Fixture { r0: 0, r1: 0, r2: 1, width: 32, signedness: 1 };
+    let zeroTrip: RunResult = run(
+        prepare(entryDocument(items), zero, starterLimits()), 0, 20
+    );
+    expect zeroTrip.stop == "halted";
+    expect zeroTrip.session.r0 == 0;
+    expect zeroTrip.session.stepsExecuted == 1;
+
+    let missing: List<Instruction> = [];
+    missing <- djnzIns("2", 0, "no-such-label");
+    let broken: RunResult = run(
+        prepare(entryDocument(missing), positive, starterLimits()), 0, 20
+    );
+    expect broken.stop == "fault";
+    expect broken.session.error::Length > 0;
+};
+
+test stream_runner_records_outputs_stops_on_terminal_and_distinguishes_budget {
+    let double: List<Instruction> = [];
+    double <- addIns("2", 0, 0, 0);
+    let inputs: List<Int> = [0, 1, 3, 7];
+    let first: StreamRun = runStream(
+        entryDocument(double), inputs, 5, 0, 32, 1, starterLimits(), 0 - 1
+    );
+    expect first.stop == "input";
+    expect first.consumed == 4;
+    expect first.outputs::Length == 4;
+    expect first.outputs[0] == 0 && first.outputs[1] == 2;
+    expect first.outputs[2] == 6 && first.outputs[3] == 14;
+    expect first.longestSteps == 1;
+    expect first.session.r1 == 5;
+    let second: StreamRun = runStream(
+        entryDocument(double), inputs, 5, 0, 32, 1, starterLimits(), 0 - 1
+    );
+    expect second.outputs[0] == first.outputs[0]
+        && second.outputs[3] == first.outputs[3];
+    expect second.stop == first.stop && second.consumed == first.consumed;
+
+    let terminal: List<Instruction> = [];
+    terminal <- movIns("2", 0, 1);
+    let immediate: StreamRun = runStream(
+        entryDocument(terminal), [7, 9], 21, 0, 32, 1, starterLimits(), 1
+    );
+    expect immediate.stop == "halted";
+    expect immediate.consumed == 1;
+    expect immediate.outputs::Length == 1 && immediate.outputs[0] == 1;
+
+    let loop: List<Instruction> = [];
+    loop <- labelIns("2", "loop");
+    loop <- jmpIns("3", "2");
+    let budget: StreamRun = runStream(
+        entryDocument(loop), [7], 21, 0, 32, 1, smallLimits(), 1
+    );
+    expect budget.stop == "budget";
+    expect budget.outputs::Length == 0;
+    expect budget.session.halted == false;
+
+    let faulting: List<Instruction> = [];
+    faulting <- jmpIns("2", "missing");
+    let faulted: StreamRun = runStream(
+        entryDocument(faulting), [7], 21, 0, 32, 1, starterLimits(), 1
+    );
+    expect faulted.stop == "fault";
+    expect faulted.error::Length > 0;
 };

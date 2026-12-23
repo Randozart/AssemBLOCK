@@ -144,8 +144,11 @@ keeping every existing fixture byte-identical. A label marker is
 `{"op":"jmp","args":[{"label":"7"}],"overrides":{}}`; and a conditional branch
 is `{"op":"jge","args":[{"reg":"r0"},{"reg":"r1"},{"label":"4"}],"overrides":{}}`
 (the keys are `jz`, `jnz`, `jlt`, `jle`, `jgt`, `jge`, `jlo`, `jls`, `jhi` and
-`jhs`). The `label` operand is always a canonical stable label ID, never an
-ordinal or editable label name. A label marker's stable ID is its instruction
+`jhs`). A loop branch is
+`{"op":"djnz","args":[{"reg":"r0"},{"label":"4"}],"overrides":{}}`, which
+decrements the register and branches while the result is non-zero. The `label`
+operand is always a canonical stable label ID, never an ordinal or editable
+label name. A label marker's stable ID is its instruction
 `id`; its name lives in the `name` operand.
 
 Decoding, `validateProject` and the live `Document` validators check duplicate

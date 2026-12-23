@@ -590,3 +590,59 @@ test independent_program_grade_reports_booth_capacity_and_guess_failures {
     expect fixedVerdict.stars == 0;
     expect contains(fixedVerdict.firstFailure, "fixed verdict");
 };
+
+test stream_grades_io_and_interactive_guess_with_terminal_stops {
+    let double: AcademyGrade = academyGradeAttempt(
+        currentJobKey("io.double"), academyFixtureVersion(),
+        one(addIns("2", 0, 0, 0))
+    );
+    expect double.supported && double.valid;
+    expect double.stars == 3;
+    expect double.fixtureTotal == 2;
+    expect double.fixturePassed == 2;
+
+    let wrongDouble: AcademyGrade = academyGradeAttempt(
+        currentJobKey("io.double"), academyFixtureVersion(),
+        one(movIns("2", 0, 6))
+    );
+    expect wrongDouble.stars == 0;
+    expect wrongDouble.firstFailureCode == "output-mismatch";
+
+    let classifier: List<Instruction> = [];
+    classifier <- branchIns("2", 15, 0, 1, "6");
+    classifier <- branchIns("3", 17, 0, 1, "9");
+    classifier <- movIns("4", 0, 1);
+    classifier <- jumpIns("5", "11");
+    classifier <- labelIns("6", "low");
+    classifier <- movIns("7", 0, 0);
+    classifier <- jumpIns("8", "11");
+    classifier <- labelIns("9", "high");
+    classifier <- movIns("10", 0, 2);
+    classifier <- labelIns("11", "done");
+    let interactive: AcademyGrade = academyGradeAttempt(
+        currentJobKey("guess.interactive"), academyFixtureVersion(),
+        programAt(classifier, 0)
+    );
+    expect interactive.supported && interactive.valid;
+    expect interactive.stars == 3;
+    expect interactive.fixtureTotal == 5;
+    expect interactive.fixturePassed == 5;
+
+    let fixed: AcademyGrade = academyGradeAttempt(
+        currentJobKey("guess.interactive"), academyFixtureVersion(),
+        one(movIns("2", 0, 1))
+    );
+    expect fixed.stars == 0;
+    expect fixed.firstFailureCode == "output-mismatch";
+
+    let loop: List<Instruction> = [];
+    loop <- labelIns("2", "loop");
+    loop <- jumpIns("3", "2");
+    let budget: AcademyGrade = academyGradeAttempt(
+        currentJobKey("guess.interactive"), academyFixtureVersion(),
+        programAt(loop, 0)
+    );
+    expect budget.stars == 0;
+    expect budget.firstFailureCode == "budget-exhausted";
+    expect contains(budget.firstFailure, "budget");
+};

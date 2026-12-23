@@ -27,6 +27,7 @@ import {
     encodedDestination,
     memoryLookup,
     memoryStoreBits,
+    registerValueAt,
     resolveAddress,
     signednessSupported,
     validateMemoryOp,
@@ -319,6 +320,11 @@ defn makeStepFromOperation(document: Document, operation: ExpandedOperation) -> 
         encoded = instruction.kind * 50000000
             + instruction.lhs * 100 + instruction.rhs;
     };
+    when instruction.kind == 31 {
+        targetId = instruction.symbol;
+        localControl = operation.callPath::Length > 0;
+        encoded = 31 * 50000000 + instruction.dst * 10000 + instruction.lhs * 100;
+    };
     let emptyArgs: List<Int> = [];
     term ExecStep {
         instructionId: operation.instructionId,
@@ -600,6 +606,21 @@ defn executeStep(
             lastWrite, 0, machine
         );
     };
+    when stepKindValue == 31 {
+        let dst: Int = encodedDestination(step.op);
+        let current: Int = registerValueAt(r0, r1, r2, dst);
+        let next: Int = canonicalBits(current - 1, width);
+        let nextR0: Int = r0;
+        let nextR1: Int = r1;
+        let nextR2: Int = r2;
+        when dst == 0 { nextR0 = next; };
+        when dst == 1 { nextR1 = next; };
+        when dst == 2 { nextR2 = next; };
+        term okEval(
+            nextR0, nextR1, nextR2, false, false, false, false,
+            dst, 1, machine
+        );
+    };
     when stepKindValue >= 12 && stepKindValue <= 22 {
         term okEval(
             r0, r1, r2, carry, overflow, carryDefined, overflowDefined,
@@ -690,7 +711,7 @@ defn flowSuccessor(session: Session, step: ExecStep, r0: Int, r1: Int, r2: Int) 
     };
     let kind: Int = resolvedKind(step.op);
     let target: Int = 0;
-    when kind == 12 || (kind >= 13 && kind <= 22) {
+    when kind == 12 || (kind >= 13 && kind <= 22) || kind == 31 {
         target = labelBlockIndex(session.blocks, step.targetId);
         when target < 0 {
             term FlowResult {
@@ -721,7 +742,7 @@ defn localFlowSuccessor(
 ) -> FlowResult {
     let kind: Int = resolvedKind(step.op);
     let target: Int = 0;
-    when kind == 12 || (kind >= 13 && kind <= 22) {
+    when kind == 12 || (kind >= 13 && kind <= 22) || kind == 31 {
         target = localLabelStepIndex(block, step.targetId);
         when target < 0 {
             term FlowResult {
@@ -809,7 +830,7 @@ defn step(session: Session, unit: Int) -> StepResult {
                     lastWrite = evaluated.lastWrite;
                     stepsDone += evaluated.stepsDone;
                     let currentKind: Int = resolvedKind(currentStep.op);
-                    when currentKind >= 12 && currentKind <= 22
+                    when (currentKind >= 12 && currentKind <= 22 || currentKind == 31)
                         && currentStep.localControl {
                         let localFlow: FlowResult = localFlowSuccessor(
                             block, micro, currentStep, r0, r1, r2, session.width
@@ -820,7 +841,7 @@ defn step(session: Session, unit: Int) -> StepResult {
                         };
                     };
                     when fault::Length == 0
-                        && !(currentKind >= 12 && currentKind <= 22
+                        && !((currentKind >= 12 && currentKind <= 22 || currentKind == 31)
                             && currentStep.localControl) {
                         micro = nextExecutableMicroIndex(block, micro + 1);
                     };
@@ -957,7 +978,7 @@ defn step(session: Session, unit: Int) -> StepResult {
     let halted: Bool = false;
     let flowFault: String = "";
     let currentKind: Int = resolvedKind(currentStep.op);
-    when currentKind >= 12 && currentKind <= 22 {
+    when currentKind >= 12 && currentKind <= 22 || currentKind == 31 {
         when currentStep.localControl {
             let localFlow: FlowResult = localFlowSuccessor(
                 block, microStart, currentStep,
@@ -1126,6 +1147,75 @@ defn run(session: Session, unit: Int, budget: Int) -> RunResult {
     };
     when stop::Length == 0 { stop = "budget"; };
     term RunResult { session: current, stop: stop, events: executed };
+};
+
+// A bounded input stream executes the program once per input value from a
+// fresh fixture, records r0 as the output, and stops on a configured terminal
+// output, exhausted input, fault or budget. The returned session is the last
+// executed case, so budget/fault state remains inspectable.
+struct StreamRun {
+    outputs: List<Int>;
+    stop: String;
+    consumed: Int;
+    longestSteps: Int;
+    session: Session;
+    error: String;
+}
+
+defn runStream(
+    document: Document,
+    inputs: List<Int>,
+    r1: Int,
+    r2: Int,
+    width: Int,
+    signedness: Int,
+    limits: Limits,
+    stopValue: Int
+) -> StreamRun {
+    let outputs: List<Int> = [];
+    let consumed: Int = 0;
+    let longest: Int = 0;
+    let last: Session = prepare(
+        document,
+        Fixture { r0: 0, r1: r1, r2: r2, width: width, signedness: signedness },
+        limits
+    );
+    foreach input in inputs {
+        let session: Session = prepare(
+            document,
+            Fixture { r0: input, r1: r1, r2: r2, width: width, signedness: signedness },
+            limits
+        );
+        let outcome: RunResult = run(session, 0, 0);
+        last = outcome.session;
+        when outcome.session.stepsExecuted > longest {
+            longest = outcome.session.stepsExecuted;
+        };
+        when outcome.stop == "fault" {
+            term StreamRun {
+                outputs: outputs, stop: "fault", consumed: consumed,
+                longestSteps: longest, session: last, error: outcome.session.error,
+            };
+        };
+        when outcome.stop == "budget" {
+            term StreamRun {
+                outputs: outputs, stop: "budget", consumed: consumed,
+                longestSteps: longest, session: last, error: "",
+            };
+        };
+        outputs <- outcome.session.r0;
+        consumed += 1;
+        when stopValue >= 0 && outcome.session.r0 == stopValue {
+            term StreamRun {
+                outputs: outputs, stop: "halted", consumed: consumed,
+                longestSteps: longest, session: last, error: "",
+            };
+        };
+    };
+    term StreamRun {
+        outputs: outputs, stop: "input", consumed: consumed,
+        longestSteps: longest, session: last, error: "",
+    };
 };
 
 defn revisionMatches(session: Session, document: Document) -> Bool {

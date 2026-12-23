@@ -571,3 +571,27 @@ the same direct compare-and-branch, zero-cost labels and stable PC identity as
 PATH-001/002. Browser grading applies the same structural checks and reports
 job-specific failure text for fixed verdicts, mutated prices and fall-through
 corruption.
+
+## Loops and interactive input (PATH-004, 2026-12-23)
+
+`djnz rN, target` (kind 31) is the portable loop pseudo-instruction: it writes
+`rN - 1` back to the register, counts as one executed step, leaves carry and
+overflow undefined, and branches to the stable target label when the result is
+non-zero. A zero-trip guard remains explicit in the program (`JLT`/`JZ` against
+a known zero or one register), so the counterexample "unguarded zero loops" is
+teachable rather than hidden. AArch64 lowers to `subs` plus `b.ne`; RV64 lowers
+to `addi -1` plus `bnez`. The instruction is encoded with the same stable label
+identity as other branches and participates in graph edges, replay and source
+spans.
+
+Bounded interactive input is modeled at the execution boundary rather than with
+target-specific I/O opcodes. `runStream(document, inputs, r1, r2, ...)` executes
+the current program once per input value from a fresh fixture, records `r0` as
+each output, and returns `outputs`, `consumed`, `longestSteps`, the last
+`Session` and a stop reason. It stops with `halted` when a configured terminal
+output is reached, `input` when the bounded stream is exhausted, `budget` when a
+case exhausts its step budget with the last session intact, or `fault` with the
+program error. This supports immediate wins, misses then wins, exhausted input
+and deterministic replay from Reset without pretending that AArch64 or RV64 has
+a portable stream instruction. The Academy surfaces the input stream, output log
+and stop reason for `io.double` and `guess.interactive`.

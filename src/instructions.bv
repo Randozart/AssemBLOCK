@@ -324,6 +324,12 @@ defn controlCatalogue() -> List<OpSpec> {
         usesLiteral: false, readsLhs: true, readsRhs: true, writesDst: false,
         profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
     };
+    ops <- OpSpec {
+        key: "djnz", kind: 31, mnemonic: "djnz", aarch64: "subs", riscv64: "addi",
+        category: "control", search: "djnz decrement loop backward jump count", arity: 2,
+        usesLiteral: false, readsLhs: true, readsRhs: false, writesDst: true,
+        profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
+    };
     term ops;
 };
 
@@ -383,7 +389,7 @@ defn keyForKind(kind: Int) -> String {
         14 => "jnz", 15 => "jlt", 16 => "jle", 17 => "jgt", 18 => "jge",
         19 => "jlo", 20 => "jls", 21 => "jhi", 22 => "jhs",
         24 => "mul", 25 => "div", 26 => "mod",
-        27 => "shl", 28 => "shr", 29 => "not", 30 => "sar", _ => "unknown",
+        27 => "shl", 28 => "shr", 29 => "not", 30 => "sar", 31 => "djnz", _ => "unknown",
     };
 };
 
@@ -527,7 +533,7 @@ defn highCodedKind(op: Int) -> Int {
 };
 
 defn isHighCodedOp(op: Int) -> Bool {
-    term op >= 24 * 50000000 && op < 31 * 50000000;
+    term op >= 24 * 50000000 && op < 32 * 50000000;
 };
 
 defn isWideArithmeticOp(op: Int) -> Bool {

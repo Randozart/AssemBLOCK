@@ -88,6 +88,10 @@ defn academyGuideAllows(command: Int, stage: Int, practiceStep: Int) -> Bool {
         term pathBaseCommands(command) || command == 60 || command == 61
             || (command >= 62 && command <= 67);
     };
+    when stage >= 37 && stage <= 41 {
+        term pathBaseCommands(command) || command == 60 || command == 61
+            || (command >= 62 && command <= 67) || command == 72;
+    };
     term (stage >= 0 && stage <= 3 && command == 11)
         || (stage == 0 && practiceStep >= 2 && command == 12)
         || (stage >= 1 && stage <= 3 && (command == 12 || command == 13))
@@ -98,7 +102,7 @@ defn academyGuideAvailableCommands(stage: Int, practiceStep: Int) -> List<Int> {
     let commands: List<Int> = [];
     let candidates: List<Int> = [
         11, 12, 13, 14, 15, 16, 20, 21, 22, 23, 24, 25, 26, 29,
-        60, 61, 62, 63, 64, 65, 66, 67
+        60, 61, 62, 63, 64, 65, 66, 67, 72
     ];
     foreach command in candidates {
         when academyGuideAllows(command, stage, practiceStep) {
@@ -122,6 +126,11 @@ defn academyGuideRequiredBlocks(stage: Int) -> Int {
         34 => 4,
         35 => 6,
         36 => 10,
+        37 => 4,
+        38 => 5,
+        39 => 5,
+        40 => 1,
+        41 => 10,
         _ => 1,
     };
 };
@@ -156,6 +165,11 @@ defn academyGuideRecommendedCommand(jobId: String) -> Int {
         "booth.pay" => 64,
         "capacity.placement" => 66,
         "guess.classify" => 64,
+        "loop.countdown" => 72,
+        "loop.sum" => 12,
+        "loop.multiply" => 12,
+        "io.double" => 12,
+        "guess.interactive" => 64,
         _ => 0,
     };
 };
@@ -220,7 +234,7 @@ defn academyGuideText(action: Int, target: String) -> String {
 
 defn academyGuideFor(state: AcademyGuideState) -> AcademyGuide {
     let action: Int = 0;
-    let opening: Bool = state.stage >= 11 && state.stage <= 36;
+    let opening: Bool = state.stage >= 11 && state.stage <= 41;
     when state.mode == 0 && ((state.stage >= 0 && state.stage <= 3) || opening) {
         when state.pickerOpen {
             when state.composeCmd == 0 { action = 8; };
@@ -229,8 +243,8 @@ defn academyGuideFor(state: AcademyGuideState) -> AcademyGuide {
         when !state.pickerOpen {
             when state.practicePassed { action = 5; };
             when action == 0 && state.checkOutcome == 2 && state.currentStars >= unlockStars() {
-                when state.stage < 36 { action = 6; };
-                when state.stage == 36 { action = 14; };
+                when state.stage < 41 { action = 6; };
+                when state.stage == 41 { action = 14; };
             };
             when action == 0 && state.count == 0 { action = 1; };
             when action == 0 && opening

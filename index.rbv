@@ -67,8 +67,10 @@ import {
     execStateFromSession,
     replayPrefix,
     runtimeFixture,
+    runStream,
     sessionAt,
-    starterLimits
+    starterLimits,
+    StreamRun
 } from "./src/execution.bv";
 import {
     FlowGraph,
@@ -126,6 +128,7 @@ import {
     maxAttempts,
     practiceGoal,
     practiceFailure,
+    streamFixtureAt,
     unlockStars
 } from "./src/academy.bv";
 import {
@@ -1091,6 +1094,10 @@ let academyCriterion0Met: Bool = false;
 let academyCriterion1Met: Bool = false;
 let academyCriterion2Met: Bool = false;
 let academyFailure: String = "";
+let academyStreamVisible: Bool = false;
+let academyStreamInputs: String = "";
+let academyStreamOutputs: String = "";
+let academyStreamStop: String = "";
 let academyNotice: String = "";
 let academyFixtureInput: String = "";
 let academyFixtureExpected: String = "";
@@ -1145,6 +1152,11 @@ let academyBest33: Int = 0;
 let academyBest34: Int = 0;
 let academyBest35: Int = 0;
 let academyBest36: Int = 0;
+let academyBest37: Int = 0;
+let academyBest38: Int = 0;
+let academyBest39: Int = 0;
+let academyBest40: Int = 0;
+let academyBest41: Int = 0;
 let academyMastered1: Bool = false;
 let academyMastered2: Bool = false;
 let academyMastered3: Bool = false;
@@ -1181,6 +1193,11 @@ let academyMastered33: Bool = false;
 let academyMastered34: Bool = false;
 let academyMastered35: Bool = false;
 let academyMastered36: Bool = false;
+let academyMastered37: Bool = false;
+let academyMastered38: Bool = false;
+let academyMastered39: Bool = false;
+let academyMastered40: Bool = false;
+let academyMastered41: Bool = false;
 let academyStars0: String = "☆☆☆";
 let academyStars1: String = "☆☆☆";
 let academyStars2: String = "☆☆☆";
@@ -1218,6 +1235,11 @@ let academyStars33: String = "☆☆☆";
 let academyStars34: String = "☆☆☆";
 let academyStars35: String = "☆☆☆";
 let academyStars36: String = "☆☆☆";
+let academyStars37: String = "☆☆☆";
+let academyStars38: String = "☆☆☆";
+let academyStars39: String = "☆☆☆";
+let academyStars40: String = "☆☆☆";
+let academyStars41: String = "☆☆☆";
 
 let academyR0: String = "0";
 let academyR1: String = "0";
@@ -3734,6 +3756,7 @@ txn set_target_draft(text: String) [true][targetDraft == text] {
 defn controlKind(command: Int) -> Int {
     when command == 60 { term 11; };
     when command == 61 { term 12; };
+    when command == 72 { term 31; };
     term command - 49;
 };
 
@@ -3754,8 +3777,13 @@ defn flowBlock(document: Document, command: Int, name: String, a: Int, b: Int) -
         lhs = a;
         rhs = b;
     };
+    let dst: Int = 0;
+    when kind == 31 {
+        dst = a;
+        lhs = a;
+    };
     term Instruction {
-        id: "", kind: kind, dst: 0, lhs: lhs, rhs: rhs, literal: 0,
+        id: "", kind: kind, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
         overrideMask: 0, symbol: symbol, authored: "",
     };
 };
@@ -3986,6 +4014,7 @@ defn branchKindLabel(kind: Int) -> String {
         20 => "JLS",
         21 => "JHI",
         22 => "JHS",
+        31 => "DJNZ",
         _ => "branch",
     };
 };
@@ -4415,7 +4444,8 @@ defn searchableBlocks() -> List<BlockChoice> {
         BlockChoice { id: "jlo", command: 68, label: "JLO", help: "Jump if unsigned lower" },
         BlockChoice { id: "jls", command: 69, label: "JLS", help: "Jump if unsigned lower or same" },
         BlockChoice { id: "jhi", command: 70, label: "JHI", help: "Jump if unsigned higher" },
-        BlockChoice { id: "jhs", command: 71, label: "JHS", help: "Jump if unsigned higher or same" }
+        BlockChoice { id: "jhs", command: 71, label: "JHS", help: "Jump if unsigned higher or same" },
+        BlockChoice { id: "djnz", command: 72, label: "DJNZ", help: "Decrement a register and jump while non-zero" }
     ];
 };
 
@@ -4441,6 +4471,7 @@ defn operandTip(cmd: Int) -> String {
         61 => "Type an existing label name. JMP skips straight to that spot, even if the next block would have changed a register.",
         64 => "Choose A and B, then name a label. JLT jumps if A is less than B. With 2 and 5 it jumps. Otherwise execution continues below.",
         66 => "Choose A and B, then name a label. JGT jumps if A is greater than B. With 5 and 2 it jumps. Equal values continue below.",
+        72 => "Choose a register and a label. DJNZ decrements the register and jumps back while the result is not zero. Guard zero trips first.",
         _ => "",
     };
 };
@@ -4493,6 +4524,7 @@ defn composeAllowed(cmd: Int) -> Bool {
     when cmd == 18 { term mode == 1 && rvVisible; };
     when cmd == 29 { term mode == 1; };
     when cmd >= 20 && cmd <= 26 { term mode == 1; };
+    when cmd == 72 { term mode == 1; };
     term (cmd >= 11 && cmd <= 17) || (cmd >= 60 && cmd <= 71);
 };
 
@@ -4514,7 +4546,7 @@ defn draftProblem() -> String {
         let old: Instruction = instructionById(documents[0], composeId);
         when old.overrideMask != 0 || old.authored != ""
             || (old.kind > 7 && (old.kind < 11
-                || (old.kind > 22 && (old.kind < 24 || old.kind > 29)))) {
+                || (old.kind > 22 && (old.kind < 24 || (old.kind > 29 && old.kind != 31))))) {
             term "Use Developer to edit this custom block.";
         };
     };
@@ -4557,6 +4589,7 @@ defn draftEffect() -> String {
         61 => "Jump to " + composeName + ".",
         64 => "Jump to " + composeName + " if " + a + " < " + b + ". Otherwise continue.",
         66 => "Jump to " + composeName + " if " + a + " > " + b + ". Otherwise continue.",
+        72 => "Decrement r" + to_string(composeA) + " and jump to " + composeName + " while it is not zero.",
         _ => composeHelp,
     };
 };
@@ -4597,9 +4630,9 @@ txn choose_block(cmd: Int) [true][composeCmd >= 0] {
         };
     };
     composeReadA = (cmd >= 12 && cmd <= 18) || cmd == 28 || cmd == 29
-        || (cmd >= 20 && cmd <= 26) || cmd >= 62;
+        || (cmd >= 20 && cmd <= 26) || (cmd >= 62 && cmd <= 71) || cmd == 72;
     composeReadB = (cmd >= 12 && cmd <= 16) || (cmd >= 20 && cmd <= 24)
-        || cmd == 26 || cmd >= 62;
+        || cmd == 26 || (cmd >= 62 && cmd <= 71);
     preview_block();
     term;
 };
@@ -4651,6 +4684,10 @@ txn begin_block(n: Int, replace: Bool) [true][composeCmd >= 0] {
         when kind == 30 && composeAllowed(26) { cmd = 26; };
         when kind >= 11 && kind <= 22 && composeAllowed(kind + 49) {
             cmd = kind + 49;
+            compose_name(flowOperandAt(documents[0], n));
+        };
+        when kind == 31 && composeAllowed(72) {
+            cmd = 72;
             compose_name(flowOperandAt(documents[0], n));
         };
     };
@@ -6811,6 +6848,11 @@ txn sync_stage_map [true][count >= 0] {
     academyStars34 = starText(academyBest34);
     academyStars35 = starText(academyBest35);
     academyStars36 = starText(academyBest36);
+    academyStars37 = starText(academyBest37);
+    academyStars38 = starText(academyBest38);
+    academyStars39 = starText(academyBest39);
+    academyStars40 = starText(academyBest40);
+    academyStars41 = starText(academyBest41);
     academyMastered0 = academyMasteryEarned(academyBest0);
     academyMastered1 = academyMasteryEarned(academyBest1);
     academyMastered2 = academyMasteryEarned(academyBest2);
@@ -6848,6 +6890,11 @@ txn sync_stage_map [true][count >= 0] {
     academyMastered34 = academyMasteryEarned(academyBest34);
     academyMastered35 = academyMasteryEarned(academyBest35);
     academyMastered36 = academyMasteryEarned(academyBest36);
+    academyMastered37 = academyMasteryEarned(academyBest37);
+    academyMastered38 = academyMasteryEarned(academyBest38);
+    academyMastered39 = academyMasteryEarned(academyBest39);
+    academyMastered40 = academyMasteryEarned(academyBest40);
+    academyMastered41 = academyMasteryEarned(academyBest41);
     let mastered: Int = 0;
     when academyMastered0 { mastered += 1; };
     when academyMastered1 { mastered += 1; };
@@ -6886,9 +6933,24 @@ txn sync_stage_map [true][count >= 0] {
     when academyMastered34 { mastered += 1; };
     when academyMastered35 { mastered += 1; };
     when academyMastered36 { mastered += 1; };
+    when academyMastered37 { mastered += 1; };
+    when academyMastered38 { mastered += 1; };
+    when academyMastered39 { mastered += 1; };
+    when academyMastered40 { mastered += 1; };
+    when academyMastered41 { mastered += 1; };
     academyMapSummary = to_string(mastered) + " of " + to_string(assignmentCount())
         + " lessons mastered · all chapters open";
     term;
+};
+
+defn streamValuesText(values: List<Int>) -> String {
+    let text: String = "";
+    foreach i in 0..values::Length {
+        when i > 0 { text = text + " · "; };
+        text = text + to_string(values[i]);
+    };
+    when text::Length == 0 { term "—"; };
+    term text;
 };
 
 txn refresh_academy_result [true][count >= 0] {
@@ -6918,6 +6980,22 @@ txn refresh_academy_result [true][count >= 0] {
             academyCriterion2Met = grade.stars >= 3;
             academyFailure = grade.firstFailure;
         };
+    };
+    let streamJob: Bool = current.id == "io.double" || current.id == "guess.interactive";
+    academyStreamVisible = streamJob;
+    academyStreamInputs = "";
+    academyStreamOutputs = "";
+    academyStreamStop = "";
+    when streamJob {
+        let streamFixture = streamFixtureAt(current.id, current.version, 0);
+        let streamRun: StreamRun = runStream(
+            documents[0], streamFixture.inputs, streamFixture.r1, streamFixture.r2,
+            streamFixture.width, streamFixture.signedness,
+            assignmentLimits(current.id), streamFixture.stopValue
+        );
+        academyStreamInputs = streamValuesText(streamFixture.inputs);
+        academyStreamOutputs = streamValuesText(streamRun.outputs);
+        academyStreamStop = streamRun.stop;
     };
     term;
 };
@@ -6962,6 +7040,11 @@ txn sync_attempt_view [true][count >= 0] {
     when academyIndex == 34 { academyBest34 = stats.bestStars; };
     when academyIndex == 35 { academyBest35 = stats.bestStars; };
     when academyIndex == 36 { academyBest36 = stats.bestStars; };
+    when academyIndex == 37 { academyBest37 = stats.bestStars; };
+    when academyIndex == 38 { academyBest38 = stats.bestStars; };
+    when academyIndex == 39 { academyBest39 = stats.bestStars; };
+    when academyIndex == 40 { academyBest40 = stats.bestStars; };
+    when academyIndex == 41 { academyBest41 = stats.bestStars; };
     let rows: List<AcademyAttemptRow> = buildAcademyAttemptRows(
         current.id, current.version, stats.bestSlot
     );
@@ -6993,6 +7076,11 @@ txn sync_academy_stage [true][count >= 0] {
         "booth.pay" => "Blank booth track",
         "capacity.placement" => "Blank capacity track",
         "guess.classify" => "Blank classifier track",
+        "loop.countdown" => "Blank loop track",
+        "loop.sum" => "Blank sum loop track",
+        "loop.multiply" => "Blank multiply loop track",
+        "io.double" => "Blank stream track",
+        "guess.interactive" => "Blank interactive Guess track",
         _ => "Load starter",
     };
     academyEyebrow = "Academy / " + to_string(academyIndex + 1) + " / " + current.category;
@@ -7114,6 +7202,16 @@ txn sync_academy_progress [true][count >= 0] {
     academyBest35 = capacityStats.bestStars;
     let classifyStats: AttemptStats = attemptStats("guess.classify", version);
     academyBest36 = classifyStats.bestStars;
+    let countdownStats: AttemptStats = attemptStats("loop.countdown", version);
+    academyBest37 = countdownStats.bestStars;
+    let sumStats: AttemptStats = attemptStats("loop.sum", version);
+    academyBest38 = sumStats.bestStars;
+    let multiplyStats: AttemptStats = attemptStats("loop.multiply", version);
+    academyBest39 = multiplyStats.bestStars;
+    let doubleStats: AttemptStats = attemptStats("io.double", version);
+    academyBest40 = doubleStats.bestStars;
+    let interactiveStats: AttemptStats = attemptStats("guess.interactive", version);
+    academyBest41 = interactiveStats.bestStars;
     sync_stage_map();
     let preferred: String = local_get(academySelectedKey(), "");
     let chosen: Int = assignmentIndexBySelection(preferred);
@@ -7148,6 +7246,11 @@ txn load_assignment_starter [true][count >= 0] {
             "booth.pay" => "Blank booth track. Compare wallet with price, subtract only when affordable and preserve the price.",
             "capacity.placement" => "Blank capacity track. Compare arrivals with capacity, admit only when the whole group fits and preserve both inputs.",
             "guess.classify" => "Blank classifier track. Compare the guess with the secret and route low, exact and high to their verdicts.",
+            "loop.countdown" => "Blank loop track. Guard zero trips, then decrement with DJNZ until r0 reaches zero.",
+            "loop.sum" => "Blank loop track. Add the current count to r1, then decrement with DJNZ.",
+            "loop.multiply" => "Blank loop track. Add the multiplicand to r2, then decrement the multiplier with DJNZ.",
+            "io.double" => "Blank stream track. Double r0; the runner repeats the program for each input.",
+            "guess.interactive" => "Blank interactive Guess track. Classify each stream guess and halt when the verdict is 1.",
             _ => "Starter loaded.",
         };
         refresh_tutorial_guide();
@@ -9329,6 +9432,11 @@ hold true { reside; };
 <div class="academyMapCell"><button id="stage34" type="button" b-on:click="choose_assignment(34)" b-class="{ 'chosen': academyIndex == 34, 'mastered': academyMastered34 }"><span class="stageNo">35</span><span class="stageCopy"><b>Booth</b><small b-text="academyStars34"></small></span><span class="stageMastery" b-show="academyMastered34">✓</span></button><button id="challenge34" type="button" class="challengeBtn" b-on:click="start_challenge(34)">Challenge</button></div>
 <div class="academyMapCell"><button id="stage35" type="button" b-on:click="choose_assignment(35)" b-class="{ 'chosen': academyIndex == 35, 'mastered': academyMastered35 }"><span class="stageNo">36</span><span class="stageCopy"><b>Capacity</b><small b-text="academyStars35"></small></span><span class="stageMastery" b-show="academyMastered35">✓</span></button><button id="challenge35" type="button" class="challengeBtn" b-on:click="start_challenge(35)">Challenge</button></div>
 <div class="academyMapCell"><button id="stage36" type="button" b-on:click="choose_assignment(36)" b-class="{ 'chosen': academyIndex == 36, 'mastered': academyMastered36 }"><span class="stageNo">37</span><span class="stageCopy"><b>Classifier</b><small b-text="academyStars36"></small></span><span class="stageMastery" b-show="academyMastered36">✓</span></button><button id="challenge36" type="button" class="challengeBtn" b-on:click="start_challenge(36)">Challenge</button></div>
+<div class="academyMapCell"><button id="stage37" type="button" b-on:click="choose_assignment(37)" b-class="{ 'chosen': academyIndex == 37, 'mastered': academyMastered37 }"><span class="stageNo">38</span><span class="stageCopy"><b>Countdown</b><small b-text="academyStars37"></small></span><span class="stageMastery" b-show="academyMastered37">✓</span></button><button id="challenge37" type="button" class="challengeBtn" b-on:click="start_challenge(37)">Challenge</button></div>
+<div class="academyMapCell"><button id="stage38" type="button" b-on:click="choose_assignment(38)" b-class="{ 'chosen': academyIndex == 38, 'mastered': academyMastered38 }"><span class="stageNo">39</span><span class="stageCopy"><b>Sum queue</b><small b-text="academyStars38"></small></span><span class="stageMastery" b-show="academyMastered38">✓</span></button><button id="challenge38" type="button" class="challengeBtn" b-on:click="start_challenge(38)">Challenge</button></div>
+<div class="academyMapCell"><button id="stage39" type="button" b-on:click="choose_assignment(39)" b-class="{ 'chosen': academyIndex == 39, 'mastered': academyMastered39 }"><span class="stageNo">40</span><span class="stageCopy"><b>Multiply</b><small b-text="academyStars39"></small></span><span class="stageMastery" b-show="academyMastered39">✓</span></button><button id="challenge39" type="button" class="challengeBtn" b-on:click="start_challenge(39)">Challenge</button></div>
+<div class="academyMapCell"><button id="stage40" type="button" b-on:click="choose_assignment(40)" b-class="{ 'chosen': academyIndex == 40, 'mastered': academyMastered40 }"><span class="stageNo">41</span><span class="stageCopy"><b>Stream</b><small b-text="academyStars40"></small></span><span class="stageMastery" b-show="academyMastered40">✓</span></button><button id="challenge40" type="button" class="challengeBtn" b-on:click="start_challenge(40)">Challenge</button></div>
+<div class="academyMapCell"><button id="stage41" type="button" b-on:click="choose_assignment(41)" b-class="{ 'chosen': academyIndex == 41, 'mastered': academyMastered41 }"><span class="stageNo">42</span><span class="stageCopy"><b>Interactive</b><small b-text="academyStars41"></small></span><span class="stageMastery" b-show="academyMastered41">✓</span></button><button id="challenge41" type="button" class="challengeBtn" b-on:click="start_challenge(41)">Challenge</button></div>
 </nav>
 </details>
 <button id="returnBookmarkInline" type="button" b-show="mode == 0 && academyBookmarkReady" b-on:click="return_to_bookmark">Return to bookmark</button>
@@ -9804,6 +9912,11 @@ hold true { reside; };
 <div b-each:fixture="academy_fixture_rows" b-key="fixture.id"><button type="button" class="fixtureBtn" b-class="{ 'chosen': fixture.chosen }" b-on:click="select_academy_fixture(fixture.ordinal)"><b b-text="fixture.label"></b></button></div>
 </div>
 <small id="academyFixtureExpected" b-text="academyFixtureExpected"></small>
+</div>
+<div id="academyStreamPanel" class="streamPanel" b-show="academyStreamVisible">
+<div><small>Input stream</small><b id="academyStreamInputs" b-text="academyStreamInputs"></b></div>
+<div><small>Output log</small><b id="academyStreamOutputs" b-text="academyStreamOutputs"></b></div>
+<div><small>Stop</small><b id="academyStreamStop" b-text="academyStreamStop"></b></div>
 </div>
 <div class="jobResult" role="status">
 <div class="resultHead"><strong id="academyStars" b-text="academyStarsText"></strong><small id="academyBest" b-text="academyBestText"></small></div>
@@ -10381,6 +10494,10 @@ i{display:inline-block;width:7px;height:7px;margin:0 8px 1px 0;background:var(--
 .criteria li b::before{content:"○ "}
 .criteria li.met b::before{content:"✓ "}
 .fixtureStrip{display:grid;gap:5px}
+.streamPanel{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding:8px 10px;border:1px solid var(--line);background:var(--paper)}
+.streamPanel div{min-width:0;display:grid;gap:2px}
+.streamPanel small{font-size:10px;color:var(--muted)}
+.streamPanel b{font:600 12px/1.3 var(--mono);overflow-wrap:anywhere}
 .fixtureButtons{display:flex;flex-wrap:wrap;gap:5px}
 .fixtureButtons>div{display:flex}
 .fixtureBtn{min-height:0;padding:4px 7px;background:var(--sheet);border:1px solid var(--rule);color:var(--ink);text-align:left;font-size:11px}

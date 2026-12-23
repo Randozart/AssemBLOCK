@@ -589,3 +589,33 @@ test arithmetic_shift_emits_all_three_targets {
     expect profileNamed(result, "aarch64").source == "section .text\nglobal shipment\nshipment:\n    ldr x0, =252\n    ldr x1, =1\n    asr x0, x0, x1\n    ret";
     expect profileNamed(result, "riscv64").source == "section .text\nglobal shipment\nshipment:\n    li a0, 252\n    li a1, 1\n    sra a0, a0, a1\n    ret";
 };
+
+defn labelIns(id: String, name: String) -> Instruction {
+    term Instruction {
+        id: id, kind: 11, dst: 0, lhs: 0, rhs: 0, literal: 0,
+        overrideMask: 0, symbol: name, authored: "",
+    };
+};
+
+defn djnzIns(id: String, reg: Int, target: String) -> Instruction {
+    term Instruction {
+        id: id, kind: 31, dst: reg, lhs: reg, rhs: 0, literal: 0,
+        overrideMask: 0, symbol: target, authored: "",
+    };
+};
+
+test djnz_emits_portable_and_target_decrement_loops {
+    let instructions: List<Instruction> = [];
+    instructions <- labelIns("2", "loop");
+    instructions <- djnzIns("3", 0, "2");
+    let profiles: List<String> = [];
+    profiles <- "aarch64";
+    profiles <- "riscv64";
+    let result: EmitResult = emit(entryDocument(instructions), profiles);
+    expect result.diagnostics::Length == 0;
+    expect result.source == "section .text\nglobal shipment\nshipment:\nloop:\n    djnz r0, loop\n    ret";
+    expect profileNamed(result, "aarch64").source
+        == "section .text\nglobal shipment\nshipment:\nloop:\n    subs x0, x0, #1\n    b.ne loop\n    ret";
+    expect profileNamed(result, "riscv64").source
+        == "section .text\nglobal shipment\nshipment:\nloop:\n    addi a0, a0, -1\n    bnez a0, loop\n    ret";
+};

@@ -67,6 +67,8 @@ Use small nonnegative inputs with exact results at first. Show only the register
 
 **Implemented slice · PATH-003.** A new *Opening · Independent programs* chapter appends indices 34–36. `booth.pay` gives a blank ticket-booth track and asks for a conditional subtraction that leaves a short wallet unchanged and preserves the price; `capacity.placement` is a blank placement challenge that admits a whole group only when arrivals fit capacity, preserves both inputs and routes both outcomes to one shared exit; `guess.classify` reuses the six seeded Guess fixtures and asks for the low/exact/high classifier while preserving the secret. Browser grading applies the same structural checks and reports job-specific failure text for fixed verdicts, mutated prices and fall-through corruption. The legacy Guess job and all prior attempt keys remain unchanged.
 
+**Implemented slice · PATH-004.** A new *Opening · Loops and input* chapter appends indices 37–41. `djnz` introduces a decrement-and-branch backward edge with explicit zero-trip guards; `loop.countdown`, `loop.sum` and `loop.multiply` teach progress, an empty queue and repeated addition. `io.double` introduces a bounded input stream and output log, and `guess.interactive` reuses the classifier form with the stream stopping on an exact verdict while preserving the secret. `runStream` distinguishes terminal halt, exhausted input, budget exhaustion with state intact and faults, and replays deterministically from Reset. No target-specific I/O opcode is claimed.
+
 ### Control flow, one decision at a time
 
 1. **Next.** Predict which of two writes survives. Step moves a marker called the program counter (PC). Ordinary execution continues in order.

@@ -275,7 +275,7 @@ defn validateDocument(document: Document) -> List<Diagnostic> {
     foreach body in document.bodies {
         let hasControl: Bool = false;
         foreach instruction in body.instructions {
-            when instruction.kind >= 11 && instruction.kind <= 22 { hasControl = true; };
+            when (instruction.kind >= 11 && instruction.kind <= 22) || instruction.kind == 31 { hasControl = true; };
             when instruction.kind == 10 {
                 when findDefinitionIndex(document.definitions, instruction.symbol) < 0 {
                     errors <- editsError("dangling-call", "Instruction references a missing definition.", instruction.id);

@@ -460,3 +460,16 @@ test arithmetic_shift_catalogue_target_and_width_rules {
     expect encoded.ok && encoded.bits == 0 - 2;
     expect executeEncodedRegs(sarRegOp, 0 - 4, 1, 0) == 0 - 2;
 };
+
+test djnz_catalogue_and_high_coded_encoding {
+    let spec: OpSpec = lookup("djnz", 0);
+    expect spec.known && spec.available && spec.kind == 31 && spec.arity == 2;
+    expect spec.readsLhs && spec.writesDst && spec.readsRhs == false;
+    expect lookupByKind(31, 0).key == "djnz";
+    let op: Int = 31 * 50000000 + 2 * 10000 + 2 * 100;
+    expect isHighCodedOp(op);
+    expect encodedDestination(op) == 2;
+    let decoded = decodeSlot(LegacySlot { encoded: op, authored: "" }, "9", "");
+    expect decoded.kind == 31 && decoded.dst == 2 && decoded.lhs == 2;
+    expect encodeInstruction(decoded) == op;
+};

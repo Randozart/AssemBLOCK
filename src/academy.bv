@@ -24,7 +24,9 @@ import {
     memorySnapshotForHistory,
     prepare,
     run,
-    starterLimits
+    runStream,
+    starterLimits,
+    StreamRun
 } from "./execution.bv";
 import { FieldLayout, Layout } from "./layout.bv";
 import {
@@ -57,7 +59,7 @@ import { AccessProfile, accessProfile } from "./profiles.bv";
 
 const ACADEMY_VERSION: Int = 1;
 const ACADEMY_FIXTURE_VERSION: Int = 1;
-const ACADEMY_ASSIGNMENT_COUNT: Int = 37;
+const ACADEMY_ASSIGNMENT_COUNT: Int = 42;
 const OPENING_DOUBLE_VERSION: Int = 2;
 const OPENING_CALCULATOR_VERSION: Int = 2;
 const UNLOCK_STARS: Int = 2;
@@ -132,6 +134,19 @@ struct AcademyFixture {
     checkFlags: Bool;
     expectedCarry: Bool;
     expectedOverflow: Bool;
+};
+
+struct AcademyStreamFixture {
+    name: String;
+    r1: Int;
+    r2: Int;
+    width: Int;
+    signedness: Int;
+    inputs: List<Int>;
+    expectedOutputs: List<Int>;
+    terminal: String;
+    stopValue: Int;
+    compactSteps: Int;
 };
 
 struct AcademyCriterion {
@@ -656,6 +671,66 @@ defn assignmentAt(index: Int) -> AcademyAssignment {
             compactSteps: 8,
         };
     };
+    when index == 37 {
+        term AcademyAssignment {
+            id: "loop.countdown", version: ACADEMY_VERSION,
+            title: "Loop: count down to zero", category: "Opening · Loops and input",
+            prompt: "r0 is a non-negative count and r2 is the constant 1. Decrement r0 once per trip with DJNZ until it reaches zero, and keep r1 and r2 unchanged. Try the zero-trip boundary.",
+            hint: "Guard the loop with JLT r0, r2, done. Then DJNZ r0, loop decrements r0 and jumps back while the result is not zero.",
+            criterion0: "r0 reaches zero from every starting count",
+            criterion1: "r1 and r2 keep their incoming values",
+            criterion2: "Finish within 12 executed steps",
+            compactSteps: 12,
+        };
+    };
+    when index == 38 {
+        term AcademyAssignment {
+            id: "loop.sum", version: ACADEMY_VERSION,
+            title: "Loop: sum a queue", category: "Opening · Loops and input",
+            prompt: "r0 is the number of riders in the queue, r1 starts at 0 and r2 is the constant 1. Add r0 to r1, then decrement r0 with DJNZ until the queue is empty. Keep r2 unchanged.",
+            hint: "Guard zero trips with JLT r0, r2, done. In the loop, ADD r1, r1, r0 and then DJNZ r0, loop.",
+            criterion0: "r1 holds the sum 1 + 2 + ... + r0",
+            criterion1: "r0 reaches zero and r2 stays 1",
+            criterion2: "Finish within 18 executed steps",
+            compactSteps: 18,
+        };
+    };
+    when index == 39 {
+        term AcademyAssignment {
+            id: "loop.multiply", version: ACADEMY_VERSION,
+            title: "Loop: multiply by repeated addition", category: "Opening · Loops and input",
+            prompt: "r0 is the multiplicand, r1 is the multiplier and r2 starts at 0. Add r0 to r2 once per multiplier trip and decrement r1 with DJNZ. Keep r0 unchanged and handle a zero multiplier.",
+            hint: "Guard zero trips with JZ r1, r2, done while r2 is still zero. Then ADD r2, r2, r0 and DJNZ r1, loop.",
+            criterion0: "r2 holds r0 times r1",
+            criterion1: "r0 keeps the multiplicand and r1 ends at zero",
+            criterion2: "Finish within 24 executed steps",
+            compactSteps: 24,
+        };
+    };
+    when index == 40 {
+        term AcademyAssignment {
+            id: "io.double", version: ACADEMY_VERSION,
+            title: "Input and output: double each stream value", category: "Opening · Loops and input",
+            prompt: "The harness feeds one value at a time into r0 and records r0 as each output. Double every input, keep r1 unchanged, and let the bounded stream end with a waiting-for-input stop.",
+            hint: "A single ADD r0, r0, r0 doubles the current input. The stream runner repeats the program for each supplied input.",
+            criterion0: "Every output is twice its matching input",
+            criterion1: "r1 keeps its incoming value",
+            criterion2: "Each input finishes within 4 executed steps",
+            compactSteps: 4,
+        };
+    };
+    when index == 41 {
+        term AcademyAssignment {
+            id: "guess.interactive", version: ACADEMY_VERSION,
+            title: "Interactive Guess: higher or lower", category: "Opening · Loops and input",
+            prompt: "The harness feeds guesses into r0 one at a time and records the verdict. Return 0 for too low, 1 for exact or 2 for too high, keep the secret in r1, and halt when the verdict is 1. If the stream ends first, report waiting for input.",
+            hint: "Reuse the classifier: JLT to low, JGT to high, write 1 for exact. The stream stops on output 1 and distinguishes exhausted input from a fault or budget stop.",
+            criterion0: "Low → 0, exact → 1, high → 2 for every input in the stream",
+            criterion1: "r1 keeps the secret and the exact verdict halts the stream",
+            criterion2: "Classify each guess within 8 executed steps",
+            compactSteps: 8,
+        };
+    };
     term emptyAssignment();
 };
 
@@ -696,6 +771,11 @@ defn assignmentById(id: String) -> AcademyAssignment {
         "booth.pay" => assignmentAt(34),
         "capacity.placement" => assignmentAt(35),
         "guess.classify" => assignmentAt(36),
+        "loop.countdown" => assignmentAt(37),
+        "loop.sum" => assignmentAt(38),
+        "loop.multiply" => assignmentAt(39),
+        "io.double" => assignmentAt(40),
+        "guess.interactive" => assignmentAt(41),
         _ => emptyAssignment(),
     };
 };
@@ -737,6 +817,11 @@ defn assignmentIndexById(id: String) -> Int {
         "booth.pay" => 34,
         "capacity.placement" => 35,
         "guess.classify" => 36,
+        "loop.countdown" => 37,
+        "loop.sum" => 38,
+        "loop.multiply" => 39,
+        "io.double" => 40,
+        "guess.interactive" => 41,
         _ => 0 - 1,
     };
 };
@@ -888,6 +973,11 @@ defn academyChapterCatalogue() -> List<AcademyChapter> {
         currentJobKey("booth.pay"), currentJobKey("capacity.placement"),
         currentJobKey("guess.classify")
     ];
+    let openingLoopJobs: List<AcademyJobKey> = [
+        currentJobKey("loop.countdown"), currentJobKey("loop.sum"),
+        currentJobKey("loop.multiply"), currentJobKey("io.double"),
+        currentJobKey("guess.interactive")
+    ];
     let chapters: List<AcademyChapter> = [];
     chapters <- makeChapter("register-basics", "Register basics", none, registerJobs);
     chapters <- makeChapter("arithmetic", "Arithmetic and width", ["register-basics"], arithmeticJobs);
@@ -925,6 +1015,10 @@ defn academyChapterCatalogue() -> List<AcademyChapter> {
         "opening-independent", "Opening · Independent programs", ["opening-compare"],
         openingIndependentJobs
     );
+    chapters <- makeChapter(
+        "opening-loop", "Opening · Loops and input", ["opening-independent"],
+        openingLoopJobs
+    );
     term chapters;
 };
 
@@ -961,7 +1055,11 @@ defn academySkillCatalogue() -> List<AcademySkill> {
         AcademySkill { id: "preservation", title: "Keep an input unchanged while producing a result" },
         AcademySkill { id: "classification", title: "Classify an input into named outcomes" },
         AcademySkill { id: "capacity", title: "Admit a group only when it fits" },
-        AcademySkill { id: "placement", title: "Demonstrate control-flow fluency on a placement challenge" }
+        AcademySkill { id: "placement", title: "Demonstrate control-flow fluency on a placement challenge" },
+        AcademySkill { id: "loops", title: "Repeat a block along a backward edge" },
+        AcademySkill { id: "progress", title: "Make each loop trip move toward termination" },
+        AcademySkill { id: "streams", title: "Consume a bounded input stream and record outputs" },
+        AcademySkill { id: "interactive", title: "Stop an interactive classifier on an exact verdict" }
     ];
 };
 
@@ -994,7 +1092,10 @@ defn academyCapabilityCatalogue() -> List<AcademyCapability> {
         AcademyCapability { id: "rejoin", title: "Route both branch paths to one exit" },
         AcademyCapability { id: "booth", title: "Charge or refuse a ticket booth guest" },
         AcademyCapability { id: "capacity", title: "Admit a group only when it fits" },
-        AcademyCapability { id: "classifier", title: "Classify a guess into low, exact or high" }
+        AcademyCapability { id: "classifier", title: "Classify a guess into low, exact or high" },
+        AcademyCapability { id: "djnz", title: "Decrement and branch while non-zero" },
+        AcademyCapability { id: "stream", title: "Run a bounded input stream and output log" },
+        AcademyCapability { id: "interactive", title: "Halt an interactive guess on exact" }
     ];
 };
 
@@ -1126,6 +1227,27 @@ defn academyJobCatalogue() -> List<AcademyJobDefinition> {
         "guess.classify", "opening-independent",
         ["independent", "classification", "branching"],
         ["classifier", "compare", "branch", "jmp", "label"]
+    );
+    jobs <- makeJobDefinition(
+        "loop.countdown", "opening-loop", ["loops", "progress", "branching"],
+        ["djnz", "branch", "label"]
+    );
+    jobs <- makeJobDefinition(
+        "loop.sum", "opening-loop", ["loops", "progress", "addition"],
+        ["djnz", "add", "branch", "label"]
+    );
+    jobs <- makeJobDefinition(
+        "loop.multiply", "opening-loop", ["loops", "progress", "addition"],
+        ["djnz", "add", "compare", "branch", "label"]
+    );
+    jobs <- makeJobDefinition(
+        "io.double", "opening-loop", ["streams", "addition"],
+        ["stream", "add"]
+    );
+    jobs <- makeJobDefinition(
+        "guess.interactive", "opening-loop",
+        ["interactive", "classification", "streams", "branching"],
+        ["interactive", "stream", "classifier", "compare", "branch", "jmp", "label"]
     );
     term jobs;
 };
@@ -1679,7 +1801,10 @@ defn guessFixtures() -> List<AcademyFixture> {
 
 defn assignmentLimits(assignmentId: String) -> Limits {
     let base: Limits = starterLimits();
-    when assignmentId == "guess" || assignmentId == "guess.classify" {
+    when assignmentId == "guess" || assignmentId == "guess.classify"
+        || assignmentId == "loop.countdown" || assignmentId == "loop.sum"
+        || assignmentId == "loop.multiply" || assignmentId == "io.double"
+        || assignmentId == "guess.interactive" {
         term Limits { runBudget: 4096, maxCallDepth: base.maxCallDepth };
     };
     term base;
@@ -1813,21 +1938,26 @@ defn academyR1IsGoal(id: String) -> Bool {
         || id == "start-mov-copy-change" || id == "start-r2-backup"
         || id == "start-swap" || id == "path.detour"
         || id == "booth.pay" || id == "capacity.placement"
-        || id == "guess.classify";
+        || id == "guess.classify" || id == "loop.countdown"
+        || id == "loop.sum" || id == "io.double"
+        || id == "guess.interactive";
 };
 
 defn academyR2IsGoal(id: String) -> Bool {
     term id == "start-r2-backup" || id == "workshop.leftovers"
         || id == "path.address" || id == "path.compare"
         || id == "path.choose" || id == "path.rejoin"
-        || id == "capacity.placement";
+        || id == "capacity.placement" || id == "loop.countdown"
+        || id == "loop.sum" || id == "loop.multiply";
 };
 
 defn academyUsesR2(id: String) -> Bool {
     term id == "start-r2-backup" || id == "start-swap"
         || id == "workshop.leftovers" || id == "path.address"
         || id == "path.compare" || id == "path.choose" || id == "path.rejoin"
-        || id == "capacity.placement";
+        || id == "capacity.placement" || id == "loop.countdown"
+        || id == "loop.sum" || id == "loop.multiply"
+        || id == "guess.interactive";
 };
 
 // Starter programs are encoded instructions. The broken counter writes 1 into
@@ -1986,6 +2116,107 @@ defn guessClassifyFixtures() -> List<AcademyFixture> {
     term guessFixtures();
 };
 
+defn makeStreamFixture(
+    name: String,
+    r1: Int,
+    r2: Int,
+    inputs: List<Int>,
+    expectedOutputs: List<Int>,
+    terminal: String,
+    stopValue: Int,
+    compactSteps: Int
+) -> AcademyStreamFixture {
+    term AcademyStreamFixture {
+        name: name, r1: r1, r2: r2, width: 32, signedness: 1,
+        inputs: inputs, expectedOutputs: expectedOutputs,
+        terminal: terminal, stopValue: stopValue, compactSteps: compactSteps,
+    };
+};
+
+defn loopCountdownFixtures() -> List<AcademyFixture> {
+    term [
+        makeScratchFixture("zero trips", 0, 0, 1, 32, 1, 0, 0, 1),
+        makeScratchFixture("one trip", 1, 0, 1, 32, 1, 0, 0, 1),
+        makeScratchFixture("three trips", 3, 0, 1, 32, 1, 0, 0, 1),
+        makeScratchFixture("five trips", 5, 0, 1, 32, 1, 0, 0, 1)
+    ];
+};
+
+defn loopSumFixtures() -> List<AcademyFixture> {
+    term [
+        makeScratchFixture("empty queue", 0, 0, 1, 32, 1, 0, 0, 1),
+        makeScratchFixture("one rider", 1, 0, 1, 32, 1, 0, 1, 1),
+        makeScratchFixture("three riders", 3, 0, 1, 32, 1, 0, 6, 1),
+        makeScratchFixture("five riders", 5, 0, 1, 32, 1, 0, 15, 1)
+    ];
+};
+
+defn loopMultiplyFixtures() -> List<AcademyFixture> {
+    term [
+        makeScratchFixture("zero multiplicand", 0, 5, 0, 32, 1, 0, 0, 0),
+        makeScratchFixture("zero multiplier", 7, 0, 0, 32, 1, 7, 0, 0),
+        makeScratchFixture("one trip", 7, 1, 0, 32, 1, 7, 0, 7),
+        makeScratchFixture("three trips", 7, 3, 0, 32, 1, 7, 0, 21),
+        makeScratchFixture("four trips", 12, 4, 0, 32, 1, 12, 0, 48)
+    ];
+};
+
+defn ioDoubleStreamFixtures() -> List<AcademyStreamFixture> {
+    let first: List<Int> = [0, 1, 3, 7];
+    let firstOut: List<Int> = [0, 2, 6, 14];
+    let second: List<Int> = [0 - 4, 5, 0];
+    let secondOut: List<Int> = [0 - 8, 10, 0];
+    term [
+        makeStreamFixture("bounded positives", 5, 0, first, firstOut, "input", 0 - 1, 4),
+        makeStreamFixture("signed values", 9, 0, second, secondOut, "input", 0 - 1, 4)
+    ];
+};
+
+defn guessInteractiveStreamFixtures() -> List<AcademyStreamFixture> {
+    let immediate: List<Int> = [7];
+    let immediateOut: List<Int> = [1];
+    let misses: List<Int> = [9, 42, 21];
+    let missesOut: List<Int> = [0, 2, 1];
+    let lows: List<Int> = [4, 10];
+    let lowsOut: List<Int> = [0, 0];
+    let highs: List<Int> = [30, 20];
+    let highsOut: List<Int> = [2, 2];
+    let boundary: List<Int> = [0, 1, 2];
+    let boundaryOut: List<Int> = [0, 1];
+    term [
+        makeStreamFixture("immediate win", 7, 0, immediate, immediateOut, "halted", 1, 8),
+        makeStreamFixture("misses then win", 21, 0, misses, missesOut, "halted", 1, 8),
+        makeStreamFixture("exhausted below", 13, 0, lows, lowsOut, "input", 1, 8),
+        makeStreamFixture("exhausted above", 13, 0, highs, highsOut, "input", 1, 8),
+        makeStreamFixture("secret at boundary", 1, 0, boundary, boundaryOut, "halted", 1, 8)
+    ];
+};
+
+defn streamFixturesFor(assignmentId: String, version: Int) -> List<AcademyStreamFixture> {
+    let empty: List<AcademyStreamFixture> = [];
+    when version != ACADEMY_VERSION { term empty; };
+    when assignmentId == "io.double" { term ioDoubleStreamFixtures(); };
+    when assignmentId == "guess.interactive" { term guessInteractiveStreamFixtures(); };
+    term empty;
+};
+
+defn streamFixtureCountAt(assignmentId: String, version: Int) -> Int {
+    let items: List<AcademyStreamFixture> = streamFixturesFor(assignmentId, version);
+    term items::Length;
+};
+
+defn streamFixtureAt(assignmentId: String, version: Int, index: Int) -> AcademyStreamFixture {
+    let items: List<AcademyStreamFixture> = streamFixturesFor(assignmentId, version);
+    when index < 0 || index >= items::Length {
+        term AcademyStreamFixture {
+            name: "", r1: 0, r2: 0, width: 32, signedness: 1,
+            inputs: [], expectedOutputs: [], terminal: "", stopValue: 0,
+            compactSteps: 0,
+        };
+    };
+    term items[index];
+};
+
 defn fixturesFor(assignmentId: String, version: Int) -> List<AcademyFixture> {
     let empty: List<AcademyFixture> = [];
     when assignmentId == "double" && version == OPENING_DOUBLE_VERSION {
@@ -2024,6 +2255,9 @@ defn fixturesFor(assignmentId: String, version: Int) -> List<AcademyFixture> {
         "booth.pay" => boothPayFixtures(),
         "capacity.placement" => capacityPlacementFixtures(),
         "guess.classify" => guessClassifyFixtures(),
+        "loop.countdown" => loopCountdownFixtures(),
+        "loop.sum" => loopSumFixtures(),
+        "loop.multiply" => loopMultiplyFixtures(),
         _ => empty,
     };
 };
@@ -2194,6 +2428,22 @@ defn explainMismatch(job: String, f: AcademyFixture, outcome: RunResult) -> Stri
             + ", the verdict should be " + goal + ". Your program produced " + got
             + ". A fixed verdict fails when the input changes; preserve the secret.";
     };
+    when job == "loop.countdown" {
+        term "Starting with count " + to_string(f.r0) + ", r0 should reach 0 while r1="
+            + to_string(f.expectedR1) + " and r2=" + to_string(f.expectedR2)
+            + " stay fixed. Your program produced " + actual
+            + ". Guard zero trips, then decrement once per backward trip.";
+    };
+    when job == "loop.sum" {
+        term "With " + to_string(f.r0) + " riders, the queue sum in r1 should be "
+            + to_string(f.expectedR1) + ". Your program produced " + actual
+            + ". Add the current count before each DJNZ trip and guard the empty queue.";
+    };
+    when job == "loop.multiply" {
+        term "Multiplying " + to_string(f.r0) + " by " + to_string(f.r1)
+            + " should put " + to_string(f.expectedR2) + " in r2. Your program produced "
+            + actual + ". Add r0 before each DJNZ trip and handle a zero multiplier.";
+    };
     term "Starting with " + inputs + ", the goal was " + expectedEffectTextFor(job, f)
         + ". Your program produced " + actual + ".";
 };
@@ -2293,7 +2543,120 @@ defn pathStructureFailure(id: String, program: Document) -> String {
     when id == "guess.classify" && entryConditionalBranchCount(program) == 0 {
         term "This lesson needs conditional branches. Compare the guess with the secret and route low, exact and high to their verdicts.";
     };
+    when id == "loop.countdown"
+        && (entryInstructionKindCount(program, 31) == 0
+            || entryInstructionKindCount(program, 11) == 0) {
+        term "This lesson needs a LABEL and a backward DJNZ. Guard zero trips, then decrement once per trip.";
+    };
+    when id == "loop.sum"
+        && (entryInstructionKindCount(program, 31) == 0
+            || entryInstructionKindCount(program, 2) == 0
+            || entryInstructionKindCount(program, 11) == 0) {
+        term "This lesson needs a LABEL, ADD and DJNZ. Add the current count to the running sum before decrementing.";
+    };
+    when id == "loop.multiply"
+        && (entryInstructionKindCount(program, 31) == 0
+            || entryInstructionKindCount(program, 2) == 0
+            || entryInstructionKindCount(program, 11) == 0) {
+        term "This lesson needs a LABEL, ADD and DJNZ. Add the multiplicand to r2 before each decrement.";
+    };
+    when id == "io.double"
+        && entryInstructionKindCount(program, 2) == 0
+        && entryInstructionKindCount(program, 24) == 0 {
+        term "This lesson needs an arithmetic block that doubles r0. The stream runner repeats it for each input.";
+    };
+    when id == "guess.interactive" && entryConditionalBranchCount(program) < 2 {
+        term "This interactive classifier needs conditional branches for low, exact and high. The stream runner repeats the classifier for each guess and stops on output 1.";
+    };
     term "";
+};
+
+defn sameWidthList(actual: List<Int>, expected: List<Int>, width: Int) -> Bool {
+    when actual::Length != expected::Length { term false; };
+    foreach i in 0..actual::Length {
+        when !sameWidthValue(actual[i], expected[i], width) { term false; };
+    };
+    term true;
+};
+
+defn evaluateStreamAttempt(
+    assignmentId: String,
+    assignmentVersion: Int,
+    program: Document
+) -> AcademyResult {
+    let challenge: AcademyAssignment = assignmentByKey(assignmentId, assignmentVersion);
+    let fixtures: List<AcademyStreamFixture> = streamFixturesFor(assignmentId, assignmentVersion);
+    let total: Int = fixtures::Length;
+    when total == 0 {
+        term failedResult(
+            assignmentId, assignmentVersion, "No canonical stream fixtures are defined.",
+            challenge.criterion0, challenge.criterion1, challenge.criterion2
+        );
+    };
+    let correct: Bool = true;
+    let preserveOk: Bool = true;
+    let compactOk: Bool = true;
+    let passed: Int = 0;
+    let longest: Int = 0;
+    let firstFailure: String = "";
+    let failureName: String = "";
+    let failureExpected: String = "";
+    let failureActual: String = "";
+    foreach f in fixtures {
+        let outcome: StreamRun = runStream(
+            program, f.inputs, f.r1, f.r2, f.width, f.signedness,
+            assignmentLimits(assignmentId), f.stopValue
+        );
+        let outputsOk: Bool = sameWidthList(outcome.outputs, f.expectedOutputs, f.width);
+        let terminalOk: Bool = outcome.stop == f.terminal;
+        let preserved: Bool = sameWidthValue(outcome.session.r1, f.r1, f.width);
+        when outcome.longestSteps > longest { longest = outcome.longestSteps; };
+        when outcome.longestSteps > f.compactSteps { compactOk = false; };
+        when !preserved { preserveOk = false; };
+        when outputsOk && terminalOk { passed += 1; };
+        when (!outputsOk || !terminalOk) && firstFailure::Length == 0 {
+            firstFailure = f.name + ": expected stop " + f.terminal + " with "
+                + to_string(f.expectedOutputs::Length) + " output(s), observed stop "
+                + outcome.stop + " with " + to_string(outcome.outputs::Length) + " output(s).";
+            failureName = f.name;
+            failureExpected = "stop " + f.terminal + " · " + to_string(f.expectedOutputs::Length) + " output(s)";
+            failureActual = "stop " + outcome.stop + " · " + to_string(outcome.outputs::Length) + " output(s)";
+        };
+    };
+    when passed < total { correct = false; };
+    let stars: Int = 0;
+    when correct {
+        stars = 1;
+        when preserveOk { stars += 1; };
+        when compactOk { stars += 1; };
+    };
+    let criteria: List<AcademyCriterion> = [];
+    criteria <- emptyCriterion(
+        "deliver", challenge.criterion0, correct,
+        match correct { true => "All " + to_string(total) + " stream cases passed.", false => firstFailure }
+    );
+    criteria <- emptyCriterion(
+        "preserve", challenge.criterion1, correct && preserveOk,
+        match correct && preserveOk { true => "r1 stayed fixed in every stream case.", false => "Available when the stream passes." }
+    );
+    criteria <- emptyCriterion(
+        "compact", challenge.criterion2, correct && compactOk,
+        match correct && compactOk { true => "Longest case: " + to_string(longest) + " instruction(s).", false => "Available when the stream passes." }
+    );
+    term AcademyResult {
+        assignmentId: assignmentId,
+        assignmentVersion: assignmentVersion,
+        valid: true,
+        stars: stars,
+        criteria: criteria,
+        firstFailure: firstFailure,
+        fixtureName: failureName,
+        expected: failureExpected,
+        actual: failureActual,
+        fixturePassed: passed,
+        fixtureTotal: total,
+        longestSteps: longest,
+    };
 };
 
 defn evaluateAttempt(
@@ -2327,6 +2690,9 @@ defn evaluateAttempt(
             challenge.criterion1,
             challenge.criterion2
         );
+    };
+    when assignmentId == "io.double" || assignmentId == "guess.interactive" {
+        term evaluateStreamAttempt(assignmentId, assignmentVersion, program);
     };
     let fixtures: List<AcademyFixture> = fixturesFor(assignmentId, assignmentVersion);
     let total: Int = fixtures::Length;

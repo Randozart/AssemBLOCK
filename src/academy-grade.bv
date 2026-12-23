@@ -8,14 +8,17 @@ import { Diagnostic, Document, makeDiagnostic } from "./program.bv";
 import {
     Fixture,
     RunResult,
+    StreamRun,
     prepare,
-    run
+    run,
+    runStream
 } from "./execution.bv";
 import { canonicalBits } from "./instructions.bv";
 import {
     AcademyAssignment,
     AcademyFixture,
     AcademyJobKey,
+    AcademyStreamFixture,
     academyFixtureVersion,
     academyR1IsGoal,
     academyR2IsGoal,
@@ -24,7 +27,9 @@ import {
     displayValue,
     fixtureAt,
     fixtureCountAt,
-    pathStructureFailure
+    pathStructureFailure,
+    streamFixtureAt,
+    streamFixtureCountAt
 } from "./academy.bv";
 
 struct AcademyCaseObservation {
@@ -307,6 +312,117 @@ defn academyObserveCase(
     };
 };
 
+defn academyStreamOutputsMatch(
+    actual: List<Int>,
+    expected: List<Int>,
+    width: Int
+) -> Bool {
+    when actual::Length != expected::Length { term false; };
+    foreach i in 0..actual::Length {
+        when !gradeSameWidthValue(actual[i], expected[i], width) { term false; };
+    };
+    term true;
+};
+
+defn academyGradeStreamAttempt(
+    key: AcademyJobKey,
+    fixtureVersion: Int,
+    document: Document
+) -> AcademyGrade {
+    let total: Int = streamFixtureCountAt(key.id, key.version);
+    when total == 0 {
+        term academyUnsupportedGrade(
+            key, fixtureVersion, document.revision,
+            "This interactive assignment has no stream fixture."
+        );
+    };
+    let firstFailure: String = "";
+    let firstFailureCase: String = "";
+    let firstFailureCode: String = "";
+    let passed: Int = 0;
+    let allPreserved: Bool = true;
+    let allBudget: Bool = true;
+    foreach i in 0..total {
+        let fixture: AcademyStreamFixture = streamFixtureAt(key.id, key.version, i);
+        let outcome: StreamRun = runStream(
+            document, fixture.inputs, fixture.r1, fixture.r2,
+            fixture.width, fixture.signedness,
+            assignmentLimits(key.id), fixture.stopValue
+        );
+        let outputsOk: Bool = academyStreamOutputsMatch(
+            outcome.outputs, fixture.expectedOutputs, fixture.width
+        );
+        let terminalOk: Bool = outcome.stop == fixture.terminal;
+        let preserved: Bool = gradeSameWidthValue(
+            outcome.session.r1, fixture.r1, fixture.width
+        );
+        let withinBudget: Bool = outcome.longestSteps <= fixture.compactSteps;
+        let failed: String = "";
+        when outcome.stop == "fault" { failed = "execution-fault"; };
+        when outcome.stop == "budget" { failed = "budget-exhausted"; };
+        when failed::Length == 0 && outcome.stop == "input" && fixture.terminal == "halted" {
+            failed = "input-exhausted";
+        };
+        when failed::Length == 0 && outcome.stop == "halted" && fixture.terminal == "input" {
+            failed = "terminal-mismatch";
+        };
+        when failed::Length == 0 && !outputsOk { failed = "output-mismatch"; };
+        when failed::Length == 0 && !preserved { failed = "preserved-r1"; };
+        when failed::Length == 0 && !terminalOk { failed = "terminal-mismatch"; };
+        when failed::Length == 0 { passed += 1; };
+        when !preserved { allPreserved = false; };
+        when !withinBudget { allBudget = false; };
+        when firstFailureCode::Length == 0 && failed::Length > 0 {
+            firstFailureCode = failed;
+            firstFailureCase = fixture.name;
+            when failed == "budget-exhausted" {
+                firstFailure = fixture.name + ": the stream hit the execution budget after "
+                    + to_string(outcome.outputs::Length) + " output(s); those outputs remain intact.";
+            };
+            when failed == "execution-fault" {
+                firstFailure = fixture.name + ": the program faulted: "
+                    + outcome.error + ".";
+            };
+            when failed == "input-exhausted" {
+                firstFailure = fixture.name + ": the input stream ended before the program reached its terminal output.";
+            };
+            when failed == "output-mismatch" {
+                firstFailure = fixture.name + ": the output log did not match the expected stream.";
+            };
+            when failed == "preserved-r1" {
+                firstFailure = fixture.name + ": r1 changed from " + to_string(fixture.r1)
+                    + " to " + to_string(outcome.session.r1) + ".";
+            };
+            when failed == "terminal-mismatch" {
+                firstFailure = fixture.name + ": expected stop " + fixture.terminal
+                    + ", observed " + outcome.stop + ".";
+            };
+        };
+    };
+    let correct: Bool = passed == total;
+    let stars: Int = 0;
+    when correct {
+        stars = 1;
+        when allPreserved { stars += 1; };
+        when allBudget { stars += 1; };
+    };
+    term AcademyGrade {
+        assignmentId: key.id,
+        assignmentVersion: key.version,
+        programRevision: document.revision,
+        fixtureVersion: fixtureVersion,
+        supported: true,
+        valid: true,
+        stars: stars,
+        cases: [],
+        firstFailure: firstFailure,
+        firstFailureCase: firstFailureCase,
+        firstFailureCode: firstFailureCode,
+        fixturePassed: passed,
+        fixtureTotal: total,
+    };
+};
+
 defn academyGradeAttempt(
     key: AcademyJobKey,
     fixtureVersion: Int,
@@ -315,6 +431,15 @@ defn academyGradeAttempt(
     let lookup = academyLookupJob(key.id, key.version);
     when lookup.diagnostic.code != "" {
         term academyUnsupportedGrade(key, fixtureVersion, document.revision, lookup.diagnostic.message);
+    };
+    when key.id == "io.double" || key.id == "guess.interactive" {
+        when fixtureVersion != academyFixtureVersion() {
+            term academyUnsupportedGrade(
+                key, fixtureVersion, document.revision,
+                "This fixture version is not supported by the current teaching model."
+            );
+        };
+        term academyGradeStreamAttempt(key, fixtureVersion, document);
     };
     when fixtureVersion != academyFixtureVersion() {
         term academyUnsupportedGrade(

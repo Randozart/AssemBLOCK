@@ -83,7 +83,7 @@ Allowed states are queued, active, review, blocked and done. Transition from que
 | PATH-001 | II | CHIP-001 FLOW-001 | done | [Next, labels and detours](packages/academy-machine.md#path-001) |
 | PATH-002 | II | PATH-001 DBG-001 | done | [Compare, branch and rejoin](packages/academy-machine.md#path-002) |
 | PATH-003 | II | PATH-002 ACA-002 | done | [First independent programs](packages/academy-machine.md#path-003) |
-| PATH-004 | II | PATH-003 INPUT-001 | queued | [Loops and interactive guessing](packages/academy-machine.md#path-004) |
+| PATH-004 | II | PATH-003 INPUT-001 | done | [Loops and interactive guessing](packages/academy-machine.md#path-004) |
 | ISAED-001 | II | PATH-004 SYS-002 | queued | [From blocks to instruction bytes](packages/academy-machine.md#isaed-001) |
 | ISAED-002 | II | ISAED-001 | queued | [Port the booth with .bad](packages/academy-machine.md#isaed-002) |
 | DATA-001 | III | ISAED-002 MEM-007 | queued | [First memory sidecar](packages/academy-systems.md#data-001) |

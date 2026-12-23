@@ -98,7 +98,7 @@ defn flowError(code: String, message: String, subject: String) -> Diagnostic {
 };
 
 defn isControlKind(kind: Int) -> Bool {
-    term kind >= 11 && kind <= 22;
+    term (kind >= 11 && kind <= 22) || kind == 31;
 };
 
 defn isLabelKind(kind: Int) -> Bool {
@@ -114,7 +114,7 @@ defn isConditionalKind(kind: Int) -> Bool {
 };
 
 defn isBranchKind(kind: Int) -> Bool {
-    term kind == 12 || (kind >= 13 && kind <= 22);
+    term kind == 12 || (kind >= 13 && kind <= 22) || kind == 31;
 };
 
 defn bodyHasControl(body: Body) -> Bool {
@@ -262,6 +262,17 @@ defn equalityQualified(comparison: CompareResult) -> Bool {
 };
 
 defn branchTraceFor(kind: Int, a: Int, b: Int, width: Int) -> BranchTrace {
+    when kind == 31 {
+        let remaining: Int = canonicalBits(a - 1, width);
+        let taken: Bool = remaining != 0;
+        term BranchTrace {
+            isBranch: true, kind: kind, a: a, b: 0,
+            signedRelation: 0, unsignedRelation: 0,
+            relation: "decrement", equalityQualified: false,
+            taken: taken,
+            successor: match taken { true => "taken", false => "fall-through" },
+        };
+    };
     when !isConditionalBranchKind(kind) {
         term BranchTrace {
             isBranch: false, kind: kind, a: a, b: b,
@@ -330,6 +341,17 @@ defn nextPCResolved(cursor: FlowCursor, kind: Int, lhs: Int, rhs: Int, target: I
             };
         };
         term FlowResult { ok: true, halted: false, nextPC: target, fault: "" };
+    };
+    when kind == 31 {
+        let remaining: Int = cursorValue(cursor, lhs);
+        when remaining != 0 {
+            when target < 0 {
+                term FlowResult {
+                    ok: false, halted: false, nextPC: cursor.pc, fault: "missing-label-target",
+                };
+            };
+            term FlowResult { ok: true, halted: false, nextPC: target, fault: "" };
+        };
     };
     when isConditionalKind(kind) {
         let a: Int = cursorValue(cursor, lhs);
@@ -425,6 +447,20 @@ defn validateControlShape(instruction: Instruction) -> List<Diagnostic> {
             );
         };
     };
+    when instruction.kind == 31 {
+        when instruction.symbol::Length == 0 {
+            errors <- flowError("missing-label-target", "DJNZ needs a target label.", instruction.id);
+        };
+        when instruction.dst < 0 || instruction.dst > 2
+            || instruction.lhs != instruction.dst || instruction.rhs != 0
+            || instruction.literal != 0 || instruction.overrideMask != 0 {
+            errors <- flowError(
+                "invalid-branch-shape",
+                "DJNZ needs one register to decrement and a target label.",
+                instruction.id
+            );
+        };
+    };
     when instruction.kind < 10 {
         when instruction.symbol::Length > 0 {
             errors <- flowError(
@@ -454,7 +490,7 @@ defn validateBodyFlow(body: Body) -> List<Diagnostic> {
     foreach instruction in body.instructions {
         let shapeErrors: List<Diagnostic> = validateControlShape(instruction);
         foreach error in shapeErrors { errors <- error; };
-        when (instruction.kind == 12 || (instruction.kind >= 13 && instruction.kind <= 22))
+        when isBranchKind(instruction.kind)
             && instruction.symbol::Length > 0 {
             when labelBoundary(scan.labels, instruction.symbol) < 0 {
                 errors <- flowError(

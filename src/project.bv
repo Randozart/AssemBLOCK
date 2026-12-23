@@ -1250,6 +1250,30 @@ defn decodeInstructionFields(fields: List<(String, JsonValue)>, path: String, li
          });
     };
 
+    when op == "djnz" {
+        let arity: Bool = match requireArity(args, 2, op, path) {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        let reg: Int = match argAsRegisterOperand(args[0], path + ".args[0]") {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        let targetId: String = match argAsLabel(args[1], path + ".args[1]") {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        let unusedMask: Int = match decodeOverrides(
+            overridesValue, path + ".overrides", false, 0, 0, 0, limits
+        ) {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        term Ok(Instruction {
+            id: id, kind: 31, dst: reg, lhs: reg, rhs: 0, literal: 0,
+            overrideMask: 0, symbol: targetId, authored: authored,
+        });
+    };
     when op == "jz" || op == "jnz" || op == "jlt" || op == "jle"
         || op == "jgt" || op == "jge" || op == "jlo" || op == "jls"
         || op == "jhi" || op == "jhs" {
@@ -1946,6 +1970,23 @@ defn checkInstructionShape(instruction: Instruction, path: String, limits: Proje
         };
         term emptyProblem();
     };
+    when instruction.kind == 31 {
+        when !validRegisterField(instruction.dst)
+            || instruction.lhs != instruction.dst
+            || instruction.rhs != 0
+            || instruction.literal != 0
+            || instruction.overrideMask != 0 {
+            term projectDiagnostic(
+                "invalid-branch-shape",
+                "DJNZ needs one register and a target label.",
+                path
+            );
+        };
+        when instruction.symbol::Length == 0 {
+            term projectDiagnostic("missing-label-target", "DJNZ needs a target label.", path + ".args[1].label");
+        };
+        term emptyProblem();
+    };
     when instruction.kind == 7 || instruction.kind == 29 {
         when !validRegisterField(instruction.dst) || !validRegisterField(instruction.lhs) {
             term projectDiagnostic("invalid-register", "Unary operation must use r0, r1, r2 or reg placeholders.", path + ".args");
@@ -2637,6 +2678,10 @@ defn instructionCompact(instruction: Instruction, definitions: List<Definition>)
     when instruction.kind == 12 {
         op = "jmp";
         args = "{\"label\":" + quoteJson(instruction.symbol) + "}";
+    };
+    when instruction.kind == 31 {
+        op = "djnz";
+        args = regArgText(instruction.dst) + ",{\"label\":" + quoteJson(instruction.symbol) + "}";
     };
     when instruction.kind >= 13 && instruction.kind <= 22 {
         op = match instruction.kind {

@@ -1172,3 +1172,19 @@ test arithmetic_shift_round_trip_save_and_emit_all_targets {
     expect is_err(badResult);
     expect errorCodeProject(badResult) == "invalid-register";
 };
+
+test djnz_project_exchange_round_trips {
+    let raw: String = "{\"schema\":1,\"nextId\":\"5\",\"entry\":\"2\",\"modules\":[{\"id\":\"1\",\"name\":\"main\",\"bodies\":[{\"id\":\"2\",\"kind\":\"entry\",\"name\":\"shipment\",\"exit\":\"ret\",\"instructions\":[{\"id\":\"3\",\"op\":\"label\",\"args\":[{\"name\":\"loop\"}],\"overrides\":{}},{\"id\":\"4\",\"op\":\"djnz\",\"args\":[{\"reg\":\"r0\"},{\"label\":\"3\"}],\"overrides\":{}}]}]}],\"profiles\":[],\"fixtures\":[],\"assets\":[]}";
+    let decoded: Result<Project, List<Diagnostic>> = decode(raw, defaultProjectLimits());
+    expect is_ok(decoded);
+    let project: Project = unwrap(decoded);
+    let document: Document = unwrap(projectToDocument(project));
+    expect document.bodies[0].instructions[1].kind == 31;
+    expect document.bodies[0].instructions[1].dst == 0;
+    expect document.bodies[0].instructions[1].lhs == 0;
+    expect document.bodies[0].instructions[1].symbol == "3";
+    let encoded: Result<String, List<Diagnostic>> = encode(project);
+    expect is_ok(encoded);
+    expect contains(unwrap(encoded), "\"op\":\"djnz\"");
+    expect contains(unwrap(encoded), "{\"reg\":\"r0\"},{\"label\":\"3\"}");
+};

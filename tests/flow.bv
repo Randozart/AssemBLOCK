@@ -98,6 +98,13 @@ defn jmpIns(id: String, target: String) -> Instruction {
      };
 };
 
+defn djnzIns(id: String, reg: Int, target: String) -> Instruction {
+    term Instruction {
+        id: id, kind: 31, dst: reg, lhs: reg, rhs: 0, literal: 0,
+        overrideMask: 0, symbol: target, authored: "",
+    };
+};
+
 defn branchIns(id: String, kind: Int, lhs: Int, rhs: Int, target: String) -> Instruction {
     term Instruction {
          id: id, kind: kind, dst: 0, lhs: lhs, rhs: rhs, literal: 0,
@@ -708,4 +715,28 @@ test branch_trace_reports_relation_choice_and_equality_qualification {
     expect unsignedLower.relation == "greater" && unsignedLower.taken == false;
     let equalityView: BranchTrace = branchTraceFor(13, 0 - 1, 1, 8);
     expect equalityView.relation == "not equal" && equalityView.equalityQualified;
+};
+
+test djnz_validates_labels_and_reports_loop_branch_trace {
+    let body: Body = Body {
+        id: "1", kind: "entry", name: "shipment",
+        instructions: [
+            labelIns("2", "loop"),
+            djnzIns("3", 0, "2")
+        ],
+    };
+    let errors: List<Diagnostic> = validateBodyFlow(body);
+    expect errors::Length == 0;
+    let trace: BranchTrace = branchTraceFor(31, 2, 0, 32);
+    expect trace.isBranch && trace.taken;
+    expect trace.relation == "decrement" && trace.successor == "taken";
+    let last: BranchTrace = branchTraceFor(31, 1, 0, 32);
+    expect last.isBranch && last.taken == false;
+    expect last.successor == "fall-through";
+
+    let missing: Body = Body {
+        id: "1", kind: "entry", name: "shipment",
+        instructions: [djnzIns("2", 0, "99")]
+    };
+    expect validateBodyFlow(missing)::Length > 0;
 };

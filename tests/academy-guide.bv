@@ -482,6 +482,50 @@ test opening_independent_programs_expose_all_branches_and_finish_the_opening {
     let final: AcademyGuide = academyGuideFor(guideState(
         0, "guess.classify", 36, 10, 0, false, false, 2, 3, 4, false, 0, ""
     ));
+    expect final.action == 6;
+    expect final.target == "next";
+};
+
+test opening_loops_and_streams_expose_djnz_and_finish_the_opening {
+    expect academyGuideAllows(72, 37, 0);
+    expect academyGuideAllows(72, 40, 0);
+    expect academyGuideAllows(72, 41, 0);
+    expect academyGuideRecommendedCommand("loop.countdown") == 72;
+    expect academyGuideRecommendedCommand("loop.sum") == 12;
+    expect academyGuideRecommendedCommand("loop.multiply") == 12;
+    expect academyGuideRecommendedCommand("io.double") == 12;
+    expect academyGuideRecommendedCommand("guess.interactive") == 64;
+
+    let forms: List<Int> = academyGuideAvailableCommands(37, 0);
+    expect forms::Length == 23;
+    expect forms[16] == 62 && forms[21] == 67 && forms[22] == 72;
+
+    let countdownFresh: AcademyGuide = academyGuideFor(guideState(
+        0, "loop.countdown", 37, 0, 0, false, false, 0, 0, 0, false, 0, ""
+    ));
+    expect countdownFresh.action == 1;
+    expect countdownFresh.recommendedCommand == 72;
+    let sumBuilding: AcademyGuide = academyGuideFor(guideState(
+        0, "loop.sum", 38, 4, 0, false, false, 0, 0, 0, false, 0, ""
+    ));
+    expect sumBuilding.action == 2;
+    let multiplyBuilding: AcademyGuide = academyGuideFor(guideState(
+        0, "loop.multiply", 39, 4, 0, false, false, 0, 0, 0, false, 0, ""
+    ));
+    expect multiplyBuilding.action == 2;
+    let streamFresh: AcademyGuide = academyGuideFor(guideState(
+        0, "io.double", 40, 0, 0, false, false, 0, 0, 0, false, 0, ""
+    ));
+    expect streamFresh.action == 1;
+    expect streamFresh.recommendedCommand == 12;
+    let interactiveBuilding: AcademyGuide = academyGuideFor(guideState(
+        0, "guess.interactive", 41, 9, 0, false, false, 0, 0, 0, false, 0, ""
+    ));
+    expect interactiveBuilding.action == 2;
+
+    let final: AcademyGuide = academyGuideFor(guideState(
+        0, "guess.interactive", 41, 10, 0, false, false, 2, 3, 4, false, 0, ""
+    ));
     expect final.action == 14;
     expect final.target == "";
     expect final.text != "";
