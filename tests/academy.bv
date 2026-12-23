@@ -16,6 +16,7 @@ import {
     academyMasteryEarned,
     academyR1IsGoal,
     academyR2IsGoal,
+    academyUsesR2,
     academyLookupCurrentJob,
     academyLookupJob,
     academyOrderedJobIndex,
@@ -35,6 +36,7 @@ import {
     assignmentIndexByKey,
     assignmentIndexBySelection,
     assignmentSelectionToken,
+    assignmentStarterInstructionsFor,
     assignmentStarterOpsFor,
     academyVersion,
     evaluateAttempt,
@@ -224,7 +226,7 @@ defn endlessLoopProgram() -> Document {
 };
 
 test catalog_has_twenty_eight_versioned_assignments {
-    expect assignmentCount() == 28;
+    expect assignmentCount() == 31;
     expect assignmentAt(10).id == "saves";
     expect assignmentAt(11).id == "start-mov-write";
     expect assignmentAt(12).id == "start-mov-keep";
@@ -245,6 +247,9 @@ test catalog_has_twenty_eight_versioned_assignments {
     expect assignmentAt(26).id == "width.sar";
     expect assignmentAt(27).id == "calculator";
     expect assignmentAt(27).version == 2;
+    expect assignmentAt(28).id == "path.next";
+    expect assignmentAt(29).id == "path.address";
+    expect assignmentAt(30).id == "path.detour";
     expect assignmentByKey("double", 2).version == 2;
     expect assignmentByKey("calculator", 1).version == 1;
     expect assignmentByKey("calculator", 2).version == 2;
@@ -272,6 +277,9 @@ test catalog_has_twenty_eight_versioned_assignments {
     expect fixtureCountAt("workshop.price", 1) == 5;
     expect fixtureCountAt("workshop.cars", 1) == 6;
     expect fixtureCountAt("workshop.leftovers", 1) == 5;
+    expect fixtureCountAt("path.next", 1) == 5;
+    expect fixtureCountAt("path.address", 1) == 5;
+    expect fixtureCountAt("path.detour", 1) == 4;
     expect academyR1IsGoal("gate.arrival") == false;
     expect academyR1IsGoal("gate.reset") == false;
     expect academyR1IsGoal("queue.join") == false;
@@ -284,6 +292,11 @@ test catalog_has_twenty_eight_versioned_assignments {
     expect academyR2IsGoal("workshop.leftovers");
     expect academyR1IsGoal("workshop.price") == false;
     expect academyR1IsGoal("workshop.cars") == false;
+    expect academyR1IsGoal("path.next") == false;
+    expect academyR1IsGoal("path.address") == false;
+    expect academyR1IsGoal("path.detour");
+    expect academyR2IsGoal("path.address");
+    expect academyUsesR2("path.address");
     expect assignmentAt(9).id == "crowds";
     expect assignmentAt(8).id == "world";
     expect assignmentAt(7).id == "arcade";
@@ -525,7 +538,8 @@ test guess_assignment_scores_decision_program_and_times_out_safely {
     expect solved.criteria[0].earned;
     expect solved.criteria[1].earned;
     expect solved.criteria[2].earned;
-    expect solved.longestSteps == 5;
+    // Labels are not executed steps; the longest equal path is four blocks.
+    expect solved.longestSteps == 4;
 
     let constant: AcademyResult = evaluateAttempt("guess", 1, one(movIns("2", 0, 1)));
     expect constant.valid;
@@ -664,7 +678,7 @@ test academy_catalogue_preserves_legacy_ids_and_versions {
     let problem = academyCatalogDiagnostic(catalog);
     expect problem.code == "";
     let ordered: List<AcademyJobKey> = academyOrderedJobKeys(catalog.chapters);
-    expect ordered::Length == 28;
+    expect ordered::Length == 31;
     expect ordered[0].id == "mov";
     expect ordered[3].id == "guess";
     expect ordered[10].id == "saves";
@@ -685,6 +699,9 @@ test academy_catalogue_preserves_legacy_ids_and_versions {
     expect ordered[26].id == "width.sar";
     expect ordered[27].id == "calculator";
     expect ordered[27].version == 2;
+    expect ordered[28].id == "path.next";
+    expect ordered[29].id == "path.address";
+    expect ordered[30].id == "path.detour";
     foreach i in 0..ordered::Length {
         let key: AcademyJobKey = ordered[i];
         let expected = assignmentAt(i);
@@ -1220,4 +1237,61 @@ test finite_width_jobs_grade_wrap_sar_and_versioned_calculator {
     );
     expect wrong.stars == 0 && wrong.fixtureName == "8-bit unsigned wrap";
     expect wrong.expected == "r0=0, carry=set, overflow=clear";
+};
+
+test path_jobs_grade_order_labels_and_detours {
+    let nextGood: List<Instruction> = [];
+    nextGood <- movIns("2", 0, 6);
+    nextGood <- movRegIns("3", 0, 1);
+    let nextResult: AcademyResult = evaluateAttempt("path.next", 1, program(nextGood));
+    expect nextResult.valid && nextResult.stars == 3 && nextResult.fixtureTotal == 5;
+    let nextBad: List<Instruction> = [];
+    nextBad <- movRegIns("2", 0, 1);
+    nextBad <- movIns("3", 0, 6);
+    let wrongOrder: AcademyResult = evaluateAttempt("path.next", 1, program(nextBad));
+    expect wrongOrder.stars == 0 && wrongOrder.firstFailure::Length > 0;
+
+    let addressGood: List<Instruction> = [];
+    addressGood <- movRegIns("2", 0, 1);
+    addressGood <- labelIns("3", "finish");
+    addressGood <- movIns("4", 2, 9);
+    let addressResult: AcademyResult = evaluateAttempt("path.address", 1, program(addressGood));
+    expect addressResult.valid && addressResult.stars == 3;
+    expect addressResult.longestSteps == 2;
+    let addressNoLabel: List<Instruction> = [];
+    addressNoLabel <- movRegIns("2", 0, 1);
+    addressNoLabel <- movIns("3", 2, 9);
+    let missingLabel: AcademyResult = evaluateAttempt(
+        "path.address", 1, program(addressNoLabel)
+    );
+    expect missingLabel.stars == 0;
+    expect missingLabel.firstFailure == "This lesson needs a label. Place a LABEL before the final write; a label names a position and costs no executed step.";
+
+    let detourGood: List<Instruction> = [];
+    detourGood <- jumpIns("2", "4");
+    detourGood <- movIns("3", 0, 0);
+    detourGood <- labelIns("4", "done");
+    detourGood <- movIns("5", 1, 7);
+    let detourResult: AcademyResult = evaluateAttempt("path.detour", 1, program(detourGood));
+    expect detourResult.valid && detourResult.stars == 3;
+    expect detourResult.longestSteps == 2;
+    let detourStarter: List<Instruction> = [];
+    detourStarter <- movIns("2", 0, 0);
+    detourStarter <- movIns("3", 1, 7);
+    let noJump: AcademyResult = evaluateAttempt("path.detour", 1, program(detourStarter));
+    expect noJump.stars == 0;
+    expect noJump.firstFailure::Length > 0;
+};
+
+test path_starters_expose_ordered_shapes_and_preserve_gate_arrival {
+    expect assignmentStarterInstructionsFor("gate.arrival", 1)::Length == 1;
+    let nextStarter: List<Instruction> = assignmentStarterInstructionsFor("path.next", 1);
+    expect nextStarter::Length == 2;
+    expect nextStarter[0].kind == 9 && nextStarter[1].kind == 1;
+    let addressStarter: List<Instruction> = assignmentStarterInstructionsFor("path.address", 1);
+    expect addressStarter::Length == 2;
+    expect addressStarter[1].dst == 2;
+    let detourStarter: List<Instruction> = assignmentStarterInstructionsFor("path.detour", 1);
+    expect detourStarter::Length == 2;
+    expect detourStarter[0].dst == 0 && detourStarter[0].literal == 0;
 };

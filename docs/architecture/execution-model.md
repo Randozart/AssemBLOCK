@@ -242,16 +242,18 @@ The hosted machine specifies pixel format, stride, frame boundaries, input times
 
 ## Control flow and replay (FLOW-001, 2026-12-18)
 
-`prepare` resolves the entry body's labels and encodes each control step's
-resolved target boundary, condition operands and control kind into the ordered
-`ExecStep` payload. Straight-line programs keep a single preparation pass and
-do not retain a label table in the session. Entry control flow is prevalidated,
-so a missing or duplicate symbol fails before any instruction executes.
+`prepare` records each control step's stable target label identity, condition
+operands and control kind into the ordered `ExecStep` payload; PATH-001
+resolves that identity against the session at execution time rather than baking
+in a row index. Straight-line programs keep a single preparation pass and do
+not retain a label table in the session. Entry control flow is prevalidated, so
+a missing or duplicate symbol fails before any instruction executes.
 
-A label marker and both branch forms have no register write and count as one
-executed step. After a block or expanded step commits, the execution module
-asks `nextPCResolved` for the successor: a taken conditional branch jumps to the
-pre-resolved label boundary, a false condition falls through, `jmp` always
+Branch forms have no register write and count as one executed step; a label
+marker is a zero-cost destination name and never counts as a step (PATH-001).
+After a block or expanded step commits, the execution module asks
+`nextPCResolved` for the successor: a taken conditional branch jumps to the
+resolved label's current block, a false condition falls through, `jmp` always
 jumps, and falling past the entry body halts. Arithmetic flags and the last
 write are unchanged by a branch, and a fault publishes no partial offending
 write.
@@ -262,8 +264,9 @@ or micro cursor can be resumed by another `run`/`step`. `Session` tracks the
 committed unit count and last unit; `back` deterministically replays
 `unitSteps - 1` units and `reset` replays zero, preserving exact state across
 loop iterations and both stepping units. DEF-001 expands inline definitions
-with substituted parameters and hygienic local labels; local branches target a
-step index inside the call block while entry branches target source blocks.
+with substituted parameters and hygienic local labels; local branches resolve
+their stable hygienic label identity inside the call block while entry branches
+resolve the stable label instruction ID in the session blocks.
 
 ## Graph projection and replay (FLOW-002, 2026-12-18)
 
@@ -502,3 +505,32 @@ by deterministic replay and recovers from malformed or future generations
 using the previous copy. Missing referenced assets are reported by path.
 A recovery fixture exercises this contract separately from the browser
 project save format.
+
+
+## Labels, detours and stable PC identity (PATH-001, 2026-12-23)
+
+`ExecStep` no longer stores a pre-resolved target row index. A jump or
+conditional branch carries the stable target label identity (`targetId`), and
+entry or inline control flow resolves it at execution time by matching the
+current session's block or step identity. A moved label therefore changes where
+the same branch lands without any stale index surviving an edit. Duplicate and
+unresolved label diagnostics carry the source instruction ID, so the editor can
+point at the edit that owns the problem.
+
+Labels are destination names, not executed operations. `prepare` starts at the
+first executable block after any leading labels, and `nextExecutableBlockIndex`
+/ `nextExecutableMicroIndex` skip label steps on every successor, loop back edge
+and inline expansion. `executeStep` reports zero committed steps for a label
+marker; normal `step`, `run`, `back` and `reset` never emit a label event or
+consume a budget unit for one. `ExecState.blockId` publishes the current stable
+instruction identity, and the browser's PC marker compares that identity rather
+than an ordinal, so moving source blocks cannot transfer the marker to an
+unrelated instruction. `reset_execution` anchors the initial marker at the first
+executable instruction.
+
+The Academy's *Opening · Next and detours* chapter uses this contract directly:
+`path.next` grades overwrite order, `path.address` requires a label and rewards
+two executed instructions with the label free, and `path.detour` requires a
+label plus an unconditional `JMP` that skips a reset. The starter programs are
+wrong-order, label-missing and reset-present respectively, and the evaluator
+rejects a missing required label or jump before awarding stars.

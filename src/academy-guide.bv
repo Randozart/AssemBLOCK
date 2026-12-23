@@ -26,6 +26,13 @@ struct AcademyGuide {
     recommendedCommand: Int;
 };
 
+defn pathBaseCommands(command: Int) -> Bool {
+    term command == 11 || command == 29 || command == 12 || command == 13
+        || command == 14 || command == 15 || command == 16
+        || command == 20 || command == 21 || command == 22
+        || command == 23 || command == 24 || command == 25 || command == 26;
+};
+
 defn academyGuideAllows(command: Int, stage: Int, practiceStep: Int) -> Bool {
     when stage >= 11 && stage <= 14 {
         term command == 11 || command == 29;
@@ -60,6 +67,15 @@ defn academyGuideAllows(command: Int, stage: Int, practiceStep: Int) -> Bool {
             || command == 20 || command == 21 || command == 22
             || command == 23 || command == 24 || command == 25 || command == 26;
     };
+    when stage == 28 {
+        term pathBaseCommands(command);
+    };
+    when stage == 29 {
+        term pathBaseCommands(command) || command == 60;
+    };
+    when stage == 30 {
+        term pathBaseCommands(command) || command == 60 || command == 61;
+    };
     term (stage >= 0 && stage <= 3 && command == 11)
         || (stage == 0 && practiceStep >= 2 && command == 12)
         || (stage >= 1 && stage <= 3 && (command == 12 || command == 13))
@@ -83,6 +99,8 @@ defn academyGuideRequiredBlocks(stage: Int) -> Int {
         14 => 2,
         20 => 2,
         21 => 3,
+        29 => 3,
+        30 => 4,
         _ => 1,
     };
 };
@@ -108,6 +126,9 @@ defn academyGuideRecommendedCommand(jobId: String) -> Int {
         "workshop.leftovers" => 22,
         "width.wrap" => 12,
         "width.sar" => 26,
+        "path.next" => 29,
+        "path.address" => 60,
+        "path.detour" => 60,
         _ => 0,
     };
 };
@@ -172,7 +193,7 @@ defn academyGuideText(action: Int, target: String) -> String {
 
 defn academyGuideFor(state: AcademyGuideState) -> AcademyGuide {
     let action: Int = 0;
-    let opening: Bool = state.stage >= 11 && state.stage <= 27;
+    let opening: Bool = state.stage >= 11 && state.stage <= 30;
     when state.mode == 0 && ((state.stage >= 0 && state.stage <= 3) || opening) {
         when state.pickerOpen {
             when state.composeCmd == 0 { action = 8; };
@@ -181,8 +202,8 @@ defn academyGuideFor(state: AcademyGuideState) -> AcademyGuide {
         when !state.pickerOpen {
             when state.practicePassed { action = 5; };
             when action == 0 && state.checkOutcome == 2 && state.currentStars >= unlockStars() {
-                when state.stage < 27 { action = 6; };
-                when state.stage == 27 { action = 14; };
+                when state.stage < 30 { action = 6; };
+                when state.stage == 30 { action = 14; };
             };
             when action == 0 && state.count == 0 { action = 1; };
             when action == 0 && opening
@@ -217,6 +238,9 @@ defn academyGuideFor(state: AcademyGuideState) -> AcademyGuide {
     };
     when state.jobId == "start-r2-backup" && state.count >= 1 {
         recommended = 11;
+    };
+    when state.jobId == "path.detour" && state.count >= 3 {
+        recommended = 61;
     };
     term AcademyGuide {
         action: action,

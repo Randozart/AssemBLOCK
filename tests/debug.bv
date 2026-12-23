@@ -118,31 +118,30 @@ test breakpoint_pauses_before_repeated_branch_then_next_visit {
     let first: DebugResult = resume(start, bp, limits);
     expect first.stop == "breakpoint";
     expect first.hitId == "6";
-    expect first.events::Length == 4;
+    // The label is not an executed step: three events reach the branch.
+    expect first.events::Length == 3;
     expect first.events[0].instructionId == "2";
-    expect first.events[3].instructionId == "5";
-    expect first.session.unitSteps == 4;
+    expect first.events[2].instructionId == "5";
+    expect first.session.unitSteps == 3;
     expect first.session.blockIndex == 4;
     expect first.revision == 3;
 
     // Step once executes the branch before it stops again; the taken edge
-    // returns to the loop label, whose source index is two.
+    // lands on the instruction after the label without counting the label.
     let stepped: StepResult = step(first.session, 0);
     expect stepped.stop == "";
-    expect stepped.session.unitSteps == 5;
-    expect stepped.session.blockIndex == 2;
+    expect stepped.session.unitSteps == 4;
+    expect stepped.session.blockIndex == 3;
     expect stepped.session.r0 == 2;
 
     let second: DebugResult = resume(stepped.session, bp, limits);
     expect second.stop == "breakpoint";
     expect second.hitId == "6";
-    expect second.events::Length == 2;
-    expect second.session.unitSteps == 7;
+    expect second.events::Length == 1;
+    expect second.session.unitSteps == 5;
     expect second.session.blockIndex == 4;
-    expect second.events[0].instructionId == "4";
-    expect second.events[1].instructionId == "5";
-    expect second.events[0].key == "3:6:4";
-    expect second.events[1].key == "3:7:5";
+    expect second.events[0].instructionId == "5";
+    expect second.events[0].key == "3:5:5";
 };
 
 test resume_bounds_units_and_events_on_infinite_loop {
@@ -258,20 +257,22 @@ test exact_session_cursor_survives_taken_branch {
     let limits: Limits = starterLimits();
     let atFour: Session = sessionAt(doc, fixture, limits, 4);
     expect atFour.unitSteps == 4;
-    expect atFour.blockIndex == 4;
+    expect atFour.blockIndex == 3;
+    expect atFour.r0 == 2;
     let atSeven: Session = sessionAt(doc, fixture, limits, 7);
     expect atSeven.unitSteps == 7;
     expect atSeven.blockIndex == 4;
-    expect atSeven.r0 == 1;
+    expect atSeven.r0 == 0;
     let state: ExecState = execStateFromSession(atSeven);
     expect state.unitSteps == 7;
     expect state.blockIndex == 4;
-    expect state.r0 == 1;
+    expect state.blockId == "6";
+    expect state.r0 == 0;
 
     // SessionAt is deterministic and agrees with explicit stepping.
     let atZero: Session = sessionAt(doc, fixture, limits, 0);
     expect atZero.unitSteps == 0;
     let atThree: Session = sessionAt(doc, fixture, limits, 3);
     expect atThree.unitSteps == 3;
-    expect atThree.blockIndex == 3;
+    expect atThree.blockIndex == 4;
 };

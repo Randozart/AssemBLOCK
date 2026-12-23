@@ -131,9 +131,9 @@ test legacy_attempts_migrate_losslessly_and_survive_reordering {
     let seeded: StorageState = seedAllLegacy();
     let migrated: AcademyMigrationOutcome = academyMigrateLegacy(seeded);
     expect migrated.ok;
-    expect migrated.migrated == 224;
+    expect migrated.migrated == 248;
     let keys: List<AcademyJobKey> = academyOrderedJobKeys(academyChapterCatalogue());
-    expect keys::Length == 28;
+    expect keys::Length == 31;
     foreach key in keys {
         foreach seat in 1..(maxAttempts() + 1) {
             let legacyKey: String = academyLegacyStorageKey(key, seat);
@@ -181,7 +181,7 @@ test interrupted_migration_resumes_without_overwriting_legacy_bytes {
     expect partial.ok == false;
     expect partial.diagnostic.code == "storage-quota";
     expect partial.migrated > 0;
-    expect partial.migrated < 224;
+    expect partial.migrated < 248;
     let keys: List<AcademyJobKey> = academyOrderedJobKeys(academyChapterCatalogue());
     foreach key in keys {
         foreach seat in 1..(maxAttempts() + 1) {
@@ -201,7 +201,7 @@ test interrupted_migration_resumes_without_overwriting_legacy_bytes {
     };
     let resumed: AcademyMigrationOutcome = academyMigrateLegacy(resumedState);
     expect resumed.ok;
-    expect partial.migrated + resumed.migrated == 224;
+    expect partial.migrated + resumed.migrated == 248;
 };
 
 test document_attempts_rescore_through_two_reloads_and_fork_independently {

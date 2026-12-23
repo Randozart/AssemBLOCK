@@ -178,7 +178,11 @@ test machine_lens_keeps_both_reads_for_aliased_addition {
 
 test write_free_label_and_selection_lenses_stay_truthful {
     let document: Document = entryDocument([labelIns("2", "start"), movIns("3", 0, 6)]);
-    let event: DebugEvent = eventFor(document, fixture(0, 0, 0));
+    // Labels consume no executed step, so the first live step lands on mov 3.
+    let liveEvent: DebugEvent = eventFor(document, fixture(0, 0, 0));
+    expect liveEvent.instructionId == "3";
+    // The lens still projects a label anchor honestly when one is supplied.
+    let event: DebugEvent = fakeEvent("2", 0, 1, 0, 0, 0, 0, 0, 0);
     let labelLens: MachineLens = machineLensForEvent(document, event);
     expect labelLens.ok && labelLens.hasStep;
     expect labelLens.readCount == 0 && labelLens.aluActive == false;

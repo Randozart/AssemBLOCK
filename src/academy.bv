@@ -4,7 +4,7 @@
 // recomputed from the program so imported or forged metadata cannot grant them.
 import { unwrap } from "std/result";
 import { to_string } from "std/string";
-import { Diagnostic, Document, Instruction, findBodyIndex } from "./program.bv";
+import { Diagnostic, Document, Instruction, LegacySlot, decodeSlot, findBodyIndex } from "./program.bv";
 import {
     AddressExpression,
     MemoryInstruction,
@@ -57,7 +57,7 @@ import { AccessProfile, accessProfile } from "./profiles.bv";
 
 const ACADEMY_VERSION: Int = 1;
 const ACADEMY_FIXTURE_VERSION: Int = 1;
-const ACADEMY_ASSIGNMENT_COUNT: Int = 28;
+const ACADEMY_ASSIGNMENT_COUNT: Int = 31;
 const OPENING_DOUBLE_VERSION: Int = 2;
 const OPENING_CALCULATOR_VERSION: Int = 2;
 const UNLOCK_STARS: Int = 2;
@@ -548,6 +548,42 @@ defn assignmentAt(index: Int) -> AcademyAssignment {
             compactSteps: 1,
         };
     };
+    when index == 28 {
+        term AcademyAssignment {
+            id: "path.next", version: ACADEMY_VERSION,
+            title: "Which write survives?", category: "Opening · Next and detours",
+            prompt: "Put 6 in r0, then overwrite r0 by copying r1 into it. The later write wins. Keep r1 unchanged.",
+            hint: "Writes happen in order. If you copy r1 into r0 first and only then write 6, the final 6 replaces the copy. Reorder the two blocks.",
+            criterion0: "r0 equals the incoming r1 on every test case",
+            criterion1: "r1 keeps its incoming value",
+            criterion2: "Two instructions or fewer",
+            compactSteps: 2,
+        };
+    };
+    when index == 29 {
+        term AcademyAssignment {
+            id: "path.address", version: ACADEMY_VERSION,
+            title: "Name a destination with a label", category: "Opening · Next and detours",
+            prompt: "Copy r1 into r0, then put 9 in r2. Put a label before the final write and keep r1 unchanged. A label names a position and costs no executed step.",
+            hint: "Choose LABEL and place it before the write to r2. Step the program: the program counter marker passes the label without counting a step, and moving the label does not change the executed result.",
+            criterion0: "r0 is the incoming r1 and r2 becomes 9 on every test case",
+            criterion1: "r1 keeps its incoming value",
+            criterion2: "Two executed instructions or fewer; the label costs no step",
+            compactSteps: 2,
+        };
+    };
+    when index == 30 {
+        term AcademyAssignment {
+            id: "path.detour", version: ACADEMY_VERSION,
+            title: "Jump over the reset", category: "Opening · Next and detours",
+            prompt: "r0 starts with the guest count. The starter resets r0 to 0 and then puts 7 in r1. Use a label and JMP so the reset is skipped. Keep r0 unchanged and put 7 in r1.",
+            hint: "Place a label after the reset block, then place JMP before the reset and aim it at that label. The jump skips the reset; the label itself costs no executed step.",
+            criterion0: "r0 keeps its starting value and r1 becomes 7 on every test case",
+            criterion1: "r1 ends at 7",
+            criterion2: "Two executed instructions or fewer; the label costs no step",
+            compactSteps: 2,
+        };
+    };
     term emptyAssignment();
 };
 
@@ -579,6 +615,9 @@ defn assignmentById(id: String) -> AcademyAssignment {
         "workshop.leftovers" => assignmentAt(24),
         "width.wrap" => assignmentAt(25),
         "width.sar" => assignmentAt(26),
+        "path.next" => assignmentAt(28),
+        "path.address" => assignmentAt(29),
+        "path.detour" => assignmentAt(30),
         _ => emptyAssignment(),
     };
 };
@@ -611,6 +650,9 @@ defn assignmentIndexById(id: String) -> Int {
         "workshop.leftovers" => 24,
         "width.wrap" => 25,
         "width.sar" => 26,
+        "path.next" => 28,
+        "path.address" => 29,
+        "path.detour" => 30,
         _ => 0 - 1,
     };
 };
@@ -750,6 +792,10 @@ defn academyChapterCatalogue() -> List<AcademyChapter> {
         currentJobKey("width.wrap"), currentJobKey("width.sar"),
         academyJobKey("calculator", OPENING_CALCULATOR_VERSION)
     ];
+    let openingPathJobs: List<AcademyJobKey> = [
+        currentJobKey("path.next"), currentJobKey("path.address"),
+        currentJobKey("path.detour")
+    ];
     let chapters: List<AcademyChapter> = [];
     chapters <- makeChapter("register-basics", "Register basics", none, registerJobs);
     chapters <- makeChapter("arithmetic", "Arithmetic and width", ["register-basics"], arithmeticJobs);
@@ -774,6 +820,10 @@ defn academyChapterCatalogue() -> List<AcademyChapter> {
     chapters <- makeChapter(
         "opening-width", "Opening · Finite width", ["opening-workshop"],
         openingWidthJobs
+    );
+    chapters <- makeChapter(
+        "opening-path", "Opening · Next and detours", ["opening-width"],
+        openingPathJobs
     );
     term chapters;
 };
@@ -800,7 +850,10 @@ defn academySkillCatalogue() -> List<AcademySkill> {
         AcademySkill { id: "timing", title: "Advance deterministic simulation ticks" },
         AcademySkill { id: "construction", title: "Validate and build a ride" },
         AcademySkill { id: "routing", title: "Find and repair a route" },
-        AcademySkill { id: "persistence", title: "Recover a saved generation" }
+        AcademySkill { id: "persistence", title: "Recover a saved generation" },
+        AcademySkill { id: "sequence", title: "Predict which write survives" },
+        AcademySkill { id: "labels", title: "Name a destination with a label" },
+        AcademySkill { id: "jumps", title: "Skip blocks with an unconditional jump" }
     ];
 };
 
@@ -824,7 +877,10 @@ defn academyCapabilityCatalogue() -> List<AcademyCapability> {
         AcademyCapability { id: "clock", title: "Advance fixed simulation ticks" },
         AcademyCapability { id: "world", title: "Inspect and edit a tile world" },
         AcademyCapability { id: "path", title: "Inspect a route between tiles" },
-        AcademyCapability { id: "storage", title: "Recover a saved generation" }
+        AcademyCapability { id: "storage", title: "Recover a saved generation" },
+        AcademyCapability { id: "write-order", title: "Predict the surviving write" },
+        AcademyCapability { id: "label", title: "Place and move a label" },
+        AcademyCapability { id: "jmp", title: "Jump unconditionally to a label" }
     ];
 };
 
@@ -918,6 +974,18 @@ defn academyJobCatalogue() -> List<AcademyJobDefinition> {
     jobs <- makeJobDefinitionKey(
         academyJobKey("calculator", OPENING_CALCULATOR_VERSION),
         "opening-width", ["widths", "flags"], ["add", "flags"]
+    );
+    jobs <- makeJobDefinition(
+        "path.next", "opening-path", ["sequence", "registers"],
+        ["write-order", "mov.reg", "mov.imm"]
+    );
+    jobs <- makeJobDefinition(
+        "path.address", "opening-path", ["labels", "copying"],
+        ["label", "mov.reg", "mov.imm"]
+    );
+    jobs <- makeJobDefinition(
+        "path.detour", "opening-path", ["jumps", "labels"],
+        ["jmp", "label", "mov.imm"]
     );
     term jobs;
 };
@@ -1603,16 +1671,17 @@ defn workshopLeftoverFixtures() -> List<AcademyFixture> {
 defn academyR1IsGoal(id: String) -> Bool {
     term id == "start-mov-keep" || id == "start-mov-copy"
         || id == "start-mov-copy-change" || id == "start-r2-backup"
-        || id == "start-swap";
+        || id == "start-swap" || id == "path.detour";
 };
 
 defn academyR2IsGoal(id: String) -> Bool {
-    term id == "start-r2-backup" || id == "workshop.leftovers";
+    term id == "start-r2-backup" || id == "workshop.leftovers"
+        || id == "path.address";
 };
 
 defn academyUsesR2(id: String) -> Bool {
     term id == "start-r2-backup" || id == "start-swap"
-        || id == "workshop.leftovers";
+        || id == "workshop.leftovers" || id == "path.address";
 };
 
 // Starter programs are encoded instructions. The broken counter writes 1 into
@@ -1623,6 +1692,77 @@ defn assignmentStarterOpsFor(id: String, version: Int) -> List<Int> {
         ops <- 101;
     };
     term ops;
+};
+
+defn starterMov(id: String, dst: Int, literal: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: 1, dst: dst, lhs: 0, rhs: 0, literal: literal,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
+defn starterMovReg(id: String, dst: Int, lhs: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: 9, dst: dst, lhs: lhs, rhs: 0, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
+// Full starter programs for jobs whose editable shape includes more than
+// plain encoded operations. Existing gate.arrival keeps its single broken MOV.
+defn assignmentStarterInstructionsFor(id: String, version: Int) -> List<Instruction> {
+    let items: List<Instruction> = [];
+    when id == "gate.arrival" && version == ACADEMY_VERSION {
+        let ops: List<Int> = assignmentStarterOpsFor(id, version);
+        foreach op in ops {
+            items <- decodeSlot(LegacySlot { encoded: op, authored: "" }, "", "");
+        };
+    };
+    when id == "path.next" && version == ACADEMY_VERSION {
+        // Wrong order: the copy happens before the overwrite, so r0 becomes 6.
+        items <- starterMovReg("", 0, 1);
+        items <- starterMov("", 0, 6);
+    };
+    when id == "path.address" && version == ACADEMY_VERSION {
+        // Correct values; the learner supplies the label.
+        items <- starterMovReg("", 0, 1);
+        items <- starterMov("", 2, 9);
+    };
+    when id == "path.detour" && version == ACADEMY_VERSION {
+        // Reset block to skip with a label and JMP.
+        items <- starterMov("", 0, 0);
+        items <- starterMov("", 1, 7);
+    };
+    term items;
+};
+
+defn pathNextFixtures() -> List<AcademyFixture> {
+    term [
+        makeFixture("copy zero", 0, 0, 32, 1, 0, 0, false, false, false),
+        makeFixture("copy three", 6, 3, 32, 1, 3, 3, false, false, false),
+        makeFixture("copy nine", 0, 9, 32, 1, 9, 9, false, false, false),
+        makeFixture("copy twelve", 12, 12, 32, 1, 12, 12, false, false, false),
+        makeFixture("copy forty-two", 1, 42, 32, 1, 42, 42, false, false, false)
+    ];
+};
+
+defn pathAddressFixtures() -> List<AcademyFixture> {
+    term [
+        makeScratchFixture("zero copy", 0, 0, 0, 32, 1, 0, 0, 9),
+        makeScratchFixture("copy three", 5, 3, 7, 32, 1, 3, 3, 9),
+        makeScratchFixture("copy nineteen", 9, 19, 0, 32, 1, 19, 19, 9),
+        makeScratchFixture("copy forty-two", 1, 42, 42, 32, 1, 42, 42, 9),
+        makeScratchFixture("copy 255", 0, 255, 1, 32, 1, 255, 255, 9)
+    ];
+};
+
+defn pathDetourFixtures() -> List<AcademyFixture> {
+    term [
+        makeFixture("zero already", 0, 0, 32, 1, 0, 7, false, false, false),
+        makeFixture("six survive", 6, 0, 32, 1, 6, 7, false, false, false),
+        makeFixture("nineteen survive", 19, 5, 32, 1, 19, 7, false, false, false),
+        makeFixture("255 survive", 255, 1, 32, 1, 255, 7, false, false, false)
+    ];
 };
 
 defn fixturesFor(assignmentId: String, version: Int) -> List<AcademyFixture> {
@@ -1654,6 +1794,9 @@ defn fixturesFor(assignmentId: String, version: Int) -> List<AcademyFixture> {
         "workshop.leftovers" => workshopLeftoverFixtures(),
         "width.wrap" => widthWrapFixtures(),
         "width.sar" => widthSarFixtures(),
+        "path.next" => pathNextFixtures(),
+        "path.address" => pathAddressFixtures(),
+        "path.detour" => pathDetourFixtures(),
         _ => empty,
     };
 };
@@ -1834,6 +1977,29 @@ defn sameWidthValue(actual: Int, expected: Int, width: Int) -> Bool {
     term canonicalBits(actual, width) == canonicalBits(expected, width);
 };
 
+defn entryInstructionKindCount(program: Document, kind: Int) -> Int {
+    let count: Int = 0;
+    let bodyIndex: Int = findBodyIndex(program.bodies, program.entryBodyId);
+    when bodyIndex < 0 { term 0; };
+    foreach instruction in program.bodies[bodyIndex].instructions {
+        when instruction.kind == kind { count += 1; };
+    };
+    term count;
+};
+
+defn pathStructureFailure(id: String, program: Document) -> String {
+    when id == "path.address" && entryInstructionKindCount(program, 11) == 0 {
+        term "This lesson needs a label. Place a LABEL before the final write; a label names a position and costs no executed step.";
+    };
+    when id == "path.detour" {
+        when entryInstructionKindCount(program, 11) == 0
+            || entryInstructionKindCount(program, 12) == 0 {
+            term "This lesson needs a label and an unconditional JMP. Place a LABEL after the reset and jump to it before the reset runs.";
+        };
+    };
+    term "";
+};
+
 defn evaluateAttempt(
     assignmentId: String,
     assignmentVersion: Int,
@@ -1948,6 +2114,11 @@ defn evaluateAttempt(
         };
     };
     when passed < total { correct = false; };
+    let structureFailure: String = pathStructureFailure(assignmentId, program);
+    when structureFailure::Length > 0 {
+        correct = false;
+        when firstFailure::Length == 0 { firstFailure = structureFailure; };
+    };
 
     let stars: Int = 0;
     when correct {

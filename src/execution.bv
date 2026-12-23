@@ -46,11 +46,7 @@ import {
 import {
     FlowCursor,
     FlowResult,
-    LabelBoundary,
-    LabelMap,
-    labelBoundary,
-    nextPCResolved,
-    resolveLabels
+    nextPCResolved
 } from "./flow.bv";
 import {
     ExpandedOperation,
@@ -97,7 +93,11 @@ struct ExecStep {
     isReturn: Bool;
     callFrameBytes: Int;
     callArguments: List<Int>;
-    localTarget: Int;
+    // Stable label identity: the label's own instruction ID in the entry
+    // body, or the hygienic label ID inside an inline expansion. Jumps
+    // resolve this at execution time; no row index is stored in the step.
+    targetId: String;
+    localControl: Bool;
     fault: String;
 };
 
@@ -165,6 +165,7 @@ struct RunResult {
 struct ExecState {
     revision: Int;
     blockIndex: Int;
+    blockId: String;
     totalBlocks: Int;
     width: Int;
     signedness: Int;
@@ -265,28 +266,17 @@ defn faultStep(message: String, callPath: String, depth: Int) -> ExecStep {
     term ExecStep {
         instructionId: "", bodyId: "", op: 0 - 1, callPath: callPath,
         depth: depth, isCall: false, isReturn: false, callFrameBytes: 0,
-        callArguments: emptyArgs, localTarget: 0 - 1, fault: message,
+        callArguments: emptyArgs, targetId: "", localControl: false, fault: message,
     };
 };
 
-defn labelStepIndex(operations: List<ExpandedOperation>, target: String) -> Int {
-    foreach i in 0..operations::Length {
-        let operation: ExpandedOperation = operations[i];
-        when !operation.isCallSite && operation.instruction.kind == 11
-            && operation.instruction.symbol == target {
-            term i;
-        };
-    };
-    term 0 - 1;
+defn labelTargetId(operation: ExpandedOperation) -> String {
+    when operation.instruction.kind != 11 { term ""; };
+    when operation.callPath::Length == 0 { term operation.instruction.id; };
+    term operation.instruction.symbol;
 };
 
-defn makeStepFromOperation(
-    document: Document,
-    profile: Int,
-    operation: ExpandedOperation,
-    operations: List<ExpandedOperation>,
-    entryLabels: List<LabelBoundary>
-) -> ExecStep {
+defn makeStepFromOperation(document: Document, operation: ExpandedOperation) -> ExecStep {
     when operation.isCallSite {
         let target: Definition = findDefinition(
             document.definitions, operation.instruction.symbol
@@ -309,42 +299,25 @@ defn makeStepFromOperation(
             isReturn: false,
             callFrameBytes: frameBytes,
             callArguments: args,
-            localTarget: 0 - 1,
+            targetId: "",
+            localControl: false,
             fault: "",
         };
     };
     let instruction: Instruction = operation.instruction;
     let isReturn: Bool = instruction.kind == 23;
     let encoded: Int = encodeInstruction(instruction);
-    let localTarget: Int = 0 - 1;
+    let targetId: String = "";
+    let localControl: Bool = false;
     when instruction.kind == 11 {
         encoded = 11 * 50000000;
+        targetId = labelTargetId(operation);
     };
-    when instruction.kind == 12 {
-        when operation.callPath::Length == 0 {
-            let target: Int = labelBoundary(entryLabels, instruction.symbol);
-            when target < 0 { target = 0; };
-            encoded = 12 * 50000000 + target * 10000;
-        };
-        when operation.callPath::Length > 0 {
-            localTarget = labelStepIndex(operations, instruction.symbol);
-            when localTarget < 0 { localTarget = 0; };
-            encoded = 12 * 50000000;
-        };
-    };
-    when instruction.kind >= 13 && instruction.kind <= 22 {
-        when operation.callPath::Length == 0 {
-            let target: Int = labelBoundary(entryLabels, instruction.symbol);
-            when target < 0 { target = 0; };
-            encoded = instruction.kind * 50000000 + target * 10000
-                + instruction.lhs * 100 + instruction.rhs;
-        };
-        when operation.callPath::Length > 0 {
-            localTarget = labelStepIndex(operations, instruction.symbol);
-            when localTarget < 0 { localTarget = 0; };
-            encoded = instruction.kind * 50000000
-                + instruction.lhs * 100 + instruction.rhs;
-        };
+    when instruction.kind >= 12 && instruction.kind <= 22 {
+        targetId = instruction.symbol;
+        localControl = operation.callPath::Length > 0;
+        encoded = instruction.kind * 50000000
+            + instruction.lhs * 100 + instruction.rhs;
     };
     let emptyArgs: List<Int> = [];
     term ExecStep {
@@ -357,20 +330,19 @@ defn makeStepFromOperation(
         isReturn: isReturn,
         callFrameBytes: 0,
         callArguments: emptyArgs,
-        localTarget: localTarget,
+        targetId: targetId,
+        localControl: localControl,
         fault: "",
     };
 };
 
 defn buildExecSteps(
     document: Document,
-    profile: Int,
-    operations: List<ExpandedOperation>,
-    entryLabels: List<LabelBoundary>
+    operations: List<ExpandedOperation>
 ) -> List<ExecStep> {
     let steps: List<ExecStep> = [];
     foreach operation in operations {
-        steps <- makeStepFromOperation(document, profile, operation, operations, entryLabels);
+        steps <- makeStepFromOperation(document, operation);
     };
     term steps;
 };
@@ -456,12 +428,6 @@ defn prepareWithProfile(
         },
     };
     let entry: Body = document.bodies[bodyIndex];
-    let entryLabels: List<LabelBoundary> = [];
-    let resolved: Result<LabelMap, List<Diagnostic>> = resolveLabels(entry);
-    match resolved {
-        Ok(labelMap) => { entryLabels = labelMap.labels; },
-        Err(_) => {},
-    };
     let blocks: List<ExecBlock> = [];
     let cursor: Int = 0;
     let operationCount: Int = expansion.operations::Length;
@@ -478,19 +444,18 @@ defn prepareWithProfile(
                 scanning = false;
             };
         };
-        let steps: List<ExecStep> = buildExecSteps(
-            document, profile, blockOperations, entryLabels
-        );
+        let steps: List<ExecStep> = buildExecSteps(document, blockOperations);
         blocks <- ExecBlock { blockId: instruction.id, steps: steps };
     };
-    let empty: Bool = blocks::Length == 0;
+    let startBlock: Int = nextExecutableBlockIndex(blocks, 0);
+    let empty: Bool = startBlock >= blocks::Length;
     term Session {
         revision: document.revision,
         initialR0: initialR0, initialR1: initialR1, initialR2: initialR2,
         width: fixture.width, signedness: fixture.signedness,
         profile: profile, abiStack: newStackMachine(profile),
         carry: false, overflow: false, carryDefined: false, overflowDefined: false,
-        r0: initialR0, r1: initialR1, r2: initialR2, blockIndex: 0, microIndex: 0,
+        r0: initialR0, r1: initialR1, r2: initialR2, blockIndex: startBlock, microIndex: 0,
         lastWrite: 0 - 1, stepsExecuted: 0, unitSteps: 0, lastUnit: 0,
         blocks: blocks, budget: limits.runBudget,
         halted: empty, error: "",
@@ -629,7 +594,13 @@ defn executeStep(
         );
     };
     let stepKindValue: Int = resolvedKind(step.op);
-    when stepKindValue == 11 || (stepKindValue >= 12 && stepKindValue <= 22) {
+    when stepKindValue == 11 {
+        term okEval(
+            r0, r1, r2, carry, overflow, carryDefined, overflowDefined,
+            lastWrite, 0, machine
+        );
+    };
+    when stepKindValue >= 12 && stepKindValue <= 22 {
         term okEval(
             r0, r1, r2, carry, overflow, carryDefined, overflowDefined,
             lastWrite, 1, machine
@@ -658,6 +629,56 @@ defn executeStep(
     );
 };
 
+defn isLabelStep(step: ExecStep) -> Bool {
+    term resolvedKind(step.op) == 11;
+};
+
+defn isLabelBlock(block: ExecBlock) -> Bool {
+    when block.steps::Length == 0 { term false; };
+    let allLabels: Bool = true;
+    foreach step in block.steps {
+        when !isLabelStep(step) { allLabels = false; };
+    };
+    term allLabels;
+};
+
+// Advance over non-executable label blocks. Labels name destinations but
+// consume no execution step, so the cursor lands on the next executable block.
+defn nextExecutableBlockIndex(blocks: List<ExecBlock>, start: Int) -> Int {
+    let cursor: Int = start;
+    foreach i in 0..blocks::Length {
+        when cursor >= 0 && cursor < blocks::Length {
+            when isLabelBlock(blocks[cursor]) { cursor += 1; };
+        };
+    };
+    term cursor;
+};
+
+defn nextExecutableMicroIndex(block: ExecBlock, start: Int) -> Int {
+    let cursor: Int = start;
+    foreach i in 0..block.steps::Length {
+        when cursor >= 0 && cursor < block.steps::Length {
+            when isLabelStep(block.steps[cursor]) { cursor += 1; };
+        };
+    };
+    term cursor;
+};
+
+defn labelBlockIndex(blocks: List<ExecBlock>, labelId: String) -> Int {
+    foreach i in 0..blocks::Length {
+        when blocks[i].blockId == labelId { term i; };
+    };
+    term 0 - 1;
+};
+
+defn localLabelStepIndex(block: ExecBlock, labelId: String) -> Int {
+    foreach i in 0..block.steps::Length {
+        let step: ExecStep = block.steps[i];
+        when isLabelStep(step) && step.targetId == labelId { term i; };
+    };
+    term 0 - 1;
+};
+
 defn flowSuccessor(session: Session, step: ExecStep, r0: Int, r1: Int, r2: Int) -> FlowResult {
     let cursor: FlowCursor = FlowCursor {
         pc: session.blockIndex,
@@ -668,12 +689,24 @@ defn flowSuccessor(session: Session, step: ExecStep, r0: Int, r1: Int, r2: Int) 
         width: session.width,
     };
     let kind: Int = resolvedKind(step.op);
+    let target: Int = 0;
+    when kind == 12 || (kind >= 13 && kind <= 22) {
+        target = labelBlockIndex(session.blocks, step.targetId);
+        when target < 0 {
+            term FlowResult {
+                ok: false,
+                halted: false,
+                nextPC: session.blockIndex,
+                fault: "missing-label-target",
+            };
+        };
+    };
     term nextPCResolved(
         cursor,
         kind,
         resolvedLhs(step.op),
         resolvedRhs(step.op),
-        resolvedTarget(step.op)
+        target
     );
 };
 
@@ -686,6 +719,19 @@ defn localFlowSuccessor(
     r2: Int,
     width: Int
 ) -> FlowResult {
+    let kind: Int = resolvedKind(step.op);
+    let target: Int = 0;
+    when kind == 12 || (kind >= 13 && kind <= 22) {
+        target = localLabelStepIndex(block, step.targetId);
+        when target < 0 {
+            term FlowResult {
+                ok: false,
+                halted: false,
+                nextPC: microIndex,
+                fault: "missing-label-target",
+            };
+        };
+    };
     let cursor: FlowCursor = FlowCursor {
         pc: microIndex,
         instructionCount: block.steps::Length,
@@ -694,13 +740,12 @@ defn localFlowSuccessor(
         r2: r2,
         width: width,
     };
-    let kind: Int = resolvedKind(step.op);
     term nextPCResolved(
         cursor,
         kind,
         resolvedLhs(step.op),
         resolvedRhs(step.op),
-        step.localTarget
+        target
     );
 };
 
@@ -743,7 +788,7 @@ defn step(session: Session, unit: Int) -> StepResult {
         let machine: StackMachine = session.abiStack;
         let stepsDone: Int = 0;
         let fault: String = "";
-        let micro: Int = 0;
+        let micro: Int = nextExecutableMicroIndex(block, 0);
         let localLimit: Int = session.budget;
         when localLimit <= 0 { localLimit = 4096; };
         foreach guard in 0..localLimit {
@@ -765,25 +810,19 @@ defn step(session: Session, unit: Int) -> StepResult {
                     stepsDone += evaluated.stepsDone;
                     let currentKind: Int = resolvedKind(currentStep.op);
                     when currentKind >= 12 && currentKind <= 22
-                        && currentStep.localTarget >= 0 {
+                        && currentStep.localControl {
                         let localFlow: FlowResult = localFlowSuccessor(
                             block, micro, currentStep, r0, r1, r2, session.width
                         );
                         when !localFlow.ok { fault = localFlow.fault; };
                         when localFlow.ok {
-                            when localFlow.nextPC >= block.steps::Length {
-                                micro = block.steps::Length;
-                            };
-                            when localFlow.nextPC >= 0
-                                && localFlow.nextPC < block.steps::Length {
-                                micro = localFlow.nextPC;
-                            };
+                            micro = nextExecutableMicroIndex(block, localFlow.nextPC);
                         };
                     };
                     when fault::Length == 0
                         && !(currentKind >= 12 && currentKind <= 22
-                            && currentStep.localTarget >= 0) {
-                        micro += 1;
+                            && currentStep.localControl) {
+                        micro = nextExecutableMicroIndex(block, micro + 1);
                     };
                 };
             };
@@ -842,6 +881,8 @@ defn step(session: Session, unit: Int) -> StepResult {
                 eventBlockIndex: session.blockIndex, eventUnit: unit, error: flow.fault,
             };
         };
+        let nextBlock: Int = nextExecutableBlockIndex(session.blocks, flow.nextPC);
+        let haltedNow: Bool = flow.halted || nextBlock >= session.blocks::Length;
         let nextSession: Session = Session {
             revision: session.revision,
             initialR0: session.initialR0, initialR1: session.initialR1,
@@ -849,24 +890,25 @@ defn step(session: Session, unit: Int) -> StepResult {
             width: session.width, signedness: session.signedness,
             profile: session.profile, abiStack: machine,
             carry: carry, overflow: overflow, carryDefined: carryDefined, overflowDefined: overflowDefined,
-            r0: r0, r1: r1, r2: r2, blockIndex: flow.nextPC, microIndex: 0,
+            r0: r0, r1: r1, r2: r2, blockIndex: nextBlock, microIndex: 0,
             lastWrite: lastWrite, stepsExecuted: session.stepsExecuted + stepsDone,
             unitSteps: session.unitSteps + 1, lastUnit: 0,
             blocks: session.blocks, budget: session.budget,
-            halted: flow.halted, error: "",
+            halted: haltedNow, error: "",
         };
-        let stop: String = match flow.halted { true => "halted", false => "" };
+        let stop: String = match haltedNow { true => "halted", false => "" };
         term StepResult {
             session: nextSession, stop: stop,
             eventInstructionId: block.blockId, eventBodyId: "", eventOp: 0,
             eventCallPath: "", eventDepth: 0, eventIsCall: false,
             eventR0Before: session.r0, eventR1Before: session.r1, eventR2Before: session.r2,
             eventR0: r0, eventR1: r1, eventR2: r2, eventLastWrite: lastWrite,
-            eventBlockIndex: flow.nextPC, eventUnit: unit, error: "",
+            eventBlockIndex: nextBlock, eventUnit: unit, error: "",
         };
     };
     // unit 1: one expanded machine instruction or call marker.
-    when session.microIndex < 0 || session.microIndex >= block.steps::Length {
+    let microStart: Int = nextExecutableMicroIndex(block, session.microIndex);
+    when microStart < 0 || microStart >= block.steps::Length {
         let stopped: Session = haltSession(session, "expanded-step-out-of-range");
         term StepResult {
             session: stopped, stop: "fault",
@@ -878,7 +920,7 @@ defn step(session: Session, unit: Int) -> StepResult {
             eventUnit: unit, error: "expanded-step-out-of-range",
         };
     };
-    let currentStep: ExecStep = block.steps[session.microIndex];
+    let currentStep: ExecStep = block.steps[microStart];
     let evaluated: StepEval = executeStep(
         currentStep, session.r0, session.r1, session.r2, session.carry, session.overflow,
         session.carryDefined, session.overflowDefined, session.lastWrite,
@@ -911,31 +953,29 @@ defn step(session: Session, unit: Int) -> StepResult {
         };
     };
     let nextBlock: Int = session.blockIndex;
-    let nextMicro: Int = session.microIndex + 1;
+    let nextMicro: Int = nextExecutableMicroIndex(block, microStart + 1);
     let halted: Bool = false;
     let flowFault: String = "";
     let currentKind: Int = resolvedKind(currentStep.op);
     when currentKind >= 12 && currentKind <= 22 {
-        when currentStep.localTarget >= 0 {
+        when currentStep.localControl {
             let localFlow: FlowResult = localFlowSuccessor(
-                block, session.microIndex, currentStep,
+                block, microStart, currentStep,
                 evaluated.r0, evaluated.r1, evaluated.r2, session.width
             );
             when !localFlow.ok { flowFault = localFlow.fault; };
             when localFlow.ok {
-                when localFlow.nextPC >= block.steps::Length {
-                    nextMicro = block.steps::Length;
-                };
-                when localFlow.nextPC >= 0 && localFlow.nextPC < block.steps::Length {
-                    nextMicro = localFlow.nextPC;
-                };
+                nextMicro = nextExecutableMicroIndex(block, localFlow.nextPC);
             };
         };
-        when currentStep.localTarget < 0 {
+        when !currentStep.localControl {
             nextMicro = 0;
             let flow: FlowResult = flowSuccessor(session, currentStep, evaluated.r0, evaluated.r1, evaluated.r2);
             when !flow.ok { flowFault = flow.fault; };
-            when flow.ok { nextBlock = flow.nextPC; halted = flow.halted; };
+            when flow.ok {
+                nextBlock = nextExecutableBlockIndex(session.blocks, flow.nextPC);
+                halted = flow.halted || nextBlock >= session.blocks::Length;
+            };
         };
     };
     when flowFault::Length == 0 && nextMicro >= block.steps::Length {
@@ -946,7 +986,10 @@ defn step(session: Session, unit: Int) -> StepResult {
         };
         let flow: FlowResult = flowSuccessor(session, successorStep, evaluated.r0, evaluated.r1, evaluated.r2);
         when !flow.ok { flowFault = flow.fault; };
-        when flow.ok { nextBlock = flow.nextPC; halted = flow.halted; };
+        when flow.ok {
+            nextBlock = nextExecutableBlockIndex(session.blocks, flow.nextPC);
+            halted = flow.halted || nextBlock >= session.blocks::Length;
+        };
     };
     let nextSession: Session = Session {
         revision: session.revision,
@@ -991,6 +1034,8 @@ defn step(session: Session, unit: Int) -> StepResult {
 
 defn initialSession(session: Session) -> Session {
     let emptyProgram: Bool = session.blocks::Length == 0;
+    let startBlock: Int = nextExecutableBlockIndex(session.blocks, 0);
+    let noExecutable: Bool = emptyProgram || startBlock >= session.blocks::Length;
     let startError: String = match emptyProgram { true => session.error, false => "" };
     term Session {
         revision: session.revision,
@@ -1008,7 +1053,7 @@ defn initialSession(session: Session) -> Session {
         r0: session.initialR0,
         r1: session.initialR1,
         r2: session.initialR2,
-        blockIndex: 0,
+        blockIndex: startBlock,
         microIndex: 0,
         lastWrite: 0 - 1,
         stepsExecuted: 0,
@@ -1016,7 +1061,7 @@ defn initialSession(session: Session) -> Session {
         lastUnit: 0,
         blocks: session.blocks,
         budget: session.budget,
-        halted: emptyProgram,
+        halted: noExecutable,
         error: startError,
     };
 };
@@ -1087,6 +1132,13 @@ defn revisionMatches(session: Session, document: Document) -> Bool {
     term session.revision == document.revision;
 };
 
+defn sessionBlockId(session: Session) -> String {
+    when session.blockIndex < 0 || session.blockIndex >= session.blocks::Length {
+        term "";
+    };
+    term session.blocks[session.blockIndex].blockId;
+};
+
 // Publishable cursor snapshot: unitSteps is the exact number of committed
 // execution units, distinct from blockIndex once a branch jumps backwards.
 defn execStateFromSession(session: Session) -> ExecState {
@@ -1097,6 +1149,7 @@ defn execStateFromSession(session: Session) -> ExecState {
     term ExecState {
         revision: session.revision,
         blockIndex: session.blockIndex,
+        blockId: sessionBlockId(session),
         totalBlocks: session.blocks::Length,
         width: session.width,
         signedness: session.signedness,
@@ -1123,6 +1176,7 @@ defn execStateWithStop(state: ExecState, stop: String) -> ExecState {
     term ExecState {
         revision: state.revision,
         blockIndex: state.blockIndex,
+        blockId: state.blockId,
         totalBlocks: state.totalBlocks,
         width: state.width,
         signedness: state.signedness,

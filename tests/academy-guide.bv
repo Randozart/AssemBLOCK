@@ -281,8 +281,14 @@ test opening_subtraction_and_scratch_expand_the_toolbox_through_stage_24 {
     expect continueFinite.action == 6;
     expect continueFinite.target == "next";
 
-    let finished: AcademyGuide = academyGuideFor(guideState(
+    let continuePath: AcademyGuide = academyGuideFor(guideState(
         0, "calculator", 27, 1, 0, false, false, 2, 3, 1, false, 0, ""
+    ));
+    expect continuePath.action == 6;
+    expect continuePath.target == "next";
+
+    let finished: AcademyGuide = academyGuideFor(guideState(
+        0, "path.detour", 30, 4, 0, false, false, 2, 3, 2, false, 0, ""
     ));
     expect finished.action == 14;
     expect finished.target == "";
@@ -348,8 +354,47 @@ test finite_width_unlocks_bitwise_tools_then_sar_and_calculator {
     ));
     expect fresh.action == 1;
     expect fresh.recommendedCommand == 26;
-    let final: AcademyGuide = academyGuideFor(guideState(
+    let nextStage: AcademyGuide = academyGuideFor(guideState(
         0, "calculator", 27, 1, 0, false, false, 2, 3, 1, false, 0, ""
+    ));
+    expect nextStage.action == 6;
+};
+
+test opening_path_unlocks_labels_then_jump_and_finishes_the_opening {
+    expect academyGuideAllows(60, 28, 0) == false;
+    expect academyGuideAllows(61, 28, 0) == false;
+    expect academyGuideAllows(60, 29, 0);
+    expect academyGuideAllows(61, 29, 0) == false;
+    expect academyGuideAllows(60, 30, 0);
+    expect academyGuideAllows(61, 30, 0);
+    expect academyGuideRecommendedCommand("path.next") == 29;
+    expect academyGuideRecommendedCommand("path.address") == 60;
+    expect academyGuideRecommendedCommand("path.detour") == 60;
+
+    let addressForms: List<Int> = academyGuideAvailableCommands(29, 0);
+    expect addressForms::Length == 15;
+    let detourForms: List<Int> = academyGuideAvailableCommands(30, 0);
+    expect detourForms::Length == 16;
+
+    let addressStarter: AcademyGuide = academyGuideFor(guideState(
+        0, "path.address", 29, 2, 0, false, false, 0, 0, 0, false, 0, ""
+    ));
+    expect addressStarter.action == 2;
+    expect addressStarter.target == "add-append";
+    expect addressStarter.recommendedCommand == 60;
+
+    let detourBeforeLabel: AcademyGuide = academyGuideFor(guideState(
+        0, "path.detour", 30, 2, 0, false, false, 0, 0, 0, false, 0, ""
+    ));
+    expect detourBeforeLabel.action == 2;
+    expect detourBeforeLabel.recommendedCommand == 60;
+    let detourAfterLabel: AcademyGuide = academyGuideFor(guideState(
+        0, "path.detour", 30, 3, 0, false, false, 0, 0, 0, false, 0, ""
+    ));
+    expect detourAfterLabel.recommendedCommand == 61;
+
+    let final: AcademyGuide = academyGuideFor(guideState(
+        0, "path.detour", 30, 4, 0, false, false, 2, 3, 2, false, 0, ""
     ));
     expect final.action == 14;
 };

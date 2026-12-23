@@ -149,7 +149,7 @@ defn scanLabels(body: Body) -> LabelScan {
                 errors <- flowError(
                     "duplicate-label",
                     "Each label name must be unique within its body.",
-                    instruction.symbol
+                    instruction.id
                 );
             };
             when nameOk && !labelWithName(labels, instruction.symbol) {
@@ -390,7 +390,7 @@ defn validateBodyFlow(body: Body) -> List<Diagnostic> {
                 errors <- flowError(
                     "missing-label-target",
                     "A branch target label does not exist in this body.",
-                    instruction.symbol
+                    instruction.id
                 );
             };
         };

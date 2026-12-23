@@ -45,6 +45,7 @@ import {
     starterFixture,
     starterLimits,
     runtimeFixture,
+    execStateFromSession,
     step
 } from "../src/execution.bv";
 import { LayoutType, LayoutUse } from "../src/layout.bv";
@@ -252,11 +253,19 @@ test resolve_labels_maps_stable_identities_and_rejects_duplicates {
     duplicate <- labelIns("2", "loop");
     duplicate <- labelIns("3", "loop");
     expect resultCode(resolveLabels(bodyWith(duplicate))) == "duplicate-label";
+    match resolveLabels(bodyWith(duplicate)) {
+        Ok(_) => {},
+        Err(errors) => {
+            expect errors::Length == 1;
+            expect errors[0].subject == "3";
+        },
+    };
 
     let missing: List<Instruction> = [];
     missing <- jmpIns("2", "99");
     let errors: List<Diagnostic> = validateBodyFlow(bodyWith(missing));
     expect codeIn(errors, "missing-label-target");
+    expect errors[0].subject == "2";
 
     let inlineInstructions: List<Instruction> = [];
     inlineInstructions <- labelIns("2", "local");
@@ -302,7 +311,8 @@ test countdown_loop_reaches_zero_and_replays_exact_state {
     expect outcome.session.r0 == 0;
     expect outcome.session.r1 == 7;
     expect outcome.session.blockIndex == 6;
-    expect outcome.session.stepsExecuted == 12;
+    // Labels consume no executed step: three loop iterations are 9 units.
+    expect outcome.session.stepsExecuted == 9;
 
     let previous: Session = back(outcome.session);
     expect previous.halted == false;
@@ -320,7 +330,7 @@ test countdown_loop_reaches_zero_and_replays_exact_state {
     expect micro.stop == "halted";
     expect micro.session.r0 == 0;
     expect micro.session.r1 == 7;
-    expect micro.session.stepsExecuted == 12;
+    expect micro.session.stepsExecuted == 9;
 };
 
 test next_pc_reports_explicit_successors_halt_and_missing_target {
@@ -389,7 +399,7 @@ test conditional_branch_exercises_both_successors {
     let afterMov1: StepResult = step(afterMov0.session, 1);
     let branchTaken: StepResult = step(afterMov1.session, 1);
     expect branchTaken.stop == "";
-    expect branchTaken.eventBlockIndex == 4;
+    expect branchTaken.eventBlockIndex == 5;
     let takenEnd: RunResult = run(branchTaken.session, 1, 10);
     expect takenEnd.stop == "halted";
     expect takenEnd.session.r0 == 0;
@@ -426,7 +436,7 @@ test infinite_loop_yields_resumable_budget_stop {
     expect second.session.halted == false;
     expect second.session.stepsExecuted == 20;
     expect second.session.unitSteps == 20;
-    expect second.session.blockIndex == 0;
+    expect second.session.blockIndex == 1;
 
     let rewound: Session = back(second.session);
     expect rewound.stepsExecuted == 19;
@@ -602,4 +612,60 @@ test block_move_previews_fallthrough_and_rejects_stranded_label {
     expect endGraph.blocks::Length == 2;
     expect fallthroughDescription(endGraph, "4") == "halt";
     expect endGraph.blocks[1].reachable;
+};
+
+test label_target_follows_a_move_and_labels_cost_no_step {
+    let instructions: List<Instruction> = [];
+    instructions <- movIns("2", 0, 1);
+    instructions <- jmpIns("3", "5");
+    instructions <- movIns("4", 0, 99);
+    instructions <- labelIns("5", "done");
+    instructions <- movIns("6", 1, 7);
+
+    let original: RunResult = run(
+        prepare(documentWith(instructions), runtimeFixture(32, 1), starterLimits()),
+        0, 100
+    );
+    expect original.stop == "halted";
+    expect original.session.r0 == 1;
+    expect original.session.r1 == 7;
+    expect original.session.stepsExecuted == 3;
+
+    // Move the destination label above the reset block. The jump still names
+    // the same stable label ID, so it now lands on the reset instead of
+    // skipping it; no row index survived the edit.
+    let moved: Result<List<Instruction>, List<Diagnostic>> = moveBlockInstructions(
+        candidateBodyFrom(instructions), "5", "4"
+    );
+    let movedInstructions: List<Instruction> = match moved {
+        Ok(value) => value,
+        Err(_) => emptyInstructions(),
+    };
+    let afterMove: RunResult = run(
+        prepare(documentWith(movedInstructions), runtimeFixture(32, 1), starterLimits()),
+        0, 100
+    );
+    expect afterMove.stop == "halted";
+    expect afterMove.session.r0 == 99;
+    expect afterMove.session.r1 == 7;
+    expect afterMove.session.stepsExecuted == 4;
+};
+
+test leading_labels_are_skipped_before_the_first_step {
+    let instructions: List<Instruction> = [];
+    instructions <- labelIns("2", "start");
+    instructions <- movIns("3", 0, 6);
+    instructions <- labelIns("4", "middle");
+    instructions <- movIns("5", 1, 7);
+    let prepared: Session = prepare(documentWith(instructions), runtimeFixture(32, 1), starterLimits());
+    expect prepared.blockIndex == 1;
+    expect prepared.unitSteps == 0;
+    let outcome: RunResult = run(prepared, 0, 100);
+    expect outcome.stop == "halted";
+    expect outcome.session.r0 == 6;
+    expect outcome.session.r1 == 7;
+    expect outcome.session.stepsExecuted == 2;
+    expect outcome.session.unitSteps == 2;
+    let state = execStateFromSession(outcome.session);
+    expect state.blockId == "";
 };
