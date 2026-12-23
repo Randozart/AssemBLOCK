@@ -90,6 +90,13 @@ defn jumpIns(id: String, targetId: String) -> Instruction {
     };
 };
 
+defn branchIns(id: String, kind: Int, lhs: Int, rhs: Int, target: String) -> Instruction {
+    term Instruction {
+        id: id, kind: kind, dst: 0, lhs: lhs, rhs: rhs, literal: 0,
+        overrideMask: 0, symbol: target, authored: "",
+    };
+};
+
 defn programAt(instructions: List<Instruction>, revision: Int) -> Document {
     let bodies: List<Body> = [];
     bodies <- Body {
@@ -453,4 +460,69 @@ test finite_width_grade_uses_width_patterns_and_live_calculator_version {
     expect calculator.cases[0].outputMatches;
     expect calculator.cases[5].name == "8-bit signed overflow";
     expect calculator.cases[5].flagsMatch;
+};
+
+test path_grade_reports_relation_equality_and_rejoin_failures {
+    let compare: List<Instruction> = [];
+    compare <- branchIns("2", 15, 0, 1, "5");
+    compare <- movIns("3", 2, 0);
+    compare <- jumpIns("4", "7");
+    compare <- labelIns("5", "less");
+    compare <- movIns("6", 2, 1);
+    compare <- labelIns("7", "done");
+    let compareGrade: AcademyGrade = academyGradeAttempt(
+        currentJobKey("path.compare"), academyFixtureVersion(), programAt(compare, 0)
+    );
+    expect compareGrade.supported && compareGrade.valid;
+    expect compareGrade.stars == 3;
+    expect compareGrade.fixtureTotal == 6;
+
+    let noBranch: AcademyGrade = academyGradeAttempt(
+        currentJobKey("path.compare"), academyFixtureVersion(), one(movIns("2", 2, 0))
+    );
+    expect noBranch.stars == 0;
+    expect noBranch.firstFailureCode == "r2-mismatch";
+    expect contains(noBranch.firstFailure, "Equality is not less");
+
+    let choose: List<Instruction> = [];
+    choose <- branchIns("2", 13, 0, 1, "5");
+    choose <- movIns("3", 2, 0);
+    choose <- jumpIns("4", "7");
+    choose <- labelIns("5", "equal");
+    choose <- movIns("6", 2, 1);
+    choose <- labelIns("7", "done");
+    let chooseGrade: AcademyGrade = academyGradeAttempt(
+        currentJobKey("path.choose"), academyFixtureVersion(), programAt(choose, 0)
+    );
+    expect chooseGrade.stars == 3;
+
+    let starter: List<Instruction> = [];
+    starter <- movIns("2", 2, 1);
+    starter <- movIns("3", 2, 0);
+    let broken: AcademyGrade = academyGradeAttempt(
+        currentJobKey("path.rejoin"), academyFixtureVersion(), programAt(starter, 0)
+    );
+    expect broken.stars == 0;
+    expect contains(broken.firstFailure, "later write to r2");
+
+    let rejoin: List<Instruction> = [];
+    rejoin <- branchIns("2", 15, 0, 1, "5");
+    rejoin <- movIns("3", 2, 1);
+    rejoin <- jumpIns("4", "7");
+    rejoin <- labelIns("5", "closed");
+    rejoin <- movIns("6", 2, 0);
+    rejoin <- labelIns("7", "done");
+    let rejoinGrade: AcademyGrade = academyGradeAttempt(
+        currentJobKey("path.rejoin"), academyFixtureVersion(), programAt(rejoin, 0)
+    );
+    expect rejoinGrade.stars == 3;
+
+    let address: List<Instruction> = [];
+    address <- movRegIns("2", 0, 1);
+    address <- movIns("3", 2, 9);
+    let missingLabel: AcademyGrade = academyGradeAttempt(
+        currentJobKey("path.address"), academyFixtureVersion(), programAt(address, 0)
+    );
+    expect missingLabel.stars == 0;
+    expect contains(missingLabel.firstFailure, "needs a label");
 };

@@ -23,7 +23,8 @@ import {
     assignmentLimits,
     displayValue,
     fixtureAt,
-    fixtureCountAt
+    fixtureCountAt,
+    pathStructureFailure
 } from "./academy.bv";
 
 struct AcademyCaseObservation {
@@ -129,7 +130,7 @@ defn gradeSameWidthValue(actual: Int, expected: Int, width: Int) -> Bool {
     term canonicalBits(actual, width) == canonicalBits(expected, width);
 };
 
-defn academyCaseFailureText(observation: AcademyCaseObservation) -> String {
+defn academyCaseFailureText(observation: AcademyCaseObservation, jobId: String) -> String {
     let inputs: String = "With r0=" + displayValue(
         observation.r0Before, observation.width, observation.signedness
     ) + " and r1=" + displayValue(
@@ -158,6 +159,21 @@ defn academyCaseFailureText(observation: AcademyCaseObservation) -> String {
         ) + ".";
     };
     when observation.failedCriterion == "r2-mismatch" {
+        when jobId == "path.compare" {
+            term inputs + "r2 should be 1 only when r0 is less than r1; observed r2="
+                + displayValue(observation.r2After, observation.width, observation.signedness)
+                + ". Equality is not less; the relation is computed for the branch, not stored in a flag.";
+        };
+        when jobId == "path.choose" {
+            term inputs + "an equality branch should set r2 to 1 when both values are equal and 0 otherwise; observed r2="
+                + displayValue(observation.r2After, observation.width, observation.signedness)
+                + ". Signed and unsigned views agree when the values are equal.";
+        };
+        when jobId == "path.rejoin" {
+            term inputs + "the gate should be open (r2=1) when credits are at least the price and closed (r2=0) otherwise; observed r2="
+                + displayValue(observation.r2After, observation.width, observation.signedness)
+                + ". If replay shows the open write followed by a later write to r2, that later overwrite closed the gate.";
+        };
         term inputs + "expected r2=" + displayValue(
             observation.expectedR2, observation.width, observation.signedness
         ) + ", observed r2=" + displayValue(
@@ -316,10 +332,15 @@ defn academyGradeAttempt(
             firstFailureCode = observation.failedCriterion;
             firstFailureCase = observation.name;
             firstFailure = observation.name + ": "
-                + academyCaseFailureText(observation);
+                + academyCaseFailureText(observation, key.id);
         };
     };
     let correct: Bool = allGoal;
+    let structureFailure: String = pathStructureFailure(key.id, document);
+    when structureFailure::Length > 0 {
+        correct = false;
+        when firstFailure::Length == 0 { firstFailure = structureFailure; };
+    };
     let stars: Int = 0;
     when correct {
         stars = 1;

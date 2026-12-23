@@ -15,6 +15,7 @@ import {
     registerValueAt
 } from "./instructions.bv";
 import { DebugEvent } from "./debug.bv";
+import { BranchTrace, branchTraceFor } from "./flow.bv";
 import { EmitResult, SourceSpan, emit, instructionLine } from "./emit.bv";
 import { runnerQuote } from "./runner.bv";
 
@@ -337,6 +338,40 @@ defn machineLensForInstruction(document: Document, instructionId: String) -> Mac
         phases: phases,
         summary: summary,
     };
+};
+
+// Relation preview before a step: compare the selected branch operands from
+// the supplied fixture/register state without inventing persistent flags.
+defn branchTraceForInstruction(
+    document: Document,
+    instructionId: String,
+    width: Int,
+    r0: Int,
+    r1: Int,
+    r2: Int
+) -> BranchTrace {
+    let instruction: Instruction = entryInstruction(document, instructionId);
+    when instruction.id::Length == 0 { term branchTraceFor(0, 0, 0, width); };
+    let a: Int = registerValueAt(r0, r1, r2, instruction.lhs);
+    let b: Int = registerValueAt(r0, r1, r2, instruction.rhs);
+    term branchTraceFor(instruction.kind, a, b, width);
+};
+
+// Taken/fall-through projection for a committed conditional-branch event.
+defn branchTraceForEvent(
+    document: Document,
+    event: DebugEvent,
+    width: Int
+) -> BranchTrace {
+    let instruction: Instruction = entryInstruction(document, event.instructionId);
+    when instruction.id::Length == 0 { term branchTraceFor(0, 0, 0, width); };
+    let a: Int = registerValueAt(
+        event.r0Before, event.r1Before, event.r2Before, instruction.lhs
+    );
+    let b: Int = registerValueAt(
+        event.r0Before, event.r1Before, event.r2Before, instruction.rhs
+    );
+    term branchTraceFor(instruction.kind, a, b, width);
 };
 
 defn machineLensForEvent(document: Document, event: DebugEvent) -> MachineLens {

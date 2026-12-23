@@ -290,8 +290,8 @@ test opening_subtraction_and_scratch_expand_the_toolbox_through_stage_24 {
     let finished: AcademyGuide = academyGuideFor(guideState(
         0, "path.detour", 30, 4, 0, false, false, 2, 3, 2, false, 0, ""
     ));
-    expect finished.action == 14;
-    expect finished.target == "";
+    expect finished.action == 6;
+    expect finished.target == "next";
     expect finished.text != "";
 };
 
@@ -396,5 +396,55 @@ test opening_path_unlocks_labels_then_jump_and_finishes_the_opening {
     let final: AcademyGuide = academyGuideFor(guideState(
         0, "path.detour", 30, 4, 0, false, false, 2, 3, 2, false, 0, ""
     ));
+    expect final.action == 6;
+};
+
+test opening_compare_exposes_relational_branches_before_equality {
+    expect academyGuideAllows(62, 31, 0) == false;
+    expect academyGuideAllows(63, 31, 0) == false;
+    expect academyGuideAllows(64, 31, 0);
+    expect academyGuideAllows(65, 31, 0);
+    expect academyGuideAllows(66, 31, 0);
+    expect academyGuideAllows(67, 31, 0);
+    expect academyGuideAllows(62, 32, 0);
+    expect academyGuideAllows(63, 32, 0);
+    expect academyGuideAllows(62, 33, 0);
+    expect academyGuideAllows(63, 33, 0);
+    expect academyGuideRecommendedCommand("path.compare") == 64;
+    expect academyGuideRecommendedCommand("path.choose") == 62;
+    expect academyGuideRecommendedCommand("path.rejoin") == 64;
+
+    let compareForms: List<Int> = academyGuideAvailableCommands(31, 0);
+    expect compareForms::Length == 20;
+    expect compareForms[14] == 60 && compareForms[15] == 61;
+    expect compareForms[16] == 64 && compareForms[19] == 67;
+    let chooseForms: List<Int> = academyGuideAvailableCommands(32, 0);
+    expect chooseForms::Length == 22;
+    expect chooseForms[16] == 62 && chooseForms[21] == 67;
+
+    let compareFresh: AcademyGuide = academyGuideFor(guideState(
+        0, "path.compare", 31, 0, 0, false, false, 0, 0, 0, false, 0, ""
+    ));
+    expect compareFresh.action == 1;
+    expect compareFresh.recommendedCommand == 64;
+    let compareBuilding: AcademyGuide = academyGuideFor(guideState(
+        0, "path.compare", 31, 5, 0, false, false, 0, 0, 0, false, 0, ""
+    ));
+    expect compareBuilding.action == 2;
+    expect compareBuilding.target == "add-append";
+    let chooseBuilding: AcademyGuide = academyGuideFor(guideState(
+        0, "path.choose", 32, 5, 0, false, false, 0, 0, 0, false, 0, ""
+    ));
+    expect chooseBuilding.action == 2;
+    let rejoinBuilding: AcademyGuide = academyGuideFor(guideState(
+        0, "path.rejoin", 33, 5, 0, false, false, 0, 0, 0, false, 0, ""
+    ));
+    expect rejoinBuilding.action == 2;
+
+    let final: AcademyGuide = academyGuideFor(guideState(
+        0, "path.rejoin", 33, 6, 0, false, false, 2, 3, 3, false, 0, ""
+    ));
     expect final.action == 14;
+    expect final.target == "";
+    expect final.text != "";
 };

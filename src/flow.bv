@@ -51,6 +51,21 @@ struct CompareResult {
     unsignedRelation: Int;
 };
 
+// Pure relation + branch projection. It never writes or reads a persistent
+// flag: the comparison is computed from the current operands at the branch.
+struct BranchTrace {
+    isBranch: Bool;
+    kind: Int;
+    a: Int;
+    b: Int;
+    signedRelation: Int;
+    unsignedRelation: Int;
+    relation: String;
+    equalityQualified: Bool;
+    taken: Bool;
+    successor: String;
+};
+
 struct GraphBlock {
     blockId: String;
     start: Int;
@@ -230,6 +245,61 @@ defn branchTaken(kind: Int, comparison: CompareResult) -> Bool {
     when kind == 21 { term u > 0; };
     when kind == 22 { term u >= 0; };
     term false;
+};
+
+defn isConditionalBranchKind(kind: Int) -> Bool {
+    term kind >= 13 && kind <= 22;
+};
+
+defn relationLabel(relation: Int) -> String {
+    when relation < 0 { term "less"; };
+    when relation > 0 { term "greater"; };
+    term "equal";
+};
+
+defn equalityQualified(comparison: CompareResult) -> Bool {
+    term (comparison.signedRelation == 0) == (comparison.unsignedRelation == 0);
+};
+
+defn branchTraceFor(kind: Int, a: Int, b: Int, width: Int) -> BranchTrace {
+    when !isConditionalBranchKind(kind) {
+        term BranchTrace {
+            isBranch: false, kind: kind, a: a, b: b,
+            signedRelation: 0, unsignedRelation: 0,
+            relation: "", equalityQualified: false,
+            taken: false, successor: "",
+        };
+    };
+    let comparison: CompareResult = compareRelations(a, b, width);
+    let equalityForm: Bool = kind == 13 || kind == 14;
+    let unsignedForm: Bool = kind >= 19 && kind <= 22;
+    let relation: String = relationLabel(
+        match unsignedForm {
+            true => comparison.unsignedRelation,
+            false => comparison.signedRelation,
+        }
+    );
+    when equalityForm {
+        let equalityHolds: Bool = comparison.signedRelation == 0
+            && comparison.unsignedRelation == 0;
+        relation = match equalityHolds {
+            true => "equal",
+            false => "not equal",
+        };
+    };
+    let taken: Bool = branchTaken(kind, comparison);
+    term BranchTrace {
+        isBranch: true,
+        kind: kind,
+        a: a,
+        b: b,
+        signedRelation: comparison.signedRelation,
+        unsignedRelation: comparison.unsignedRelation,
+        relation: relation,
+        equalityQualified: equalityForm && equalityQualified(comparison),
+        taken: taken,
+        successor: match taken { true => "taken", false => "fall-through" },
+    };
 };
 
 defn registerValue(state: FlowState, logical: Int) -> Int {

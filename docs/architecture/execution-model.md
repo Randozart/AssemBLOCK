@@ -534,3 +534,25 @@ two executed instructions with the label free, and `path.detour` requires a
 label plus an unconditional `JMP` that skips a reset. The starter programs are
 wrong-order, label-missing and reset-present respectively, and the evaluator
 rejects a missing required label or jump before awarding stars.
+
+## Compare, branch and rejoin (PATH-002, 2026-12-23)
+
+`branchTraceFor(kind, a, b, width)` projects a conditional branch without
+reading or writing a persistent flag. It computes signed and unsigned
+relations from the current operands, reports the relation relevant to the
+branch form, and records whether the branch is taken or falls through. Equality
+forms (`JZ`/`JNZ`) are qualified only when both signed and unsigned views agree
+on equality or inequality; the trace exposes that qualification explicitly
+instead of pretending a flag was stored. Non-branch instructions return an
+empty trace.
+
+`branchTraceForInstruction` previews the selected branch from the active
+fixture/register state, while `branchTraceForEvent` projects a committed
+`DebugEvent` from its before-state. The Inspect machine lens shows the relation,
+taken/fall-through successor and a detail line that states the comparison was
+computed for that branch and no persistent flags exist. The Academy's *Opening ·
+Compare and choose* chapter uses the same contract: `path.compare` introduces
+relational branches, `path.choose` introduces equality branches only after the
+relational form, and `path.rejoin` repairs an open-then-close starter with a
+branch, detour and shared exit. The evaluator rejects missing branch, equality
+and rejoin structure without inventing flags or changing registers.

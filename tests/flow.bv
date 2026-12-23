@@ -11,6 +11,7 @@ import {
     Instruction
 } from "../src/program.bv";
 import {
+    BranchTrace,
     FlowGraph,
     FlowResult,
     FlowState,
@@ -18,6 +19,7 @@ import {
     GraphEdge,
     LabelBoundary,
     LabelMap,
+    branchTraceFor,
     buildGraph,
     fallthroughDescription,
     moveBlockInstructions,
@@ -668,4 +670,42 @@ test leading_labels_are_skipped_before_the_first_step {
     expect outcome.session.unitSteps == 2;
     let state = execStateFromSession(outcome.session);
     expect state.blockId == "";
+};
+
+test branch_trace_reports_relation_choice_and_equality_qualification {
+    let less: BranchTrace = branchTraceFor(15, 2, 5, 32);
+    expect less.isBranch && less.taken;
+    expect less.relation == "less" && less.successor == "taken";
+    expect less.signedRelation == 0 - 1 && less.unsignedRelation == 0 - 1;
+
+    let reversed: BranchTrace = branchTraceFor(15, 5, 2, 32);
+    expect reversed.isBranch && reversed.taken == false;
+    expect reversed.relation == "greater" && reversed.successor == "fall-through";
+
+    let equal: BranchTrace = branchTraceFor(15, 4, 4, 32);
+    expect equal.taken == false && equal.relation == "equal";
+    expect branchTraceFor(16, 4, 4, 32).taken;
+    expect branchTraceFor(17, 5, 2, 32).taken;
+    expect branchTraceFor(17, 2, 5, 32).taken == false;
+
+    // Equality form is qualified only after signed and unsigned views agree.
+    let jzEqual: BranchTrace = branchTraceFor(13, 7, 7, 32);
+    expect jzEqual.isBranch && jzEqual.taken && jzEqual.relation == "equal";
+    expect jzEqual.equalityQualified;
+    let jnzEqual: BranchTrace = branchTraceFor(14, 7, 7, 32);
+    expect jnzEqual.taken == false && jnzEqual.successor == "fall-through";
+    let jzDifferent: BranchTrace = branchTraceFor(13, 6, 7, 32);
+    expect jzDifferent.taken == false && jzDifferent.relation == "not equal";
+    expect jzDifferent.equalityQualified;
+    expect branchTraceFor(14, 6, 7, 32).taken;
+
+    // Same bit pattern has different signed and unsigned orderings, but both
+    // views agree on equality/inequality; no persistent flag is invented.
+    let negative: BranchTrace = branchTraceFor(15, 0 - 1, 1, 8);
+    expect negative.signedRelation == 0 - 1 && negative.unsignedRelation == 1;
+    expect negative.relation == "less" && negative.taken;
+    let unsignedLower: BranchTrace = branchTraceFor(19, 0 - 1, 1, 8);
+    expect unsignedLower.relation == "greater" && unsignedLower.taken == false;
+    let equalityView: BranchTrace = branchTraceFor(13, 0 - 1, 1, 8);
+    expect equalityView.relation == "not equal" && equalityView.equalityQualified;
 };

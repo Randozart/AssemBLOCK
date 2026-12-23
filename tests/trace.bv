@@ -6,9 +6,12 @@ import { Body, Definition, Document, Instruction } from "../src/program.bv";
 import { Fixture, prepare, starterLimits, step } from "../src/execution.bv";
 import { DebugEvent, debugEvent } from "../src/debug.bv";
 import {
+    BranchTrace,
     FullAdder,
     MachineLens,
     Ripple4Result,
+    branchTraceForEvent,
+    branchTraceForInstruction,
     fullAdder,
     latestTraceEventIndex,
     machineLensForEvent,
@@ -41,6 +44,13 @@ defn labelIns(id: String, name: String) -> Instruction {
     term Instruction {
         id: id, kind: 11, dst: 0, lhs: 0, rhs: 0, literal: 0,
         overrideMask: 0, symbol: name, authored: "",
+    };
+};
+
+defn branchIns(id: String, kind: Int, lhs: Int, rhs: Int, target: String) -> Instruction {
+    term Instruction {
+        id: id, kind: kind, dst: 0, lhs: lhs, rhs: rhs, literal: 0,
+        overrideMask: 0, symbol: target, authored: "",
     };
 };
 
@@ -211,4 +221,39 @@ test call_boundary_does_not_claim_a_write_free_step {
     expect lens.effectKnown == false;
     expect lens.writeback == false && lens.writeFree == false;
     expect contains(lens.summary, "Call boundary");
+};
+
+test branch_relation_preview_and_event_trace_are_flag_free {
+    let lessDocument: Document = entryDocument([
+        branchIns("2", 15, 0, 1, "9")
+    ]);
+    let preview: BranchTrace = branchTraceForInstruction(
+        lessDocument, "2", 32, 2, 5, 0
+    );
+    expect preview.isBranch;
+    expect preview.relation == "less" && preview.taken;
+    expect preview.successor == "taken" && preview.equalityQualified == false;
+    let reversed: BranchTrace = branchTraceForInstruction(
+        lessDocument, "2", 32, 5, 2, 0
+    );
+    expect reversed.relation == "greater" && reversed.taken == false;
+    expect reversed.successor == "fall-through";
+
+    let event: DebugEvent = fakeEvent("2", 0, 2, 2, 5, 0, 2, 5, 0);
+    let traced: BranchTrace = branchTraceForEvent(lessDocument, event, 32);
+    expect traced.taken && traced.relation == "less";
+
+    let equalDocument: Document = entryDocument([
+        branchIns("2", 13, 0, 1, "9")
+    ]);
+    let grouped: BranchTrace = branchTraceForInstruction(
+        equalDocument, "2", 32, 7, 7, 0
+    );
+    expect grouped.taken && grouped.relation == "equal";
+    expect grouped.equalityQualified && grouped.successor == "taken";
+    let different: BranchTrace = branchTraceForInstruction(
+        equalDocument, "2", 32, 6, 7, 0
+    );
+    expect different.taken == false && different.relation == "not equal";
+    expect different.equalityQualified && different.successor == "fall-through";
 };

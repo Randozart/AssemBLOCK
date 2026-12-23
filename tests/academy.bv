@@ -226,7 +226,7 @@ defn endlessLoopProgram() -> Document {
 };
 
 test catalog_has_twenty_eight_versioned_assignments {
-    expect assignmentCount() == 31;
+    expect assignmentCount() == 34;
     expect assignmentAt(10).id == "saves";
     expect assignmentAt(11).id == "start-mov-write";
     expect assignmentAt(12).id == "start-mov-keep";
@@ -250,6 +250,9 @@ test catalog_has_twenty_eight_versioned_assignments {
     expect assignmentAt(28).id == "path.next";
     expect assignmentAt(29).id == "path.address";
     expect assignmentAt(30).id == "path.detour";
+    expect assignmentAt(31).id == "path.compare";
+    expect assignmentAt(32).id == "path.choose";
+    expect assignmentAt(33).id == "path.rejoin";
     expect assignmentByKey("double", 2).version == 2;
     expect assignmentByKey("calculator", 1).version == 1;
     expect assignmentByKey("calculator", 2).version == 2;
@@ -280,6 +283,9 @@ test catalog_has_twenty_eight_versioned_assignments {
     expect fixtureCountAt("path.next", 1) == 5;
     expect fixtureCountAt("path.address", 1) == 5;
     expect fixtureCountAt("path.detour", 1) == 4;
+    expect fixtureCountAt("path.compare", 1) == 6;
+    expect fixtureCountAt("path.choose", 1) == 6;
+    expect fixtureCountAt("path.rejoin", 1) == 6;
     expect academyR1IsGoal("gate.arrival") == false;
     expect academyR1IsGoal("gate.reset") == false;
     expect academyR1IsGoal("queue.join") == false;
@@ -297,6 +303,10 @@ test catalog_has_twenty_eight_versioned_assignments {
     expect academyR1IsGoal("path.detour");
     expect academyR2IsGoal("path.address");
     expect academyUsesR2("path.address");
+    expect academyR2IsGoal("path.compare");
+    expect academyR2IsGoal("path.choose");
+    expect academyR2IsGoal("path.rejoin");
+    expect academyUsesR2("path.rejoin");
     expect assignmentAt(9).id == "crowds";
     expect assignmentAt(8).id == "world";
     expect assignmentAt(7).id == "arcade";
@@ -678,7 +688,7 @@ test academy_catalogue_preserves_legacy_ids_and_versions {
     let problem = academyCatalogDiagnostic(catalog);
     expect problem.code == "";
     let ordered: List<AcademyJobKey> = academyOrderedJobKeys(catalog.chapters);
-    expect ordered::Length == 31;
+    expect ordered::Length == 34;
     expect ordered[0].id == "mov";
     expect ordered[3].id == "guess";
     expect ordered[10].id == "saves";
@@ -702,6 +712,9 @@ test academy_catalogue_preserves_legacy_ids_and_versions {
     expect ordered[28].id == "path.next";
     expect ordered[29].id == "path.address";
     expect ordered[30].id == "path.detour";
+    expect ordered[31].id == "path.compare";
+    expect ordered[32].id == "path.choose";
+    expect ordered[33].id == "path.rejoin";
     foreach i in 0..ordered::Length {
         let key: AcademyJobKey = ordered[i];
         let expected = assignmentAt(i);
@@ -1294,4 +1307,65 @@ test path_starters_expose_ordered_shapes_and_preserve_gate_arrival {
     let detourStarter: List<Instruction> = assignmentStarterInstructionsFor("path.detour", 1);
     expect detourStarter::Length == 2;
     expect detourStarter[0].dst == 0 && detourStarter[0].literal == 0;
+    expect assignmentStarterInstructionsFor("path.compare", 1)::Length == 1;
+    expect assignmentStarterInstructionsFor("path.choose", 1)::Length == 1;
+    let rejoinStarter: List<Instruction> = assignmentStarterInstructionsFor("path.rejoin", 1);
+    expect rejoinStarter::Length == 2;
+    expect rejoinStarter[0].literal == 1 && rejoinStarter[1].literal == 0;
+};
+
+test compare_choose_and_rejoin_jobs_grade_relations_equality_and_rejoin {
+    let compare: List<Instruction> = [];
+    compare <- branchIns("2", 15, 0, 1, "5");
+    compare <- movIns("3", 2, 0);
+    compare <- jumpIns("4", "7");
+    compare <- labelIns("5", "less");
+    compare <- movIns("6", 2, 1);
+    compare <- labelIns("7", "done");
+    let compareResult: AcademyResult = evaluateAttempt("path.compare", 1, program(compare));
+    expect compareResult.valid && compareResult.stars == 3;
+    expect compareResult.longestSteps == 3;
+    let noBranch: List<Instruction> = [];
+    noBranch <- movIns("2", 2, 0);
+    let noBranchResult: AcademyResult = evaluateAttempt("path.compare", 1, program(noBranch));
+    expect noBranchResult.stars == 0;
+    expect noBranchResult.firstFailure::Length > 0;
+
+    let choose: List<Instruction> = [];
+    choose <- branchIns("2", 13, 0, 1, "5");
+    choose <- movIns("3", 2, 0);
+    choose <- jumpIns("4", "7");
+    choose <- labelIns("5", "equal");
+    choose <- movIns("6", 2, 1);
+    choose <- labelIns("7", "done");
+    let chooseResult: AcademyResult = evaluateAttempt("path.choose", 1, program(choose));
+    expect chooseResult.valid && chooseResult.stars == 3;
+    expect chooseResult.longestSteps == 3;
+    let onlyLess: List<Instruction> = [];
+    onlyLess <- branchIns("2", 15, 0, 1, "4");
+    onlyLess <- movIns("3", 2, 0);
+    onlyLess <- labelIns("4", "done");
+    let onlyLessResult: AcademyResult = evaluateAttempt("path.choose", 1, program(onlyLess));
+    expect onlyLessResult.stars == 0;
+    expect onlyLessResult.firstFailure::Length > 0;
+
+    let rejoin: List<Instruction> = [];
+    rejoin <- branchIns("2", 15, 0, 1, "5");
+    rejoin <- movIns("3", 2, 1);
+    rejoin <- jumpIns("4", "7");
+    rejoin <- labelIns("5", "closed");
+    rejoin <- movIns("6", 2, 0);
+    rejoin <- labelIns("7", "done");
+    let rejoinResult: AcademyResult = evaluateAttempt("path.rejoin", 1, program(rejoin));
+    expect rejoinResult.valid && rejoinResult.stars == 3;
+    expect rejoinResult.longestSteps == 3;
+
+    // The starter opens and then immediately overwrites the gate; feedback
+    // must describe the later overwrite instead of only the final state.
+    let starter: List<Instruction> = [];
+    starter <- movIns("2", 2, 1);
+    starter <- movIns("3", 2, 0);
+    let broken: AcademyResult = evaluateAttempt("path.rejoin", 1, program(starter));
+    expect broken.stars == 0;
+    expect contains(broken.firstFailure, "later write to r2");
 };

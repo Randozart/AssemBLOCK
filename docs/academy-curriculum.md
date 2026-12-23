@@ -63,6 +63,8 @@ Use small nonnegative inputs with exact results at first. Show only the register
 
 **Implemented slice · PATH-001.** A new *Opening · Next and detours* chapter appends indices 28–30. `path.next` contrasts two ordered writes and a wrong-order starter; `path.address` asks for a label before the final write and shows that the label costs no executed step; `path.detour` gives a reset-block starter and asks for a label plus unconditional `JMP` to skip it. Labels are skipped by execution, replay and inline expansion, never consuming a unit or event; jump targets resolve by stable label identity rather than a row index; the PC marker follows the stable instruction ID; and duplicate or unresolved label diagnostics point at the source edit.
 
+**Implemented slice · PATH-002.** A new *Opening · Compare and choose* chapter appends indices 31–33. `path.compare` introduces a relational branch and fall-through with an always-zero starter; `path.choose` introduces `JZ`/`JNZ` only after the relational form and asks the learner to qualify equality from both signed and unsigned views; `path.rejoin` gives an open-then-close starter and requires a branch, detour and one shared exit so the later write cannot close the gate. The machine lens previews the selected branch's relation and taken/fall-through successor from the active fixture and projects committed branch events from their before-state. No persistent flags are invented: the relation is computed for the branch, and equality qualification is shown explicitly.
+
 ### Control flow, one decision at a time
 
 1. **Next.** Predict which of two writes survives. Step moves a marker called the program counter (PC). Ordinary execution continues in order.

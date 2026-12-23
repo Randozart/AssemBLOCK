@@ -57,7 +57,7 @@ import { AccessProfile, accessProfile } from "./profiles.bv";
 
 const ACADEMY_VERSION: Int = 1;
 const ACADEMY_FIXTURE_VERSION: Int = 1;
-const ACADEMY_ASSIGNMENT_COUNT: Int = 31;
+const ACADEMY_ASSIGNMENT_COUNT: Int = 34;
 const OPENING_DOUBLE_VERSION: Int = 2;
 const OPENING_CALCULATOR_VERSION: Int = 2;
 const UNLOCK_STARS: Int = 2;
@@ -584,6 +584,42 @@ defn assignmentAt(index: Int) -> AcademyAssignment {
             compactSteps: 2,
         };
     };
+    when index == 31 {
+        term AcademyAssignment {
+            id: "path.compare", version: ACADEMY_VERSION,
+            title: "Compare without flags", category: "Opening · Compare and choose",
+            prompt: "If r0 is less than r1, put 1 in r2; otherwise put 0. Keep r0 and r1 unchanged. A conditional branch compares the operands directly and stores no flags.",
+            hint: "Use JLT to jump to the block that writes 1. When r0 is not less than r1, execution falls through to the block that writes 0. Equality is not less.",
+            criterion0: "r0 stays unchanged and r2 is 1 when r0 < r1, otherwise 0",
+            criterion1: "r1 keeps its incoming value",
+            criterion2: "Three executed instructions or fewer",
+            compactSteps: 3,
+        };
+    };
+    when index == 32 {
+        term AcademyAssignment {
+            id: "path.choose", version: ACADEMY_VERSION,
+            title: "Choose the open gate", category: "Opening · Compare and choose",
+            prompt: "r0 is a guest's credits and r1 is the ticket price. If r0 equals r1, set r2 to 1; otherwise set r2 to 0. Keep r0 and r1 unchanged. The not-equal path continues below the branch: that continuation is fall-through.",
+            hint: "Use an equality branch (JZ or JNZ). Both signed and unsigned views agree when two values are equal; the relation is computed for this branch, not stored in a flag.",
+            criterion0: "r0 stays unchanged and r2 is 1 when r0 == r1, otherwise 0",
+            criterion1: "r1 keeps its incoming value",
+            criterion2: "Three executed instructions or fewer",
+            compactSteps: 3,
+        };
+    };
+    when index == 33 {
+        term AcademyAssignment {
+            id: "path.rejoin", version: ACADEMY_VERSION,
+            title: "Repair the gate that closes", category: "Opening · Compare and choose",
+            prompt: "r0 is a guest's credits and r1 is the ticket price. If r0 is at least r1, set r2 to 1 (open); otherwise set r2 to 0 (closed). Keep r0 and r1 unchanged. The starter opens, then immediately closes; add a conditional branch, a detour and one shared exit.",
+            hint: "Use a conditional branch to send the refused path to the closing block. The open path must jump over the closing block to the shared exit label; otherwise the later write to r2 closes the gate.",
+            criterion0: "r0 stays unchanged and r2 is 1 when r0 >= r1, otherwise 0",
+            criterion1: "r1 keeps its incoming value",
+            criterion2: "Three executed instructions or fewer",
+            compactSteps: 3,
+        };
+    };
     term emptyAssignment();
 };
 
@@ -618,6 +654,9 @@ defn assignmentById(id: String) -> AcademyAssignment {
         "path.next" => assignmentAt(28),
         "path.address" => assignmentAt(29),
         "path.detour" => assignmentAt(30),
+        "path.compare" => assignmentAt(31),
+        "path.choose" => assignmentAt(32),
+        "path.rejoin" => assignmentAt(33),
         _ => emptyAssignment(),
     };
 };
@@ -653,6 +692,9 @@ defn assignmentIndexById(id: String) -> Int {
         "path.next" => 28,
         "path.address" => 29,
         "path.detour" => 30,
+        "path.compare" => 31,
+        "path.choose" => 32,
+        "path.rejoin" => 33,
         _ => 0 - 1,
     };
 };
@@ -796,6 +838,10 @@ defn academyChapterCatalogue() -> List<AcademyChapter> {
         currentJobKey("path.next"), currentJobKey("path.address"),
         currentJobKey("path.detour")
     ];
+    let openingCompareJobs: List<AcademyJobKey> = [
+        currentJobKey("path.compare"), currentJobKey("path.choose"),
+        currentJobKey("path.rejoin")
+    ];
     let chapters: List<AcademyChapter> = [];
     chapters <- makeChapter("register-basics", "Register basics", none, registerJobs);
     chapters <- makeChapter("arithmetic", "Arithmetic and width", ["register-basics"], arithmeticJobs);
@@ -825,6 +871,10 @@ defn academyChapterCatalogue() -> List<AcademyChapter> {
         "opening-path", "Opening · Next and detours", ["opening-width"],
         openingPathJobs
     );
+    chapters <- makeChapter(
+        "opening-compare", "Opening · Compare and choose", ["opening-path"],
+        openingCompareJobs
+    );
     term chapters;
 };
 
@@ -853,7 +903,10 @@ defn academySkillCatalogue() -> List<AcademySkill> {
         AcademySkill { id: "persistence", title: "Recover a saved generation" },
         AcademySkill { id: "sequence", title: "Predict which write survives" },
         AcademySkill { id: "labels", title: "Name a destination with a label" },
-        AcademySkill { id: "jumps", title: "Skip blocks with an unconditional jump" }
+        AcademySkill { id: "jumps", title: "Skip blocks with an unconditional jump" },
+        AcademySkill { id: "relations", title: "Predict less, equal and greater" },
+        AcademySkill { id: "fall-through", title: "Follow the not-taken path" },
+        AcademySkill { id: "rejoin", title: "Bring both paths to one shared exit" }
     ];
 };
 
@@ -880,7 +933,10 @@ defn academyCapabilityCatalogue() -> List<AcademyCapability> {
         AcademyCapability { id: "storage", title: "Recover a saved generation" },
         AcademyCapability { id: "write-order", title: "Predict the surviving write" },
         AcademyCapability { id: "label", title: "Place and move a label" },
-        AcademyCapability { id: "jmp", title: "Jump unconditionally to a label" }
+        AcademyCapability { id: "jmp", title: "Jump unconditionally to a label" },
+        AcademyCapability { id: "compare", title: "Compare operands without persistent flags" },
+        AcademyCapability { id: "equality-branch", title: "Qualify and use an equality branch" },
+        AcademyCapability { id: "rejoin", title: "Route both branch paths to one exit" }
     ];
 };
 
@@ -986,6 +1042,18 @@ defn academyJobCatalogue() -> List<AcademyJobDefinition> {
     jobs <- makeJobDefinition(
         "path.detour", "opening-path", ["jumps", "labels"],
         ["jmp", "label", "mov.imm"]
+    );
+    jobs <- makeJobDefinition(
+        "path.compare", "opening-compare", ["relations", "branching"],
+        ["compare", "branch", "jmp", "label"]
+    );
+    jobs <- makeJobDefinition(
+        "path.choose", "opening-compare", ["relations", "fall-through"],
+        ["equality-branch", "branch", "jmp", "label"]
+    );
+    jobs <- makeJobDefinition(
+        "path.rejoin", "opening-compare", ["rejoin", "branching"],
+        ["rejoin", "branch", "jmp", "label"]
     );
     term jobs;
 };
@@ -1676,12 +1744,14 @@ defn academyR1IsGoal(id: String) -> Bool {
 
 defn academyR2IsGoal(id: String) -> Bool {
     term id == "start-r2-backup" || id == "workshop.leftovers"
-        || id == "path.address";
+        || id == "path.address" || id == "path.compare"
+        || id == "path.choose" || id == "path.rejoin";
 };
 
 defn academyUsesR2(id: String) -> Bool {
     term id == "start-r2-backup" || id == "start-swap"
-        || id == "workshop.leftovers" || id == "path.address";
+        || id == "workshop.leftovers" || id == "path.address"
+        || id == "path.compare" || id == "path.choose" || id == "path.rejoin";
 };
 
 // Starter programs are encoded instructions. The broken counter writes 1 into
@@ -1733,6 +1803,19 @@ defn assignmentStarterInstructionsFor(id: String, version: Int) -> List<Instruct
         items <- starterMov("", 0, 0);
         items <- starterMov("", 1, 7);
     };
+    when id == "path.compare" && version == ACADEMY_VERSION {
+        // Always writes 0; the learner adds the less-than route.
+        items <- starterMov("", 2, 0);
+    };
+    when id == "path.choose" && version == ACADEMY_VERSION {
+        // Always writes 0; the learner adds the equality route.
+        items <- starterMov("", 2, 0);
+    };
+    when id == "path.rejoin" && version == ACADEMY_VERSION {
+        // Opens the gate, then immediately overwrites it with a close.
+        items <- starterMov("", 2, 1);
+        items <- starterMov("", 2, 0);
+    };
     term items;
 };
 
@@ -1762,6 +1845,39 @@ defn pathDetourFixtures() -> List<AcademyFixture> {
         makeFixture("six survive", 6, 0, 32, 1, 6, 7, false, false, false),
         makeFixture("nineteen survive", 19, 5, 32, 1, 19, 7, false, false, false),
         makeFixture("255 survive", 255, 1, 32, 1, 255, 7, false, false, false)
+    ];
+};
+
+defn pathCompareFixtures() -> List<AcademyFixture> {
+    term [
+        makeScratchFixture("two below five", 2, 5, 0, 32, 1, 2, 5, 1),
+        makeScratchFixture("five above two", 5, 2, 0, 32, 1, 5, 2, 0),
+        makeScratchFixture("equal four", 4, 4, 0, 32, 1, 4, 4, 0),
+        makeScratchFixture("negative below positive", 0 - 4, 2, 0, 32, 1, 0 - 4, 2, 1),
+        makeScratchFixture("positive above negative", 2, 0 - 4, 0, 32, 1, 2, 0 - 4, 0),
+        makeScratchFixture("negative equal", 0 - 1, 0 - 1, 0, 32, 1, 0 - 1, 0 - 1, 0)
+    ];
+};
+
+defn pathChooseFixtures() -> List<AcademyFixture> {
+    term [
+        makeScratchFixture("equal seven", 7, 7, 0, 32, 1, 7, 7, 1),
+        makeScratchFixture("six below seven", 6, 7, 0, 32, 1, 6, 7, 0),
+        makeScratchFixture("seven above six", 7, 6, 0, 32, 1, 7, 6, 0),
+        makeScratchFixture("both zero", 0, 0, 0, 32, 1, 0, 0, 1),
+        makeScratchFixture("equal 255", 255, 255, 0, 32, 1, 255, 255, 1),
+        makeScratchFixture("equal negative", 0 - 1, 0 - 1, 0, 32, 1, 0 - 1, 0 - 1, 1)
+    ];
+};
+
+defn pathRejoinFixtures() -> List<AcademyFixture> {
+    term [
+        makeScratchFixture("five below seven", 5, 7, 0, 32, 1, 5, 7, 0),
+        makeScratchFixture("seven equals seven", 7, 7, 0, 32, 1, 7, 7, 1),
+        makeScratchFixture("nine above seven", 9, 7, 0, 32, 1, 9, 7, 1),
+        makeScratchFixture("seven above six", 7, 6, 0, 32, 1, 7, 6, 1),
+        makeScratchFixture("both zero", 0, 0, 0, 32, 1, 0, 0, 1),
+        makeScratchFixture("255 above one", 255, 1, 0, 32, 1, 255, 1, 1)
     ];
 };
 
@@ -1797,6 +1913,9 @@ defn fixturesFor(assignmentId: String, version: Int) -> List<AcademyFixture> {
         "path.next" => pathNextFixtures(),
         "path.address" => pathAddressFixtures(),
         "path.detour" => pathDetourFixtures(),
+        "path.compare" => pathCompareFixtures(),
+        "path.choose" => pathChooseFixtures(),
+        "path.rejoin" => pathRejoinFixtures(),
         _ => empty,
     };
 };
@@ -1937,6 +2056,21 @@ defn explainMismatch(job: String, f: AcademyFixture, outcome: RunResult) -> Stri
             + ", the remainder in r2 should be " + to_string(f.expectedR2)
             + ". Your program produced " + actual + ".";
     };
+    when job == "path.compare" {
+        term "With r0=" + to_string(f.r0) + " and r1=" + to_string(f.r1)
+            + ", r2 should be 1 only when r0 is less than r1. Your program produced "
+            + actual + ". Equality is not less; the relation is computed for the branch, not stored in a flag.";
+    };
+    when job == "path.choose" {
+        term "With r0=" + to_string(f.r0) + " and r1=" + to_string(f.r1)
+            + ", an equality branch should set r2 to 1 when both values are equal and 0 otherwise. Your program produced "
+            + actual + ". Signed and unsigned views agree when the values are equal.";
+    };
+    when job == "path.rejoin" {
+        term "With credits " + to_string(f.r0) + " and price " + to_string(f.r1)
+            + ", the gate should be open (r2=1) when credits are at least the price and closed (r2=0) otherwise. Your program produced "
+            + actual + ". If replay shows the open write followed by a later write to r2, that later overwrite closed the gate.";
+    };
     term "Starting with " + inputs + ", the goal was " + expectedEffectTextFor(job, f)
         + ". Your program produced " + actual + ".";
 };
@@ -1987,6 +2121,16 @@ defn entryInstructionKindCount(program: Document, kind: Int) -> Int {
     term count;
 };
 
+defn entryConditionalBranchCount(program: Document) -> Int {
+    let count: Int = 0;
+    let bodyIndex: Int = findBodyIndex(program.bodies, program.entryBodyId);
+    when bodyIndex < 0 { term 0; };
+    foreach instruction in program.bodies[bodyIndex].instructions {
+        when instruction.kind >= 13 && instruction.kind <= 22 { count += 1; };
+    };
+    term count;
+};
+
 defn pathStructureFailure(id: String, program: Document) -> String {
     when id == "path.address" && entryInstructionKindCount(program, 11) == 0 {
         term "This lesson needs a label. Place a LABEL before the final write; a label names a position and costs no executed step.";
@@ -1995,6 +2139,22 @@ defn pathStructureFailure(id: String, program: Document) -> String {
         when entryInstructionKindCount(program, 11) == 0
             || entryInstructionKindCount(program, 12) == 0 {
             term "This lesson needs a label and an unconditional JMP. Place a LABEL after the reset and jump to it before the reset runs.";
+        };
+    };
+    when id == "path.compare" && entryConditionalBranchCount(program) == 0 {
+        term "This lesson needs a conditional branch. Compare r0 with r1 and route less-than to the block that writes 1.";
+    };
+    when id == "path.choose" {
+        when entryInstructionKindCount(program, 13) == 0
+            && entryInstructionKindCount(program, 14) == 0 {
+            term "This lesson needs an equality branch. Use JZ or JNZ after both signed and unsigned views agree on equality.";
+        };
+    };
+    when id == "path.rejoin" {
+        when entryConditionalBranchCount(program) == 0
+            || entryInstructionKindCount(program, 12) == 0
+            || entryInstructionKindCount(program, 11) == 0 {
+            term "This lesson needs a conditional branch, an unconditional JMP and one shared exit label so the open path does not fall into the closing write.";
         };
     };
     term "";
