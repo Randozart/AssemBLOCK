@@ -145,6 +145,20 @@ defn academyCaseFailureText(observation: AcademyCaseObservation, jobId: String) 
         term inputs + "the program faulted: " + detail + ".";
     };
     when observation.failedCriterion == "output-mismatch" {
+        when jobId == "booth.pay" {
+            term inputs + "the wallet should be " + displayValue(
+                observation.expectedR0, observation.width, observation.signedness
+            ) + ", observed r0=" + displayValue(
+                observation.r0After, observation.width, observation.signedness
+            ) + ". If the wallet is short, skip the subtraction; if it is affordable, subtract once and preserve the price.";
+        };
+        when jobId == "guess.classify" {
+            term inputs + "the verdict should be " + displayValue(
+                observation.expectedR0, observation.width, observation.signedness
+            ) + ", observed r0=" + displayValue(
+                observation.r0After, observation.width, observation.signedness
+            ) + ". A fixed verdict fails when the input changes; preserve the secret.";
+        };
         term inputs + "expected r0=" + displayValue(
             observation.expectedR0, observation.width, observation.signedness
         ) + ", observed r0=" + displayValue(
@@ -173,6 +187,11 @@ defn academyCaseFailureText(observation: AcademyCaseObservation, jobId: String) 
             term inputs + "the gate should be open (r2=1) when credits are at least the price and closed (r2=0) otherwise; observed r2="
                 + displayValue(observation.r2After, observation.width, observation.signedness)
                 + ". If replay shows the open write followed by a later write to r2, that later overwrite closed the gate.";
+        };
+        when jobId == "capacity.placement" {
+            term inputs + "r2 should be 1 only when the whole group fits; observed r2="
+                + displayValue(observation.r2After, observation.width, observation.signedness)
+                + ". Preserve arrivals and capacity; an oversized group must be refused.";
         };
         term inputs + "expected r2=" + displayValue(
             observation.expectedR2, observation.width, observation.signedness

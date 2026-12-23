@@ -84,6 +84,10 @@ defn academyGuideAllows(command: Int, stage: Int, practiceStep: Int) -> Bool {
         term pathBaseCommands(command) || command == 60 || command == 61
             || (command >= 62 && command <= 67);
     };
+    when stage >= 34 && stage <= 36 {
+        term pathBaseCommands(command) || command == 60 || command == 61
+            || (command >= 62 && command <= 67);
+    };
     term (stage >= 0 && stage <= 3 && command == 11)
         || (stage == 0 && practiceStep >= 2 && command == 12)
         || (stage >= 1 && stage <= 3 && (command == 12 || command == 13))
@@ -115,6 +119,9 @@ defn academyGuideRequiredBlocks(stage: Int) -> Int {
         31 => 6,
         32 => 6,
         33 => 6,
+        34 => 4,
+        35 => 6,
+        36 => 10,
         _ => 1,
     };
 };
@@ -146,6 +153,9 @@ defn academyGuideRecommendedCommand(jobId: String) -> Int {
         "path.compare" => 64,
         "path.choose" => 62,
         "path.rejoin" => 64,
+        "booth.pay" => 64,
+        "capacity.placement" => 66,
+        "guess.classify" => 64,
         _ => 0,
     };
 };
@@ -210,7 +220,7 @@ defn academyGuideText(action: Int, target: String) -> String {
 
 defn academyGuideFor(state: AcademyGuideState) -> AcademyGuide {
     let action: Int = 0;
-    let opening: Bool = state.stage >= 11 && state.stage <= 33;
+    let opening: Bool = state.stage >= 11 && state.stage <= 36;
     when state.mode == 0 && ((state.stage >= 0 && state.stage <= 3) || opening) {
         when state.pickerOpen {
             when state.composeCmd == 0 { action = 8; };
@@ -219,8 +229,8 @@ defn academyGuideFor(state: AcademyGuideState) -> AcademyGuide {
         when !state.pickerOpen {
             when state.practicePassed { action = 5; };
             when action == 0 && state.checkOutcome == 2 && state.currentStars >= unlockStars() {
-                when state.stage < 33 { action = 6; };
-                when state.stage == 33 { action = 14; };
+                when state.stage < 36 { action = 6; };
+                when state.stage == 36 { action = 14; };
             };
             when action == 0 && state.count == 0 { action = 1; };
             when action == 0 && opening

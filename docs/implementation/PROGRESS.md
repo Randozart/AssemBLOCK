@@ -1620,3 +1620,15 @@ Compiler-boundary note — Verification used the validated Dec 22 release binary
 Evidence — portable label `path-002-compare-branch-rejoin`; private logs remain outside the checkout.
 Blockers — none.
 Next — PATH-003: first independent programs.
+
+
+## PATH-003 · done · 2026-12-23T20:10:00+01:00 · codex
+
+Baseline and plan — `554b2b6`; plan [path-003-first-independent-programs](../plans/2026-12-23-192204-path-003-first-independent-programs.md); PATH-002 and ACA-002 complete.
+Scope — Append an *Opening · Independent programs* chapter with `booth.pay`, `capacity.placement` and `guess.classify` at indices 34–36. Add blank-track booth and capacity programs, reuse the six seeded Guess fixtures for the independent classifier, extend guide gating through stage 36, and add job-specific browser-grade failure text for fixed verdicts, mutated prices and fall-through corruption. Preserve the legacy Guess job and all prior attempt keys.
+Behavior — `booth.pay` compares wallet and price, subtracts once only when affordable, leaves a short wallet unchanged and preserves the price. `capacity.placement` admits a whole group only when arrivals fit capacity, preserves both inputs and routes both outcomes to one shared exit. `guess.classify` reuses the seeded Guess cases and requires low/exact/high verdicts while preserving the secret. All three start from blank tracks; the guide exposes all branch forms and recommends JLT/JGT/JLT. Browser grading applies `pathStructureFailure` and reports job-specific failure text.
+Checks — `tests/academy.bv` 30/30, `tests/academy-grade.bv` 14/14, `tests/academy-guide.bv` 11/11, `tests/academy-store.bv` 5/5. `brievc check index.rbv` printed `OK`; `make build` wrote `build/index.html`, `build/index.ll` and `build/index.wasm`; `make format-check` passed (133 files); `praetor validate --warn` passed; `node --check smoke.cjs`, queue check and `git diff --check` pass. Full Chromium `smoke.cjs` passed, including `Passed independent Academy: booth, capacity placement and Guess classifier` and the portrait editor/target checks.
+Compiler-boundary note — Verification used the validated Dec 22 release binary `../briev-lang/target/release/deps/brievc-997cd94a0f8bef01` with `BRIEV_HOME=../briev-lang`; the current sibling release binary enforces the in-progress integer-division proof migration and rejects unchanged baseline AssemBLOCK. No compiler or baseline behavior was weakened.
+Evidence — portable label `path-003-first-independent-programs`; private logs remain outside the checkout.
+Blockers — none.
+Next — PATH-004: loops and interactive guessing.

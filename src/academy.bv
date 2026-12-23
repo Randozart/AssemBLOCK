@@ -57,7 +57,7 @@ import { AccessProfile, accessProfile } from "./profiles.bv";
 
 const ACADEMY_VERSION: Int = 1;
 const ACADEMY_FIXTURE_VERSION: Int = 1;
-const ACADEMY_ASSIGNMENT_COUNT: Int = 34;
+const ACADEMY_ASSIGNMENT_COUNT: Int = 37;
 const OPENING_DOUBLE_VERSION: Int = 2;
 const OPENING_CALCULATOR_VERSION: Int = 2;
 const UNLOCK_STARS: Int = 2;
@@ -620,6 +620,42 @@ defn assignmentAt(index: Int) -> AcademyAssignment {
             compactSteps: 3,
         };
     };
+    when index == 34 {
+        term AcademyAssignment {
+            id: "booth.pay", version: ACADEMY_VERSION,
+            title: "Ticket booth: charge or refuse", category: "Opening · Independent programs",
+            prompt: "r0 is the guest's wallet and r1 is the ticket price. If the wallet can cover the price, subtract the price once; otherwise leave the wallet unchanged. Always keep r1 unchanged. Start from a blank track.",
+            hint: "Compare r0 with r1. If r0 is less than r1, skip the subtraction. Otherwise subtract r1 from r0 and reach the same exit.",
+            criterion0: "r0 is wallet - price when affordable and unchanged when short",
+            criterion1: "r1 keeps the ticket price",
+            criterion2: "Three executed instructions or fewer",
+            compactSteps: 3,
+        };
+    };
+    when index == 35 {
+        term AcademyAssignment {
+            id: "capacity.placement", version: ACADEMY_VERSION,
+            title: "Capacity placement: admit only if it fits", category: "Opening · Independent programs",
+            prompt: "r0 is the number of arrivals and r1 is the ride capacity. Put 1 in r2 when the whole group fits (r0 <= r1) and 0 otherwise. Preserve r0 and r1. This is a placement challenge: start from a blank track.",
+            hint: "Compare arrivals with capacity. If arrivals exceed capacity, route to the refusal block; otherwise write 1. Both paths must reach one shared exit.",
+            criterion0: "r2 is 1 when arrivals fit and 0 when they exceed capacity",
+            criterion1: "r0 and r1 keep their incoming values",
+            criterion2: "Three executed instructions or fewer",
+            compactSteps: 3,
+        };
+    };
+    when index == 36 {
+        term AcademyAssignment {
+            id: "guess.classify", version: ACADEMY_VERSION,
+            title: "Guess classifier: low, exact or high", category: "Opening · Independent programs",
+            prompt: "Compare the guess in r0 with the secret in r1. Put 0 in r0 for too low, 1 for exact or 2 for too high. Keep r1 unchanged. Reuse the seeded Guess cases and build the classifier from a blank track.",
+            hint: "Use two comparisons: first separate too low from the rest, then separate exact from too high. Every path must reach the same exit.",
+            criterion0: "Low → 0, exact → 1, high → 2 on every seeded guess",
+            criterion1: "Every guess exits and r1 keeps the secret",
+            criterion2: "Classify a guess within 8 executed steps",
+            compactSteps: 8,
+        };
+    };
     term emptyAssignment();
 };
 
@@ -657,6 +693,9 @@ defn assignmentById(id: String) -> AcademyAssignment {
         "path.compare" => assignmentAt(31),
         "path.choose" => assignmentAt(32),
         "path.rejoin" => assignmentAt(33),
+        "booth.pay" => assignmentAt(34),
+        "capacity.placement" => assignmentAt(35),
+        "guess.classify" => assignmentAt(36),
         _ => emptyAssignment(),
     };
 };
@@ -695,6 +734,9 @@ defn assignmentIndexById(id: String) -> Int {
         "path.compare" => 31,
         "path.choose" => 32,
         "path.rejoin" => 33,
+        "booth.pay" => 34,
+        "capacity.placement" => 35,
+        "guess.classify" => 36,
         _ => 0 - 1,
     };
 };
@@ -842,6 +884,10 @@ defn academyChapterCatalogue() -> List<AcademyChapter> {
         currentJobKey("path.compare"), currentJobKey("path.choose"),
         currentJobKey("path.rejoin")
     ];
+    let openingIndependentJobs: List<AcademyJobKey> = [
+        currentJobKey("booth.pay"), currentJobKey("capacity.placement"),
+        currentJobKey("guess.classify")
+    ];
     let chapters: List<AcademyChapter> = [];
     chapters <- makeChapter("register-basics", "Register basics", none, registerJobs);
     chapters <- makeChapter("arithmetic", "Arithmetic and width", ["register-basics"], arithmeticJobs);
@@ -875,6 +921,10 @@ defn academyChapterCatalogue() -> List<AcademyChapter> {
         "opening-compare", "Opening · Compare and choose", ["opening-path"],
         openingCompareJobs
     );
+    chapters <- makeChapter(
+        "opening-independent", "Opening · Independent programs", ["opening-compare"],
+        openingIndependentJobs
+    );
     term chapters;
 };
 
@@ -906,7 +956,12 @@ defn academySkillCatalogue() -> List<AcademySkill> {
         AcademySkill { id: "jumps", title: "Skip blocks with an unconditional jump" },
         AcademySkill { id: "relations", title: "Predict less, equal and greater" },
         AcademySkill { id: "fall-through", title: "Follow the not-taken path" },
-        AcademySkill { id: "rejoin", title: "Bring both paths to one shared exit" }
+        AcademySkill { id: "rejoin", title: "Bring both paths to one shared exit" },
+        AcademySkill { id: "independent", title: "Build a complete program from a blank track" },
+        AcademySkill { id: "preservation", title: "Keep an input unchanged while producing a result" },
+        AcademySkill { id: "classification", title: "Classify an input into named outcomes" },
+        AcademySkill { id: "capacity", title: "Admit a group only when it fits" },
+        AcademySkill { id: "placement", title: "Demonstrate control-flow fluency on a placement challenge" }
     ];
 };
 
@@ -936,7 +991,10 @@ defn academyCapabilityCatalogue() -> List<AcademyCapability> {
         AcademyCapability { id: "jmp", title: "Jump unconditionally to a label" },
         AcademyCapability { id: "compare", title: "Compare operands without persistent flags" },
         AcademyCapability { id: "equality-branch", title: "Qualify and use an equality branch" },
-        AcademyCapability { id: "rejoin", title: "Route both branch paths to one exit" }
+        AcademyCapability { id: "rejoin", title: "Route both branch paths to one exit" },
+        AcademyCapability { id: "booth", title: "Charge or refuse a ticket booth guest" },
+        AcademyCapability { id: "capacity", title: "Admit a group only when it fits" },
+        AcademyCapability { id: "classifier", title: "Classify a guess into low, exact or high" }
     ];
 };
 
@@ -1054,6 +1112,20 @@ defn academyJobCatalogue() -> List<AcademyJobDefinition> {
     jobs <- makeJobDefinition(
         "path.rejoin", "opening-compare", ["rejoin", "branching"],
         ["rejoin", "branch", "jmp", "label"]
+    );
+    jobs <- makeJobDefinition(
+        "booth.pay", "opening-independent", ["independent", "branching", "preservation"],
+        ["booth", "branch", "sub"]
+    );
+    jobs <- makeJobDefinition(
+        "capacity.placement", "opening-independent",
+        ["independent", "capacity", "placement", "branching"],
+        ["capacity", "compare", "branch", "jmp", "label"]
+    );
+    jobs <- makeJobDefinition(
+        "guess.classify", "opening-independent",
+        ["independent", "classification", "branching"],
+        ["classifier", "compare", "branch", "jmp", "label"]
     );
     term jobs;
 };
@@ -1607,7 +1679,7 @@ defn guessFixtures() -> List<AcademyFixture> {
 
 defn assignmentLimits(assignmentId: String) -> Limits {
     let base: Limits = starterLimits();
-    when assignmentId == "guess" {
+    when assignmentId == "guess" || assignmentId == "guess.classify" {
         term Limits { runBudget: 4096, maxCallDepth: base.maxCallDepth };
     };
     term base;
@@ -1739,19 +1811,23 @@ defn workshopLeftoverFixtures() -> List<AcademyFixture> {
 defn academyR1IsGoal(id: String) -> Bool {
     term id == "start-mov-keep" || id == "start-mov-copy"
         || id == "start-mov-copy-change" || id == "start-r2-backup"
-        || id == "start-swap" || id == "path.detour";
+        || id == "start-swap" || id == "path.detour"
+        || id == "booth.pay" || id == "capacity.placement"
+        || id == "guess.classify";
 };
 
 defn academyR2IsGoal(id: String) -> Bool {
     term id == "start-r2-backup" || id == "workshop.leftovers"
         || id == "path.address" || id == "path.compare"
-        || id == "path.choose" || id == "path.rejoin";
+        || id == "path.choose" || id == "path.rejoin"
+        || id == "capacity.placement";
 };
 
 defn academyUsesR2(id: String) -> Bool {
     term id == "start-r2-backup" || id == "start-swap"
         || id == "workshop.leftovers" || id == "path.address"
-        || id == "path.compare" || id == "path.choose" || id == "path.rejoin";
+        || id == "path.compare" || id == "path.choose" || id == "path.rejoin"
+        || id == "capacity.placement";
 };
 
 // Starter programs are encoded instructions. The broken counter writes 1 into
@@ -1881,6 +1957,35 @@ defn pathRejoinFixtures() -> List<AcademyFixture> {
     ];
 };
 
+defn boothPayFixtures() -> List<AcademyFixture> {
+    term [
+        makeFixture("short by two", 5, 7, 32, 1, 5, 7, false, false, false),
+        makeFixture("exact payment", 7, 7, 32, 1, 0, 7, false, false, false),
+        makeFixture("surplus", 9, 7, 32, 1, 2, 7, false, false, false),
+        makeFixture("free ticket", 4, 0, 32, 1, 4, 0, false, false, false),
+        makeFixture("empty wallet", 0, 5, 32, 1, 0, 5, false, false, false),
+        makeFixture("large surplus", 100, 37, 32, 1, 63, 37, false, false, false),
+        makeFixture("large exact", 255, 255, 32, 1, 0, 255, false, false, false)
+    ];
+};
+
+defn capacityPlacementFixtures() -> List<AcademyFixture> {
+    term [
+        makeScratchFixture("empty group", 0, 5, 0, 32, 1, 0, 5, 1),
+        makeScratchFixture("exact capacity", 5, 5, 0, 32, 1, 5, 5, 1),
+        makeScratchFixture("spare seat", 3, 5, 0, 32, 1, 3, 5, 1),
+        makeScratchFixture("one over", 6, 5, 0, 32, 1, 6, 5, 0),
+        makeScratchFixture("zero capacity empty", 0, 0, 0, 32, 1, 0, 0, 1),
+        makeScratchFixture("zero capacity one", 1, 0, 0, 32, 1, 1, 0, 0),
+        makeScratchFixture("large exact", 255, 255, 0, 32, 1, 255, 255, 1),
+        makeScratchFixture("large over", 255, 1, 0, 32, 1, 255, 1, 0)
+    ];
+};
+
+defn guessClassifyFixtures() -> List<AcademyFixture> {
+    term guessFixtures();
+};
+
 defn fixturesFor(assignmentId: String, version: Int) -> List<AcademyFixture> {
     let empty: List<AcademyFixture> = [];
     when assignmentId == "double" && version == OPENING_DOUBLE_VERSION {
@@ -1916,6 +2021,9 @@ defn fixturesFor(assignmentId: String, version: Int) -> List<AcademyFixture> {
         "path.compare" => pathCompareFixtures(),
         "path.choose" => pathChooseFixtures(),
         "path.rejoin" => pathRejoinFixtures(),
+        "booth.pay" => boothPayFixtures(),
+        "capacity.placement" => capacityPlacementFixtures(),
+        "guess.classify" => guessClassifyFixtures(),
         _ => empty,
     };
 };
@@ -2071,6 +2179,21 @@ defn explainMismatch(job: String, f: AcademyFixture, outcome: RunResult) -> Stri
             + ", the gate should be open (r2=1) when credits are at least the price and closed (r2=0) otherwise. Your program produced "
             + actual + ". If replay shows the open write followed by a later write to r2, that later overwrite closed the gate.";
     };
+    when job == "booth.pay" {
+        term "With wallet " + to_string(f.r0) + " and price " + to_string(f.r1)
+            + ", the wallet should be " + goal + ". Your program produced " + got
+            + ". If the wallet is short, skip the subtraction; if it is affordable, subtract once and preserve the price.";
+    };
+    when job == "capacity.placement" {
+        term "With " + to_string(f.r0) + " arrivals and capacity " + to_string(f.r1)
+            + ", r2 should be 1 only when the whole group fits. Your program produced "
+            + actual + ". Preserve arrivals and capacity; an oversized group must be refused.";
+    };
+    when job == "guess.classify" {
+        term "With guess " + to_string(f.r0) + " and secret " + to_string(f.r1)
+            + ", the verdict should be " + goal + ". Your program produced " + got
+            + ". A fixed verdict fails when the input changes; preserve the secret.";
+    };
     term "Starting with " + inputs + ", the goal was " + expectedEffectTextFor(job, f)
         + ". Your program produced " + actual + ".";
 };
@@ -2156,6 +2279,19 @@ defn pathStructureFailure(id: String, program: Document) -> String {
             || entryInstructionKindCount(program, 11) == 0 {
             term "This lesson needs a conditional branch, an unconditional JMP and one shared exit label so the open path does not fall into the closing write.";
         };
+    };
+    when id == "booth.pay" && entryConditionalBranchCount(program) == 0 {
+        term "This lesson needs a conditional branch. Compare the wallet with the price and skip the subtraction when the wallet is short.";
+    };
+    when id == "capacity.placement" {
+        when entryConditionalBranchCount(program) == 0
+            || entryInstructionKindCount(program, 12) == 0
+            || entryInstructionKindCount(program, 11) == 0 {
+            term "This lesson needs a conditional branch, an unconditional JMP and one shared exit label so both admission outcomes reach the same end.";
+        };
+    };
+    when id == "guess.classify" && entryConditionalBranchCount(program) == 0 {
+        term "This lesson needs conditional branches. Compare the guess with the secret and route low, exact and high to their verdicts.";
     };
     term "";
 };

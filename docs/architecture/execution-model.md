@@ -556,3 +556,18 @@ relational branches, `path.choose` introduces equality branches only after the
 relational form, and `path.rejoin` repairs an open-then-close starter with a
 branch, detour and shared exit. The evaluator rejects missing branch, equality
 and rejoin structure without inventing flags or changing registers.
+
+## Independent programs (PATH-003, 2026-12-23)
+
+The *Opening · Independent programs* chapter turns the earlier control-flow
+contract into three blank-track programs. `booth.pay` compares wallet and price,
+subtracts once only when the wallet is affordable, leaves a short wallet
+unchanged and preserves the price. `capacity.placement` is a placement
+challenge that admits a whole group only when arrivals fit capacity, preserves
+both inputs and routes both outcomes to one shared exit. `guess.classify`
+reuses the seeded Guess fixtures and requires low, exact and high verdicts while
+preserving the secret. No new execution semantics are introduced: the jobs use
+the same direct compare-and-branch, zero-cost labels and stable PC identity as
+PATH-001/002. Browser grading applies the same structural checks and reports
+job-specific failure text for fixed verdicts, mutated prices and fall-through
+corruption.

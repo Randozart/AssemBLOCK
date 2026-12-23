@@ -444,6 +444,44 @@ test opening_compare_exposes_relational_branches_before_equality {
     let final: AcademyGuide = academyGuideFor(guideState(
         0, "path.rejoin", 33, 6, 0, false, false, 2, 3, 3, false, 0, ""
     ));
+    expect final.action == 6;
+    expect final.target == "next";
+};
+
+test opening_independent_programs_expose_all_branches_and_finish_the_opening {
+    expect academyGuideAllows(62, 34, 0);
+    expect academyGuideAllows(67, 34, 0);
+    expect academyGuideAllows(62, 35, 0);
+    expect academyGuideAllows(67, 36, 0);
+    expect academyGuideRecommendedCommand("booth.pay") == 64;
+    expect academyGuideRecommendedCommand("capacity.placement") == 66;
+    expect academyGuideRecommendedCommand("guess.classify") == 64;
+
+    let forms: List<Int> = academyGuideAvailableCommands(34, 0);
+    expect forms::Length == 22;
+    expect forms[16] == 62 && forms[21] == 67;
+
+    let boothFresh: AcademyGuide = academyGuideFor(guideState(
+        0, "booth.pay", 34, 0, 0, false, false, 0, 0, 0, false, 0, ""
+    ));
+    expect boothFresh.action == 1;
+    expect boothFresh.recommendedCommand == 64;
+    let boothBuilding: AcademyGuide = academyGuideFor(guideState(
+        0, "booth.pay", 34, 3, 0, false, false, 0, 0, 0, false, 0, ""
+    ));
+    expect boothBuilding.action == 2;
+    let capacityBuilding: AcademyGuide = academyGuideFor(guideState(
+        0, "capacity.placement", 35, 5, 0, false, false, 0, 0, 0, false, 0, ""
+    ));
+    expect capacityBuilding.action == 2;
+    let classifierBuilding: AcademyGuide = academyGuideFor(guideState(
+        0, "guess.classify", 36, 9, 0, false, false, 0, 0, 0, false, 0, ""
+    ));
+    expect classifierBuilding.action == 2;
+
+    let final: AcademyGuide = academyGuideFor(guideState(
+        0, "guess.classify", 36, 10, 0, false, false, 2, 3, 4, false, 0, ""
+    ));
     expect final.action == 14;
     expect final.target == "";
     expect final.text != "";

@@ -526,3 +526,67 @@ test path_grade_reports_relation_equality_and_rejoin_failures {
     expect missingLabel.stars == 0;
     expect contains(missingLabel.firstFailure, "needs a label");
 };
+
+test independent_program_grade_reports_booth_capacity_and_guess_failures {
+    let booth: List<Instruction> = [];
+    booth <- branchIns("2", 15, 0, 1, "4");
+    booth <- subIns("3", 0, 0, 1);
+    booth <- labelIns("4", "done");
+    let boothGrade: AcademyGrade = academyGradeAttempt(
+        currentJobKey("booth.pay"), academyFixtureVersion(), programAt(booth, 0)
+    );
+    expect boothGrade.supported && boothGrade.valid;
+    expect boothGrade.stars == 3;
+    expect boothGrade.fixtureTotal == 7;
+
+    let fixedSubtract: AcademyGrade = academyGradeAttempt(
+        currentJobKey("booth.pay"), academyFixtureVersion(),
+        one(subIns("2", 0, 0, 1))
+    );
+    expect fixedSubtract.stars == 0;
+    expect contains(fixedSubtract.firstFailure, "skip the subtraction");
+
+    let capacity: List<Instruction> = [];
+    capacity <- branchIns("2", 17, 0, 1, "5");
+    capacity <- movIns("3", 2, 1);
+    capacity <- jumpIns("4", "7");
+    capacity <- labelIns("5", "refuse");
+    capacity <- movIns("6", 2, 0);
+    capacity <- labelIns("7", "done");
+    let capacityGrade: AcademyGrade = academyGradeAttempt(
+        currentJobKey("capacity.placement"), academyFixtureVersion(), programAt(capacity, 0)
+    );
+    expect capacityGrade.stars == 3;
+    expect capacityGrade.fixtureTotal == 8;
+
+    let fixedAdmit: AcademyGrade = academyGradeAttempt(
+        currentJobKey("capacity.placement"), academyFixtureVersion(),
+        one(movIns("2", 2, 1))
+    );
+    expect fixedAdmit.stars == 0;
+    expect contains(fixedAdmit.firstFailure, "whole group fits");
+
+    let classifier: List<Instruction> = [];
+    classifier <- branchIns("2", 15, 0, 1, "6");
+    classifier <- branchIns("3", 17, 0, 1, "9");
+    classifier <- movIns("4", 0, 1);
+    classifier <- jumpIns("5", "11");
+    classifier <- labelIns("6", "low");
+    classifier <- movIns("7", 0, 0);
+    classifier <- jumpIns("8", "11");
+    classifier <- labelIns("9", "high");
+    classifier <- movIns("10", 0, 2);
+    classifier <- labelIns("11", "done");
+    let classifierGrade: AcademyGrade = academyGradeAttempt(
+        currentJobKey("guess.classify"), academyFixtureVersion(), programAt(classifier, 0)
+    );
+    expect classifierGrade.stars == 3;
+    expect classifierGrade.fixtureTotal == 6;
+
+    let fixedVerdict: AcademyGrade = academyGradeAttempt(
+        currentJobKey("guess.classify"), academyFixtureVersion(),
+        one(movIns("2", 0, 1))
+    );
+    expect fixedVerdict.stars == 0;
+    expect contains(fixedVerdict.firstFailure, "fixed verdict");
+};

@@ -226,7 +226,7 @@ defn endlessLoopProgram() -> Document {
 };
 
 test catalog_has_twenty_eight_versioned_assignments {
-    expect assignmentCount() == 34;
+    expect assignmentCount() == 37;
     expect assignmentAt(10).id == "saves";
     expect assignmentAt(11).id == "start-mov-write";
     expect assignmentAt(12).id == "start-mov-keep";
@@ -253,6 +253,9 @@ test catalog_has_twenty_eight_versioned_assignments {
     expect assignmentAt(31).id == "path.compare";
     expect assignmentAt(32).id == "path.choose";
     expect assignmentAt(33).id == "path.rejoin";
+    expect assignmentAt(34).id == "booth.pay";
+    expect assignmentAt(35).id == "capacity.placement";
+    expect assignmentAt(36).id == "guess.classify";
     expect assignmentByKey("double", 2).version == 2;
     expect assignmentByKey("calculator", 1).version == 1;
     expect assignmentByKey("calculator", 2).version == 2;
@@ -286,6 +289,9 @@ test catalog_has_twenty_eight_versioned_assignments {
     expect fixtureCountAt("path.compare", 1) == 6;
     expect fixtureCountAt("path.choose", 1) == 6;
     expect fixtureCountAt("path.rejoin", 1) == 6;
+    expect fixtureCountAt("booth.pay", 1) == 7;
+    expect fixtureCountAt("capacity.placement", 1) == 8;
+    expect fixtureCountAt("guess.classify", 1) == 6;
     expect academyR1IsGoal("gate.arrival") == false;
     expect academyR1IsGoal("gate.reset") == false;
     expect academyR1IsGoal("queue.join") == false;
@@ -307,6 +313,11 @@ test catalog_has_twenty_eight_versioned_assignments {
     expect academyR2IsGoal("path.choose");
     expect academyR2IsGoal("path.rejoin");
     expect academyUsesR2("path.rejoin");
+    expect academyR1IsGoal("booth.pay");
+    expect academyR1IsGoal("capacity.placement");
+    expect academyR1IsGoal("guess.classify");
+    expect academyR2IsGoal("capacity.placement");
+    expect academyUsesR2("capacity.placement");
     expect assignmentAt(9).id == "crowds";
     expect assignmentAt(8).id == "world";
     expect assignmentAt(7).id == "arcade";
@@ -688,7 +699,7 @@ test academy_catalogue_preserves_legacy_ids_and_versions {
     let problem = academyCatalogDiagnostic(catalog);
     expect problem.code == "";
     let ordered: List<AcademyJobKey> = academyOrderedJobKeys(catalog.chapters);
-    expect ordered::Length == 34;
+    expect ordered::Length == 37;
     expect ordered[0].id == "mov";
     expect ordered[3].id == "guess";
     expect ordered[10].id == "saves";
@@ -715,6 +726,9 @@ test academy_catalogue_preserves_legacy_ids_and_versions {
     expect ordered[31].id == "path.compare";
     expect ordered[32].id == "path.choose";
     expect ordered[33].id == "path.rejoin";
+    expect ordered[34].id == "booth.pay";
+    expect ordered[35].id == "capacity.placement";
+    expect ordered[36].id == "guess.classify";
     foreach i in 0..ordered::Length {
         let key: AcademyJobKey = ordered[i];
         let expected = assignmentAt(i);
@@ -1368,4 +1382,73 @@ test compare_choose_and_rejoin_jobs_grade_relations_equality_and_rejoin {
     let broken: AcademyResult = evaluateAttempt("path.rejoin", 1, program(starter));
     expect broken.stars == 0;
     expect contains(broken.firstFailure, "later write to r2");
+};
+
+test independent_programs_grade_booth_capacity_and_guess {
+    let booth: List<Instruction> = [];
+    booth <- branchIns("2", 15, 0, 1, "4");
+    booth <- subIns("3", 0, 0, 1);
+    booth <- labelIns("4", "done");
+    let boothResult: AcademyResult = evaluateAttempt("booth.pay", 1, program(booth));
+    expect boothResult.valid && boothResult.stars == 3;
+    expect boothResult.longestSteps == 2;
+
+    let fixedSubtract: AcademyResult = evaluateAttempt(
+        "booth.pay", 1, one(subIns("2", 0, 0, 1))
+    );
+    expect fixedSubtract.stars == 0;
+    expect contains(fixedSubtract.firstFailure, "skip the subtraction");
+
+    let mutatedPrice: List<Instruction> = [];
+    mutatedPrice <- branchIns("2", 15, 0, 1, "5");
+    mutatedPrice <- subIns("3", 0, 0, 1);
+    mutatedPrice <- movIns("4", 1, 0);
+    mutatedPrice <- labelIns("5", "done");
+    let priceResult: AcademyResult = evaluateAttempt(
+        "booth.pay", 1, program(mutatedPrice)
+    );
+    expect priceResult.stars == 0;
+    expect priceResult.firstFailure::Length > 0;
+
+    let capacity: List<Instruction> = [];
+    capacity <- branchIns("2", 17, 0, 1, "5");
+    capacity <- movIns("3", 2, 1);
+    capacity <- jumpIns("4", "7");
+    capacity <- labelIns("5", "refuse");
+    capacity <- movIns("6", 2, 0);
+    capacity <- labelIns("7", "done");
+    let capacityResult: AcademyResult = evaluateAttempt(
+        "capacity.placement", 1, program(capacity)
+    );
+    expect capacityResult.valid && capacityResult.stars == 3;
+    expect capacityResult.longestSteps == 3;
+
+    let fixedAdmit: AcademyResult = evaluateAttempt(
+        "capacity.placement", 1, one(movIns("2", 2, 1))
+    );
+    expect fixedAdmit.stars == 0;
+    expect contains(fixedAdmit.firstFailure, "whole group fits");
+
+    let classifier: List<Instruction> = [];
+    classifier <- branchIns("2", 15, 0, 1, "6");
+    classifier <- branchIns("3", 17, 0, 1, "9");
+    classifier <- movIns("4", 0, 1);
+    classifier <- jumpIns("5", "11");
+    classifier <- labelIns("6", "low");
+    classifier <- movIns("7", 0, 0);
+    classifier <- jumpIns("8", "11");
+    classifier <- labelIns("9", "high");
+    classifier <- movIns("10", 0, 2);
+    classifier <- labelIns("11", "done");
+    let classifierResult: AcademyResult = evaluateAttempt(
+        "guess.classify", 1, program(classifier)
+    );
+    expect classifierResult.valid && classifierResult.stars == 3;
+    expect classifierResult.longestSteps == 4;
+
+    let fixedVerdict: AcademyResult = evaluateAttempt(
+        "guess.classify", 1, one(movIns("2", 0, 1))
+    );
+    expect fixedVerdict.stars == 0;
+    expect contains(fixedVerdict.firstFailure, "fixed verdict");
 };
