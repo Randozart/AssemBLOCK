@@ -1,0 +1,45 @@
+// R3: pure definition-row projection. The caller passes the authoritative
+// Document; signature formatting stays in domain definitions helpers.
+import { Definition, Document } from "../program.bv";
+import { definitionSignature } from "../definitions.bv";
+
+struct DefinitionRow {
+    id: String;
+    ordinal: Int;
+    name: String;
+    signature: String;
+};
+
+defn definitionSignatureLabel(definition: Definition) -> String {
+    let signature: String = definitionSignature(definition);
+    when signature::Length == 0 { term "no parameters"; };
+    term signature;
+};
+
+defn buildDefinitionRows(document: Document) -> List<DefinitionRow> {
+    let rows: List<DefinitionRow> = [];
+    foreach i in 0..document.definitions::Length {
+        let definition: Definition = document.definitions[i];
+        rows <- DefinitionRow {
+            id: definition.id,
+            ordinal: i,
+            name: definition.name,
+            signature: definitionSignatureLabel(definition),
+        };
+    };
+    term rows;
+};
+
+defn buildExtraDefinitionRows(document: Document) -> List<DefinitionRow> {
+    let rows: List<DefinitionRow> = [];
+    foreach i in 1..document.definitions::Length {
+        let definition: Definition = document.definitions[i];
+        rows <- DefinitionRow {
+            id: definition.id,
+            ordinal: i,
+            name: definition.name,
+            signature: definitionSignatureLabel(definition),
+        };
+    };
+    term rows;
+};

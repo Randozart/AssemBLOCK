@@ -1,0 +1,41 @@
+// R3: definition row projections preserve document order and signatures.
+import { Body, Definition, Document, Instruction } from "../../src/program.bv";
+import {
+    DefinitionRow,
+    buildDefinitionRows,
+    buildExtraDefinitionRows,
+    definitionSignatureLabel
+} from "../../src/view/definition_rows.bv";
+
+test definition_rows_include_primary_and_extra_in_order {
+    let empty: List<Instruction> = [];
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "entry", kind: "entry", name: "main", instructions: empty };
+    let definitions: List<Definition> = [];
+    definitions <- Definition {
+        id: "def-a", name: "alpha", bodyId: "entry", parameters: [],
+    };
+    definitions <- Definition {
+        id: "def-b", name: "beta", bodyId: "entry", parameters: [],
+    };
+    let document: Document = Document {
+        revision: 1,
+        nextId: 2,
+        entryBodyId: "entry",
+        bodies: bodies,
+        definitions: definitions,
+    };
+    let rows: List<DefinitionRow> = buildDefinitionRows(document);
+    expect rows::Length == 2;
+    expect rows[0].id == "def-a";
+    expect rows[0].ordinal == 0;
+    expect rows[0].name == "alpha";
+    expect rows[0].signature::Length > 0;
+    expect definitionSignatureLabel(definitions[0])::Length > 0;
+    expect rows[1].id == "def-b";
+
+    let extra: List<DefinitionRow> = buildExtraDefinitionRows(document);
+    expect extra::Length == 1;
+    expect extra[0].id == "def-b";
+    expect extra[0].ordinal == 1;
+};

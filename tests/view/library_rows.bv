@@ -1,0 +1,63 @@
+// R3: library package rows keep availability and selection explicit.
+import {
+    LibraryEffects,
+    LibraryPackage,
+    LibrarySignature,
+    LibraryTarget
+} from "../../lib/library_model.bv";
+import {
+    LibraryPackageRow,
+    buildLibraryPackageRows
+} from "../../src/view/library_rows.bv";
+
+test library_rows_report_portable_fallback_and_selection {
+    let targets: List<LibraryTarget> = [];
+    targets <- LibraryTarget {
+        profile: 0,
+        profileName: "portable",
+        source: "fn pack() {}",
+        sourceKind: "source",
+        implementation: "briev",
+        verified: true,
+    };
+    let signature: LibrarySignature = LibrarySignature {
+        name: "pack",
+        parameters: [],
+        returns: "Int",
+        kind: "defn",
+    };
+    let effects: LibraryEffects = LibraryEffects {
+        memoryReads: false,
+        memoryWrites: false,
+        registerReads: [],
+        registerWrites: [],
+        clobbers: [],
+        flags: "none",
+        stackBytes: 0,
+        canFault: false,
+    };
+    let package: LibraryPackage = LibraryPackage {
+        id: "pkg-pack",
+        blockName: "pack",
+        version: "1.0.0",
+        title: "Pack",
+        summary: "Pack a value",
+        signature: signature,
+        effects: effects,
+        dependencies: [],
+        fixtures: [],
+        targets: targets,
+    };
+    let catalog: List<LibraryPackage> = [];
+    catalog <- package;
+    let rows: List<LibraryPackageRow> = buildLibraryPackageRows(catalog, "pkg-pack", 1);
+    expect rows::Length == 1;
+    expect rows[0].id == "pkg-pack";
+    expect rows[0].ordinal == 0;
+    expect rows[0].version == "1.0.0";
+    expect rows[0].title == "Pack";
+    expect rows[0].selected;
+    expect rows[0].available;
+    expect rows[0].summary == "Pack a value";
+    expect rows[0].meta::Length > 0;
+};

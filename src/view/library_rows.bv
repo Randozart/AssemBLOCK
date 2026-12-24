@@ -1,0 +1,58 @@
+// R3: pure library catalogue row projection. Availability is resolved by the
+// domain library model from the explicit profile and selected package.
+import { to_string } from "std/string";
+import {
+    LibraryPackage,
+    LibraryTarget,
+    libraryEffectsText,
+    libraryProfileName,
+    librarySignatureText
+} from "../../lib/library_model.bv";
+import { libraryExactTarget } from "../library.bv";
+
+struct LibraryPackageRow {
+    id: String;
+    ordinal: Int;
+    version: String;
+    title: String;
+    summary: String;
+    meta: String;
+    selected: Bool;
+    available: Bool;
+};
+
+defn buildLibraryPackageRows(
+    catalog: List<LibraryPackage>,
+    selectedId: String,
+    profile: Int
+) -> List<LibraryPackageRow> {
+    let rows: List<LibraryPackageRow> = [];
+    foreach i in 0..catalog::Length {
+        let package: LibraryPackage = catalog[i];
+        let target: LibraryTarget = libraryExactTarget(package, profile);
+        let portable: LibraryTarget = libraryExactTarget(package, 0);
+        let exactReady: Bool = target.sourceKind::Length > 0 && target.verified;
+        let fallbackReady: Bool = profile != 0
+            && portable.sourceKind::Length > 0 && portable.verified;
+        let available: Bool = exactReady || fallbackReady;
+        let availability: String = "unavailable";
+        when exactReady { availability = libraryProfileName(profile) + " ready"; };
+        when !exactReady && fallbackReady { availability = "portable fallback"; };
+        rows <- LibraryPackageRow {
+            id: package.id,
+            ordinal: i,
+            version: package.version,
+            title: package.title,
+            summary: package.summary,
+            meta: librarySignatureText(package.signature) + " · "
+                + libraryEffectsText(package.effects) + " · "
+                + to_string(package.targets::Length) + " targets · "
+                + to_string(package.fixtures::Length) + " fixtures · "
+                + to_string(package.dependencies::Length) + " deps · "
+                + availability,
+            selected: package.id == selectedId,
+            available: available,
+        };
+    };
+    term rows;
+};

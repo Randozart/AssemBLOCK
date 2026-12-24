@@ -177,6 +177,16 @@ import {
     buildTargetCompareRows
 } from "./src/view/lab_rows.bv";
 import {
+    DefinitionRow,
+    buildDefinitionRows,
+    buildExtraDefinitionRows,
+    definitionSignatureLabel
+} from "./src/view/definition_rows.bv";
+import {
+    LibraryPackageRow,
+    buildLibraryPackageRows
+} from "./src/view/library_rows.bv";
+import {
     DebugTraceRow,
     EditorRow,
     InspectByteRow,
@@ -1421,40 +1431,6 @@ defn firstDefinitionId(document: Document) -> String {
     term document.definitions[0].id;
 };
 
-defn definitionSignatureLabel(definition: Definition) -> String {
-    let signature: String = definitionSignature(definition);
-    when signature::Length == 0 { term "no parameters"; };
-    term signature;
-};
-
-defn buildDefinitionRows(document: Document) -> List<DefinitionRow> {
-    let rows: List<DefinitionRow> = [];
-    foreach i in 0..document.definitions::Length {
-        let definition: Definition = document.definitions[i];
-        rows <- DefinitionRow {
-            id: definition.id,
-            ordinal: i,
-            name: definition.name,
-            signature: definitionSignatureLabel(definition),
-        };
-    };
-    term rows;
-};
-
-defn buildExtraDefinitionRows(document: Document) -> List<DefinitionRow> {
-    let rows: List<DefinitionRow> = [];
-    foreach i in 1..document.definitions::Length {
-        let definition: Definition = document.definitions[i];
-        rows <- DefinitionRow {
-            id: definition.id,
-            ordinal: i,
-            name: definition.name,
-            signature: definitionSignatureLabel(definition),
-        };
-    };
-    term rows;
-};
-
 defn callArgumentTextAt(slot: Int) -> String {
     when slot == 0 { term callArg0; };
     when slot == 1 { term callArg1; };
@@ -1658,12 +1634,6 @@ defn currentWindow(document: Document, scrollTop: Int, height: Int) -> EditorWin
 
 // Keep txn code on primitive returns: register metadata is resolved inside
 // pure helpers and published as scalar labels or object rows.
-struct DefinitionRow {
-    id: String;
-    ordinal: Int;
-    name: String;
-    signature: String;
-};
 
 struct DerivedView {
     count: Int;
@@ -1719,53 +1689,6 @@ defn documentRevision() -> Int {
 };
 
 // ── LIB-001: inspectable library packages ─────────────────────────────────
-
-struct LibraryPackageRow {
-    id: String;
-    ordinal: Int;
-    version: String;
-    title: String;
-    summary: String;
-    meta: String;
-    selected: Bool;
-    available: Bool;
-};
-
-defn buildLibraryPackageRows(
-    catalog: List<LibraryPackage>,
-    selectedId: String,
-    profile: Int
-) -> List<LibraryPackageRow> {
-    let rows: List<LibraryPackageRow> = [];
-    foreach i in 0..catalog::Length {
-        let package: LibraryPackage = catalog[i];
-        let target: LibraryTarget = libraryExactTarget(package, profile);
-        let portable: LibraryTarget = libraryExactTarget(package, 0);
-        let exactReady: Bool = target.sourceKind::Length > 0 && target.verified;
-        let fallbackReady: Bool = profile != 0
-            && portable.sourceKind::Length > 0 && portable.verified;
-        let available: Bool = exactReady || fallbackReady;
-        let availability: String = "unavailable";
-        when exactReady { availability = libraryProfileName(profile) + " ready"; };
-        when !exactReady && fallbackReady { availability = "portable fallback"; };
-        rows <- LibraryPackageRow {
-            id: package.id,
-            ordinal: i,
-            version: package.version,
-            title: package.title,
-            summary: package.summary,
-            meta: librarySignatureText(package.signature) + " · "
-                + libraryEffectsText(package.effects) + " · "
-                + to_string(package.targets::Length) + " targets · "
-                + to_string(package.fixtures::Length) + " fixtures · "
-                + to_string(package.dependencies::Length) + " deps · "
-                + availability,
-            selected: package.id == selectedId,
-            available: available,
-        };
-    };
-    term rows;
-};
 
 defn libraryActiveProjectModel() -> LibraryProject {
     let raw: String = local_get(libraryStorageKey(activeProjectId), "");
