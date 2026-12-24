@@ -1690,3 +1690,13 @@ Gap — `tests/academy-store.bv` did not complete within >50 min in the validate
 Evidence — portable label `data-001-first-memory-sidecar`; private logs remain outside the checkout.
 Blockers — none for DATA-001; full `tests/academy-store.bv` timing is a compiler/toolchain gap.
 Next — DATA-002 (`packages/academy-systems.md#data-002`), *Bytes to structured records*.
+
+
+## Index modularization R0–R2 · done · 2026-12-24T16:30:00+01:00 · codex
+
+Baseline and plan — `75fcd13` (DATA-001 complete); plan [index-rbv-modularization](../plans/2026-12-24-124137-index-rbv-modularization.md).
+Scope — externalize the inline stylesheet through Briev CSS import, and replace the 46 per-stage `academyBestN`/`academyMasteredN`/`academyStarsN` scalar families and 46 hand-written map cells with typed `AcademyStageRow` rows rendered by one keyed `b-each`.
+Behavior — `styles/assemblock.css` holds the former inline CSS verbatim and is imported before application code; `index.rbv` fell from 13,015 to 11,344 lines at R1 and then to roughly 10.9k lines after R2. `src/view/academy_rows.bv` owns pure Academy row building/updating; job IDs/order/versions, attempt keys, saved proofs, selection, mastery, challenge/replay behavior, focus and persistence are unchanged. CSS import support was fixed in the compiler (commit `9a56fb3d7`) because imported stylesheets were previously dropped from built output.
+Checks — R1: bundled and `--split` output match the CSS file exactly once and in order; full Chromium smoke passed. R2: `tests/view/academy_rows.bv` 3/3, `tests/academy.bv` 34/34, `tests/academy-grade.bv` 15/15, `tests/academy-guide.bv` 12/12, `brievc check index.rbv` OK, full build, `make format-check` (139 files), `git diff --check`, and full Chromium smoke including portrait, Academy, memory sidecar and QEMU coverage passed.
+Gap — browser verification used the CSS-enabled compatibility compiler `../briev-lang-r1-compat`; clean compiler promotion remains blocked by the separate unfinished integer-division proof migration. `tests/academy-store.bv` remains deferred until promotion.
+Next — R3 pure view models, then R4 controllers and R5 composition-root/documentation cleanup.
