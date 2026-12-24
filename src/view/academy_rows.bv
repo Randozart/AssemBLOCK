@@ -1,0 +1,162 @@
+// R2: pure Academy stage-map projection. Stage metadata stays in this view
+// model; persisted attempt records remain the source of truth for stars.
+import { to_string } from "std/string";
+import { academyMasteryEarned, assignmentCount } from "../academy.bv";
+
+obj AcademyStageRow {
+    id: String;
+    stage_id: String;
+    challenge_id: String;
+    ordinal: Int;
+    number_text: String;
+    title: String;
+    best_stars: Int;
+    stars_text: String;
+    chosen: Bool;
+    mastered: Bool;
+};
+
+defn starText(stars: Int) -> String {
+    match stars {
+        3 => "★★★",
+        2 => "★★☆",
+        1 => "★☆☆",
+        _ => "☆☆☆",
+    };
+};
+
+defn stageNumberText(index: Int) -> String {
+    let number: Int = index + 1;
+    when number < 10 { term "0" + to_string(number); };
+    term to_string(number);
+};
+
+defn stageTitle(index: Int) -> String {
+    match index {
+        0 => "MOV",
+        1 => "Double",
+        2 => "Calculator",
+        3 => "Guess",
+        4 => "Inventory",
+        5 => "Tickets",
+        6 => "Pixels",
+        7 => "Arcade",
+        8 => "World",
+        9 => "Crowds",
+        10 => "Saves",
+        11 => "Write value",
+        12 => "Keep values",
+        13 => "Copy price",
+        14 => "Old receipt",
+        15 => "Add arrivals",
+        16 => "Reset counter",
+        17 => "Join queues",
+        18 => "Double price",
+        19 => "Give change",
+        20 => "Back up in r2",
+        21 => "Swap registers",
+        22 => "Price a group",
+        23 => "Fill whole cars",
+        24 => "Report leftovers",
+        25 => "Wrap width",
+        26 => "Shift signed",
+        27 => "Calculator",
+        28 => "Write order",
+        29 => "Name a label",
+        30 => "Jump reset",
+        31 => "Compare",
+        32 => "Equality",
+        33 => "Rejoin",
+        34 => "Booth",
+        35 => "Capacity",
+        36 => "Classifier",
+        37 => "Countdown",
+        38 => "Sum queue",
+        39 => "Multiply",
+        40 => "Stream",
+        41 => "Interactive",
+        42 => "Load byte",
+        43 => "Store byte",
+        44 => "Read + write",
+        45 => "Guarded sale",
+        _ => "Lesson",
+    };
+};
+
+defn buildAcademyStageRows(best: List<Int>, active: Int) -> List<AcademyStageRow> {
+    let rows: List<AcademyStageRow> = [];
+    foreach index in 0..assignmentCount() {
+        let stars: Int = 0;
+        when index < best::Length { stars = best[index]; };
+        rows <- AcademyStageRow {
+            id: "stage-" + to_string(index),
+            stage_id: "stage" + to_string(index),
+            challenge_id: "challenge" + to_string(index),
+            ordinal: index,
+            number_text: stageNumberText(index),
+            title: stageTitle(index),
+            best_stars: stars,
+            stars_text: starText(stars),
+            chosen: index == active,
+            mastered: academyMasteryEarned(stars),
+        };
+    };
+    term rows;
+};
+
+defn normalizeAcademyStageRows(rows: List<AcademyStageRow>, active: Int) -> List<AcademyStageRow> {
+    let next: List<AcademyStageRow> = [];
+    foreach row in rows {
+        next <- AcademyStageRow {
+            id: row.id,
+            stage_id: row.stage_id,
+            challenge_id: row.challenge_id,
+            ordinal: row.ordinal,
+            number_text: row.number_text,
+            title: row.title,
+            best_stars: row.best_stars,
+            stars_text: starText(row.best_stars),
+            chosen: row.ordinal == active,
+            mastered: academyMasteryEarned(row.best_stars),
+        };
+    };
+    term next;
+};
+
+defn updateAcademyStageBest(
+    rows: List<AcademyStageRow>, stage: Int, bestStars: Int, active: Int
+) -> List<AcademyStageRow> {
+    let next: List<AcademyStageRow> = [];
+    foreach row in rows {
+        let stars: Int = row.best_stars;
+        when row.ordinal == stage { stars = bestStars; };
+        next <- AcademyStageRow {
+            id: row.id,
+            stage_id: row.stage_id,
+            challenge_id: row.challenge_id,
+            ordinal: row.ordinal,
+            number_text: row.number_text,
+            title: row.title,
+            best_stars: stars,
+            stars_text: starText(stars),
+            chosen: row.ordinal == active,
+            mastered: academyMasteryEarned(stars),
+        };
+    };
+    term next;
+};
+
+defn countMasteredAcademyStages(rows: List<AcademyStageRow>) -> Int {
+    let mastered: Int = 0;
+    foreach row in rows {
+        when row.mastered { mastered += 1; };
+    };
+    term mastered;
+};
+
+defn academyStageIsMastered(rows: List<AcademyStageRow>, stage: Int) -> Bool {
+    foreach row in rows {
+        when row.ordinal == stage { term row.mastered; };
+    };
+    term false;
+};
