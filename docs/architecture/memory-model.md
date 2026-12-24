@@ -362,3 +362,25 @@ underflow and quantity overflow return zero-score explanations without a
 memory delta. Academy's Inventory lab exposes the same operation, watchpoint
 and rewind steps; out-of-range checks leave the saved best and attempt list
 unchanged.
+
+## First memory sidecar (DATA-001, 2026-12-24)
+
+`MemoryAction { kind, address, amount }` in `src/memory.bv` names an
+absolute byte address plus one sidecar action (`load`, `store`, `rmw` or
+`sale`). `mapByteRegion` seeds one RAM region atomically through the ordinary
+immutable `map`/`store` path. The sidecar's seed region at `0x1000` contains
+eight data bytes deliberately unlike their addresses: `0x1003` holds `37`,
+`0x1002` holds `8`, `0x1001` holds `20` and `0x1004` holds stock `3`.
+
+`applyMemoryAction(session, action)` in `src/execution.bv` keeps the
+`MemorySession` register carrier and the immutable `AddressSpace` separate.
+Load changes `r0` and reports no memory delta; store writes one byte from `r0`
+and returns the exact `MemoryDelta`; read-modify-write loads, adds the explicit
+operand, validates the 0–255 byte range and only then stores; sale pre-reads
+stock, commits `request -> stock - request` and sets `r0` to the sold count
+while preserving `r1`/`r2`, or returns `status == "refused"` with the original session, empty delta
+and no write when stock is insufficient. Every invalid address, out-of-range
+store/RMW result, invalid request or unknown action returns `status == "fault"`
+with the original state byte-for-byte unchanged. `src/inspect.bv` projects the
+same snapshot into numbered `InspectStripCell` rows carrying address text,
+data, hex and selected/highlight facts without reading devices.

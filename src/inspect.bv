@@ -74,6 +74,23 @@ struct InspectByteCell {
     title: String;
 };
 
+// DATA-001: one numbered cell in the sidecar strip. Address and byte value are
+// separate fields so the UI cannot collapse the location into its contents.
+struct InspectStripCell {
+    id: String;
+    ordinal: Int;
+    address: Int;
+    addressText: String;
+    valueText: String;
+    hexText: String;
+    state: String;
+    selected: Bool;
+    highlighted: Bool;
+    changed: Bool;
+    highlightKind: String;
+    title: String;
+};
+
 struct InspectResult {
     regionId: String;
     regionMapped: Bool;
@@ -440,6 +457,49 @@ defn inspect(
         changedCount: changedCount,
         summary: summary,
     };
+};
+
+// DATA-001: expose a bounded numbered strip from the same immutable byte
+// snapshot used by the inspector. Selection is presentation state only; the
+// function never reads a device or changes a byte.
+defn inspectStrip(
+    memory: InspectMemory,
+    offset: Int,
+    length: Int,
+    selected: Int,
+    event: InspectEvent
+) -> List<InspectStripCell> {
+    let view: InspectResult = inspect(memory, offset, length, event);
+    let rows: List<InspectStripCell> = [];
+    foreach i in 0..view.cells::Length {
+        let cell: InspectByteCell = view.cells[i];
+        let valueText: String = match cell.state {
+            "zero" => "0",
+            "value" => to_string(memory.bytes[offset + i] & 255),
+            "unknown" => "??",
+            _ => "--",
+        };
+        let addressText: String = "0x" + inspectHexByte((cell.address >> 8) & 255)
+            + inspectHexByte(cell.address & 255);
+        let title: String = "cell " + to_string(i) + " · address " + addressText
+            + " · data " + valueText + " · " + cell.state;
+        when cell.highlighted { title = title + " · " + cell.highlightKind; };
+        rows <- InspectStripCell {
+            id: cell.id,
+            ordinal: i,
+            address: cell.address,
+            addressText: addressText,
+            valueText: valueText,
+            hexText: cell.hex,
+            state: cell.state,
+            selected: i == selected,
+            highlighted: cell.highlighted,
+            changed: cell.changed,
+            highlightKind: cell.highlightKind,
+            title: title,
+        };
+    };
+    term rows;
 };
 
 defn inspectFields(

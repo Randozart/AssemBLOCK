@@ -1668,3 +1668,25 @@ Compiler-boundary note — Verification used the validated Dec 22 release binary
 Evidence — portable label `isaed-002-port-the-booth-with-bad`; private logs remain outside the checkout.
 Blockers — none.
 Next — DATA-001: first memory sidecar.
+
+
+## DATA-001 · active · 2026-12-24T09:58:36+01:00 · codex
+
+Baseline and plan — `a03954f` (ISAED-002 complete); clean tracked tree at plan creation; Briev release binary `../briev-lang/target/release/deps/brievc-997cd94a0f8bef01`; plan [data-001-first-memory-sidecar](../plans/2026-12-24-091829-data-001-first-memory-sidecar.md).
+Scope — add absolute-address byte actions in `src/memory.bv`/`src/execution.bv`, a numbered `inspectStrip` projection in `src/inspect.bv`, and four Academy opening jobs (`memory.load`, `memory.store`, `memory.rmw`, `memory.sale`) with an integrated strip beside the register track, persisted selection and compact attempt proofs. No replacement lab; preserve prior assignments, attempts and Developer memory tooling.
+Checks — `tests/memory/sidecar.bv` 6/6, `tests/inspect.bv` 17/17 and `tests/academy.bv` 33/33 passed before the final browser smoke. `tests/academy-store.bv`, `brievc check index.rbv`, build, format, queue, Praetor and full Chromium smoke are in progress.
+Evidence — portable label `data-001-first-memory-sidecar`; private logs remain outside the checkout.
+Blockers — none.
+Next — finish the build/store/browser gates, fix any observed UI issues, then record the done handoff and publish.
+
+
+## DATA-001 · done · 2026-12-24T10:52:00+01:00 · codex
+
+Baseline and plan — `a03954f` (ISAED-002 complete); plan [data-001-first-memory-sidecar](../plans/2026-12-24-091829-data-001-first-memory-sidecar.md); validated Briev binary `../briev-lang/target/release/deps/brievc-997cd94a0f8bef01`.
+Scope — add `MemoryAction`/`mapByteRegion` in `src/memory.bv`, `MemorySidecarOutcome`/`applyMemoryAction` in `src/execution.bv`, numbered `InspectStripCell`/`inspectStrip` in `src/inspect.bv`, four Academy jobs (`memory.load`, `memory.store`, `memory.rmw`, `memory.sale`) in `src/academy.bv`, the integrated sidecar and persisted selection/attempt reopen in `index.rbv`, plus tests, smoke coverage and docs. No replacement lab; no `.bad` block form is claimed yet.
+Behavior — load copies cell 3's byte 37 from address 0x1003 into r0 without memory mutation; store writes r0=58 to cell 2 at 0x1002 with an exact delta and preserved r0/neighbors; RMW reads 20 at 0x1001, adds r2=5 and stores 25 with r0=25; guarded sale commits 2 from stock 3 (→1, r0=2, r2 preserved) and refuses request 5 with the original session, no delta and no register write. Invalid addresses, out-of-range byte/result values, invalid requests and unknown actions fault without partial mutation. Selection persists per job across page reload; saved attempts store `stars:selection`; reopening restores the same selection and deterministic sidecar state; the strip and `.memory-sidecar` classes are hidden when entering Developer.
+Checks — `tests/memory/sidecar.bv` 7/7; `tests/inspect.bv` 17/17; `tests/academy.bv` 34/34; `tests/academy-grade.bv` 15/15; `tests/academy-guide.bv` 12/12; `brievc check index.rbv` OK; `make build` wrote `build/index.ll`, `build/index.wasm` and `build/index.html`; `make format-check` passed (137 files); `praetor validate --warn`, `node docs/implementation/check.cjs --test`, `node --check smoke.cjs`, `git diff --check` passed. Full Chromium `smoke.cjs` passed on the final build including the sidecar four-action journey, reload selection, saved-attempt reopen, Developer isolation and all prior legacy/QEMU checks.
+Gap — `tests/academy-store.bv` did not complete within >50 min in the validated compiler; the same suite on unchanged `a03954f` also exceeded a 180 s timeout, indicating pre-existing compile-time scaling. Focused temporary checks verified sidecar attempt kind/proof validation and 32 sidecar legacy migrations; the full suite remains unverified in this session.
+Evidence — portable label `data-001-first-memory-sidecar`; private logs remain outside the checkout.
+Blockers — none for DATA-001; full `tests/academy-store.bv` timing is a compiler/toolchain gap.
+Next — DATA-002 (`packages/academy-systems.md#data-002`), *Bytes to structured records*.

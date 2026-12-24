@@ -70,6 +70,15 @@ struct StoreResult {
     delta: MemoryDelta;
 };
 
+// DATA-001: one sidecar action names its byte address and an explicit
+// operand (an addend or sale request). The action itself carries no register
+// identity; execution owns the register carrier and memory owns the delta.
+struct MemoryAction {
+    kind: String;
+    address: Int;
+    amount: Int;
+};
+
 // MEM-009: a watchpoint observes committed memory accesses by half-open byte
 // range and kind. An access is a read or write; a subscription may filter to
 // read, write or any/either and must be enabled with a nonempty stable ID.
@@ -311,6 +320,53 @@ defn map(space: AddressSpace, region: Region) -> Result<AddressSpace, List<Diagn
         addressWidth: space.addressWidth,
         regions: regions,
     });
+};
+
+// DATA-001 helper: map one RAM region and seed its bytes atomically. Every
+// input byte is range-checked before publication; a failed store returns typed
+// diagnostics and leaves the caller with no partially seeded space value.
+defn mapByteRegion(
+    spaceId: String,
+    regionId: String,
+    name: String,
+    start: Int,
+    values: List<Int>
+) -> Result<AddressSpace, List<Diagnostic>> {
+    when values::Length == 0 {
+        term Err(oneFault(
+            "zero-length",
+            "A byte region needs at least one byte.",
+            regionId
+        ));
+    };
+    let mapped: Result<AddressSpace, List<Diagnostic>> = map(
+        newAddressSpace(spaceId, 16),
+        ramRegion(regionId, name, start, values::Length)
+    );
+    let current: AddressSpace = match mapped {
+        Ok(space) => space,
+        Err(errors) => { term Err(errors); },
+    };
+    let failed: Bool = false;
+    let errors: List<Diagnostic> = [];
+    foreach i in 0..values::Length {
+        when !failed {
+            let byteValues: List<Int> = [];
+            byteValues <- values[i];
+            let stored: Result<StoreResult, List<Diagnostic>> = store(
+                current, start + i, byteValues
+            );
+            match stored {
+                Ok(result) => { current = result.space; },
+                Err(problems) => {
+                    failed = true;
+                    errors = problems;
+                },
+            };
+        };
+    };
+    when failed { term Err(errors); };
+    term Ok(current);
 };
 
 // Remove a mapped region by stable id. A subsequent locate sees unmapped space.

@@ -82,7 +82,11 @@ import {
 import {
     ExecState,
     Fixture,
+    MemorySession,
+    MemorySidecarOutcome,
     Session,
+    applyMemoryAction,
+    emptyMemorySession,
     execStateFromSession,
     replayPrefix,
     runtimeFixture,
@@ -91,6 +95,7 @@ import {
     starterLimits,
     StreamRun
 } from "./src/execution.bv";
+import { MemoryAction } from "./src/memory.bv";
 import {
     FlowGraph,
     GraphBlock,
@@ -135,6 +140,7 @@ import {
     academyFixtureVersion,
     academyJobKey,
     academyMasteryEarned,
+    academyMemorySidecarJob,
     assignmentStarterInstructionsFor,
     evaluateAttempt,
     expectedEffectText,
@@ -145,6 +151,11 @@ import {
     inventoryFixture,
     inventoryLayout,
     maxAttempts,
+    memorySidecarCellAddress,
+    memorySidecarCellCount,
+    memorySidecarGrade,
+    memorySidecarInitial,
+    memorySidecarTarget,
     practiceGoal,
     practiceFailure,
     streamFixtureAt,
@@ -170,6 +181,7 @@ import {
     academyBestEvidence,
     academyFindFreeSlot,
     academyLegacyStorageKey,
+    academyMemorySidecarProofStars,
     academyReadAttempt,
     academySaveAttempt
 } from "./src/academy-store.bv";
@@ -216,11 +228,14 @@ import {
     InspectFieldSpec,
     InspectMemory,
     InspectSample,
+    InspectStripCell,
     InspectUpdateResult,
     InspectWorkspace,
     emptyInspectEvent,
     inspectBuildSample,
     inspectEventChangedBytes,
+    inspectMemoryFromSpace,
+    inspectStrip,
     inspectUpdateGuestHunger,
     inspectWorkspace,
     bitArithmeticShiftFrame,
@@ -686,6 +701,23 @@ obj AcademyAttemptRow {
     best: Bool;
 };
 
+obj MemorySidecarCellRow {
+    id: String;
+    ordinal: Int;
+    addressText: String;
+    valueText: String;
+    hexText: String;
+    state: String;
+    selected: Bool;
+    highlighted: Bool;
+    changed: Bool;
+    highlightKind: String;
+    isRead: Bool;
+    isWrite: Bool;
+    title: String;
+    target: Bool;
+};
+
 struct AttemptStats {
     bestStars: Int;
     bestSlot: Int;
@@ -1141,7 +1173,29 @@ let autosaveTimer: Int = 0;
 // keyed by assignment version; portable project data never carries progress.
 let academyIndex: Int = 0;
 let academyProgramJob: Bool = true;
+let showAcademyHint: Bool = true;
+let showAcademyCheck: Bool = true;
+let showExecutionControls: Bool = true;
 let academyCalculatorStage: Bool = false;
+// DATA-001: live memory sidecar beside the register strip. Selection is
+// persisted per job; every action is dispatched through applyMemoryAction.
+let memorySidecarVisible: Bool = false;
+let memorySidecarShown: Bool = false;
+let memorySidecarSession: MemorySession = emptyMemorySession();
+let memorySidecarSelected: Int = 0;
+let memorySidecarSaleCommitted: Bool = false;
+let memorySidecarSaleRefused: Bool = false;
+let memorySidecarSaleOrderOk: Bool = false;
+let memory_sidecar_cells: List<MemorySidecarCellRow> = [];
+let memorySidecarNotice: String = "";
+let memorySidecarFault: Bool = false;
+let memorySidecarDeltaText: String = "No memory change yet.";
+let memorySidecarSelectedAddress: String = "0x1000";
+let memorySidecarSelectedData: String = "42";
+let memorySidecarRequest: String = "2";
+let memorySidecarActionHint: Int = 0 - 1;
+let memorySidecarCellHint: Int = 0 - 1;
+let memorySidecarEvent: InspectEvent = emptyInspectEvent();
 let academyFixtureIndex: Int = 0;
 let academyFixtureCount: Int = 0;
 let academy_fixture_rows: List<AcademyFixtureRow> = [];
@@ -1228,6 +1282,10 @@ let academyBest38: Int = 0;
 let academyBest39: Int = 0;
 let academyBest40: Int = 0;
 let academyBest41: Int = 0;
+let academyBest42: Int = 0;
+let academyBest43: Int = 0;
+let academyBest44: Int = 0;
+let academyBest45: Int = 0;
 let academyMastered1: Bool = false;
 let academyMastered2: Bool = false;
 let academyMastered3: Bool = false;
@@ -1269,6 +1327,10 @@ let academyMastered38: Bool = false;
 let academyMastered39: Bool = false;
 let academyMastered40: Bool = false;
 let academyMastered41: Bool = false;
+let academyMastered42: Bool = false;
+let academyMastered43: Bool = false;
+let academyMastered44: Bool = false;
+let academyMastered45: Bool = false;
 let academyStars0: String = "☆☆☆";
 let academyStars1: String = "☆☆☆";
 let academyStars2: String = "☆☆☆";
@@ -1311,6 +1373,10 @@ let academyStars38: String = "☆☆☆";
 let academyStars39: String = "☆☆☆";
 let academyStars40: String = "☆☆☆";
 let academyStars41: String = "☆☆☆";
+let academyStars42: String = "☆☆☆";
+let academyStars43: String = "☆☆☆";
+let academyStars44: String = "☆☆☆";
+let academyStars45: String = "☆☆☆";
 
 let academyR0: String = "0";
 let academyR1: String = "0";
@@ -2436,6 +2502,45 @@ txn refresh_tutorial_guide() [true][academyIndex >= 0] {
         tutorialCueText = "";
         tutorialChoiceTarget = "";
     };
+    when cueEnabled && memorySidecarVisible {
+        memory_sidecar_refresh_view();
+        tutorialAction = 0;
+        tutorialTarget = "";
+        tutorialTargetCode = 0;
+        tutorialNextTarget = 0 - 1;
+        tutorialChoiceTarget = "";
+        tutorialCueText = "";
+        when memorySidecarCellHint >= 0 {
+            tutorialAction = 15;
+            tutorialTarget = "memory-cell";
+            tutorialCueText = "Select cell " + to_string(memorySidecarCellHint)
+                + " at address " + to_string(memorySidecarCellAddress(memorySidecarCellHint))
+                + ". The address names the location; the byte is its data.";
+        };
+        when memorySidecarCellHint < 0 && memorySidecarActionHint >= 0 {
+            tutorialAction = 16 + memorySidecarActionHint;
+            tutorialTarget = match memorySidecarActionHint {
+                0 => "memory-load",
+                1 => "memory-store",
+                2 => "memory-rmw",
+                _ => "memory-sell",
+            };
+            tutorialCueText = match memorySidecarActionHint {
+                0 => "Press Load to copy the cell byte into r0. Memory stays unchanged.",
+                1 => "Press Store to copy r0 into the selected cell. Every neighbor stays unchanged.",
+                2 => "Press Read + add + store. The loaded byte is increased by r2 and written back.",
+                _ => match memorySidecarSaleCommitted {
+                    true => "Now enter 5 and press Sell. The refusal must leave the cell and registers unchanged.",
+                    false => "Enter 2 and press Sell. Stock should go from 3 to 1 and r0 should record 2.",
+                },
+            };
+        };
+        when memorySidecarCellHint < 0 && memorySidecarActionHint < 0 {
+            tutorialAction = 14;
+            tutorialTarget = "memory-done";
+            tutorialCueText = "Sidecar goal met. Check and save this attempt, or open another chapter.";
+        };
+    };
     let marked: List<PickerRow> = [];
     foreach choice in block_choices {
         marked <- PickerRow {
@@ -2452,6 +2557,7 @@ txn refresh_tutorial_guide() [true][academyIndex >= 0] {
 // fullDocument=1 derives source, validation and definition metadata; 0 only
 // re-windows the current document after scroll, selection, track or pc changes.
 txn sync_view(fullDocument: Int) [true][count >= 0] {
+    memorySidecarShown = memorySidecarVisible && mode == 0;
     when fullDocument == 1 {
         when checkOutcome > 0 { academyNotice = ""; };
         nativeExportUrl = "#";
@@ -2480,8 +2586,13 @@ txn sync_view(fullDocument: Int) [true][count >= 0] {
     graphVisible = mode == 1 && view == 1;
     listingVisible = !graphVisible;
     showListingHead = mode == 1 && !graphVisible;
-    showListingActions = (mode == 1 || academyProgramJob) && !graphVisible;
+    showListingActions = (mode == 1
+        || (academyProgramJob && !memorySidecarVisible)) && !graphVisible;
     showRegisterTiles = mode == 1 || academyProgramJob;
+    showAcademyHint = !academyProgramJob || memorySidecarVisible;
+    showAcademyCheck = !academyProgramJob || memorySidecarVisible;
+    showExecutionControls = mode == 1
+        || (academyProgramJob && !memorySidecarVisible);
     showRegisterExtras = mode == 1 && (armVisible || rvVisible);
     showAppend = count > 0 && !graphVisible;
     showListingExit = mode == 1 && !graphVisible;
@@ -4379,17 +4490,19 @@ txn machine_ripple_preset(kind: Int) [true][machineRippleA >= 0 && machineRipple
 txn refresh_calculator [true][width >= 0] {
     let fixture: Fixture = executionFixture();
     calculatorWidth = fixture.width;
-    academyR0 = match fixture.signedness {
-        0 => unsignedText(value, calculatorWidth),
-        _ => to_string(value),
-    };
-    academyR1 = match fixture.signedness {
-        0 => unsignedText(other, calculatorWidth),
-        _ => to_string(other),
-    };
-    academyR2 = match fixture.signedness {
-        0 => unsignedText(third, calculatorWidth),
-        _ => to_string(third),
+    when !memorySidecarVisible || mode == 1 {
+        academyR0 = match fixture.signedness {
+            0 => unsignedText(value, calculatorWidth),
+            _ => to_string(value),
+        };
+        academyR1 = match fixture.signedness {
+            0 => unsignedText(other, calculatorWidth),
+            _ => to_string(other),
+        };
+        academyR2 = match fixture.signedness {
+            0 => unsignedText(third, calculatorWidth),
+            _ => to_string(third),
+        };
     };
     exportAllowed = exportableWidth(calculatorWidth, fixture.signedness);
     supportText = widthSupportSummary(calculatorWidth, fixture.signedness);
@@ -5787,6 +5900,464 @@ defn academySelectedKey() -> String {
     term preferencesKey("academy-assignment");
 };
 
+// ── DATA-001: first memory sidecar ──────────────────────────────────────
+defn memorySidecarSelectionKey(id: String) -> String {
+    term preferencesKey("memory-sidecar-cell-" + id);
+};
+
+defn memorySidecarActionCode(id: String) -> Int {
+    term match id {
+        "memory.load" => 0,
+        "memory.store" => 1,
+        "memory.rmw" => 2,
+        "memory.sale" => 3,
+        _ => 0 - 1,
+    };
+};
+
+defn memorySidecarStripValue(cells: List<InspectStripCell>, ordinal: Int) -> String {
+    foreach cell in cells {
+        when cell.ordinal == ordinal { term cell.valueText; };
+    };
+    term "--";
+};
+
+defn memorySidecarStripAddress(cells: List<InspectStripCell>, ordinal: Int) -> String {
+    foreach cell in cells {
+        when cell.ordinal == ordinal { term cell.addressText; };
+    };
+    term "??";
+};
+
+defn buildMemorySidecarCellRows(
+    cells: List<InspectStripCell>,
+    hint: Int
+) -> List<MemorySidecarCellRow> {
+    let rows: List<MemorySidecarCellRow> = [];
+    foreach cell in cells {
+        rows <- MemorySidecarCellRow {
+            id: cell.id,
+            ordinal: cell.ordinal,
+            addressText: cell.addressText,
+            valueText: cell.valueText,
+            hexText: cell.hexText,
+            state: cell.state,
+            selected: cell.selected,
+            highlighted: cell.highlighted,
+            changed: cell.changed,
+            highlightKind: cell.highlightKind,
+            isRead: cell.highlightKind == "read",
+            isWrite: cell.highlightKind == "write",
+            title: cell.title,
+            target: cell.ordinal == hint,
+        };
+    };
+    term rows;
+};
+
+defn memorySidecarEventFor(outcome: MemorySidecarOutcome) -> InspectEvent {
+    when outcome.written && outcome.delta.width > 0 {
+        let writtenBits: Int = 0;
+        when outcome.delta.afterBytes::Length > 0 {
+            writtenBits = outcome.delta.afterBytes[0];
+        };
+        term InspectEvent {
+            instructionId: "memory-sidecar-" + outcome.action,
+            blockId: "memory-sidecar",
+            layoutTypeId: "",
+            fieldName: "",
+            guestIndex: 0,
+            op: outcome.action,
+            address: outcome.delta.address,
+            width: outcome.delta.width,
+            readBits: outcome.readValue,
+            writtenBits: writtenBits,
+            kind: "write",
+            changedMask: 1,
+        };
+    };
+    when outcome.read && outcome.status == "committed" {
+        term InspectEvent {
+            instructionId: "memory-sidecar-" + outcome.action,
+            blockId: "memory-sidecar",
+            layoutTypeId: "",
+            fieldName: "",
+            guestIndex: 0,
+            op: outcome.action,
+            address: outcome.address,
+            width: 1,
+            readBits: outcome.readValue,
+            writtenBits: 0,
+            kind: "read",
+            changedMask: 0,
+        };
+    };
+    term emptyInspectEvent();
+};
+
+defn memorySidecarDeltaFor(outcome: MemorySidecarOutcome) -> String {
+    when outcome.written && outcome.delta.width > 0 {
+        let before: Int = 0;
+        let after: Int = 0;
+        when outcome.delta.beforeBytes::Length > 0 { before = outcome.delta.beforeBytes[0]; };
+        when outcome.delta.afterBytes::Length > 0 { after = outcome.delta.afterBytes[0]; };
+        term to_string(before) + " → " + to_string(after) + " at "
+            + encodingAddressText(outcome.delta.address) + " · 1 byte";
+    };
+    when outcome.status == "refused" { term "No write · refused"; };
+    when outcome.status == "fault" { term "No write · fault"; };
+    term "Read only · memory unchanged";
+};
+
+defn memorySidecarSavedSelection(text: String) -> Int {
+    when text::Length <= 2 { term 0; };
+    let parsed: Int = parseInspectOffset(text[2:text::Length]);
+    when parsed < 0 || parsed >= memorySidecarCellCount() { term 0; };
+    term parsed;
+};
+
+txn memory_sidecar_refresh_view [true][count >= 0] {
+    let current: AcademyAssignment = assignmentAt(academyIndex);
+    when academyMemorySidecarJob(current.id) && memorySidecarVisible {
+        let memory: InspectMemory = inspectMemoryFromSpace(
+            memorySidecarSession.space, "sidecar"
+        );
+        let strip: List<InspectStripCell> = inspectStrip(
+            memory,
+            0,
+            memorySidecarCellCount(),
+            memorySidecarSelected,
+            memorySidecarEvent
+        );
+        let target: Int = memorySidecarTarget(current.id);
+        memorySidecarCellHint = match memorySidecarSelected != target {
+            true => target,
+            false => 0 - 1,
+        };
+        let actionCode: Int = memorySidecarActionCode(current.id);
+        memorySidecarActionHint = 0 - 1;
+        when memorySidecarSelected == target {
+            when actionCode == 0
+                && memorySidecarStripValue(strip, target) != "37" {
+                memorySidecarActionHint = 0;
+            };
+            when actionCode == 1
+                && memorySidecarStripValue(strip, target) != "58" {
+                memorySidecarActionHint = 1;
+            };
+            when actionCode == 2
+                && memorySidecarStripValue(strip, target) != "25" {
+                memorySidecarActionHint = 2;
+            };
+            when actionCode == 3
+                && (!memorySidecarSaleCommitted || !memorySidecarSaleRefused) {
+                memorySidecarActionHint = 3;
+            };
+        };
+        memory_sidecar_cells = buildMemorySidecarCellRows(strip, memorySidecarCellHint);
+        memorySidecarSelectedAddress = memorySidecarStripAddress(
+            strip, memorySidecarSelected
+        );
+        memorySidecarSelectedData = memorySidecarStripValue(
+            strip, memorySidecarSelected
+        );
+        academyR0 = to_string(memorySidecarSession.r0);
+        academyR1 = to_string(memorySidecarSession.r1);
+        academyR2 = to_string(memorySidecarSession.r2);
+    };
+    term;
+};
+
+txn memory_sidecar_refresh_result [true][count >= 0] {
+    let current: AcademyAssignment = assignmentAt(academyIndex);
+    when academyMemorySidecarJob(current.id) && memorySidecarVisible {
+        memory_sidecar_refresh_view();
+        let result: AcademyResult = memorySidecarGrade(
+            current.id,
+            memorySidecarSession,
+            memorySidecarSelected,
+            memorySidecarSaleCommitted,
+            memorySidecarSaleRefused,
+            memorySidecarSaleOrderOk
+        );
+        academyCriterion0 = current.criterion0;
+        academyCriterion1 = current.criterion1;
+        academyCriterion2 = current.criterion2;
+        academyCriterion0Met = result.criteria[0].earned;
+        academyCriterion1Met = result.criteria[1].earned;
+        academyCriterion2Met = result.criteria[2].earned;
+        academyCurrentStars = result.stars;
+        academyStarsText = starText(result.stars);
+        academyFailure = result.firstFailure;
+    };
+    term;
+};
+
+txn memory_sidecar_set_request(text: String) [true][memorySidecarRequest == text] {
+    memorySidecarRequest = text;
+    term;
+};
+
+txn memory_sidecar_init_job [true][count >= 0] {
+    let current: AcademyAssignment = assignmentAt(academyIndex);
+    when academyMemorySidecarJob(current.id) {
+        memorySidecarVisible = true;
+        memorySidecarSession = memorySidecarInitial(current.id);
+        let savedText: String = local_get(memorySidecarSelectionKey(current.id), "");
+        let savedCell: Int = parseInspectOffset(savedText);
+        when savedCell < 0 || savedCell >= memorySidecarCellCount() { savedCell = 0; };
+        memorySidecarSelected = savedCell;
+        memorySidecarSaleCommitted = false;
+        memorySidecarSaleRefused = false;
+        memorySidecarSaleOrderOk = false;
+        memory_sidecar_set_request("2");
+        memorySidecarEvent = emptyInspectEvent();
+        memorySidecarDeltaText = "No memory change yet.";
+        memorySidecarFault = false;
+        memorySidecarNotice = "Select a numbered cell, then apply the sidecar action. Address and data are separate.";
+        memory_sidecar_refresh_result();
+    };
+    when !academyMemorySidecarJob(current.id) {
+        memorySidecarVisible = false;
+        memory_sidecar_cells = [];
+        memorySidecarCellHint = 0 - 1;
+        memorySidecarActionHint = 0 - 1;
+    };
+    term;
+};
+
+txn memory_sidecar_select(n: Int) [true][count >= 0] {
+    let current: AcademyAssignment = assignmentAt(academyIndex);
+    when academyMemorySidecarJob(current.id) && memorySidecarVisible
+        && n >= 0 && n < memorySidecarCellCount() {
+        memorySidecarSelected = n;
+        local_set(
+            memorySidecarSelectionKey(current.id),
+            to_string(n)
+        );
+        memorySidecarNotice = "Selected cell " + to_string(n) + " at address "
+            + to_string(memorySidecarCellAddress(n)) + ". The address is not the data.";
+        checkOutcome = 0;
+        runSummary = "";
+        memory_sidecar_refresh_result();
+        refresh_tutorial_guide();
+    };
+    term;
+};
+
+txn memory_sidecar_action(actionKind: String, amount: Int) [true][memorySidecarVisible] {
+    let current: AcademyAssignment = assignmentAt(academyIndex);
+    let action: MemoryAction = MemoryAction {
+        kind: actionKind,
+        address: memorySidecarCellAddress(memorySidecarSelected),
+        amount: amount,
+    };
+    let outcome: MemorySidecarOutcome = applyMemoryAction(memorySidecarSession, action);
+    memorySidecarEvent = memorySidecarEventFor(outcome);
+    memorySidecarDeltaText = memorySidecarDeltaFor(outcome);
+    memorySidecarFault = outcome.status == "fault";
+    memorySidecarNotice = outcome.message;
+    when outcome.status == "committed" {
+        memorySidecarSession = outcome.session;
+        when actionKind == "sale" {
+            memorySidecarSaleCommitted = true;
+            when memorySidecarSaleRefused { memorySidecarSaleOrderOk = false; };
+        };
+    };
+    when outcome.status == "refused" {
+        when actionKind == "sale" {
+            memorySidecarSaleRefused = true;
+            when memorySidecarSaleCommitted { memorySidecarSaleOrderOk = true; };
+        };
+    };
+    memory_sidecar_refresh_result();
+    checkOutcome = match academyCurrentStars { 0 => 1, _ => 2 };
+    runSummary = match checkOutcome {
+        2 => "Sidecar result applied. " + outcome.message,
+        _ => outcome.message,
+    };
+    refresh_tutorial_guide();
+    term;
+};
+
+txn memory_sidecar_load [true][memorySidecarVisible] {
+    memory_sidecar_action("load", 0);
+    term;
+};
+
+txn memory_sidecar_store [true][memorySidecarVisible] {
+    memory_sidecar_action("store", 0);
+    term;
+};
+
+txn memory_sidecar_rmw [true][memorySidecarVisible] {
+    memory_sidecar_action("rmw", memorySidecarSession.r2);
+    term;
+};
+
+txn memory_sidecar_sell [true][memorySidecarVisible] {
+    let request: Int = parseInspectOffset(memorySidecarRequest);
+    when request <= 0 || request > 255 {
+        memorySidecarFault = true;
+        memorySidecarEvent = emptyInspectEvent();
+        memorySidecarDeltaText = "No write · invalid request";
+        memorySidecarNotice = "Enter a whole request from 1 to 255. Nothing was written.";
+        memory_sidecar_refresh_result();
+        checkOutcome = 1;
+        runSummary = memorySidecarNotice;
+        refresh_tutorial_guide();
+    };
+    when request > 0 && request <= 255 {
+        memory_sidecar_action("sale", request);
+    };
+    term;
+};
+
+txn memory_sidecar_reset [true][memorySidecarVisible] {
+    let current: AcademyAssignment = assignmentAt(academyIndex);
+    memorySidecarSession = memorySidecarInitial(current.id);
+    memorySidecarSaleCommitted = false;
+    memorySidecarSaleRefused = false;
+    memorySidecarSaleOrderOk = false;
+    memory_sidecar_set_request("2");
+    memorySidecarEvent = emptyInspectEvent();
+    memorySidecarDeltaText = "No memory change yet.";
+    memorySidecarFault = false;
+    memorySidecarNotice = "Sidecar reset. The selected cell stayed at " + to_string(memorySidecarSelected) + ".";
+    memory_sidecar_refresh_result();
+    checkOutcome = 0;
+    runSummary = "";
+    refresh_tutorial_guide();
+    term;
+};
+
+txn memory_sidecar_check_attempt [true][memorySidecarVisible] {
+    let current: AcademyAssignment = assignmentAt(academyIndex);
+    let result: AcademyResult = memorySidecarGrade(
+        current.id,
+        memorySidecarSession,
+        memorySidecarSelected,
+        memorySidecarSaleCommitted,
+        memorySidecarSaleRefused,
+        memorySidecarSaleOrderOk
+    );
+    when result.stars > 0 {
+        let proof: String = to_string(result.stars) + ":" + to_string(memorySidecarSelected);
+        let version: Int = current.version;
+        let existing: Int = savedAttemptSlot(current.id, version, proof);
+        let target: Int = existing;
+        when target == 0 { target = nextAttemptSlot(current.id, version); };
+        let saved: Int = 0;
+        when target > 0 {
+            when local_set(academyAttemptKey(current.id, version, target), proof) {
+                saved = target;
+            };
+        };
+        when saved > 0 {
+            academyNotice = "Saved attempt #" + to_string(saved) + " · "
+                + starText(result.stars) + " · selection cell "
+                + to_string(memorySidecarSelected) + ".";
+        };
+        when saved == 0 {
+            academyNotice = "Check passed, but attempt history is full ("
+                + to_string(maxAttempts()) + "). Reopen an attempt to continue.";
+        };
+    };
+    when result.stars == 0 {
+        academyNotice = "Not saved · " + result.firstFailure;
+    };
+    checkOutcome = match result.stars { 0 => 1, _ => 2 };
+    runSummary = match result.stars {
+        0 => result.firstFailure,
+        _ => "All three sidecar criteria earned on the selected cell.",
+    };
+    sync_attempt_view();
+    term;
+};
+
+txn memory_sidecar_reopen(seat: Int) [true][count >= 0] {
+    let current: AcademyAssignment = assignmentAt(academyIndex);
+    let saved: String = local_get(
+        academyAttemptKey(current.id, current.version, seat), ""
+    );
+    let score: Int = academyMemorySidecarProofStars(saved);
+    when score <= 0 {
+        academyNotice = "That saved attempt is no longer available.";
+    };
+    when score > 0 {
+        memorySidecarVisible = true;
+        memorySidecarSession = memorySidecarInitial(current.id);
+        memorySidecarSelected = memorySidecarSavedSelection(saved);
+        memorySidecarSaleCommitted = false;
+        memorySidecarSaleRefused = false;
+        memorySidecarSaleOrderOk = false;
+        memory_sidecar_set_request("2");
+        memorySidecarEvent = emptyInspectEvent();
+        memorySidecarDeltaText = "Reopened saved sidecar state.";
+        memorySidecarFault = false;
+        let target: Int = memorySidecarTarget(current.id);
+        when score >= 1 && current.id != "memory.sale" {
+            let kind: String = match current.id {
+                "memory.load" => "load",
+                "memory.store" => "store",
+                _ => "rmw",
+            };
+            let amount: Int = match current.id {
+                "memory.rmw" => 5,
+                _ => 0,
+            };
+            let action: MemoryAction = MemoryAction {
+                kind: kind,
+                address: memorySidecarCellAddress(target),
+                amount: amount,
+            };
+            let outcome: MemorySidecarOutcome = applyMemoryAction(
+                memorySidecarSession, action
+            );
+            memorySidecarSession = outcome.session;
+        };
+        when current.id == "memory.sale" {
+            when score >= 1 {
+                let first: MemoryAction = MemoryAction {
+                    kind: "sale",
+                    address: memorySidecarCellAddress(target),
+                    amount: 2,
+                };
+                let firstOutcome: MemorySidecarOutcome = applyMemoryAction(
+                    memorySidecarSession, first
+                );
+                when firstOutcome.status == "committed" {
+                    memorySidecarSession = firstOutcome.session;
+                    memorySidecarSaleCommitted = true;
+                };
+            };
+            when score >= 2 {
+                let second: MemoryAction = MemoryAction {
+                    kind: "sale",
+                    address: memorySidecarCellAddress(target),
+                    amount: 5,
+                };
+                let secondOutcome: MemorySidecarOutcome = applyMemoryAction(
+                    memorySidecarSession, second
+                );
+                when secondOutcome.status == "refused" {
+                    memorySidecarSaleRefused = true;
+                    memorySidecarSaleOrderOk = memorySidecarSaleCommitted;
+                };
+            };
+        };
+        memorySidecarNotice = "Reopened attempt #" + to_string(seat) + " · "
+            + starText(score) + " · selection cell " + to_string(memorySidecarSelected) + ".";
+        memory_sidecar_refresh_result();
+        checkOutcome = match score { 0 => 0, _ => 2 };
+        runSummary = "Reopened saved sidecar attempt.";
+        refresh_tutorial_guide();
+        sync_attempt_view();
+        academyNotice = memorySidecarNotice;
+    };
+    term;
+};
+
 // ACA-003: Inventory lab helpers and transaction bridge.
 defn inventoryOperationFromInputs() -> InventoryOperation {
     let kind: String = match inventoryOpIndex {
@@ -7057,6 +7628,10 @@ txn sync_stage_map [true][count >= 0] {
     academyStars39 = starText(academyBest39);
     academyStars40 = starText(academyBest40);
     academyStars41 = starText(academyBest41);
+    academyStars42 = starText(academyBest42);
+    academyStars43 = starText(academyBest43);
+    academyStars44 = starText(academyBest44);
+    academyStars45 = starText(academyBest45);
     academyMastered0 = academyMasteryEarned(academyBest0);
     academyMastered1 = academyMasteryEarned(academyBest1);
     academyMastered2 = academyMasteryEarned(academyBest2);
@@ -7099,6 +7674,10 @@ txn sync_stage_map [true][count >= 0] {
     academyMastered39 = academyMasteryEarned(academyBest39);
     academyMastered40 = academyMasteryEarned(academyBest40);
     academyMastered41 = academyMasteryEarned(academyBest41);
+    academyMastered42 = academyMasteryEarned(academyBest42);
+    academyMastered43 = academyMasteryEarned(academyBest43);
+    academyMastered44 = academyMasteryEarned(academyBest44);
+    academyMastered45 = academyMasteryEarned(academyBest45);
     let mastered: Int = 0;
     when academyMastered0 { mastered += 1; };
     when academyMastered1 { mastered += 1; };
@@ -7142,6 +7721,10 @@ txn sync_stage_map [true][count >= 0] {
     when academyMastered39 { mastered += 1; };
     when academyMastered40 { mastered += 1; };
     when academyMastered41 { mastered += 1; };
+    when academyMastered42 { mastered += 1; };
+    when academyMastered43 { mastered += 1; };
+    when academyMastered44 { mastered += 1; };
+    when academyMastered45 { mastered += 1; };
     academyMapSummary = to_string(mastered) + " of " + to_string(assignmentCount())
         + " lessons mastered · all chapters open";
     term;
@@ -7168,7 +7751,9 @@ txn refresh_academy_result [true][count >= 0] {
     when current.id == "world" { world_refresh(); };
     when current.id == "crowds" { crowd_refresh(); };
     when current.id == "saves" { recovery_refresh(); };
-    when practiceStep == 0 && !labAssignment(current.id) {
+    when academyMemorySidecarJob(current.id) { memory_sidecar_refresh_result(); };
+    when practiceStep == 0 && !labAssignment(current.id)
+        && !academyMemorySidecarJob(current.id) {
         let key: AcademyJobKey = academyJobKey(current.id, current.version);
         let grade: AcademyGrade = academyGradeAttempt(
             key, academyFixtureVersion(), documents[0]
@@ -7249,6 +7834,10 @@ txn sync_attempt_view [true][count >= 0] {
     when academyIndex == 39 { academyBest39 = stats.bestStars; };
     when academyIndex == 40 { academyBest40 = stats.bestStars; };
     when academyIndex == 41 { academyBest41 = stats.bestStars; };
+    when academyIndex == 42 { academyBest42 = stats.bestStars; };
+    when academyIndex == 43 { academyBest43 = stats.bestStars; };
+    when academyIndex == 44 { academyBest44 = stats.bestStars; };
+    when academyIndex == 45 { academyBest45 = stats.bestStars; };
     let rows: List<AcademyAttemptRow> = buildAcademyAttemptRows(
         current.id, current.version, stats.bestSlot
     );
@@ -7315,8 +7904,23 @@ txn sync_academy_stage [true][count >= 0] {
     };
     when !academyHasFixtures {
         academy_fixture_rows = [];
-        academyFixtureInput = "10 records · stride 8 B · base 4096";
-        academyFixtureExpected = "Expected: inspect record 7, watched update, rewind";
+        when academyMemorySidecarJob(current.id) {
+            academyFixtureInput = "8 numbered cells · base 0x1000 · one byte each";
+            academyFixtureExpected = "Expected: address and stored data are distinct";
+        };
+        when !academyMemorySidecarJob(current.id) {
+            academyFixtureInput = "10 records · stride 8 B · base 4096";
+            academyFixtureExpected = "Expected: inspect record 7, watched update, rewind";
+        };
+    };
+    when academyMemorySidecarJob(current.id) {
+        memory_sidecar_init_job();
+    };
+    when !academyMemorySidecarJob(current.id) {
+        memorySidecarVisible = false;
+        memory_sidecar_cells = [];
+        memorySidecarCellHint = 0 - 1;
+        memorySidecarActionHint = 0 - 1;
     };
     sync_attempt_view();
     refresh_academy_result();
@@ -7416,6 +8020,14 @@ txn sync_academy_progress [true][count >= 0] {
     academyBest40 = doubleStats.bestStars;
     let interactiveStats: AttemptStats = attemptStats("guess.interactive", version);
     academyBest41 = interactiveStats.bestStars;
+    let memoryLoadStats: AttemptStats = attemptStats("memory.load", version);
+    academyBest42 = memoryLoadStats.bestStars;
+    let memoryStoreStats: AttemptStats = attemptStats("memory.store", version);
+    academyBest43 = memoryStoreStats.bestStars;
+    let memoryRmwStats: AttemptStats = attemptStats("memory.rmw", version);
+    academyBest44 = memoryRmwStats.bestStars;
+    let memorySaleStats: AttemptStats = attemptStats("memory.sale", version);
+    academyBest45 = memorySaleStats.bestStars;
     sync_stage_map();
     let preferred: String = local_get(academySelectedKey(), "");
     let chosen: Int = assignmentIndexBySelection(preferred);
@@ -7526,7 +8138,12 @@ txn check_academy [true][count >= 0] {
     when current.id == "world" { world_save(); };
     when current.id == "crowds" { crowd_save(); };
     when current.id == "saves" { recovery_save(); };
-    when practiceStep == 0 && !labAssignment(current.id) {
+    when academyMemorySidecarJob(current.id) {
+        memory_sidecar_check_attempt();
+        refresh_tutorial_guide();
+    };
+    when practiceStep == 0 && !labAssignment(current.id)
+        && !academyMemorySidecarJob(current.id) {
         check_program_academy();
         refresh_tutorial_guide();
     };
@@ -7688,7 +8305,10 @@ txn load_attempt(seat: Int) [true][count >= 0] {
             false => "That saved attempt is no longer available.",
         };
     };
-    when !labAssignment(current.id) {
+    when academyMemorySidecarJob(current.id) {
+        memory_sidecar_reopen(seat);
+    };
+    when !labAssignment(current.id) && !academyMemorySidecarJob(current.id) {
         load_program_attempt(seat);
     };
     term;
@@ -7809,11 +8429,11 @@ txn apply_project_snapshot(text: String) [true][count >= 0] {
 
 txn bookmark_current_work [true][count >= 0] {
     let current: AcademyAssignment = assignmentAt(academyIndex);
-    when labAssignment(current.id) {
+    when labAssignment(current.id) || academyMemorySidecarJob(current.id) {
         academyBookmarkNote = "Bookmarks capture programming drafts.";
-        academyNotice = "This lab keeps its own saved attempts; use the programming chapters to bookmark a project draft.";
+        academyNotice = "This lesson keeps its own saved attempts; use the programming chapters to bookmark a project draft.";
     };
-    when !labAssignment(current.id) {
+    when !labAssignment(current.id) && !academyMemorySidecarJob(current.id) {
         let text: String = currentProjectText();
         when text::Length == 0 || count <= 0 {
             academyBookmarkNote = "Nothing to bookmark yet.";
@@ -7839,12 +8459,13 @@ txn bookmark_current_work [true][count >= 0] {
 
 txn start_challenge(n: Int) [true][count >= 0] {
     let current: AcademyAssignment = assignmentAt(academyIndex);
-    when count > 0 && !labAssignment(current.id) {
+    when count > 0 && !labAssignment(current.id)
+        && !academyMemorySidecarJob(current.id) {
         bookmark_current_work();
     };
     choose_assignment(n);
     let target: AcademyAssignment = assignmentAt(n);
-    when !labAssignment(target.id) {
+    when !labAssignment(target.id) && !academyMemorySidecarJob(target.id) {
         let instructions: List<Instruction> = assignmentStarterInstructionsFor(
             target.id, target.version
         );
@@ -7854,12 +8475,15 @@ txn start_challenge(n: Int) [true][count >= 0] {
         });
         commit_change(command, "", 0);
     };
-    academyChallengeMode = true;
+    academyChallengeMode = !academyMemorySidecarJob(target.id);
     tutorialPickerOpen = false;
     tutorialChoiceTarget = "";
     refresh_tutorial_guide();
     sync_view(0);
-    academyNotice = "Challenge started. Solve the goal directly; guided steps are hidden.";
+    academyNotice = match academyMemorySidecarJob(target.id) {
+        true => "Memory sidecar: use the numbered strip and its matching action.",
+        false => "Challenge started. Solve the goal directly; guided steps are hidden.",
+    };
     term;
 };
 
@@ -7889,7 +8513,8 @@ txn return_to_bookmark [true][count >= 0] {
         let wasChallenge: Bool = academyBookmarkChallenge;
         academyChallengeMode = false;
         choose_assignment(targetIndex);
-        when text::Length > 0 && !labAssignment(assignmentAt(targetIndex).id) {
+        when text::Length > 0 && !labAssignment(assignmentAt(targetIndex).id)
+            && !academyMemorySidecarJob(assignmentAt(targetIndex).id) {
             apply_project_snapshot(text);
         };
         academyChallengeMode = wasChallenge;
@@ -9511,7 +10136,7 @@ txn bit_apply(op: Int) [true][calculatorWidth >= 0] {
 };
 hold true { reside; };
 <view>
-<main b-class="{ 'pulse-on': tutorialMotion == 1, 'pulse-off': tutorialMotion == 2, 'suggest-edit': tutorialAction == 7, 'suggest-next': tutorialAction == 6, 'studio': mode == 1, 'workbench': mode == 0, 'mov-job': academyIndex == 0, 'practice': practiceStep > 0, 'arithmetic': practiceStep >= 2, 'academy-programming': academyProgramJob, 'calculator-job': academyCalculatorStage, 'guess-job': academyIndex == 3, 'theme-blueprint': workbenchTheme == 1, 'theme-digital': workbenchTheme == 2, 'hide-program': workspaceProgramVisible == false, 'hide-blocks': workspaceBlocksVisible == false, 'hide-inspect': workspaceInspectVisible == false }" b-window:load="boot_project" b-window:assemblock_autosave="autosave_from_timer" b-window:assemblock_debug_tick="debug_tick" b-window:pointerup="cancel_drag" b-window:pointercancel="cancel_drag" b-window:blur="cancel_drag">
+<main b-class="{ 'pulse-on': tutorialMotion == 1, 'pulse-off': tutorialMotion == 2, 'suggest-edit': tutorialAction == 7, 'suggest-next': tutorialAction == 6, 'studio': mode == 1, 'workbench': mode == 0, 'mov-job': academyIndex == 0, 'practice': practiceStep > 0, 'arithmetic': practiceStep >= 2, 'academy-programming': academyProgramJob, 'calculator-job': academyCalculatorStage, 'guess-job': academyIndex == 3, 'theme-blueprint': workbenchTheme == 1, 'theme-digital': workbenchTheme == 2, 'hide-program': workspaceProgramVisible == false, 'hide-blocks': workspaceBlocksVisible == false, 'hide-inspect': workspaceInspectVisible == false, 'memory-sidecar': memorySidecarShown }" b-window:load="boot_project" b-window:assemblock_autosave="autosave_from_timer" b-window:assemblock_debug_tick="debug_tick" b-window:pointerup="cancel_drag" b-window:pointercancel="cancel_drag" b-window:blur="cancel_drag">
 
 <div class="workspaceChrome">
 <header><div class="brand"><svg width="35" height="36" viewBox="0 0 32 32" fill="#ff8546" aria-hidden="true"><path d="M1 9L16 1L31 9L16 17Z M1 13L16 21L31 13V18L16 26L1 18Z M1 22L16 30L31 22V26L16 34L1 26Z"/></svg>Assem<b>BLOCK</b></div>
@@ -9564,7 +10189,7 @@ hold true { reside; };
 <span>Solve the goal directly. Guided steps are hidden.</span>
 <button id="returnChallengeBookmark" type="button" b-show="academyBookmarkReady" b-on:click="return_to_bookmark">Return to bookmark</button>
 </div>
-<p class="academyHint" b-show="academyProgramJob == false" b-text="academyHint"></p>
+<p class="academyHint" b-show="showAcademyHint" b-text="academyHint"></p>
 <div class="academyLinks">
 <details id="fieldManual" class="academyDisclosure" b-show="academyProgramJob">
 <summary>Field manual</summary>
@@ -9641,6 +10266,10 @@ hold true { reside; };
 <div class="academyMapCell"><button id="stage39" type="button" b-on:click="choose_assignment(39)" b-class="{ 'chosen': academyIndex == 39, 'mastered': academyMastered39 }"><span class="stageNo">40</span><span class="stageCopy"><b>Multiply</b><small b-text="academyStars39"></small></span><span class="stageMastery" b-show="academyMastered39">✓</span></button><button id="challenge39" type="button" class="challengeBtn" b-on:click="start_challenge(39)">Challenge</button></div>
 <div class="academyMapCell"><button id="stage40" type="button" b-on:click="choose_assignment(40)" b-class="{ 'chosen': academyIndex == 40, 'mastered': academyMastered40 }"><span class="stageNo">41</span><span class="stageCopy"><b>Stream</b><small b-text="academyStars40"></small></span><span class="stageMastery" b-show="academyMastered40">✓</span></button><button id="challenge40" type="button" class="challengeBtn" b-on:click="start_challenge(40)">Challenge</button></div>
 <div class="academyMapCell"><button id="stage41" type="button" b-on:click="choose_assignment(41)" b-class="{ 'chosen': academyIndex == 41, 'mastered': academyMastered41 }"><span class="stageNo">42</span><span class="stageCopy"><b>Interactive</b><small b-text="academyStars41"></small></span><span class="stageMastery" b-show="academyMastered41">✓</span></button><button id="challenge41" type="button" class="challengeBtn" b-on:click="start_challenge(41)">Challenge</button></div>
+<div class="academyMapCell"><button id="stage42" type="button" b-on:click="choose_assignment(42)" b-class="{ 'chosen': academyIndex == 42, 'mastered': academyMastered42 }"><span class="stageNo">43</span><span class="stageCopy"><b>Load byte</b><small b-text="academyStars42"></small></span><span class="stageMastery" b-show="academyMastered42">✓</span></button><button id="challenge42" type="button" class="challengeBtn" b-on:click="start_challenge(42)">Challenge</button></div>
+<div class="academyMapCell"><button id="stage43" type="button" b-on:click="choose_assignment(43)" b-class="{ 'chosen': academyIndex == 43, 'mastered': academyMastered43 }"><span class="stageNo">44</span><span class="stageCopy"><b>Store byte</b><small b-text="academyStars43"></small></span><span class="stageMastery" b-show="academyMastered43">✓</span></button><button id="challenge43" type="button" class="challengeBtn" b-on:click="start_challenge(43)">Challenge</button></div>
+<div class="academyMapCell"><button id="stage44" type="button" b-on:click="choose_assignment(44)" b-class="{ 'chosen': academyIndex == 44, 'mastered': academyMastered44 }"><span class="stageNo">45</span><span class="stageCopy"><b>Read + write</b><small b-text="academyStars44"></small></span><span class="stageMastery" b-show="academyMastered44">✓</span></button><button id="challenge44" type="button" class="challengeBtn" b-on:click="start_challenge(44)">Challenge</button></div>
+<div class="academyMapCell"><button id="stage45" type="button" b-on:click="choose_assignment(45)" b-class="{ 'chosen': academyIndex == 45, 'mastered': academyMastered45 }"><span class="stageNo">46</span><span class="stageCopy"><b>Guarded sale</b><small b-text="academyStars45"></small></span><span class="stageMastery" b-show="academyMastered45">✓</span></button><button id="challenge45" type="button" class="challengeBtn" b-on:click="start_challenge(45)">Challenge</button></div>
 </nav>
 </details>
 <button id="returnBookmarkInline" type="button" b-show="mode == 0 && academyBookmarkReady" b-on:click="return_to_bookmark">Return to bookmark</button>
@@ -9842,6 +10471,33 @@ hold true { reside; };
 <small class="tileAlias" b-show="mode == 1 && rvVisible"><span>RV64</span> <b b-text="rvReg2"></b></small>
 </div>
 </div>
+<div class="memorySidecar" id="memorySidecar" b-show="memorySidecarShown" aria-label="Memory sidecar">
+<div class="memorySidecarHead"><div><span class="eyebrow">Memory sidecar</span><strong id="memorySidecarTitle">Numbered cells · address ≠ data</strong></div><small>Cell # · byte data · address</small></div>
+<div class="memoryStrip" role="listbox" aria-label="Numbered memory strip">
+<div b-each:cell="memory_sidecar_cells" b-key="cell.id">
+<button type="button" class="memoryCell" b-attr="title: cell.title" b-class="{ 'chosen': cell.selected, 'target': cell.target, 'read': cell.isRead, 'write': cell.isWrite, 'changed': cell.changed }" b-on:click="memory_sidecar_select(cell.ordinal)">
+<small class="memoryCellNo" b-text="cell.ordinal"></small>
+<b class="memoryCellData" b-text="cell.valueText"></b>
+<code class="memoryCellHex" b-text="cell.hexText"></code>
+<em class="memoryCellAddr" b-text="cell.addressText"></em>
+</button>
+</div>
+</div>
+<div class="memorySidecarReadout">
+<div><small>Selected address</small><b id="memorySidecarAddress" b-text="memorySidecarSelectedAddress"></b></div>
+<div><small>Byte data</small><b id="memorySidecarData" b-text="memorySidecarSelectedData"></b></div>
+<div><small>Last memory delta</small><span id="memorySidecarDelta" b-text="memorySidecarDeltaText"></span></div>
+</div>
+<div class="memorySidecarActions" role="group" aria-label="Memory actions">
+<button id="memoryLoad" type="button" b-show="academyIndex == 42" b-class="{ 'tutorialTarget': tutorialAction == 16 }" b-on:click="memory_sidecar_load">Load → r0</button>
+<button id="memoryStore" type="button" b-show="academyIndex == 43" b-class="{ 'tutorialTarget': tutorialAction == 17 }" b-on:click="memory_sidecar_store">Store r0 → cell</button>
+<button id="memoryRmw" type="button" b-show="academyIndex == 44" b-class="{ 'tutorialTarget': tutorialAction == 18 }" b-on:click="memory_sidecar_rmw">Read + add r2 → store</button>
+<label b-show="academyIndex == 45">Request <input id="memorySaleRequest" type="text" inputmode="numeric" maxlength="3" b-bind:value="memorySidecarRequest" /></label>
+<button id="memorySell" type="button" b-show="academyIndex == 45" b-class="{ 'tutorialTarget': tutorialAction == 19 }" b-on:click="memory_sidecar_sell">Sell if stock allows</button>
+<button id="memoryReset" type="button" b-on:click="memory_sidecar_reset">Reset sidecar</button>
+</div>
+<p id="memorySidecarMessage" class="memorySidecarMessage" role="status" b-class="{ 'fault': memorySidecarFault }" b-text="memorySidecarNotice"></p>
+</div>
 <details class="registerExtras" b-show="showRegisterExtras">
 <summary>Architecture registers</summary>
 <small>Reference names</small>
@@ -9859,6 +10515,7 @@ hold true { reside; };
 <section id="drop" b-on:pointerup="drop_canvas" b-on:scroll="viewport_scroll(document.getElementById('drop').scrollTop, document.getElementById('drop').clientHeight)" b-class="{ 'ready': hand > 0 }">
 <div class="canvasContents" b-style="zoom: canvasScale">
 <span id="dropTop" class="scrollAnchor"></span>
+<div class="memoryTrackNote" b-show="memorySidecarShown">Memory sidecar lesson · the numbered strip above is live memory. The track stays visible for the later block-authored versions.</div>
 <div class="programHead" b-show="mode == 1">
 <div class="tracks" b-show="listingVisible" b-class="{ 'has-target-tracks': showRegisterExtras }"><strong>Portable</strong><strong b-show="armVisible">AArch64</strong><strong b-show="rvVisible">RV64</strong></div>
 <div class="entry" b-show="listingVisible">◆ &nbsp; shipment</div>
@@ -9899,7 +10556,7 @@ hold true { reside; };
 <div class="exit" b-show="showListingExit"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20 5V15H4M9 10L4 15L9 20"/></svg> ret <small>Fixed exit</small></div>
 </div>
 </section>
-<div class="controls" aria-label="Execution controls"><button id="back" b-on:click="advance(5)">← Back</button><button id="reset" b-on:click="advance(0)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10A8 8 0 1 1 5 17M4 4V10H10"/></svg> Reset</button><button id="step" b-class="{ 'firstStep': executed == 0, 'tutorialTarget': tutorialTargetCode == 3 }" b-on:click="advance(1)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5L15 12L5 19ZM19 5V19"/></svg> Step</button><button id="run" b-class="{ 'tutorialTarget': tutorialTargetCode == 4 }" b-on:click="advance(4)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4L20 12L6 20Z"/></svg> Run</button></div>
+<div class="controls" aria-label="Execution controls" b-show="showExecutionControls"><button id="back" b-on:click="advance(5)">← Back</button><button id="reset" b-on:click="advance(0)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 10A8 8 0 1 1 5 17M4 4V10H10"/></svg> Reset</button><button id="step" b-class="{ 'firstStep': executed == 0, 'tutorialTarget': tutorialTargetCode == 3 }" b-on:click="advance(1)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5L15 12L5 19ZM19 5V19"/></svg> Step</button><button id="run" b-class="{ 'tutorialTarget': tutorialTargetCode == 4 }" b-on:click="advance(4)"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4L20 12L6 20Z"/></svg> Run</button></div>
 <div id="stepTrace" class="stepTrace" b-show="mode == 0 && stepTrace != ''" role="status" aria-live="polite">
 <p id="stepReads" b-text="stepTrace"></p>
 <p id="stepNextText" class="stepNext" b-text="stepNext"></p>
@@ -10129,7 +10786,7 @@ hold true { reside; };
 </div>
 <div class="academyActions">
 <button id="loadStarter" type="button" b-show="academyHasStarter" b-on:click="load_assignment_starter" b-text="academyStarterLabel"></button>
-<button id="checkAcademy" b-show="academyProgramJob == false" type="button" b-on:click="check_academy">Check &amp; save attempt</button>
+<button id="checkAcademy" b-show="showAcademyCheck" type="button" b-on:click="check_academy">Check &amp; save attempt</button>
 <button id="nextPractice" b-class="{ 'tutorialTarget': tutorialNextTarget == 0 }" b-show="academyIndex == 0 && academyMastered0" b-on:click="open_practice(1)">Next · Two registers</button>
 <a href="#assignmentTitle" id="nextDouble"  b-show="academyIndex == 0 && academyMastered0" b-on:click="choose_assignment(1)">Skip to Double</a>
 <a href="#assignmentTitle" id="nextCalc" b-class="{ 'tutorialTarget': tutorialNextTarget == 1 }" b-show="academyIndex == 1 && academyMastered1" b-on:click="choose_assignment(2)">Next · Calculator</a>
@@ -12301,4 +12958,58 @@ main.theme-blueprint #drop :is(.guideEdit,.piece,.graphBlock) code{overflow-wrap
     .machineLensStages button{flex:1 1 calc(50% - 4px)}
 }
 
+/* DATA-001: numbered memory sidecar beside the register track */
+.memorySidecar{display:grid;gap:7px;min-width:0;flex:1 1 420px;max-width:100%;padding:7px 8px;background:var(--sheet);border:1px solid var(--rule);border-radius:7px;box-shadow:inset 0 0 0 1px var(--wash)}
+.memorySidecarHead{display:flex;align-items:flex-start;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.memorySidecarHead .eyebrow{display:block;font:700 9px var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--signal)}
+.memorySidecarHead strong{display:block;font:700 13px/1.2 var(--editorial);color:var(--ink)}
+.memorySidecarHead>small{font:10px/1.3 var(--mono);color:var(--soft-ink)}
+.memoryStrip{display:flex;gap:5px;overflow-x:auto;padding:2px 1px 5px;scrollbar-width:thin;min-width:0}
+.memoryCell{flex:1 0 62px;min-width:62px;max-width:100px;display:grid;justify-items:center;align-content:center;gap:1px;padding:5px 4px;border:1px solid var(--rule);border-radius:6px;background:var(--paper);color:var(--ink);min-height:58px;cursor:pointer;font:600 12px var(--mono)}
+.memoryCell:hover{border-color:var(--signal);background:var(--signal-wash)}
+.memoryCell.chosen{border-color:var(--mark);background:var(--wash);box-shadow:inset 0 0 0 2px var(--mark)}
+.memoryCell.target{outline:2px solid var(--cue-edge);outline-offset:1px;animation:tutorialGlow 1.35s ease-in-out infinite}
+.memoryCell.read{border-color:var(--flow);background:var(--flow-wash);color:var(--ink)}
+.memoryCell.write{border-color:var(--note);background:var(--note-wash);color:var(--note)}
+.memoryCell.changed{box-shadow:inset 0 0 0 2px var(--note)}
+.memoryCellNo{font:700 9px var(--mono);color:var(--soft-ink)}
+.memoryCellData{font:700 17px/1 var(--mono);color:var(--signal)}
+.memoryCellHex{font:600 10px var(--mono);color:var(--flow)}
+.memoryCellAddr{font:500 9px var(--mono);font-style:normal;color:var(--soft-ink)}
+.memorySidecarReadout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(0,1.5fr);gap:5px}
+.memorySidecarReadout>div{min-width:0;padding:5px 7px;background:var(--paper);border:1px solid var(--rule);border-radius:5px}
+.memorySidecarReadout small{display:block;font:9px var(--mono);letter-spacing:.05em;text-transform:uppercase;color:var(--soft-ink);margin-bottom:2px}
+.memorySidecarReadout b,.memorySidecarReadout span{display:block;font:600 12px/1.3 var(--mono);color:var(--ink);overflow-wrap:anywhere}
+.memorySidecarReadout b{color:var(--signal)}
+.memorySidecarActions{display:flex;flex-wrap:wrap;gap:5px;align-items:flex-end}
+.memorySidecarActions button{min-height:36px;padding:5px 9px;background:var(--signal-wash);color:var(--signal);border:1px solid var(--signal);border-radius:5px;font:650 12px system-ui}
+.memorySidecarActions button:hover{filter:brightness(.98)}
+#memoryReset{background:var(--sheet);color:var(--ink);border-color:var(--rule);margin-left:auto}
+.memorySidecarActions label{display:grid;gap:2px;font:9px var(--mono);color:var(--soft-ink);text-transform:uppercase;letter-spacing:.05em}
+.memorySidecarActions input{width:64px;min-height:32px;padding:3px 6px;border:1px solid var(--rule);border-radius:4px;background:var(--paper);color:var(--ink);font:600 13px var(--mono)}
+.memorySidecarMessage{margin:0;padding:5px 7px;border:1px solid var(--rule);border-radius:5px;background:var(--paper);color:var(--ink);font:12px/1.4 system-ui;min-height:32px}
+.memorySidecarMessage.fault{color:var(--fault);background:var(--fault-wash);border-color:var(--fault)}
+.memoryTrackNote{display:none}
+.workbench.memory-sidecar .memoryTrackNote{display:block;margin:12px 18px;padding:10px 12px;border:1px dashed var(--rule);border-radius:6px;background:var(--sheet);color:var(--soft-ink);font:13px/1.4 system-ui;text-align:center}
+.workbench.memory-sidecar #drop{min-height:86px;max-height:none;display:flex;align-items:center;justify-content:center;background:var(--paper)}
+.workbench.memory-sidecar #drop .programHead,
+.workbench.memory-sidecar #drop .virtualSpace,
+.workbench.memory-sidecar #drop .exit,
+.workbench.memory-sidecar #drop .blockSlot,
+.workbench.memory-sidecar .controls,
+.workbench.memory-sidecar .canvasTools,
+.workbench.memory-sidecar .programActions,
+.workbench.memory-sidecar .programTools,
+.workbench.memory-sidecar .programTargets,
+.workbench.memory-sidecar #stepTrace,
+.workbench.memory-sidecar .override,
+.workbench.memory-sidecar .registerExtras{display:none!important}
+.workbench.memory-sidecar #drop .canvasContents{display:contents}
+@media(max-width:600px){
+ .memorySidecar{flex-basis:100%;padding:6px}
+ .memorySidecarReadout{grid-template-columns:1fr 1fr}
+ .memorySidecarReadout>div:last-child{grid-column:1/-1}
+ .memoryCell{flex-basis:56px;min-width:56px;min-height:54px}
+ #memoryReset{margin-left:0}
+}
 </style>

@@ -1,0 +1,205 @@
+// DATA-001: the memory sidecar's pure address + action boundary. Expected
+// values come from the declared seed bytes, not from the browser view.
+import { unwrap } from "std/result";
+import { Diagnostic } from "../../src/program.bv";
+import {
+    AddressSpace,
+    MemoryAction,
+    mapByteRegion
+} from "../../src/memory.bv";
+import {
+    MemorySession,
+    MemorySidecarOutcome,
+    applyMemoryAction,
+    emptyMemorySession,
+    memorySessionWithValues,
+    sidecarByteAt
+} from "../../src/execution.bv";
+
+const BASE: Int = 4096;
+
+defn seedValues() -> List<Int> {
+    let values: List<Int> = [];
+    values <- 42;
+    values <- 20;
+    values <- 8;
+    values <- 37;
+    values <- 3;
+    values <- 9;
+    values <- 64;
+    values <- 12;
+    term values;
+};
+
+defn seedSpace() -> AddressSpace {
+    let seeded: Result<AddressSpace, List<Diagnostic>> = mapByteRegion(
+        "sidecar", "sidecar", "Memory sidecar", BASE, seedValues()
+    );
+    term unwrap(seeded);
+};
+
+defn sessionWith(r0: Int, r1: Int, r2: Int) -> MemorySession {
+    term memorySessionWithValues(emptyMemorySession(), seedSpace(), r0, r1, r2);
+};
+
+defn action(kind: String, address: Int, amount: Int) -> MemoryAction {
+    term MemoryAction { kind: kind, address: address, amount: amount };
+};
+
+defn sameBytes(first: MemorySession, second: MemorySession) -> Bool {
+    let seed: List<Int> = seedValues();
+    foreach i in 0..seed::Length {
+        when sidecarByteAt(first.space, BASE + i, first.profile)
+            != sidecarByteAt(second.space, BASE + i, second.profile) {
+            term false;
+        };
+    };
+    term true;
+};
+
+defn sameRegisters(first: MemorySession, second: MemorySession) -> Bool {
+    term first.r0 == second.r0 && first.r1 == second.r1 && first.r2 == second.r2;
+};
+
+test seed_bytes_are_not_their_addresses {
+    let session: MemorySession = sessionWith(0, 0, 0);
+    expect sidecarByteAt(session.space, 0x1000, session.profile) == 42;
+    expect sidecarByteAt(session.space, 0x1003, session.profile) == 37;
+    expect sidecarByteAt(session.space, 0x1003, session.profile) != 0x1003;
+    expect sidecarByteAt(session.space, 0x1004, session.profile) == 3;
+};
+
+test load_changes_r0_only_and_leaves_bytes_intact {
+    let before: MemorySession = sessionWith(0, 0, 0);
+    let outcome: MemorySidecarOutcome = applyMemoryAction(
+        before, action("load", 0x1003, 0)
+    );
+    expect outcome.status == "committed";
+    expect outcome.fault == "";
+    expect outcome.session.r0 == 37;
+    expect outcome.session.r1 == 0;
+    expect outcome.session.r2 == 0;
+    expect outcome.read;
+    expect outcome.written == false;
+    expect outcome.delta.width == 0;
+    expect sameBytes(before, outcome.session);
+};
+
+test store_writes_one_byte_with_exact_delta_and_preserves_r0 {
+    let before: MemorySession = sessionWith(58, 7, 9);
+    let outcome: MemorySidecarOutcome = applyMemoryAction(
+        before, action("store", 0x1002, 0)
+    );
+    expect outcome.status == "committed";
+    expect outcome.session.r0 == 58;
+    expect outcome.session.r1 == 7;
+    expect outcome.session.r2 == 9;
+    expect sidecarByteAt(outcome.session.space, 0x1002, 0) == 58;
+    expect sidecarByteAt(outcome.session.space, 0x1001, 0) == 20;
+    expect sidecarByteAt(outcome.session.space, 0x1003, 0) == 37;
+    expect outcome.written;
+    expect outcome.delta.address == 0x1002;
+    expect outcome.delta.width == 1;
+    expect outcome.delta.beforeBytes[0] == 8;
+    expect outcome.delta.afterBytes[0] == 58;
+};
+
+test read_modify_write_adds_r2_and_updates_both_sides {
+    let before: MemorySession = sessionWith(0, 0, 5);
+    let outcome: MemorySidecarOutcome = applyMemoryAction(
+        before, action("rmw", 0x1001, 5)
+    );
+    expect outcome.status == "committed";
+    expect sidecarByteAt(outcome.session.space, 0x1001, 0) == 25;
+    expect outcome.session.r0 == 25;
+    expect outcome.session.r1 == 0;
+    expect outcome.session.r2 == 5;
+    expect outcome.delta.beforeBytes[0] == 20;
+    expect outcome.delta.afterBytes[0] == 25;
+    expect sidecarByteAt(outcome.session.space, 0x1000, 0) == 42;
+    expect sidecarByteAt(outcome.session.space, 0x1002, 0) == 8;
+};
+
+test guarded_sale_commits_then_refuses_without_any_write {
+    let before: MemorySession = sessionWith(0, 0, 0);
+    let sold: MemorySidecarOutcome = applyMemoryAction(
+        before, action("sale", 0x1004, 2)
+    );
+    expect sold.status == "committed";
+    expect sidecarByteAt(sold.session.space, 0x1004, 0) == 1;
+    expect sold.session.r0 == 2;
+    expect sold.session.r2 == 0;
+    expect sold.delta.beforeBytes[0] == 3;
+    expect sold.delta.afterBytes[0] == 1;
+
+    let refused: MemorySidecarOutcome = applyMemoryAction(
+        sold.session, action("sale", 0x1004, 5)
+    );
+    expect refused.status == "refused";
+    expect refused.fault == "";
+    expect refused.session.r0 == 2;
+    expect refused.session.r1 == 0;
+    expect refused.session.r2 == 0;
+    expect refused.written == false;
+    expect refused.delta.width == 0;
+    expect sameBytes(sold.session, refused.session);
+    expect sameRegisters(sold.session, refused.session);
+};
+
+test invalid_address_and_value_fault_without_partial_mutation {
+    let before: MemorySession = sessionWith(58, 3, 5);
+    foreach kind in ["load", "store", "rmw", "sale"] {
+        let outcome: MemorySidecarOutcome = applyMemoryAction(
+            before, action(kind, 0x2000, 2)
+        );
+        expect outcome.status == "fault";
+        expect outcome.fault != "";
+        expect sameBytes(before, outcome.session);
+        expect sameRegisters(before, outcome.session);
+        expect outcome.written == false;
+        expect outcome.delta.width == 0;
+    };
+
+    let overflow: MemorySession = sessionWith(300, 0, 0);
+    let badStore: MemorySidecarOutcome = applyMemoryAction(
+        overflow, action("store", 0x1002, 0)
+    );
+    expect badStore.status == "fault";
+    expect badStore.fault == "value-out-of-range";
+    expect sameBytes(overflow, badStore.session);
+    expect sameRegisters(overflow, badStore.session);
+
+    let badRmw: MemorySidecarOutcome = applyMemoryAction(
+        before, action("rmw", 0x1000, 250)
+    );
+    expect badRmw.status == "fault";
+    expect badRmw.fault == "value-out-of-range";
+    expect sameBytes(before, badRmw.session);
+    expect sameRegisters(before, badRmw.session);
+};
+
+defn mapByteFault(result: Result<AddressSpace, List<Diagnostic>>) -> String {
+    term match result {
+        Ok(_) => "",
+        Err(errors) => match errors::Length { 0 => "", _ => errors[0].code },
+    };
+};
+
+test map_byte_region_validates_seed_before_publication {
+    let empty: List<Int> = [];
+    expect mapByteFault(mapByteRegion("s", "s", "Sidecar", 4096, empty)) == "zero-length";
+    let tooLarge: List<Int> = [];
+    tooLarge <- 1;
+    tooLarge <- 256;
+    expect mapByteFault(mapByteRegion("s", "s", "Sidecar", 4096, tooLarge)) == "invalid-byte";
+    let wrap: List<Int> = [];
+    wrap <- 1;
+    wrap <- 2;
+    expect mapByteFault(mapByteRegion("s", "s", "Sidecar", 65535, wrap)) == "address-wrap";
+    let valid: List<Int> = [];
+    valid <- 37;
+    valid <- 42;
+    let mapped: AddressSpace = unwrap(mapByteRegion("s", "s", "Sidecar", 4096, valid));
+    expect sidecarByteAt(mapped, 4096, 0) == 37;
+    expect sidecarByteAt(mapped, 4097, 0) == 42;
+};

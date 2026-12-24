@@ -635,3 +635,19 @@ check every boundary fixture's `r0` and preserved `r1` through a generated
 harness, and run a `targ` override exercise. The normal override targets agree
 (`lsl`/`slli` on input 3 -> 6); a changed RV64 arm (`addi a0, a0, 1`) yields 4
 on RV64 versus 6 on AArch64, proving the first divergence on a real target run.
+
+## First memory sidecar (DATA-001, 2026-12-24)
+
+The Academy's first memory sidecar complements, rather than replaces, the
+track. A numbered strip beside the register tiles displays each cell's ordinal,
+address text, decimal data and hex data as distinct fields. The four new jobs
+(`memory.load`, `memory.store`, `memory.rmw`, `memory.sale`) each apply one
+`MemoryAction` to an absolute address and render the resulting register and
+memory delta facts: load `0x1003` (data `37`) into `r0`; store `r0 = 58` at
+`0x1002`; read `0x1001` (`20`), add `r2 = 5` and store `25`; commit a sale of
+`2` from stock `3`, then request `5` and observe refusal with no byte or
+register change. The pointer/selection is persisted per job and saved attempts
+store a `stars:selection` proof, so reopening restores the same numbered cell.
+Faults and refusals return the original `MemorySession` without partial
+mutation; the old Inventory lab and Developer memory/stack inspectors remain
+unchanged. Block-authored load/store lowering remains a later DATA package.

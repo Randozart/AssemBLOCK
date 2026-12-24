@@ -25,6 +25,7 @@ import {
     evaluateEncoded,
     evaluateEncodedRegs,
     encodedDestination,
+    hexString,
     memoryLookup,
     memoryStoreBits,
     registerValueAt,
@@ -35,13 +36,15 @@ import {
 } from "./instructions.bv";
 import { validateDocument } from "./edits.bv";
 import { AccessProfile, accessProfile } from "./profiles.bv";
-import { Layout, maxLayoutBytes } from "./layout.bv";
+import { FieldLayout, Layout, maxLayoutBytes } from "./layout.bv";
 import {
     AddressSpace,
     LoadedValue,
+    MemoryAction,
     MemoryDelta,
     StoreResult,
     loadWithPolicy,
+    newAddressSpace,
     storeValueWithPolicy
 } from "./memory.bv";
 import {
@@ -1760,6 +1763,344 @@ defn executeMemory(
     };
     term MemoryStepResult {
         session: nextSession, access: access, ok: true, fault: "", message: "",
+    };
+};
+
+// ── DATA-001: address + action → memory delta and register effects ───────
+// The sidecar operates on one byte at an absolute address. An invalid address,
+// an out-of-range stored value or a refused guarded sale returns the original
+// session and an empty delta; no partial register or byte mutation crosses the
+// boundary.
+
+struct MemorySidecarOutcome {
+    session: MemorySession;
+    delta: MemoryDelta;
+    address: Int;
+    action: String;
+    status: String;
+    fault: String;
+    message: String;
+    read: Bool;
+    written: Bool;
+    readValue: Int;
+    r0Before: Int;
+    r0After: Int;
+    r1Before: Int;
+    r1After: Int;
+    r2Before: Int;
+    r2After: Int;
+};
+
+defn sidecarEmptyLayout() -> Layout {
+    let fields: List<FieldLayout> = [];
+    term Layout {
+        fields: fields,
+        packing: "packed",
+        profileId: 0,
+        profileName: "Portable",
+        byteOrder: "little",
+        strictAlignment: false,
+        maxAlignment: 1,
+        stride: 1,
+        payloadBytes: 0,
+        paddingBytes: 0,
+    };
+};
+
+defn emptyMemorySession() -> MemorySession {
+    term MemorySession {
+        profile: 0,
+        space: newAddressSpace("sidecar", 16),
+        layout: sidecarEmptyLayout(),
+        layoutTypeId: "",
+        layoutGeneration: 0,
+        r0: 0,
+        r1: 0,
+        r2: 0,
+        halted: false,
+        error: "",
+    };
+};
+
+defn memorySessionWithValues(
+    session: MemorySession,
+    space: AddressSpace,
+    r0: Int,
+    r1: Int,
+    r2: Int
+) -> MemorySession {
+    term MemorySession {
+        profile: session.profile,
+        space: space,
+        layout: session.layout,
+        layoutTypeId: session.layoutTypeId,
+        layoutGeneration: session.layoutGeneration,
+        r0: r0,
+        r1: r1,
+        r2: r2,
+        halted: false,
+        error: "",
+    };
+};
+
+defn sidecarFirstDiagnostic(
+    errors: List<Diagnostic>,
+    code: String,
+    message: String,
+    subject: String
+) -> Diagnostic {
+    when errors::Length == 0 {
+        term memoryDiagnostic(code, message, subject);
+    };
+    term errors[0];
+};
+
+defn sidecarUnchangedOutcome(
+    session: MemorySession,
+    action: MemoryAction,
+    status: String,
+    fault: String,
+    message: String,
+    read: Bool,
+    written: Bool,
+    readValue: Int
+) -> MemorySidecarOutcome {
+    term MemorySidecarOutcome {
+        session: session,
+        delta: emptyMemoryDelta(),
+        address: action.address,
+        action: action.kind,
+        status: status,
+        fault: fault,
+        message: message,
+        read: read,
+        written: written,
+        readValue: readValue,
+        r0Before: session.r0,
+        r0After: session.r0,
+        r1Before: session.r1,
+        r1After: session.r1,
+        r2Before: session.r2,
+        r2After: session.r2,
+    };
+};
+
+defn sidecarCommittedOutcome(
+    before: MemorySession,
+    after: MemorySession,
+    delta: MemoryDelta,
+    action: MemoryAction,
+    read: Bool,
+    written: Bool,
+    readValue: Int,
+    message: String
+) -> MemorySidecarOutcome {
+    term MemorySidecarOutcome {
+        session: after,
+        delta: delta,
+        address: action.address,
+        action: action.kind,
+        status: "committed",
+        fault: "",
+        message: message,
+        read: read,
+        written: written,
+        readValue: readValue,
+        r0Before: before.r0,
+        r0After: after.r0,
+        r1Before: before.r1,
+        r1After: after.r1,
+        r2Before: before.r2,
+        r2After: after.r2,
+    };
+};
+
+defn sidecarAddressText(address: Int) -> String {
+    term "0x" + hexString(address, 16);
+};
+
+defn sidecarLoadFault(
+    session: MemorySession,
+    action: MemoryAction,
+    errors: List<Diagnostic>
+) -> MemorySidecarOutcome {
+    let first: Diagnostic = sidecarFirstDiagnostic(
+        errors,
+        "invalid-address",
+        "The byte address could not be read.",
+        "sidecar"
+    );
+    term sidecarUnchangedOutcome(
+        session, action, "fault", first.code, first.message, false, false, 0
+    );
+};
+
+defn applyMemoryAction(
+    session: MemorySession,
+    action: MemoryAction
+) -> MemorySidecarOutcome {
+    let profile: AccessProfile = accessProfile(session.profile);
+    when action.kind == "load" {
+        let loaded: Result<LoadedValue, List<Diagnostic>> = loadWithPolicy(
+            session.space, action.address, 1, 0, profile
+        );
+        match loaded {
+            Ok(value) => {
+                let after: MemorySession = memorySessionWithValues(
+                    session, session.space, value.bits, session.r1, session.r2
+                );
+                term sidecarCommittedOutcome(
+                    session, after, emptyMemoryDelta(), action, true, false,
+                    value.bits,
+                    "Loaded " + to_string(value.bits) + " from address "
+                        + sidecarAddressText(action.address) + " into r0 · memory unchanged."
+                );
+            },
+            Err(errors) => { term sidecarLoadFault(session, action, errors); },
+        };
+    };
+    when action.kind == "store" {
+        when session.r0 < 0 || session.r0 > 255 {
+            term sidecarUnchangedOutcome(
+                session, action, "fault", "value-out-of-range",
+                "Store expects a byte from 0 to 255 in r0. No byte was written.",
+                false, false, 0
+            );
+        };
+        let stored: Result<StoreResult, List<Diagnostic>> = storeValueWithPolicy(
+            session.space, action.address, session.r0, 1, profile
+        );
+        match stored {
+            Ok(result) => {
+                let after: MemorySession = memorySessionWithValues(
+                    session, result.space, session.r0, session.r1, session.r2
+                );
+                term sidecarCommittedOutcome(
+                    session, after, result.delta, action, false, true,
+                    session.r0,
+                    "Stored r0=" + to_string(session.r0) + " at address "
+                        + sidecarAddressText(action.address) + " · one byte changed."
+                );
+            },
+            Err(errors) => {
+                let first: Diagnostic = sidecarFirstDiagnostic(
+                    errors, "invalid-address", "The byte could not be stored.", "sidecar"
+                );
+                term sidecarUnchangedOutcome(
+                    session, action, "fault", first.code, first.message,
+                    false, false, 0
+                );
+            },
+        };
+    };
+    when action.kind == "rmw" {
+        let loaded: Result<LoadedValue, List<Diagnostic>> = loadWithPolicy(
+            session.space, action.address, 1, 0, profile
+        );
+        let oldValue: LoadedValue = match loaded {
+            Ok(value) => value,
+            Err(errors) => { term sidecarLoadFault(session, action, errors); },
+        };
+        let updated: Int = oldValue.bits + action.amount;
+        when updated < 0 || updated > 255 {
+            term sidecarUnchangedOutcome(
+                session, action, "fault", "value-out-of-range",
+                "The read-modify-write result does not fit one byte. Memory and registers were left unchanged.",
+                true, false, oldValue.bits
+            );
+        };
+        let stored: Result<StoreResult, List<Diagnostic>> = storeValueWithPolicy(
+            session.space, action.address, updated, 1, profile
+        );
+        match stored {
+            Ok(result) => {
+                let after: MemorySession = memorySessionWithValues(
+                    session, result.space, updated, session.r1, session.r2
+                );
+                term sidecarCommittedOutcome(
+                    session, after, result.delta, action, true, true,
+                    oldValue.bits,
+                    "Read " + to_string(oldValue.bits) + ", added "
+                        + to_string(action.amount) + ", stored " + to_string(updated)
+                        + "; r0=" + to_string(updated) + "."
+                );
+            },
+            Err(errors) => {
+                let first: Diagnostic = sidecarFirstDiagnostic(
+                    errors, "invalid-address", "The updated byte could not be stored.", "sidecar"
+                );
+                term sidecarUnchangedOutcome(
+                    session, action, "fault", first.code, first.message,
+                    true, false, oldValue.bits
+                );
+            },
+        };
+    };
+    when action.kind == "sale" {
+        when action.amount <= 0 {
+            term sidecarUnchangedOutcome(
+                session, action, "fault", "invalid-request",
+                "A sale request must be a positive byte count. Nothing was written.",
+                false, false, 0
+            );
+        };
+        let loaded: Result<LoadedValue, List<Diagnostic>> = loadWithPolicy(
+            session.space, action.address, 1, 0, profile
+        );
+        let stock: LoadedValue = match loaded {
+            Ok(value) => value,
+            Err(errors) => { term sidecarLoadFault(session, action, errors); },
+        };
+        when stock.bits < action.amount {
+            term sidecarUnchangedOutcome(
+                session, action, "refused", "",
+                "Refused: request " + to_string(action.amount) + " exceeds stock "
+                    + to_string(stock.bits) + " at " + sidecarAddressText(action.address)
+                    + ". No byte was written and no register changed.",
+                true, false, stock.bits
+            );
+        };
+        let remaining: Int = stock.bits - action.amount;
+        let stored: Result<StoreResult, List<Diagnostic>> = storeValueWithPolicy(
+            session.space, action.address, remaining, 1, profile
+        );
+        match stored {
+            Ok(result) => {
+                let after: MemorySession = memorySessionWithValues(
+                    session, result.space, action.amount, session.r1, session.r2
+                );
+                term sidecarCommittedOutcome(
+                    session, after, result.delta, action, true, true,
+                    stock.bits,
+                    "Sold " + to_string(action.amount) + " · stock "
+                        + to_string(stock.bits) + " → " + to_string(remaining)
+                        + " · r0=" + to_string(action.amount) + "."
+                );
+            },
+            Err(errors) => {
+                let first: Diagnostic = sidecarFirstDiagnostic(
+                    errors, "invalid-address", "The sale could not be stored.", "sidecar"
+                );
+                term sidecarUnchangedOutcome(
+                    session, action, "fault", first.code, first.message,
+                    true, false, stock.bits
+                );
+            },
+        };
+    };
+    term sidecarUnchangedOutcome(
+        session, action, "fault", "unknown-action",
+        "Unknown memory sidecar action '" + action.kind + "'.", false, false, 0
+    );
+};
+
+defn sidecarByteAt(space: AddressSpace, address: Int, profile: Int) -> Int {
+    let loaded: Result<LoadedValue, List<Diagnostic>> = loadWithPolicy(
+        space, address, 1, 0, accessProfile(profile)
+    );
+    term match loaded {
+        Ok(value) => value.bits,
+        Err(_) => 0 - 1,
     };
 };
 

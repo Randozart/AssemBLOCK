@@ -3,7 +3,7 @@
 // stars. Progress storage keeps only program snapshots; stars are always
 // recomputed from the program so imported or forged metadata cannot grant them.
 import { unwrap } from "std/result";
-import { to_string } from "std/string";
+import { byte_at, to_string } from "std/string";
 import { Diagnostic, Document, Instruction, LegacySlot, decodeSlot, findBodyIndex } from "./program.bv";
 import {
     AddressExpression,
@@ -17,14 +17,19 @@ import {
     Fixture,
     Limits,
     MemorySession,
+    MemorySidecarOutcome,
     MemoryStepResult,
     RunResult,
     Session,
+    applyMemoryAction,
+    emptyMemorySession,
     executeMemory,
+    memorySessionWithValues,
     memorySnapshotForHistory,
     prepare,
     run,
     runStream,
+    sidecarByteAt,
     starterLimits,
     StreamRun
 } from "./execution.bv";
@@ -32,11 +37,13 @@ import { FieldLayout, Layout } from "./layout.bv";
 import {
     AddressSpace,
     LoadedValue,
+    MemoryAction,
     MemoryDelta,
     StoreResult,
     WatchpointSubscription,
     loadWithPolicy,
     map,
+    mapByteRegion,
     newAddressSpace,
     ramRegion,
     storeWithPolicy,
@@ -59,7 +66,7 @@ import { AccessProfile, accessProfile } from "./profiles.bv";
 
 const ACADEMY_VERSION: Int = 1;
 const ACADEMY_FIXTURE_VERSION: Int = 1;
-const ACADEMY_ASSIGNMENT_COUNT: Int = 42;
+const ACADEMY_ASSIGNMENT_COUNT: Int = 46;
 const OPENING_DOUBLE_VERSION: Int = 2;
 const OPENING_CALCULATOR_VERSION: Int = 2;
 const UNLOCK_STARS: Int = 2;
@@ -731,6 +738,54 @@ defn assignmentAt(index: Int) -> AcademyAssignment {
             compactSteps: 8,
         };
     };
+    when index == 42 {
+        term AcademyAssignment {
+            id: "memory.load", version: ACADEMY_VERSION,
+            title: "Memory: read one byte into r0", category: "Opening · Memory sidecar",
+            prompt: "Cell 3 at address 0x1003 holds the data byte 37. Select cell 3 and Load it into r0. Keep every memory byte unchanged.",
+            hint: "The address 0x1003 names the location; 37 is the byte stored there. Load copies the byte into r0 and leaves the cell intact.",
+            criterion0: "r0 receives 37 from address 0x1003",
+            criterion1: "Every memory byte remains unchanged",
+            criterion2: "Cell 3 stays selected",
+            compactSteps: 1,
+        };
+    };
+    when index == 43 {
+        term AcademyAssignment {
+            id: "memory.store", version: ACADEMY_VERSION,
+            title: "Memory: store r0 into one cell", category: "Opening · Memory sidecar",
+            prompt: "r0 holds the data byte 58. Select cell 2 at address 0x1002 and Store r0 into it. Keep r0 and every other byte unchanged.",
+            hint: "r0 is the value to write; 0x1002 is the address. Store copies r0 into the selected cell and leaves the register itself alone.",
+            criterion0: "Cell 2 becomes 58",
+            criterion1: "r0 stays 58 and every other byte is unchanged",
+            criterion2: "Cell 2 stays selected",
+            compactSteps: 1,
+        };
+    };
+    when index == 44 {
+        term AcademyAssignment {
+            id: "memory.rmw", version: ACADEMY_VERSION,
+            title: "Memory: read, add 5 and write back", category: "Opening · Memory sidecar",
+            prompt: "Cell 1 at address 0x1001 holds 20 and r2 holds 5. Select cell 1 and run read-modify-write: load it, add r2, then store the result back. Keep r1 and r2 unchanged.",
+            hint: "One action performs three steps. r0 and cell 1 should both finish at 25; the stored byte is 20, not its address.",
+            criterion0: "Cell 1 becomes 25",
+            criterion1: "r0 is 25 with r1 and r2 preserved",
+            criterion2: "Only cell 1 changes and stays selected",
+            compactSteps: 1,
+        };
+    };
+    when index == 45 {
+        term AcademyAssignment {
+            id: "memory.sale", version: ACADEMY_VERSION,
+            title: "Memory: guarded sale", category: "Opening · Memory sidecar",
+            prompt: "Cell 4 at address 0x1004 holds 3 tickets. Sell 2 with a guarded sale so stock becomes 1 and r0 records 2. Then request 5: the refusal must leave the cell, r0, r1 and r2 unchanged.",
+            hint: "A guarded sale checks the cell before writing. Enter 2, select cell 4 and press Sell. Then enter 5 and press Sell again. The refused request writes nothing.",
+            criterion0: "Sell 2 commits stock 3 → 1 and r0 records 2",
+            criterion1: "Request 5 is refused with cell and registers unchanged",
+            criterion2: "Cell 4 stays selected and other bytes are unchanged",
+            compactSteps: 2,
+        };
+    };
     term emptyAssignment();
 };
 
@@ -776,6 +831,10 @@ defn assignmentById(id: String) -> AcademyAssignment {
         "loop.multiply" => assignmentAt(39),
         "io.double" => assignmentAt(40),
         "guess.interactive" => assignmentAt(41),
+        "memory.load" => assignmentAt(42),
+        "memory.store" => assignmentAt(43),
+        "memory.rmw" => assignmentAt(44),
+        "memory.sale" => assignmentAt(45),
         _ => emptyAssignment(),
     };
 };
@@ -822,6 +881,10 @@ defn assignmentIndexById(id: String) -> Int {
         "loop.multiply" => 39,
         "io.double" => 40,
         "guess.interactive" => 41,
+        "memory.load" => 42,
+        "memory.store" => 43,
+        "memory.rmw" => 44,
+        "memory.sale" => 45,
         _ => 0 - 1,
     };
 };
@@ -867,7 +930,14 @@ defn currentJobKey(id: String) -> AcademyJobKey {
 // The storage boundary must preserve that distinction when it migrates data.
 defn academyLabAssignment(id: String) -> Bool {
     term id == "inventory" || id == "tickets" || id == "pixels"
-        || id == "arcade" || id == "world" || id == "crowds" || id == "saves";
+        || id == "arcade" || id == "world" || id == "crowds" || id == "saves"
+        || id == "memory.load" || id == "memory.store"
+        || id == "memory.rmw" || id == "memory.sale";
+};
+
+defn academyMemorySidecarJob(id: String) -> Bool {
+    term id == "memory.load" || id == "memory.store"
+        || id == "memory.rmw" || id == "memory.sale";
 };
 
 defn emptyAcademyChapter() -> AcademyChapter {
@@ -978,6 +1048,10 @@ defn academyChapterCatalogue() -> List<AcademyChapter> {
         currentJobKey("loop.multiply"), currentJobKey("io.double"),
         currentJobKey("guess.interactive")
     ];
+    let openingMemoryJobs: List<AcademyJobKey> = [
+        currentJobKey("memory.load"), currentJobKey("memory.store"),
+        currentJobKey("memory.rmw"), currentJobKey("memory.sale")
+    ];
     let chapters: List<AcademyChapter> = [];
     chapters <- makeChapter("register-basics", "Register basics", none, registerJobs);
     chapters <- makeChapter("arithmetic", "Arithmetic and width", ["register-basics"], arithmeticJobs);
@@ -1019,6 +1093,10 @@ defn academyChapterCatalogue() -> List<AcademyChapter> {
         "opening-loop", "Opening · Loops and input", ["opening-independent"],
         openingLoopJobs
     );
+    chapters <- makeChapter(
+        "opening-memory", "Opening · Memory sidecar", ["opening-loop"],
+        openingMemoryJobs
+    );
     term chapters;
 };
 
@@ -1059,7 +1137,9 @@ defn academySkillCatalogue() -> List<AcademySkill> {
         AcademySkill { id: "loops", title: "Repeat a block along a backward edge" },
         AcademySkill { id: "progress", title: "Make each loop trip move toward termination" },
         AcademySkill { id: "streams", title: "Consume a bounded input stream and record outputs" },
-        AcademySkill { id: "interactive", title: "Stop an interactive classifier on an exact verdict" }
+        AcademySkill { id: "interactive", title: "Stop an interactive classifier on an exact verdict" },
+        AcademySkill { id: "memory-cells", title: "Distinguish a byte address from the data stored there" },
+        AcademySkill { id: "memory-rmw", title: "Read, modify and write back one memory byte" }
     ];
 };
 
@@ -1095,7 +1175,11 @@ defn academyCapabilityCatalogue() -> List<AcademyCapability> {
         AcademyCapability { id: "classifier", title: "Classify a guess into low, exact or high" },
         AcademyCapability { id: "djnz", title: "Decrement and branch while non-zero" },
         AcademyCapability { id: "stream", title: "Run a bounded input stream and output log" },
-        AcademyCapability { id: "interactive", title: "Halt an interactive guess on exact" }
+        AcademyCapability { id: "interactive", title: "Halt an interactive guess on exact" },
+        AcademyCapability { id: "memory-load", title: "Load one byte into a register" },
+        AcademyCapability { id: "memory-store", title: "Store one register byte into memory" },
+        AcademyCapability { id: "memory-rmw", title: "Add to a loaded byte and write it back" },
+        AcademyCapability { id: "memory-sale", title: "Commit or refuse a guarded memory sale" }
     ];
 };
 
@@ -1248,6 +1332,22 @@ defn academyJobCatalogue() -> List<AcademyJobDefinition> {
         "guess.interactive", "opening-loop",
         ["interactive", "classification", "streams", "branching"],
         ["interactive", "stream", "classifier", "compare", "branch", "jmp", "label"]
+    );
+    jobs <- makeJobDefinition(
+        "memory.load", "opening-memory", ["registers", "memory-cells"],
+        ["memory-load"]
+    );
+    jobs <- makeJobDefinition(
+        "memory.store", "opening-memory", ["registers", "memory-cells"],
+        ["memory-store"]
+    );
+    jobs <- makeJobDefinition(
+        "memory.rmw", "opening-memory", ["registers", "memory-cells", "memory-rmw"],
+        ["memory-load", "memory-store", "memory-rmw"]
+    );
+    jobs <- makeJobDefinition(
+        "memory.sale", "opening-memory", ["registers", "memory-cells", "transactions"],
+        ["memory-sale"]
     );
     term jobs;
 };
@@ -2827,6 +2927,229 @@ defn evaluateAttempt(
         fixtureTotal: total,
         longestSteps: longest,
     };
+};
+
+// ── DATA-001: first memory sidecar ──────────────────────────────────────
+const MEMORY_SIDECAR_BASE: Int = 4096;
+const MEMORY_SIDECAR_LENGTH: Int = 8;
+
+defn memorySidecarCellCount() -> Int { term MEMORY_SIDECAR_LENGTH; };
+defn memorySidecarCellAddress(index: Int) -> Int {
+    term MEMORY_SIDECAR_BASE + index;
+};
+
+// DATA-001 proof shape: "<stars 1-3>:<cell 0-7>". Only this exact shape can
+// validate as saved sidecar evidence; corrupt or partial strings score zero.
+defn academyMemorySidecarProofStars(text: String) -> Int {
+    when text::Length != 3 { term 0; };
+    let code: Int = byte_at(text, 0);
+    let separator: Int = byte_at(text, 1);
+    let cell: Int = byte_at(text, 2);
+    when code < 49 || code > 51 || separator != 58 || cell < 48 || cell > 55 {
+        term 0;
+    };
+    term code - 48;
+};
+
+defn memorySidecarTarget(id: String) -> Int {
+    term match id {
+        "memory.load" => 3,
+        "memory.store" => 2,
+        "memory.rmw" => 1,
+        "memory.sale" => 4,
+        _ => 0,
+    };
+};
+
+defn memorySidecarSeedValues() -> List<Int> {
+    let values: List<Int> = [];
+    values <- 42;
+    values <- 20;
+    values <- 8;
+    values <- 37;
+    values <- 3;
+    values <- 9;
+    values <- 64;
+    values <- 12;
+    term values;
+};
+
+defn memorySidecarInitial(id: String) -> MemorySession {
+    let seeded: Result<AddressSpace, List<Diagnostic>> = mapByteRegion(
+        "sidecar", "sidecar", "Memory sidecar", MEMORY_SIDECAR_BASE,
+        memorySidecarSeedValues()
+    );
+    let space: AddressSpace = match seeded {
+        Ok(value) => value,
+        Err(_) => newAddressSpace("sidecar", 16),
+    };
+    let r0: Int = 0;
+    let r1: Int = 0;
+    let r2: Int = 0;
+    when id == "memory.store" { r0 = 58; };
+    when id == "memory.rmw" { r2 = 5; };
+    term memorySessionWithValues(emptyMemorySession(), space, r0, r1, r2);
+};
+
+defn memorySidecarByte(session: MemorySession, index: Int) -> Int {
+    term sidecarByteAt(
+        session.space, MEMORY_SIDECAR_BASE + index, session.profile
+    );
+};
+
+defn memorySidecarAllBytesMatch(session: MemorySession) -> Bool {
+    let seed: List<Int> = memorySidecarSeedValues();
+    foreach i in 0..MEMORY_SIDECAR_LENGTH {
+        when memorySidecarByte(session, i) != seed[i] { term false; };
+    };
+    term true;
+};
+
+defn memorySidecarOtherBytesMatch(session: MemorySession, target: Int) -> Bool {
+    let seed: List<Int> = memorySidecarSeedValues();
+    foreach i in 0..MEMORY_SIDECAR_LENGTH {
+        when i != target && memorySidecarByte(session, i) != seed[i] {
+            term false;
+        };
+    };
+    term true;
+};
+
+defn memorySidecarResult(
+    id: String,
+    stars: Int,
+    deliver: Bool,
+    preserve: Bool,
+    follow: Bool,
+    firstFailure: String
+) -> AcademyResult {
+    let assignment: AcademyAssignment = assignmentById(id);
+    let criteria: List<AcademyCriterion> = [];
+    criteria <- emptyCriterion(
+        "deliver", assignment.criterion0, deliver,
+        match deliver {
+            true => "The requested byte effect was observed.",
+            false => firstFailure,
+        }
+    );
+    criteria <- emptyCriterion(
+        "preserve", assignment.criterion1, preserve,
+        match preserve {
+            true => "The preserved bytes and registers stayed intact.",
+            false => "Available when the requested byte effect passes.",
+        }
+    );
+    criteria <- emptyCriterion(
+        "follow", assignment.criterion2, follow,
+        match follow {
+            true => "The same numbered cell remains selected.",
+            false => "Available when the requested byte effect passes.",
+        }
+    );
+    term AcademyResult {
+        assignmentId: id,
+        assignmentVersion: ACADEMY_VERSION,
+        valid: true,
+        stars: stars,
+        criteria: criteria,
+        firstFailure: firstFailure,
+        fixtureName: "",
+        expected: "",
+        actual: "",
+        fixturePassed: 0,
+        fixtureTotal: 0,
+        longestSteps: 0,
+    };
+};
+
+// Score the live state and the sale's observed order. The three criteria are
+// independent evidence: commit the requested effect, preserve everything the
+// task promised, and leave the same address selected.
+defn memorySidecarGrade(
+    id: String,
+    session: MemorySession,
+    selected: Int,
+    saleCommitted: Bool,
+    saleRefused: Bool,
+    saleOrderOk: Bool
+) -> AcademyResult {
+    let deliver: Bool = false;
+    let preserve: Bool = false;
+    let follow: Bool = false;
+    let failure: String = "";
+    when id == "memory.load" {
+        deliver = memorySidecarByte(session, 3) == 37 && session.r0 == 37;
+        preserve = memorySidecarAllBytesMatch(session);
+        follow = selected == 3;
+        when !deliver {
+            failure = "Select cell 3 at 0x1003 and Load it into r0. Expected r0=37, observed r0="
+                + to_string(session.r0) + ".";
+        };
+        when deliver && !preserve {
+            failure = "The byte loaded, but memory changed. A load writes only a register.";
+        };
+        when deliver && preserve && !follow {
+            failure = "The byte loaded; keep cell 3 selected to mark the address you used.";
+        };
+    };
+    when id == "memory.store" {
+        deliver = memorySidecarByte(session, 2) == 58;
+        preserve = session.r0 == 58 && session.r1 == 0 && session.r2 == 0
+            && memorySidecarOtherBytesMatch(session, 2);
+        follow = selected == 2;
+        when !deliver {
+            failure = "Select cell 2 at 0x1002 and Store r0. Expected cell 2=58, observed "
+                + to_string(memorySidecarByte(session, 2)) + ".";
+        };
+        when deliver && !preserve {
+            failure = "Cell 2 changed, but r0 or a neighboring byte was also altered.";
+        };
+        when deliver && preserve && !follow {
+            failure = "Cell 2 changed; keep cell 2 selected to mark the address you used.";
+        };
+    };
+    when id == "memory.rmw" {
+        deliver = memorySidecarByte(session, 1) == 25;
+        preserve = session.r0 == 25 && session.r1 == 0 && session.r2 == 5
+            && memorySidecarOtherBytesMatch(session, 1);
+        follow = selected == 1;
+        when !deliver {
+            failure = "Select cell 1 at 0x1001 and run read-modify-write. Expected cell 1=25, observed "
+                + to_string(memorySidecarByte(session, 1)) + ".";
+        };
+        when deliver && !preserve {
+            failure = "Cell 1 became 25, but r0, r1, r2 or a neighboring byte did not stay as promised.";
+        };
+        when deliver && preserve && !follow {
+            failure = "Cell 1 became 25; keep cell 1 selected to mark the address you used.";
+        };
+    };
+    when id == "memory.sale" {
+        deliver = saleCommitted && memorySidecarByte(session, 4) == 1 && session.r0 == 2;
+        preserve = saleRefused && saleOrderOk
+            && memorySidecarByte(session, 4) == 1
+            && session.r0 == 2 && session.r1 == 0 && session.r2 == 0
+            && memorySidecarOtherBytesMatch(session, 4);
+        follow = selected == 4;
+        when !deliver {
+            failure = "Select cell 4 at 0x1004 and request a sale of 2. Expected stock 1 and r0=2, observed stock "
+                + to_string(memorySidecarByte(session, 4)) + " and r0="
+                + to_string(session.r0) + ".";
+        };
+        when deliver && !preserve {
+            failure = "The sale of 2 committed, but the refused request of 5 changed the cell or a register. A refused sale writes nothing.";
+        };
+        when deliver && preserve && !follow {
+            failure = "Both sale outcomes are correct; keep cell 4 selected to mark the address you used.";
+        };
+    };
+    let stars: Int = 0;
+    when deliver {
+        stars = 1;
+        when preserve { stars += 1; };
+        when preserve && follow { stars += 1; };
+    };
+    term memorySidecarResult(id, stars, deliver, preserve, follow, failure);
 };
 
 // ── ACA-003: inventory structure, indexed array, watched store and rewind ──

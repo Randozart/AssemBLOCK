@@ -13,7 +13,10 @@ import {
     academyCatalogue,
     academyCatalogDiagnostic,
     academyJobKey,
+    academyLabAssignment,
     academyMasteryEarned,
+    academyMemorySidecarProofStars,
+    academyMemorySidecarJob,
     academyR1IsGoal,
     academyR2IsGoal,
     academyUsesR2,
@@ -47,6 +50,10 @@ import {
     guessSecret,
     inventoryFixture,
     inventoryLayout,
+    memorySidecarCellAddress,
+    memorySidecarGrade,
+    memorySidecarInitial,
+    memorySidecarTarget,
     practiceGoal,
     practiceFailure,
     unlockStars
@@ -61,11 +68,15 @@ import {
 } from "../src/program.bv";
 import {
     Fixture,
+    MemorySession,
+    MemorySidecarOutcome,
     RunResult,
+    applyMemoryAction,
     prepare,
     run,
     starterLimits
 } from "../src/execution.bv";
+import { MemoryAction } from "../src/memory.bv";
 
 defn movIns(id: String, dst: Int, literal: Int) -> Instruction {
     term Instruction {
@@ -233,7 +244,7 @@ defn endlessLoopProgram() -> Document {
 };
 
 test catalog_has_twenty_eight_versioned_assignments {
-    expect assignmentCount() == 42;
+    expect assignmentCount() == 46;
     expect assignmentAt(10).id == "saves";
     expect assignmentAt(11).id == "start-mov-write";
     expect assignmentAt(12).id == "start-mov-keep";
@@ -268,6 +279,10 @@ test catalog_has_twenty_eight_versioned_assignments {
     expect assignmentAt(39).id == "loop.multiply";
     expect assignmentAt(40).id == "io.double";
     expect assignmentAt(41).id == "guess.interactive";
+    expect assignmentAt(42).id == "memory.load";
+    expect assignmentAt(43).id == "memory.store";
+    expect assignmentAt(44).id == "memory.rmw";
+    expect assignmentAt(45).id == "memory.sale";
     expect assignmentByKey("double", 2).version == 2;
     expect assignmentByKey("calculator", 1).version == 1;
     expect assignmentByKey("calculator", 2).version == 2;
@@ -719,7 +734,7 @@ test academy_catalogue_preserves_legacy_ids_and_versions {
     let problem = academyCatalogDiagnostic(catalog);
     expect problem.code == "";
     let ordered: List<AcademyJobKey> = academyOrderedJobKeys(catalog.chapters);
-    expect ordered::Length == 42;
+    expect ordered::Length == 46;
     expect ordered[0].id == "mov";
     expect ordered[3].id == "guess";
     expect ordered[10].id == "saves";
@@ -754,6 +769,10 @@ test academy_catalogue_preserves_legacy_ids_and_versions {
     expect ordered[39].id == "loop.multiply";
     expect ordered[40].id == "io.double";
     expect ordered[41].id == "guess.interactive";
+    expect ordered[42].id == "memory.load";
+    expect ordered[43].id == "memory.store";
+    expect ordered[44].id == "memory.rmw";
+    expect ordered[45].id == "memory.sale";
     foreach i in 0..ordered::Length {
         let key: AcademyJobKey = ordered[i];
         let expected = assignmentAt(i);
@@ -1516,4 +1535,110 @@ test loop_jobs_grade_countdown_sum_and_repeated_multiplication {
         "loop.countdown", 1, one(movIns("2", 0, 0))
     );
     expect fixed.stars == 0;
+};
+
+defn memoryAction(kind: String, address: Int, amount: Int) -> MemoryAction {
+    term MemoryAction { kind: kind, address: address, amount: amount };
+};
+
+test memory_sidecar_jobs_earn_all_three_stars_from_explicit_actions {
+    expect academyMemorySidecarJob("memory.load");
+    expect academyMemorySidecarJob("memory.store");
+    expect academyMemorySidecarJob("memory.rmw");
+    expect academyMemorySidecarJob("memory.sale");
+    expect academyMemorySidecarJob("guess.interactive") == false;
+    expect academyLabAssignment("memory.load");
+    expect memorySidecarTarget("memory.load") == 3;
+    expect memorySidecarTarget("memory.store") == 2;
+    expect memorySidecarTarget("memory.rmw") == 1;
+    expect memorySidecarTarget("memory.sale") == 4;
+    expect memorySidecarCellAddress(3) == 0x1003;
+
+    let loadStart: MemorySession = memorySidecarInitial("memory.load");
+    let loaded: MemorySidecarOutcome = applyMemoryAction(
+        loadStart, memoryAction("load", 0x1003, 0)
+    );
+    expect loaded.session.r0 == 37;
+    expect loaded.session.r0 != 0x1003;
+    let loadGrade: AcademyResult = memorySidecarGrade(
+        "memory.load", loaded.session, 3, false, false, false
+    );
+    expect loadGrade.valid && loadGrade.stars == 3 && loadGrade.firstFailure == "";
+
+    let storeStart: MemorySession = memorySidecarInitial("memory.store");
+    expect storeStart.r0 == 58;
+    let stored: MemorySidecarOutcome = applyMemoryAction(
+        storeStart, memoryAction("store", 0x1002, 0)
+    );
+    let storeGrade: AcademyResult = memorySidecarGrade(
+        "memory.store", stored.session, 2, false, false, false
+    );
+    expect storeGrade.stars == 3 && storeGrade.firstFailure == "";
+
+    let rmwStart: MemorySession = memorySidecarInitial("memory.rmw");
+    expect rmwStart.r2 == 5;
+    let rmw: MemorySidecarOutcome = applyMemoryAction(
+        rmwStart, memoryAction("rmw", 0x1001, 5)
+    );
+    let rmwGrade: AcademyResult = memorySidecarGrade(
+        "memory.rmw", rmw.session, 1, false, false, false
+    );
+    expect rmwGrade.stars == 3 && rmwGrade.firstFailure == "";
+
+    let saleStart: MemorySession = memorySidecarInitial("memory.sale");
+    let sold: MemorySidecarOutcome = applyMemoryAction(
+        saleStart, memoryAction("sale", 0x1004, 2)
+    );
+    let refused: MemorySidecarOutcome = applyMemoryAction(
+        sold.session, memoryAction("sale", 0x1004, 5)
+    );
+    expect sold.status == "committed" && refused.status == "refused";
+    expect refused.session.r0 == 2 && refused.session.r2 == 0;
+    let saleGrade: AcademyResult = memorySidecarGrade(
+        "memory.sale", refused.session, 4, true, true, true
+    );
+    expect saleGrade.stars == 3 && saleGrade.firstFailure == "";
+};
+
+test memory_sidecar_grades_reject_wrong_cell_partial_sale_and_bad_guard {
+    let loadStart: MemorySession = memorySidecarInitial("memory.load");
+    let wrongLoad: MemorySidecarOutcome = applyMemoryAction(
+        loadStart, memoryAction("load", 0x1000, 0)
+    );
+    let wrongGrade: AcademyResult = memorySidecarGrade(
+        "memory.load", wrongLoad.session, 3, false, false, false
+    );
+    expect wrongGrade.stars == 0;
+    expect contains(wrongGrade.firstFailure, "Expected r0=37");
+
+    let saleStart: MemorySession = memorySidecarInitial("memory.sale");
+    let sold: MemorySidecarOutcome = applyMemoryAction(
+        saleStart, memoryAction("sale", 0x1004, 2)
+    );
+    let soldOnly: AcademyResult = memorySidecarGrade(
+        "memory.sale", sold.session, 4, true, false, false
+    );
+    expect soldOnly.stars == 1;
+    expect soldOnly.criteria[0].earned;
+    expect soldOnly.criteria[1].earned == false;
+
+    let badGuard: MemorySidecarOutcome = applyMemoryAction(
+        saleStart, memoryAction("sale", 0x1004, 5)
+    );
+    let refusedEarly: AcademyResult = memorySidecarGrade(
+        "memory.sale", badGuard.session, 4, false, true, false
+    );
+    expect refusedEarly.stars == 0;
+    expect contains(refusedEarly.firstFailure, "request a sale of 2");
+};
+
+test memory_sidecar_proofs_require_score_and_valid_cell_shape {
+    expect academyMemorySidecarProofStars("3:4") == 3;
+    expect academyMemorySidecarProofStars("2:0") == 2;
+    expect academyMemorySidecarProofStars("1:7") == 1;
+    expect academyMemorySidecarProofStars("3x") == 0;
+    expect academyMemorySidecarProofStars("3:8") == 0;
+    expect academyMemorySidecarProofStars("3:44") == 0;
+    expect academyMemorySidecarProofStars("0:4") == 0;
+    expect academyMemorySidecarProofStars("") == 0;
 };

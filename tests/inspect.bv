@@ -16,6 +16,7 @@ import {
     InspectMemory,
     InspectResult,
     InspectSample,
+    InspectStripCell,
     InspectUpdateResult,
     BitLogicResult,
     BitShiftFrame,
@@ -28,6 +29,7 @@ import {
     inspectBuildSample,
     inspectFields,
     inspectMemoryFromSpace,
+    inspectStrip,
     inspectUpdateGuestHunger,
     inspectWorkspace,
     bitLogicResult,
@@ -508,4 +510,24 @@ test nibble_pack_round_trips_every_pair_and_rejects_non_nibbles {
     expect packNibbles(16, 0).ok == false;
     expect packNibbles(0, 16).fault == "nibble-out-of-range";
     expect packNibbles(0 - 1, 0).ok == false;
+};
+
+test numbered_strip_keeps_address_and_data_distinct {
+    let built: InspectSample = inspectBuildSample(defaultLayoutTypes(), "guest");
+    let rows: List<InspectStripCell> = inspectStrip(
+        memoryOf(built), 0, 4, 2, emptyInspectEvent()
+    );
+    expect rows::Length == 4;
+    expect rows[0].ordinal == 0;
+    expect rows[0].address == 4096;
+    expect rows[0].addressText == "0x1000";
+    expect rows[0].valueText == "0";
+    expect rows[0].selected == false;
+    expect rows[2].ordinal == 2;
+    expect rows[2].address == 4098;
+    expect rows[2].addressText == "0x1002";
+    expect rows[2].selected;
+    expect rows[2].state == "value";
+    expect rows[2].hexText != "00";
+    expect contains(rows[2].title, "address 0x1002");
 };

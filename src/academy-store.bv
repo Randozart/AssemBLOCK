@@ -48,6 +48,7 @@ import {
     academyChapterCatalogue,
     academyLabAssignment,
     academyLookupJob,
+    academyMemorySidecarProofStars,
     academyOrderedJobKeys,
     evaluateAttempt,
     maxAttempts
@@ -193,6 +194,10 @@ defn academyLabStars(id: String, payload: String) -> Int {
         "world" => worldScore(worldRestore(payload), worldReplayed(payload)),
         "crowds" => academyCrowdProofStars(payload),
         "saves" => academyRecoveryProofStars(payload),
+        "memory.load" => academyMemorySidecarProofStars(payload),
+        "memory.store" => academyMemorySidecarProofStars(payload),
+        "memory.rmw" => academyMemorySidecarProofStars(payload),
+        "memory.sale" => academyMemorySidecarProofStars(payload),
         _ => 0,
     };
 };
