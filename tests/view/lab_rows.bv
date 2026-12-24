@@ -1,0 +1,100 @@
+// R3: compact-lab row projections format explicit domain snapshots only.
+import { TargetCaseRow, TargetComparisonReport } from "../../src/compare.bv";
+import { InspectStripCell } from "../../src/inspect.bv";
+import {
+    MemorySidecarCellRow,
+    TargetCompareRow,
+    buildMemorySidecarCellRows,
+    buildTargetCompareRows
+} from "../../src/view/lab_rows.bv";
+
+test target_compare_rows_preserve_order_values_and_status {
+    let cases: List<TargetCaseRow> = [];
+    cases <- TargetCaseRow {
+        name: "exact payment",
+        wallet: "7",
+        price: "7",
+        aarch64R0: "0",
+        aarch64R1: "7",
+        riscv64R0: "0",
+        riscv64R1: "7",
+        matches: true,
+        status: "match",
+    };
+    cases <- TargetCaseRow {
+        name: "surplus payment",
+        wallet: "9",
+        price: "7",
+        aarch64R0: "2",
+        aarch64R1: "7",
+        riscv64R0: "9",
+        riscv64R1: "7",
+        matches: false,
+        status: "divergence",
+    };
+    let report: TargetComparisonReport = TargetComparisonReport {
+        ok: false,
+        compared: 2,
+        rows: cases,
+        firstDivergence: "surplus payment.r0",
+        note: "observational only",
+    };
+    let rows: List<TargetCompareRow> = buildTargetCompareRows(report);
+    expect rows::Length == 2;
+    expect rows[0].name == "exact payment";
+    expect rows[0].armR0 == "0";
+    expect rows[0].rvR0 == "0";
+    expect rows[0].matches;
+    expect rows[1].name == "surplus payment";
+    expect rows[1].armR0 == "2";
+    expect rows[1].rvR0 == "9";
+    expect rows[1].status == "divergence";
+    expect rows[1].matches == false;
+    expect rows[1].rvR1 == "7";
+};
+
+test memory_sidecar_rows_keep_address_data_and_highlights_distinct {
+    let cells: List<InspectStripCell> = [];
+    cells <- InspectStripCell {
+        id: "strip-0",
+        ordinal: 0,
+        address: 4096,
+        addressText: "0x1000",
+        valueText: "11",
+        hexText: "0x0b",
+        state: "value",
+        selected: true,
+        highlighted: true,
+        changed: false,
+        highlightKind: "read",
+        title: "cell 0",
+    };
+    cells <- InspectStripCell {
+        id: "strip-1",
+        ordinal: 1,
+        address: 4097,
+        addressText: "0x1001",
+        valueText: "22",
+        hexText: "0x16",
+        state: "value",
+        selected: false,
+        highlighted: true,
+        changed: true,
+        highlightKind: "write",
+        title: "cell 1",
+    };
+    let rows: List<MemorySidecarCellRow> = buildMemorySidecarCellRows(cells, 1);
+    expect rows::Length == 2;
+    expect rows[0].addressText == "0x1000";
+    expect rows[0].valueText == "11";
+    expect rows[0].selected;
+    expect rows[0].isRead;
+    expect rows[0].isWrite == false;
+    expect rows[0].target == false;
+    expect rows[1].addressText == "0x1001";
+    expect rows[1].valueText == "22";
+    expect rows[1].changed;
+    expect rows[1].isRead == false;
+    expect rows[1].isWrite;
+    expect rows[1].target;
+};

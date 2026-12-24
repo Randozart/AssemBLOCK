@@ -121,7 +121,6 @@ import {
     DebugResult,
     appendDebugEvents,
     breakpointContains,
-    debugEventSummary,
     resume
 } from "./src/debug.bv";
 import {
@@ -172,6 +171,29 @@ import {
     updateAcademyStageBest
 } from "./src/view/academy_rows.bv";
 import {
+    MemorySidecarCellRow,
+    TargetCompareRow,
+    buildMemorySidecarCellRows,
+    buildTargetCompareRows
+} from "./src/view/lab_rows.bv";
+import {
+    DebugTraceRow,
+    InspectByteRow,
+    InspectEventRow,
+    InspectFieldRow,
+    InspectGuestRow,
+    RegisterRow,
+    buildDebugTrace,
+    buildInspectByteRows,
+    buildInspectEventRows,
+    buildInspectFieldRows,
+    buildInspectGuestRows,
+    buildRegisterRows,
+    debugEventsAtOrBefore,
+    profileOperandLabel,
+    registerCanonical
+} from "./src/view/editor_rows.bv";
+import {
     AcademyGuide,
     AcademyGuideState,
     academyGuideAllows,
@@ -196,11 +218,7 @@ import {
     academySaveAttempt
 } from "./src/academy-store.bv";
 import {
-    RegisterSpec,
-    logicalRegisterSpec,
-    operandLabel,
     layoutProfileName: profileName,
-    registerMeta,
     reservedSummary
 } from "./src/profiles.bv";
 import {
@@ -232,9 +250,7 @@ import {
     BitShiftFrame,
     BitToggleResult,
     BitView,
-    InspectByteCell,
     InspectEvent,
-    InspectFieldCell,
     InspectFieldSpec,
     InspectMemory,
     InspectSample,
@@ -466,12 +482,6 @@ obj GraphRow {
     focusId: String;
     breakpoint: Bool;
 };
-
-obj DebugTraceRow {
-    id: String;
-    summary: String;
-};
-
 obj LayoutTypeRow {
     id: String;
     ordinal: Int;
@@ -520,55 +530,6 @@ obj ModuleTreeRow {
     summary: String;
     selected: Bool;
 };
-
-obj InspectGuestRow {
-    id: String;
-    ordinal: Int;
-    label: String;
-    rangeText: String;
-    selected: Bool;
-};
-
-obj InspectEventRow {
-    id: String;
-    ordinal: Int;
-    summary: String;
-    selected: Bool;
-};
-
-obj InspectByteRow {
-    id: String;
-    offset: Int;
-    state: String;
-    display: String;
-    isZero: Bool;
-    isUnknown: Bool;
-    isUnmapped: Bool;
-    isValue: Bool;
-    highlighted: Bool;
-    isRead: Bool;
-    isWrite: Bool;
-    changed: Bool;
-    title: String;
-};
-
-obj InspectFieldRow {
-    id: String;
-    ordinal: Int;
-    name: String;
-    offset: Int;
-    detail: String;
-    valueText: String;
-    highlighted: Bool;
-    isRead: Bool;
-    isWrite: Bool;
-    isZero: Bool;
-    isUnknown: Bool;
-    isUnmapped: Bool;
-    changed: Bool;
-    title: String;
-};
-
 // MEM-008: local view objects keep imported StackRow structs out of b-each.
 obj StackViewRow {
     id: String;
@@ -581,22 +542,6 @@ obj StackViewRow {
     current: Bool;
     title: String;
 };
-
-obj RegisterRow {
-    id: String;
-    logical: Int;
-    valueText: String;
-    written: Bool;
-    portable: String;
-    portableMeta: String;
-    showArm: Bool;
-    arm: String;
-    armMeta: String;
-    showRv: Bool;
-    rv: String;
-    rvMeta: String;
-};
-
 // ACA-001: campaign rows. Attempts are rendered as separate saved copies;
 // fixture rows choose the input used by Academy's live simulator.
 obj BitNibbleRow {
@@ -648,19 +593,6 @@ obj EncodingFieldOption {
     label: String;
     chosen: Bool;
 };
-
-obj TargetCompareRow {
-    name: String;
-    wallet: String;
-    price: String;
-    armR0: String;
-    armR1: String;
-    rvR0: String;
-    rvR1: String;
-    status: String;
-    matches: Bool;
-};
-
 obj MachinePhaseRow {
     id: String;
     label: String;
@@ -710,24 +642,6 @@ obj AcademyAttemptRow {
     summary: String;
     best: Bool;
 };
-
-obj MemorySidecarCellRow {
-    id: String;
-    ordinal: Int;
-    addressText: String;
-    valueText: String;
-    hexText: String;
-    state: String;
-    selected: Bool;
-    highlighted: Bool;
-    changed: Bool;
-    highlightKind: String;
-    isRead: Bool;
-    isWrite: Bool;
-    title: String;
-    target: Bool;
-};
-
 struct AttemptStats {
     bestStars: Int;
     bestSlot: Int;
@@ -1873,23 +1787,6 @@ defn unresolvedBreakpointText(document: Document, breakpoints: List<Breakpoint>)
     when text::Length > 0 { text = "Unresolved breakpoints: " + text; };
     term text;
 };
-
-defn buildDebugTrace(events: List<DebugEvent>) -> List<DebugTraceRow> {
-    let rows: List<DebugTraceRow> = [];
-    foreach event in events {
-        rows <- DebugTraceRow { id: event.key, summary: debugEventSummary(event) };
-    };
-    term rows;
-};
-
-defn debugEventsAtOrBefore(events: List<DebugEvent>, maxCursor: Int) -> List<DebugEvent> {
-    let kept: List<DebugEvent> = [];
-    foreach event in events {
-        when event.cursor <= maxCursor { kept <- event; };
-    };
-    term kept;
-};
-
 defn executionFixture() -> Fixture {
     let runFixture: Fixture = runtimeFixture(width, signedness);
     when mode == 0 && practiceStep == 3 {
@@ -2007,49 +1904,6 @@ defn buildEditorRows(
 
 // Keep txn code on primitive returns: register metadata is resolved inside
 // pure helpers and published as scalar labels or object rows.
-defn registerCanonical(profile: Int, logical: Int) -> String {
-    let regSpec: RegisterSpec = logicalRegisterSpec(profile, logical);
-    when regSpec.storageId::Length == 0 { term ""; };
-    term regSpec.canonical;
-};
-
-defn profileOperandLabel(logical: Int, showArm: Bool, showRv: Bool) -> String {
-    let label: String = "r" + to_string(logical);
-    when showArm { label = label + " · " + operandLabel(1, logical); };
-    when showRv { label = label + " · " + operandLabel(2, logical); };
-    term label;
-};
-
-defn makeRegisterRow(logical: Int, currentValue: Int, lastWrite: Int, showArm: Bool, showRv: Bool) -> RegisterRow {
-    let pSpec: RegisterSpec = logicalRegisterSpec(0, logical);
-    let aSpec: RegisterSpec = logicalRegisterSpec(1, logical);
-    let rSpec: RegisterSpec = logicalRegisterSpec(2, logical);
-    term RegisterRow {
-        id: "r" + to_string(logical),
-        logical: logical,
-        valueText: to_string(currentValue),
-        written: lastWrite == logical,
-        portable: pSpec.canonical,
-        portableMeta: "logical · " + pSpec.access,
-        showArm: showArm,
-        arm: aSpec.canonical,
-        armMeta: registerMeta(1, logical),
-        showRv: showRv,
-        rv: rSpec.canonical,
-        rvMeta: registerMeta(2, logical),
-    };
-};
-
-defn buildRegisterRows(
-    v0: Int, v1: Int, v2: Int, lastWrite: Int, showArm: Bool, showRv: Bool
-) -> List<RegisterRow> {
-    let rows: List<RegisterRow> = [];
-    rows <- makeRegisterRow(0, v0, lastWrite, showArm, showRv);
-    rows <- makeRegisterRow(1, v1, lastWrite, showArm, showRv);
-    rows <- makeRegisterRow(2, v2, lastWrite, showArm, showRv);
-    term rows;
-};
-
 struct DefinitionRow {
     id: String;
     ordinal: Int;
@@ -2790,96 +2644,6 @@ defn parseInspectOffset(text: String) -> Int {
     when value > 1000000 { term 0 - 1; };
     term value;
 };
-
-defn inspectGuestRange(guestIndex: Int, stride: Int) -> String {
-    let start: Int = guestIndex * stride;
-    let end: Int = start + stride - 1;
-    term "bytes " + to_string(start) + "–" + to_string(end);
-};
-
-defn buildInspectGuestRows(selected: Int, stride: Int) -> List<InspectGuestRow> {
-    let rows: List<InspectGuestRow> = [];
-    foreach i in 0..10 {
-        rows <- InspectGuestRow {
-            id: "inspect-guest-" + to_string(i),
-            ordinal: i,
-            label: "guest[" + to_string(i) + "]",
-            rangeText: inspectGuestRange(i, stride),
-            selected: i == selected,
-        };
-    };
-    term rows;
-};
-
-defn buildInspectEventRows(
-    events: List<InspectEvent>,
-    active: Int
-) -> List<InspectEventRow> {
-    let rows: List<InspectEventRow> = [];
-    foreach i in 0..events::Length {
-        let event: InspectEvent = events[i];
-        let changed: String = "";
-        when event.changedMask != 0 {
-            changed = " · " + to_string(inspectEventChangedBytes(event)) + " changed";
-        };
-        let summary: String = event.kind + " " + event.op + " · guest["
-            + to_string(event.guestIndex) + "]." + event.fieldName + " @" + to_string(event.address)
-            + changed;
-        rows <- InspectEventRow {
-            id: "inspect-event-" + to_string(i),
-            ordinal: i + 1,
-            summary: summary,
-            selected: i == active,
-        };
-    };
-    term rows;
-};
-
-defn buildInspectByteRows(cells: List<InspectByteCell>) -> List<InspectByteRow> {
-    let rows: List<InspectByteRow> = [];
-    foreach cell in cells {
-        rows <- InspectByteRow {
-            id: cell.id,
-            offset: cell.offset,
-            state: cell.state,
-            display: cell.display,
-            isZero: cell.isZero,
-            isUnknown: cell.isUnknown,
-            isUnmapped: cell.isUnmapped,
-            isValue: cell.isValue,
-            highlighted: cell.highlighted,
-            isRead: cell.isRead,
-            isWrite: cell.isWrite,
-            changed: cell.changed,
-            title: cell.title,
-        };
-    };
-    term rows;
-};
-
-defn buildInspectFieldRows(fields: List<InspectFieldCell>) -> List<InspectFieldRow> {
-    let rows: List<InspectFieldRow> = [];
-    foreach field in fields {
-        rows <- InspectFieldRow {
-            id: field.id,
-            ordinal: field.ordinal,
-            name: field.name,
-            offset: field.offset,
-            detail: field.detail,
-            valueText: field.valueText,
-            highlighted: field.highlighted,
-            isRead: field.isRead,
-            isWrite: field.isWrite,
-            isZero: field.isZero,
-            isUnknown: field.isUnknown,
-            isUnmapped: field.isUnmapped,
-            changed: field.changed,
-            title: field.title,
-        };
-    };
-    term rows;
-};
-
 defn inspectPointerSummary(
     memory: InspectMemory,
     stride: Int,
@@ -4207,25 +3971,6 @@ txn encoding_select_field(id: String) [true][id::Length > 0] {
     refresh_encoding_lab();
     term;
 };
-
-defn buildTargetCompareRows(report: TargetComparisonReport) -> List<TargetCompareRow> {
-    let rows: List<TargetCompareRow> = [];
-    foreach case in report.rows {
-        rows <- TargetCompareRow {
-            name: case.name,
-            wallet: case.wallet,
-            price: case.price,
-            armR0: case.aarch64R0,
-            armR1: case.aarch64R1,
-            rvR0: case.riscv64R0,
-            rvR1: case.riscv64R1,
-            status: case.status,
-            matches: case.matches,
-        };
-    };
-    term rows;
-};
-
 txn refresh_target_compare [true][targetCompareVariant >= 0 && targetCompareVariant <= 2] {
     targetCompareVisible = targetCompareOpen || academyIndex >= 37;
     let report: TargetComparisonReport = targetComparisonForVariant(targetCompareVariant);
@@ -5793,33 +5538,6 @@ defn memorySidecarStripAddress(cells: List<InspectStripCell>, ordinal: Int) -> S
     };
     term "??";
 };
-
-defn buildMemorySidecarCellRows(
-    cells: List<InspectStripCell>,
-    hint: Int
-) -> List<MemorySidecarCellRow> {
-    let rows: List<MemorySidecarCellRow> = [];
-    foreach cell in cells {
-        rows <- MemorySidecarCellRow {
-            id: cell.id,
-            ordinal: cell.ordinal,
-            addressText: cell.addressText,
-            valueText: cell.valueText,
-            hexText: cell.hexText,
-            state: cell.state,
-            selected: cell.selected,
-            highlighted: cell.highlighted,
-            changed: cell.changed,
-            highlightKind: cell.highlightKind,
-            isRead: cell.highlightKind == "read",
-            isWrite: cell.highlightKind == "write",
-            title: cell.title,
-            target: cell.ordinal == hint,
-        };
-    };
-    term rows;
-};
-
 defn memorySidecarEventFor(outcome: MemorySidecarOutcome) -> InspectEvent {
     when outcome.written && outcome.delta.width > 0 {
         let writtenBits: Int = 0;

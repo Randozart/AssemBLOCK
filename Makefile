@@ -34,6 +34,8 @@ test: build format-check
 	$(BRIEVC) test $(CURDIR)/tests/academy-grade.bv
 	$(BRIEVC) test $(CURDIR)/tests/academy-guide.bv
 	$(BRIEVC) test $(CURDIR)/tests/view/academy_rows.bv
+	$(BRIEVC) test $(CURDIR)/tests/view/lab_rows.bv
+	$(BRIEVC) test $(CURDIR)/tests/view/editor_rows.bv
 	$(BRIEVC) test $(CURDIR)/tests/encoding.bv
 	$(BRIEVC) test $(CURDIR)/tests/compare.bv
 	$(BRIEVC) test $(CURDIR)/tests/tickets.bv
