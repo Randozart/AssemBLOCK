@@ -1,0 +1,173 @@
+// R3: editor row projections derive display state from explicit records.
+import { DebugEvent } from "../../src/debug.bv";
+import {
+    InspectByteCell,
+    InspectEvent,
+    InspectFieldCell
+} from "../../src/inspect.bv";
+import {
+    buildDebugTrace,
+    buildInspectByteRows,
+    buildInspectEventRows,
+    buildInspectFieldRows,
+    buildInspectGuestRows,
+    buildRegisterRows,
+    debugEventsAtOrBefore,
+    profileOperandLabel,
+    registerCanonical
+} from "../../src/view/editor_rows.bv";
+
+defn debugEventAt(key: String, cursor: Int) -> DebugEvent {
+    term DebugEvent {
+        key: key,
+        sequence: cursor,
+        cursor: cursor,
+        revision: 1,
+        instructionId: "i" + key,
+        blockIndex: 0,
+        nextBlockIndex: 1,
+        op: 1,
+        callPath: "",
+        depth: 0,
+        isCall: false,
+        r0Before: 1,
+        r1Before: 2,
+        r2Before: 3,
+        r0: 4,
+        r1: 2,
+        r2: 3,
+        lastWrite: 0,
+        stop: "step",
+        error: "",
+    };
+};
+
+test debug_trace_rows_summarize_and_filter_explicit_events {
+    let events: List<DebugEvent> = [];
+    events <- debugEventAt("a", 3);
+    events <- debugEventAt("b", 7);
+    events <- debugEventAt("c", 9);
+    let filtered: List<DebugEvent> = debugEventsAtOrBefore(events, 7);
+    expect filtered::Length == 2;
+    expect filtered[0].key == "a";
+    expect filtered[1].key == "b";
+    let rows = buildDebugTrace(filtered);
+    expect rows::Length == 2;
+    expect rows[0].id == "a";
+    expect rows[0].summary::Length > 0;
+    expect rows[1].id == "b";
+};
+
+test inspect_guest_rows_use_explicit_stride_and_selection {
+    let rows = buildInspectGuestRows(2, 4);
+    expect rows::Length == 10;
+    expect rows[2].id == "inspect-guest-2";
+    expect rows[2].label == "guest[2]";
+    expect rows[2].rangeText == "bytes 8–11";
+    expect rows[2].selected;
+    expect rows[1].selected == false;
+};
+
+test inspect_byte_and_field_rows_preserve_mapping_and_flags {
+    let bytes: List<InspectByteCell> = [];
+    bytes <- InspectByteCell {
+        id: "byte-0",
+        offset: 0,
+        address: 4096,
+        state: "value",
+        display: "37",
+        hex: "0x25",
+        initialized: true,
+        mapped: true,
+        isZero: false,
+        isUnknown: false,
+        isUnmapped: false,
+        isValue: true,
+        highlighted: true,
+        highlightKind: "read",
+        isRead: true,
+        isWrite: false,
+        changed: false,
+        title: "byte 0",
+    };
+    let byteRows = buildInspectByteRows(bytes);
+    expect byteRows::Length == 1;
+    expect byteRows[0].id == "byte-0";
+    expect byteRows[0].display == "37";
+    expect byteRows[0].isValue;
+    expect byteRows[0].isRead;
+    expect byteRows[0].isWrite == false;
+    expect byteRows[0].title == "byte 0";
+
+    let fields: List<InspectFieldCell> = [];
+    fields <- InspectFieldCell {
+        id: "field-0",
+        ordinal: 1,
+        name: "kind",
+        offset: 0,
+        width: 2,
+        address: 4096,
+        detail: "byte[0..2]",
+        state: "value",
+        valueText: "37",
+        highlighted: true,
+        highlightKind: "write",
+        isRead: false,
+        isWrite: true,
+        isZero: false,
+        isUnknown: false,
+        isUnmapped: false,
+        changed: true,
+        title: "kind",
+    };
+    let fieldRows = buildInspectFieldRows(fields);
+    expect fieldRows::Length == 1;
+    expect fieldRows[0].id == "field-0";
+    expect fieldRows[0].ordinal == 1;
+    expect fieldRows[0].isWrite;
+    expect fieldRows[0].isRead == false;
+    expect fieldRows[0].changed;
+};
+
+test inspect_event_rows_summarize_changed_bytes_and_selection {
+    let events: List<InspectEvent> = [];
+    events <- InspectEvent {
+        instructionId: "i0",
+        blockId: "b0",
+        layoutTypeId: "type",
+        fieldName: "slot",
+        guestIndex: 2,
+        op: "store",
+        address: 4096,
+        width: 2,
+        readBits: 0,
+        writtenBits: 0,
+        kind: "write",
+        changedMask: 3,
+    };
+    let rows = buildInspectEventRows(events, 0);
+    expect rows::Length == 1;
+    expect rows[0].id == "inspect-event-0";
+    expect rows[0].ordinal == 1;
+    expect rows[0].selected;
+    expect rows[0].summary::Length > 0;
+    expect rows[0].summary == "write store · guest[2].slot @4096 · 2 changed";
+};
+
+test register_rows_keep_logical_value_and_target_visibility {
+    let rows = buildRegisterRows(6, 9, 0, 1, true, false);
+    expect rows::Length == 3;
+    expect rows[0].id == "r0";
+    expect rows[0].logical == 0;
+    expect rows[0].valueText == "6";
+    expect rows[0].written == false;
+    expect rows[1].id == "r1";
+    expect rows[1].valueText == "9";
+    expect rows[1].written;
+    expect rows[1].showArm;
+    expect rows[1].showRv == false;
+    expect rows[1].portable::Length > 0;
+    expect rows[2].logical == 2;
+    expect profileOperandLabel(1, true, false)::Length > 2;
+    expect registerCanonical(0, 0)::Length > 0;
+};

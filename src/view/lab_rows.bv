@@ -1,0 +1,77 @@
+// R3: pure compact-lab row projections. These functions format explicit domain
+// snapshots only; state reads and mutation stay in the composition root.
+import { TargetComparisonReport } from "../compare.bv";
+import { InspectStripCell } from "../inspect.bv";
+
+obj TargetCompareRow {
+    name: String;
+    wallet: String;
+    price: String;
+    armR0: String;
+    armR1: String;
+    rvR0: String;
+    rvR1: String;
+    status: String;
+    matches: Bool;
+};
+
+obj MemorySidecarCellRow {
+    id: String;
+    ordinal: Int;
+    addressText: String;
+    valueText: String;
+    hexText: String;
+    state: String;
+    selected: Bool;
+    highlighted: Bool;
+    changed: Bool;
+    highlightKind: String;
+    isRead: Bool;
+    isWrite: Bool;
+    title: String;
+    target: Bool;
+};
+
+defn buildTargetCompareRows(report: TargetComparisonReport) -> List<TargetCompareRow> {
+    let rows: List<TargetCompareRow> = [];
+    foreach case in report.rows {
+        rows <- TargetCompareRow {
+            name: case.name,
+            wallet: case.wallet,
+            price: case.price,
+            armR0: case.aarch64R0,
+            armR1: case.aarch64R1,
+            rvR0: case.riscv64R0,
+            rvR1: case.riscv64R1,
+            status: case.status,
+            matches: case.matches,
+        };
+    };
+    term rows;
+};
+
+defn buildMemorySidecarCellRows(
+    cells: List<InspectStripCell>,
+    hint: Int
+) -> List<MemorySidecarCellRow> {
+    let rows: List<MemorySidecarCellRow> = [];
+    foreach cell in cells {
+        rows <- MemorySidecarCellRow {
+            id: cell.id,
+            ordinal: cell.ordinal,
+            addressText: cell.addressText,
+            valueText: cell.valueText,
+            hexText: cell.hexText,
+            state: cell.state,
+            selected: cell.selected,
+            highlighted: cell.highlighted,
+            changed: cell.changed,
+            highlightKind: cell.highlightKind,
+            isRead: cell.highlightKind == "read",
+            isWrite: cell.highlightKind == "write",
+            title: cell.title,
+            target: cell.ordinal == hint,
+        };
+    };
+    term rows;
+};
