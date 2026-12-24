@@ -1,0 +1,433 @@
+// R4: pure controller for the DATA-001 memory sidecar. Domain transitions and
+// view projection take explicit values; storage keys, timers, and transaction
+// dispatch stay in the composition root.
+import { to_string } from "std/string";
+import {
+    MemorySession,
+    MemorySidecarOutcome,
+    applyMemoryAction,
+    emptyMemorySession
+} from "../execution.bv";
+import { MemoryAction } from "../memory.bv";
+import {
+    InspectEvent,
+    InspectMemory,
+    InspectStripCell,
+    emptyInspectEvent,
+    inspectMemoryFromSpace,
+    inspectStrip
+} from "../inspect.bv";
+import { hexString } from "../instructions.bv";
+import {
+    academyMemorySidecarJob,
+    memorySidecarCellAddress,
+    memorySidecarCellCount,
+    memorySidecarInitial,
+    memorySidecarTarget
+} from "../academy.bv";
+import {
+    MemorySidecarCellRow,
+    buildMemorySidecarCellRows
+} from "../view/lab_rows.bv";
+import { starText } from "../view/academy_rows.bv";
+
+struct MemorySidecarState {
+    visible: Bool;
+    session: MemorySession;
+    selected: Int;
+    sale_committed: Bool;
+    sale_refused: Bool;
+    sale_order_ok: Bool;
+    event: InspectEvent;
+    fault: Bool;
+    delta_text: String;
+    notice: String;
+};
+
+struct MemorySidecarView {
+    cells: List<MemorySidecarCellRow>;
+    cell_hint: Int;
+    action_hint: Int;
+    selected_address: String;
+    selected_data: String;
+    r0_text: String;
+    r1_text: String;
+    r2_text: String;
+};
+
+defn emptyMemorySidecarState() -> MemorySidecarState {
+    let session: MemorySession = emptyMemorySession();
+    let event: InspectEvent = emptyInspectEvent();
+    term MemorySidecarState {
+        visible: false,
+        session: session,
+        selected: 0,
+        sale_committed: false,
+        sale_refused: false,
+        sale_order_ok: false,
+        event: event,
+        fault: false,
+        delta_text: "No memory change yet.",
+        notice: "",
+    };
+};
+
+defn emptyMemorySidecarView() -> MemorySidecarView {
+    let cells: List<MemorySidecarCellRow> = [];
+    term MemorySidecarView {
+        cells: cells,
+        cell_hint: 0 - 1,
+        action_hint: 0 - 1,
+        selected_address: "0x1000",
+        selected_data: "42",
+        r0_text: "0",
+        r1_text: "0",
+        r2_text: "0",
+    };
+};
+
+defn memorySidecarActionCode(id: String) -> Int {
+    term match id {
+        "memory.load" => 0,
+        "memory.store" => 1,
+        "memory.rmw" => 2,
+        "memory.sale" => 3,
+        _ => 0 - 1,
+    };
+};
+
+defn memorySidecarStripValue(cells: List<InspectStripCell>, ordinal: Int) -> String {
+    foreach cell in cells {
+        when cell.ordinal == ordinal { term cell.valueText; };
+    };
+    term "--";
+};
+
+defn memorySidecarStripAddress(cells: List<InspectStripCell>, ordinal: Int) -> String {
+    foreach cell in cells {
+        when cell.ordinal == ordinal { term cell.addressText; };
+    };
+    term "??";
+};
+
+defn memorySidecarEventFor(outcome: MemorySidecarOutcome) -> InspectEvent {
+    when outcome.written && outcome.delta.width > 0 {
+        let writtenBits: Int = 0;
+        when outcome.delta.afterBytes::Length > 0 {
+            writtenBits = outcome.delta.afterBytes[0];
+        };
+        term InspectEvent {
+            instructionId: "memory-sidecar-" + outcome.action,
+            blockId: "memory-sidecar",
+            layoutTypeId: "",
+            fieldName: "",
+            guestIndex: 0,
+            op: outcome.action,
+            address: outcome.delta.address,
+            width: outcome.delta.width,
+            readBits: outcome.readValue,
+            writtenBits: writtenBits,
+            kind: "write",
+            changedMask: 1,
+        };
+    };
+    when outcome.read && outcome.status == "committed" {
+        term InspectEvent {
+            instructionId: "memory-sidecar-" + outcome.action,
+            blockId: "memory-sidecar",
+            layoutTypeId: "",
+            fieldName: "",
+            guestIndex: 0,
+            op: outcome.action,
+            address: outcome.address,
+            width: 1,
+            readBits: outcome.readValue,
+            writtenBits: 0,
+            kind: "read",
+            changedMask: 0,
+        };
+    };
+    term emptyInspectEvent();
+};
+
+defn memorySidecarAddressText(address: Int) -> String {
+    term "0x" + hexString(address, 16);
+};
+
+defn memorySidecarDeltaFor(outcome: MemorySidecarOutcome) -> String {
+    when outcome.written && outcome.delta.width > 0 {
+        let before: Int = 0;
+        let after: Int = 0;
+        when outcome.delta.beforeBytes::Length > 0 { before = outcome.delta.beforeBytes[0]; };
+        when outcome.delta.afterBytes::Length > 0 { after = outcome.delta.afterBytes[0]; };
+        term to_string(before) + " → " + to_string(after) + " at "
+            + memorySidecarAddressText(outcome.delta.address) + " · 1 byte";
+    };
+    when outcome.status == "refused" { term "No write · refused"; };
+    when outcome.status == "fault" { term "No write · fault"; };
+    term "Read only · memory unchanged";
+};
+
+defn memorySidecarInitState(id: String, savedCell: Int) -> MemorySidecarState {
+    let selected: Int = savedCell;
+    when selected < 0 || selected >= memorySidecarCellCount() { selected = 0; };
+    let session: MemorySession = memorySidecarInitial(id);
+    let event: InspectEvent = emptyInspectEvent();
+    term MemorySidecarState {
+        visible: true,
+        session: session,
+        selected: selected,
+        sale_committed: false,
+        sale_refused: false,
+        sale_order_ok: false,
+        event: event,
+        fault: false,
+        delta_text: "No memory change yet.",
+        notice: "Select a numbered cell, then apply the sidecar action. Address and data are separate.",
+    };
+};
+
+defn memorySidecarHideState(state: MemorySidecarState) -> MemorySidecarState {
+    term MemorySidecarState {
+        visible: false,
+        session: state.session,
+        selected: state.selected,
+        sale_committed: state.sale_committed,
+        sale_refused: state.sale_refused,
+        sale_order_ok: state.sale_order_ok,
+        event: state.event,
+        fault: state.fault,
+        delta_text: state.delta_text,
+        notice: state.notice,
+    };
+};
+
+defn memorySidecarSelectState(
+    state: MemorySidecarState,
+    id: String,
+    n: Int
+) -> MemorySidecarState {
+    when !academyMemorySidecarJob(id) || !state.visible
+        || n < 0 || n >= memorySidecarCellCount() {
+        term state;
+    };
+    term MemorySidecarState {
+        visible: state.visible,
+        session: state.session,
+        selected: n,
+        sale_committed: state.sale_committed,
+        sale_refused: state.sale_refused,
+        sale_order_ok: state.sale_order_ok,
+        event: state.event,
+        fault: state.fault,
+        delta_text: state.delta_text,
+        notice: "Selected cell " + to_string(n) + " at address "
+            + to_string(memorySidecarCellAddress(n)) + ". The address is not the data.",
+    };
+};
+
+defn memorySidecarActionState(
+    state: MemorySidecarState,
+    actionKind: String,
+    amount: Int
+) -> MemorySidecarState {
+    let action: MemoryAction = MemoryAction {
+        kind: actionKind,
+        address: memorySidecarCellAddress(state.selected),
+        amount: amount,
+    };
+    let outcome: MemorySidecarOutcome = applyMemoryAction(state.session, action);
+    let session: MemorySession = state.session;
+    when outcome.status == "committed" { session = outcome.session; };
+    let committed: Bool = state.sale_committed;
+    let refused: Bool = state.sale_refused;
+    let orderOk: Bool = state.sale_order_ok;
+    when outcome.status == "committed" && actionKind == "sale" {
+        committed = true;
+        when refused { orderOk = false; };
+    };
+    when outcome.status == "refused" && actionKind == "sale" {
+        refused = true;
+        when committed { orderOk = true; };
+    };
+    term MemorySidecarState {
+        visible: state.visible,
+        session: session,
+        selected: state.selected,
+        sale_committed: committed,
+        sale_refused: refused,
+        sale_order_ok: orderOk,
+        event: memorySidecarEventFor(outcome),
+        fault: outcome.status == "fault",
+        delta_text: memorySidecarDeltaFor(outcome),
+        notice: outcome.message,
+    };
+};
+
+defn memorySidecarSellState(
+    state: MemorySidecarState,
+    id: String,
+    request: Int
+) -> MemorySidecarState {
+    when !academyMemorySidecarJob(id) || !state.visible { term state; };
+    when request <= 0 || request > 255 {
+        let event: InspectEvent = emptyInspectEvent();
+        term MemorySidecarState {
+            visible: state.visible,
+            session: state.session,
+            selected: state.selected,
+            sale_committed: state.sale_committed,
+            sale_refused: state.sale_refused,
+            sale_order_ok: state.sale_order_ok,
+            event: event,
+            fault: true,
+            delta_text: "No write · invalid request",
+            notice: "Enter a whole request from 1 to 255. Nothing was written.",
+        };
+    };
+    term memorySidecarActionState(state, "sale", request);
+};
+
+defn memorySidecarResetState(state: MemorySidecarState, id: String) -> MemorySidecarState {
+    when !academyMemorySidecarJob(id) { term state; };
+    let session: MemorySession = memorySidecarInitial(id);
+    let event: InspectEvent = emptyInspectEvent();
+    term MemorySidecarState {
+        visible: state.visible,
+        session: session,
+        selected: state.selected,
+        sale_committed: false,
+        sale_refused: false,
+        sale_order_ok: false,
+        event: event,
+        fault: false,
+        delta_text: "No memory change yet.",
+        notice: "Sidecar reset. The selected cell stayed at "
+            + to_string(state.selected) + ".",
+    };
+};
+
+defn memorySidecarReopenState(
+    state: MemorySidecarState,
+    id: String,
+    savedCell: Int,
+    score: Int,
+    seat: Int
+) -> MemorySidecarState {
+    when score <= 0 { term state; };
+    let selected: Int = savedCell;
+    when selected < 0 || selected >= memorySidecarCellCount() { selected = 0; };
+    let session: MemorySession = memorySidecarInitial(id);
+    let committed: Bool = false;
+    let refused: Bool = false;
+    let orderOk: Bool = false;
+    let target: Int = memorySidecarTarget(id);
+    when score >= 1 && id != "memory.sale" {
+        let kind: String = match id {
+            "memory.load" => "load",
+            "memory.store" => "store",
+            _ => "rmw",
+        };
+        let amount: Int = match id { "memory.rmw" => 5, _ => 0, };
+        let action: MemoryAction = MemoryAction {
+            kind: kind,
+            address: memorySidecarCellAddress(target),
+            amount: amount,
+        };
+        let outcome: MemorySidecarOutcome = applyMemoryAction(session, action);
+        session = outcome.session;
+    };
+    when id == "memory.sale" {
+        when score >= 1 {
+            let first: MemoryAction = MemoryAction {
+                kind: "sale",
+                address: memorySidecarCellAddress(target),
+                amount: 2,
+            };
+            let firstOutcome: MemorySidecarOutcome = applyMemoryAction(session, first);
+            when firstOutcome.status == "committed" {
+                session = firstOutcome.session;
+                committed = true;
+            };
+        };
+        when score >= 2 {
+            let second: MemoryAction = MemoryAction {
+                kind: "sale",
+                address: memorySidecarCellAddress(target),
+                amount: 5,
+            };
+            let secondOutcome: MemorySidecarOutcome = applyMemoryAction(session, second);
+            when secondOutcome.status == "refused" {
+                refused = true;
+                orderOk = committed;
+            };
+        };
+    };
+    let event: InspectEvent = emptyInspectEvent();
+    term MemorySidecarState {
+        visible: true,
+        session: session,
+        selected: selected,
+        sale_committed: committed,
+        sale_refused: refused,
+        sale_order_ok: orderOk,
+        event: event,
+        fault: false,
+        delta_text: "Reopened saved sidecar state.",
+        notice: "Reopened attempt #" + to_string(seat) + " · "
+            + starText(score) + " · selection cell " + to_string(selected) + ".",
+    };
+};
+
+defn memorySidecarProject(
+    state: MemorySidecarState,
+    id: String
+) -> MemorySidecarView {
+    when !academyMemorySidecarJob(id) || !state.visible {
+        term emptyMemorySidecarView();
+    };
+    let memory: InspectMemory = inspectMemoryFromSpace(state.session.space, "sidecar");
+    let strip: List<InspectStripCell> = inspectStrip(
+        memory,
+        0,
+        memorySidecarCellCount(),
+        state.selected,
+        state.event
+    );
+    let target: Int = memorySidecarTarget(id);
+    let cellHint: Int = match state.selected != target {
+        true => target,
+        false => 0 - 1,
+    };
+    let actionCode: Int = memorySidecarActionCode(id);
+    let actionHint: Int = 0 - 1;
+    when state.selected == target {
+        when actionCode == 0
+            && memorySidecarStripValue(strip, target) != "37" {
+            actionHint = 0;
+        };
+        when actionCode == 1
+            && memorySidecarStripValue(strip, target) != "58" {
+            actionHint = 1;
+        };
+        when actionCode == 2
+            && memorySidecarStripValue(strip, target) != "25" {
+            actionHint = 2;
+        };
+        when actionCode == 3
+            && (!state.sale_committed || !state.sale_refused) {
+            actionHint = 3;
+        };
+    };
+    let cells: List<MemorySidecarCellRow> = buildMemorySidecarCellRows(strip, cellHint);
+    term MemorySidecarView {
+        cells: cells,
+        cell_hint: cellHint,
+        action_hint: actionHint,
+        selected_address: memorySidecarStripAddress(strip, state.selected),
+        selected_data: memorySidecarStripValue(strip, state.selected),
+        r0_text: to_string(state.session.r0),
+        r1_text: to_string(state.session.r1),
+        r2_text: to_string(state.session.r2),
+    };
+};

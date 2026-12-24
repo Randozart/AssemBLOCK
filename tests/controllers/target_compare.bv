@@ -1,0 +1,58 @@
+// R4: pure target-comparison controller and projection regressions.
+import {
+    TargetCompareState,
+    TargetCompareView,
+    emptyTargetCompareState,
+    targetCompareSelectState,
+    targetCompareToggleState,
+    targetCompareViewFor
+} from "../../src/controllers/target_compare.bv";
+
+test target_compare_normal_view_matches_and_opens_from_stage {
+    let state: TargetCompareState = emptyTargetCompareState();
+    let before: TargetCompareView = targetCompareViewFor(state, 36);
+    expect before.visible == false;
+    expect before.normal;
+    expect before.changed == false;
+    expect before.unavailable == false;
+    expect before.rows::Length == 8;
+    expect before.status::Length > 0;
+    expect before.arm_a::Length > 0;
+    expect before.arm_b::Length > 0;
+    expect before.override_text::Length > 0;
+
+    let opened: TargetCompareState = targetCompareToggleState(state);
+    expect opened.open;
+    expect opened.variant == 0;
+    let after: TargetCompareView = targetCompareViewFor(opened, 36);
+    expect after.visible;
+    expect after.normal;
+};
+
+test target_compare_changed_and_unavailable_variants_update_projection {
+    let opened: TargetCompareState = targetCompareToggleState(emptyTargetCompareState());
+    let changed: TargetCompareState = targetCompareSelectState(opened, 1);
+    expect changed.variant == 1;
+    let changedView: TargetCompareView = targetCompareViewFor(changed, 36);
+    expect changedView.visible;
+    expect changedView.changed;
+    expect changedView.normal == false;
+    expect changedView.rows::Length == 8;
+    expect changedView.status::Length > 0;
+
+    let unavailable: TargetCompareState = targetCompareSelectState(changed, 2);
+    expect unavailable.variant == 2;
+    let unavailableView: TargetCompareView = targetCompareViewFor(unavailable, 36);
+    expect unavailableView.unavailable;
+    expect unavailableView.status::Length > 0;
+    expect unavailableView.rows[0].status == "unavailable";
+};
+
+test target_compare_rejects_invalid_variant_and_preserves_open {
+    let state: TargetCompareState = targetCompareSelectState(
+        targetCompareToggleState(emptyTargetCompareState()), 1
+    );
+    let invalid: TargetCompareState = targetCompareSelectState(state, 9);
+    expect invalid.variant == 1;
+    expect invalid.open;
+};

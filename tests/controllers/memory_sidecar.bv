@@ -1,0 +1,126 @@
+// R4: pure memory sidecar controller and projection regressions.
+import {
+    MemorySidecarState,
+    MemorySidecarView,
+    emptyMemorySidecarState,
+    memorySidecarActionState,
+    memorySidecarInitState,
+    memorySidecarProject,
+    memorySidecarReopenState,
+    memorySidecarResetState,
+    memorySidecarSelectState,
+    memorySidecarSellState
+} from "../../src/controllers/memory_sidecar.bv";
+
+test init_normalizes_saved_selection_and_starts_visible {
+    let state: MemorySidecarState = memorySidecarInitState("memory.load", 99);
+    expect state.visible;
+    expect state.selected == 0;
+    expect state.session.r0 == 0;
+    expect state.session.r2 == 0;
+    expect state.notice::Length > 0;
+    let view: MemorySidecarView = memorySidecarProject(state, "memory.load");
+    expect view.cells::Length == 8;
+    expect view.cell_hint == 3;
+    expect view.action_hint == 0 - 1;
+    expect view.selected_address == "0x1000";
+    expect view.selected_data == "42";
+    expect view.cells[0].addressText == "0x1000";
+    expect view.cells[0].valueText == "42";
+    expect view.cells[0].isRead == false;
+    expect view.cells[0].isWrite == false;
+};
+
+test load_selects_target_and_commits_register_only {
+    let state: MemorySidecarState = memorySidecarInitState("memory.load", 0);
+    state = memorySidecarSelectState(state, "memory.load", 3);
+    expect state.selected == 3;
+    let before: MemorySidecarView = memorySidecarProject(state, "memory.load");
+    expect before.cell_hint == 0 - 1;
+    expect before.action_hint == 0 - 1;
+    let loaded: MemorySidecarState = memorySidecarActionState(state, "load", 0);
+    expect loaded.session.r0 == 37;
+    expect loaded.fault == false;
+    expect loaded.notice::Length > 0;
+    expect loaded.delta_text == "Read only · memory unchanged";
+    let after: MemorySidecarView = memorySidecarProject(loaded, "memory.load");
+    expect after.action_hint == 0 - 1;
+    expect after.selected_address == "0x1003";
+    expect after.selected_data == "37";
+    expect after.r0_text == "37";
+    expect after.cells[3].isRead;
+};
+
+test store_and_rmw_keep_the_exact_byte_effects {
+    let store: MemorySidecarState = memorySidecarSelectState(
+        memorySidecarInitState("memory.store", 2), "memory.store", 2
+    );
+    store = memorySidecarActionState(store, "store", 0);
+    expect store.session.r0 == 58;
+    expect store.delta_text == "8 → 58 at 0x1002 · 1 byte";
+    let storeView: MemorySidecarView = memorySidecarProject(store, "memory.store");
+    expect storeView.selected_data == "58";
+    expect storeView.cells[2].isWrite;
+
+    let rmw: MemorySidecarState = memorySidecarSelectState(
+        memorySidecarInitState("memory.rmw", 1), "memory.rmw", 1
+    );
+    rmw = memorySidecarActionState(rmw, "rmw", rmw.session.r2);
+    expect rmw.session.r0 == 25;
+    expect rmw.session.r2 == 5;
+    expect rmw.delta_text == "20 → 25 at 0x1001 · 1 byte";
+    let rmwView: MemorySidecarView = memorySidecarProject(rmw, "memory.rmw");
+    expect rmwView.selected_data == "25";
+    expect rmwView.cells[1].isRead == false;
+    expect rmwView.cells[1].isWrite;
+};
+
+test sale_orders_refusal_and_reopen_preserve_stock_and_registers {
+    let sale: MemorySidecarState = memorySidecarSelectState(
+        memorySidecarInitState("memory.sale", 4), "memory.sale", 4
+    );
+    sale = memorySidecarSellState(sale, "memory.sale", 2);
+    expect sale.sale_committed;
+    expect sale.sale_refused == false;
+    expect sale.session.r0 == 2;
+    let afterSale: MemorySidecarView = memorySidecarProject(sale, "memory.sale");
+    expect afterSale.selected_data == "1";
+    expect afterSale.action_hint == 3;
+
+    sale = memorySidecarSellState(sale, "memory.sale", 5);
+    expect sale.sale_refused;
+    expect sale.sale_order_ok;
+    expect sale.session.r0 == 2;
+    let afterRefusal: MemorySidecarView = memorySidecarProject(sale, "memory.sale");
+    expect afterRefusal.selected_data == "1";
+    expect afterRefusal.action_hint == 0 - 1;
+
+    let reopened: MemorySidecarState = memorySidecarReopenState(
+        emptyMemorySidecarState(), "memory.sale", 4, 2, 7
+    );
+    expect reopened.visible;
+    expect reopened.selected == 4;
+    expect reopened.sale_committed;
+    expect reopened.sale_refused;
+    expect reopened.sale_order_ok;
+    expect reopened.session.r0 == 2;
+    expect reopened.notice::Length > 0;
+};
+
+test invalid_request_reset_and_hide_are_pure_transitions {
+    let state: MemorySidecarState = memorySidecarInitState("memory.sale", 4);
+    let invalid: MemorySidecarState = memorySidecarSellState(state, "memory.sale", 0);
+    expect invalid.fault;
+    expect invalid.delta_text == "No write · invalid request";
+    expect invalid.session.r0 == state.session.r0;
+    expect invalid.notice::Length > 0;
+
+    let reset: MemorySidecarState = memorySidecarResetState(invalid, "memory.sale");
+    expect reset.fault == false;
+    expect reset.session.r0 == 0;
+    expect reset.selected == invalid.selected;
+    expect reset.notice::Length > 0;
+
+    let deselected: MemorySidecarState = memorySidecarSelectState(state, "memory.sale", 99);
+    expect deselected.selected == state.selected;
+};

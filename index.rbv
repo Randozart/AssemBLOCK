@@ -62,13 +62,6 @@ import {
     widthSupportSummary
 } from "./src/instructions.bv";
 import {
-    TargetCaseRow,
-    TargetComparisonReport,
-    targetArmSource,
-    targetComparisonForVariant,
-    targetOverrideExercise
-} from "./src/compare.bv";
-import {
     EncodingField,
     EncodingFieldSpec,
     EncodingFixture,
@@ -81,11 +74,7 @@ import {
 import {
     ExecState,
     Fixture,
-    MemorySession,
-    MemorySidecarOutcome,
     Session,
-    applyMemoryAction,
-    emptyMemorySession,
     execStateFromSession,
     replayPrefix,
     runtimeFixture,
@@ -94,7 +83,6 @@ import {
     starterLimits,
     StreamRun
 } from "./src/execution.bv";
-import { MemoryAction } from "./src/memory.bv";
 import {
     FlowGraph,
     GraphBlock,
@@ -152,8 +140,6 @@ import {
     memorySidecarCellAddress,
     memorySidecarCellCount,
     memorySidecarGrade,
-    memorySidecarInitial,
-    memorySidecarTarget,
     practiceGoal,
     practiceFailure,
     streamFixtureAt,
@@ -172,9 +158,7 @@ import {
     MemorySidecarCellRow,
     StackViewRow,
     TargetCompareRow,
-    buildMemorySidecarCellRows,
-    buildStackViewRows,
-    buildTargetCompareRows
+    buildStackViewRows
 } from "./src/view/lab_rows.bv";
 import {
     DefinitionRow,
@@ -186,6 +170,29 @@ import {
     LibraryPackageRow,
     buildLibraryPackageRows
 } from "./src/view/library_rows.bv";
+import {
+    MemorySidecarState,
+    MemorySidecarView,
+    emptyMemorySidecarState,
+    emptyMemorySidecarView,
+    memorySidecarActionState,
+    memorySidecarHideState,
+    memorySidecarInitState,
+    memorySidecarProject,
+    memorySidecarReopenState,
+    memorySidecarResetState,
+    memorySidecarSelectState,
+    memorySidecarSellState
+} from "./src/controllers/memory_sidecar.bv";
+import {
+    TargetCompareState,
+    TargetCompareView,
+    emptyTargetCompareState,
+    emptyTargetCompareView,
+    targetCompareSelectState,
+    targetCompareToggleState,
+    targetCompareViewFor
+} from "./src/controllers/target_compare.bv";
 import {
     DebugTraceRow,
     EditorRow,
@@ -245,7 +252,6 @@ import {
     buildMachineReadRows,
     buildMachineRippleBitRows,
     buildMachineRippleRows,
-    encodingAddressText,
     machineValueText,
     rippleBitMask
 } from "./src/view/machine_rows.bv";
@@ -323,8 +329,6 @@ import {
     emptyInspectEvent,
     inspectBuildSample,
     inspectEventChangedBytes,
-    inspectMemoryFromSpace,
-    inspectStrip,
     inspectUpdateGuestHunger,
     inspectWorkspace,
     bitArithmeticShiftFrame,
@@ -681,9 +685,12 @@ let encoding_register_note: String = "";
 let encoding_field_result: String = "";
 let encoding_pieces: List<EncodingPieceRow> = [];
 let encoding_field_options: List<EncodingFieldOption> = [];
-let targetCompareVariant: Int = 0;
-let targetCompareOpen: Bool = false;
+let targetCompare: TargetCompareState = emptyTargetCompareState();
+let targetCompareView: TargetCompareView = emptyTargetCompareView();
+// RBV text/class/show bindings accept root scalars, not nested root fields;
+// these are display projections published by refresh_target_compare.
 let targetCompareVisible: Bool = false;
+let targetCompareVariant: Int = 0;
 let targetCompareStatus: String = "";
 let targetCompareFirst: String = "";
 let targetCompareNote: String = "";
@@ -990,25 +997,19 @@ let showAcademyHint: Bool = true;
 let showAcademyCheck: Bool = true;
 let showExecutionControls: Bool = true;
 let academyCalculatorStage: Bool = false;
-// DATA-001: live memory sidecar beside the register strip. Selection is
-// persisted per job; every action is dispatched through applyMemoryAction.
-let memorySidecarVisible: Bool = false;
-let memorySidecarShown: Bool = false;
-let memorySidecarSession: MemorySession = emptyMemorySession();
-let memorySidecarSelected: Int = 0;
-let memorySidecarSaleCommitted: Bool = false;
-let memorySidecarSaleRefused: Bool = false;
-let memorySidecarSaleOrderOk: Bool = false;
-let memory_sidecar_cells: List<MemorySidecarCellRow> = [];
-let memorySidecarNotice: String = "";
-let memorySidecarFault: Bool = false;
-let memorySidecarDeltaText: String = "No memory change yet.";
+// DATA-001: live memory sidecar beside the register strip. Domain state and
+// transitions live in the pure controller; these are composition-root views.
+let memorySidecar: MemorySidecarState = emptyMemorySidecarState();
+let memorySidecarView: MemorySidecarView = emptyMemorySidecarView();
+// Display projections for RBV bindings, which cannot target nested root fields.
 let memorySidecarSelectedAddress: String = "0x1000";
 let memorySidecarSelectedData: String = "42";
+let memorySidecarDeltaText: String = "No memory change yet.";
+let memorySidecarFault: Bool = false;
+let memorySidecarNotice: String = "";
+let memorySidecarShown: Bool = false;
+let memory_sidecar_cells: List<MemorySidecarCellRow> = [];
 let memorySidecarRequest: String = "2";
-let memorySidecarActionHint: Int = 0 - 1;
-let memorySidecarCellHint: Int = 0 - 1;
-let memorySidecarEvent: InspectEvent = emptyInspectEvent();
 let academyFixtureIndex: Int = 0;
 let academyFixtureCount: Int = 0;
 let academy_fixture_rows: List<AcademyFixtureRow> = [];
@@ -1907,7 +1908,7 @@ txn refresh_tutorial_guide() [true][academyIndex >= 0] {
         tutorialCueText = "";
         tutorialChoiceTarget = "";
     };
-    when cueEnabled && memorySidecarVisible {
+    when cueEnabled && memorySidecar.visible {
         memory_sidecar_refresh_view();
         tutorialAction = 0;
         tutorialTarget = "";
@@ -1915,32 +1916,32 @@ txn refresh_tutorial_guide() [true][academyIndex >= 0] {
         tutorialNextTarget = 0 - 1;
         tutorialChoiceTarget = "";
         tutorialCueText = "";
-        when memorySidecarCellHint >= 0 {
+        when memorySidecarView.cell_hint >= 0 {
             tutorialAction = 15;
             tutorialTarget = "memory-cell";
-            tutorialCueText = "Select cell " + to_string(memorySidecarCellHint)
-                + " at address " + to_string(memorySidecarCellAddress(memorySidecarCellHint))
+            tutorialCueText = "Select cell " + to_string(memorySidecarView.cell_hint)
+                + " at address " + to_string(memorySidecarCellAddress(memorySidecarView.cell_hint))
                 + ". The address names the location; the byte is its data.";
         };
-        when memorySidecarCellHint < 0 && memorySidecarActionHint >= 0 {
-            tutorialAction = 16 + memorySidecarActionHint;
-            tutorialTarget = match memorySidecarActionHint {
+        when memorySidecarView.cell_hint < 0 && memorySidecarView.action_hint >= 0 {
+            tutorialAction = 16 + memorySidecarView.action_hint;
+            tutorialTarget = match memorySidecarView.action_hint {
                 0 => "memory-load",
                 1 => "memory-store",
                 2 => "memory-rmw",
                 _ => "memory-sell",
             };
-            tutorialCueText = match memorySidecarActionHint {
+            tutorialCueText = match memorySidecarView.action_hint {
                 0 => "Press Load to copy the cell byte into r0. Memory stays unchanged.",
                 1 => "Press Store to copy r0 into the selected cell. Every neighbor stays unchanged.",
                 2 => "Press Read + add + store. The loaded byte is increased by r2 and written back.",
-                _ => match memorySidecarSaleCommitted {
+                _ => match memorySidecar.sale_committed {
                     true => "Now enter 5 and press Sell. The refusal must leave the cell and registers unchanged.",
                     false => "Enter 2 and press Sell. Stock should go from 3 to 1 and r0 should record 2.",
                 },
             };
         };
-        when memorySidecarCellHint < 0 && memorySidecarActionHint < 0 {
+        when memorySidecarView.cell_hint < 0 && memorySidecarView.action_hint < 0 {
             tutorialAction = 14;
             tutorialTarget = "memory-done";
             tutorialCueText = "Sidecar goal met. Check and save this attempt, or open another chapter.";
@@ -1962,7 +1963,7 @@ txn refresh_tutorial_guide() [true][academyIndex >= 0] {
 // fullDocument=1 derives source, validation and definition metadata; 0 only
 // re-windows the current document after scroll, selection, track or pc changes.
 txn sync_view(fullDocument: Int) [true][count >= 0] {
-    memorySidecarShown = memorySidecarVisible && mode == 0;
+    memorySidecarShown = memorySidecar.visible && mode == 0;
     when fullDocument == 1 {
         when checkOutcome > 0 { academyNotice = ""; };
         nativeExportUrl = "#";
@@ -1992,12 +1993,12 @@ txn sync_view(fullDocument: Int) [true][count >= 0] {
     listingVisible = !graphVisible;
     showListingHead = mode == 1 && !graphVisible;
     showListingActions = (mode == 1
-        || (academyProgramJob && !memorySidecarVisible)) && !graphVisible;
+        || (academyProgramJob && !memorySidecar.visible)) && !graphVisible;
     showRegisterTiles = mode == 1 || academyProgramJob;
-    showAcademyHint = !academyProgramJob || memorySidecarVisible;
-    showAcademyCheck = !academyProgramJob || memorySidecarVisible;
+    showAcademyHint = !academyProgramJob || memorySidecar.visible;
+    showAcademyCheck = !academyProgramJob || memorySidecar.visible;
     showExecutionControls = mode == 1
-        || (academyProgramJob && !memorySidecarVisible);
+        || (academyProgramJob && !memorySidecar.visible);
     showRegisterExtras = mode == 1 && (armVisible || rvVisible);
     showAppend = count > 0 && !graphVisible;
     showListingExit = mode == 1 && !graphVisible;
@@ -3248,30 +3249,31 @@ txn encoding_select_field(id: String) [true][id::Length > 0] {
     refresh_encoding_lab();
     term;
 };
-txn refresh_target_compare [true][targetCompareVariant >= 0 && targetCompareVariant <= 2] {
-    targetCompareVisible = targetCompareOpen || academyIndex >= 37;
-    let report: TargetComparisonReport = targetComparisonForVariant(targetCompareVariant);
-    targetCompareStatus = match report.ok {
-        true => "match · " + to_string(report.compared) + " fixtures",
-        false => "divergence · " + report.firstDivergence,
-    };
-    targetCompareFirst = report.firstDivergence;
-    targetCompareNote = report.note;
-    targetCompareArmA = targetArmSource(1, targetCompareVariant);
-    targetCompareArmB = targetArmSource(2, targetCompareVariant);
-    targetCompareOverride = targetOverrideExercise();
-    target_compare_rows = buildTargetCompareRows(report);
+txn refresh_target_compare [true][targetCompare.variant >= 0 && targetCompare.variant <= 2] {
+    let view: TargetCompareView = targetCompareViewFor(targetCompare, academyIndex);
+    targetCompareView = view;
+    targetCompareVisible = view.visible;
+    targetCompareVariant = targetCompare.variant;
+    targetCompareStatus = view.status;
+    targetCompareFirst = view.first;
+    targetCompareNote = view.note;
+    targetCompareArmA = view.arm_a;
+    targetCompareArmB = view.arm_b;
+    targetCompareOverride = view.override_text;
+    target_compare_rows = view.rows;
     term;
 };
 
-txn toggle_target_compare [true][targetCompareVisible == (targetCompareOpen || academyIndex >= 37)] {
-    targetCompareOpen = !targetCompareOpen;
+txn toggle_target_compare [true][
+    targetCompareVisible == (targetCompare.open || academyIndex >= 37)
+] {
+    targetCompare = targetCompareToggleState(targetCompare);
     refresh_target_compare();
     term;
 };
 
 txn target_compare_set(variant: Int) [true][variant >= 0 && variant <= 2] {
-    targetCompareVariant = variant;
+    targetCompare = targetCompareSelectState(targetCompare, variant);
     refresh_target_compare();
     term;
 };
@@ -3386,7 +3388,7 @@ txn machine_ripple_preset(kind: Int) [true][machineRippleA >= 0 && machineRipple
 txn refresh_calculator [true][width >= 0] {
     let fixture: Fixture = executionFixture();
     calculatorWidth = fixture.width;
-    when !memorySidecarVisible || mode == 1 {
+    when !memorySidecar.visible || mode == 1 {
         academyR0 = match fixture.signedness {
             0 => unsignedText(value, calculatorWidth),
             _ => to_string(value),
@@ -4717,85 +4719,11 @@ defn academySelectedKey() -> String {
 };
 
 // ── DATA-001: first memory sidecar ──────────────────────────────────────
+// Pure domain transitions and projections live in
+// src/controllers/memory_sidecar.bv. This root adapter owns persistence keys
+// and commits controller results to the view state.
 defn memorySidecarSelectionKey(id: String) -> String {
     term preferencesKey("memory-sidecar-cell-" + id);
-};
-
-defn memorySidecarActionCode(id: String) -> Int {
-    term match id {
-        "memory.load" => 0,
-        "memory.store" => 1,
-        "memory.rmw" => 2,
-        "memory.sale" => 3,
-        _ => 0 - 1,
-    };
-};
-
-defn memorySidecarStripValue(cells: List<InspectStripCell>, ordinal: Int) -> String {
-    foreach cell in cells {
-        when cell.ordinal == ordinal { term cell.valueText; };
-    };
-    term "--";
-};
-
-defn memorySidecarStripAddress(cells: List<InspectStripCell>, ordinal: Int) -> String {
-    foreach cell in cells {
-        when cell.ordinal == ordinal { term cell.addressText; };
-    };
-    term "??";
-};
-defn memorySidecarEventFor(outcome: MemorySidecarOutcome) -> InspectEvent {
-    when outcome.written && outcome.delta.width > 0 {
-        let writtenBits: Int = 0;
-        when outcome.delta.afterBytes::Length > 0 {
-            writtenBits = outcome.delta.afterBytes[0];
-        };
-        term InspectEvent {
-            instructionId: "memory-sidecar-" + outcome.action,
-            blockId: "memory-sidecar",
-            layoutTypeId: "",
-            fieldName: "",
-            guestIndex: 0,
-            op: outcome.action,
-            address: outcome.delta.address,
-            width: outcome.delta.width,
-            readBits: outcome.readValue,
-            writtenBits: writtenBits,
-            kind: "write",
-            changedMask: 1,
-        };
-    };
-    when outcome.read && outcome.status == "committed" {
-        term InspectEvent {
-            instructionId: "memory-sidecar-" + outcome.action,
-            blockId: "memory-sidecar",
-            layoutTypeId: "",
-            fieldName: "",
-            guestIndex: 0,
-            op: outcome.action,
-            address: outcome.address,
-            width: 1,
-            readBits: outcome.readValue,
-            writtenBits: 0,
-            kind: "read",
-            changedMask: 0,
-        };
-    };
-    term emptyInspectEvent();
-};
-
-defn memorySidecarDeltaFor(outcome: MemorySidecarOutcome) -> String {
-    when outcome.written && outcome.delta.width > 0 {
-        let before: Int = 0;
-        let after: Int = 0;
-        when outcome.delta.beforeBytes::Length > 0 { before = outcome.delta.beforeBytes[0]; };
-        when outcome.delta.afterBytes::Length > 0 { after = outcome.delta.afterBytes[0]; };
-        term to_string(before) + " → " + to_string(after) + " at "
-            + encodingAddressText(outcome.delta.address) + " · 1 byte";
-    };
-    when outcome.status == "refused" { term "No write · refused"; };
-    when outcome.status == "fault" { term "No write · fault"; };
-    term "Read only · memory unchanged";
 };
 
 defn memorySidecarSavedSelection(text: String) -> Int {
@@ -4807,67 +4735,33 @@ defn memorySidecarSavedSelection(text: String) -> Int {
 
 txn memory_sidecar_refresh_view [true][count >= 0] {
     let current: AcademyAssignment = assignmentAt(academyIndex);
-    when academyMemorySidecarJob(current.id) && memorySidecarVisible {
-        let memory: InspectMemory = inspectMemoryFromSpace(
-            memorySidecarSession.space, "sidecar"
-        );
-        let strip: List<InspectStripCell> = inspectStrip(
-            memory,
-            0,
-            memorySidecarCellCount(),
-            memorySidecarSelected,
-            memorySidecarEvent
-        );
-        let target: Int = memorySidecarTarget(current.id);
-        memorySidecarCellHint = match memorySidecarSelected != target {
-            true => target,
-            false => 0 - 1,
-        };
-        let actionCode: Int = memorySidecarActionCode(current.id);
-        memorySidecarActionHint = 0 - 1;
-        when memorySidecarSelected == target {
-            when actionCode == 0
-                && memorySidecarStripValue(strip, target) != "37" {
-                memorySidecarActionHint = 0;
-            };
-            when actionCode == 1
-                && memorySidecarStripValue(strip, target) != "58" {
-                memorySidecarActionHint = 1;
-            };
-            when actionCode == 2
-                && memorySidecarStripValue(strip, target) != "25" {
-                memorySidecarActionHint = 2;
-            };
-            when actionCode == 3
-                && (!memorySidecarSaleCommitted || !memorySidecarSaleRefused) {
-                memorySidecarActionHint = 3;
-            };
-        };
-        memory_sidecar_cells = buildMemorySidecarCellRows(strip, memorySidecarCellHint);
-        memorySidecarSelectedAddress = memorySidecarStripAddress(
-            strip, memorySidecarSelected
-        );
-        memorySidecarSelectedData = memorySidecarStripValue(
-            strip, memorySidecarSelected
-        );
-        academyR0 = to_string(memorySidecarSession.r0);
-        academyR1 = to_string(memorySidecarSession.r1);
-        academyR2 = to_string(memorySidecarSession.r2);
+    when academyMemorySidecarJob(current.id) && memorySidecar.visible {
+        let view: MemorySidecarView = memorySidecarProject(memorySidecar, current.id);
+        memorySidecarView = view;
+        memorySidecarSelectedAddress = view.selected_address;
+        memorySidecarSelectedData = view.selected_data;
+        memorySidecarDeltaText = memorySidecar.delta_text;
+        memorySidecarFault = memorySidecar.fault;
+        memorySidecarNotice = memorySidecar.notice;
+        memory_sidecar_cells = view.cells;
+        academyR0 = view.r0_text;
+        academyR1 = view.r1_text;
+        academyR2 = view.r2_text;
     };
     term;
 };
 
 txn memory_sidecar_refresh_result [true][count >= 0] {
     let current: AcademyAssignment = assignmentAt(academyIndex);
-    when academyMemorySidecarJob(current.id) && memorySidecarVisible {
+    when academyMemorySidecarJob(current.id) && memorySidecar.visible {
         memory_sidecar_refresh_view();
         let result: AcademyResult = memorySidecarGrade(
             current.id,
-            memorySidecarSession,
-            memorySidecarSelected,
-            memorySidecarSaleCommitted,
-            memorySidecarSaleRefused,
-            memorySidecarSaleOrderOk
+            memorySidecar.session,
+            memorySidecar.selected,
+            memorySidecar.sale_committed,
+            memorySidecar.sale_refused,
+            memorySidecar.sale_order_ok
         );
         academyCriterion0 = current.criterion0;
         academyCriterion1 = current.criterion1;
@@ -4890,42 +4784,29 @@ txn memory_sidecar_set_request(text: String) [true][memorySidecarRequest == text
 txn memory_sidecar_init_job [true][count >= 0] {
     let current: AcademyAssignment = assignmentAt(academyIndex);
     when academyMemorySidecarJob(current.id) {
-        memorySidecarVisible = true;
-        memorySidecarSession = memorySidecarInitial(current.id);
         let savedText: String = local_get(memorySidecarSelectionKey(current.id), "");
         let savedCell: Int = parseInspectOffset(savedText);
-        when savedCell < 0 || savedCell >= memorySidecarCellCount() { savedCell = 0; };
-        memorySidecarSelected = savedCell;
-        memorySidecarSaleCommitted = false;
-        memorySidecarSaleRefused = false;
-        memorySidecarSaleOrderOk = false;
+        memorySidecar = memorySidecarInitState(current.id, savedCell);
         memory_sidecar_set_request("2");
-        memorySidecarEvent = emptyInspectEvent();
-        memorySidecarDeltaText = "No memory change yet.";
-        memorySidecarFault = false;
-        memorySidecarNotice = "Select a numbered cell, then apply the sidecar action. Address and data are separate.";
         memory_sidecar_refresh_result();
     };
     when !academyMemorySidecarJob(current.id) {
-        memorySidecarVisible = false;
+        memorySidecar = memorySidecarHideState(memorySidecar);
+        memorySidecarView = emptyMemorySidecarView();
         memory_sidecar_cells = [];
-        memorySidecarCellHint = 0 - 1;
-        memorySidecarActionHint = 0 - 1;
     };
     term;
 };
 
 txn memory_sidecar_select(n: Int) [true][count >= 0] {
     let current: AcademyAssignment = assignmentAt(academyIndex);
-    when academyMemorySidecarJob(current.id) && memorySidecarVisible
+    when academyMemorySidecarJob(current.id) && memorySidecar.visible
         && n >= 0 && n < memorySidecarCellCount() {
-        memorySidecarSelected = n;
+        memorySidecar = memorySidecarSelectState(memorySidecar, current.id, n);
         local_set(
             memorySidecarSelectionKey(current.id),
             to_string(n)
         );
-        memorySidecarNotice = "Selected cell " + to_string(n) + " at address "
-            + to_string(memorySidecarCellAddress(n)) + ". The address is not the data.";
         checkOutcome = 0;
         runSummary = "";
         memory_sidecar_refresh_result();
@@ -4934,66 +4815,41 @@ txn memory_sidecar_select(n: Int) [true][count >= 0] {
     term;
 };
 
-txn memory_sidecar_action(actionKind: String, amount: Int) [true][memorySidecarVisible] {
-    let current: AcademyAssignment = assignmentAt(academyIndex);
-    let action: MemoryAction = MemoryAction {
-        kind: actionKind,
-        address: memorySidecarCellAddress(memorySidecarSelected),
-        amount: amount,
-    };
-    let outcome: MemorySidecarOutcome = applyMemoryAction(memorySidecarSession, action);
-    memorySidecarEvent = memorySidecarEventFor(outcome);
-    memorySidecarDeltaText = memorySidecarDeltaFor(outcome);
-    memorySidecarFault = outcome.status == "fault";
-    memorySidecarNotice = outcome.message;
-    when outcome.status == "committed" {
-        memorySidecarSession = outcome.session;
-        when actionKind == "sale" {
-            memorySidecarSaleCommitted = true;
-            when memorySidecarSaleRefused { memorySidecarSaleOrderOk = false; };
-        };
-    };
-    when outcome.status == "refused" {
-        when actionKind == "sale" {
-            memorySidecarSaleRefused = true;
-            when memorySidecarSaleCommitted { memorySidecarSaleOrderOk = true; };
-        };
-    };
+txn memory_sidecar_action(actionKind: String, amount: Int) [true][memorySidecar.visible] {
+    memorySidecar = memorySidecarActionState(memorySidecar, actionKind, amount);
     memory_sidecar_refresh_result();
     checkOutcome = match academyCurrentStars { 0 => 1, _ => 2 };
     runSummary = match checkOutcome {
-        2 => "Sidecar result applied. " + outcome.message,
-        _ => outcome.message,
+        2 => "Sidecar result applied. " + memorySidecar.notice,
+        _ => memorySidecar.notice,
     };
     refresh_tutorial_guide();
     term;
 };
 
-txn memory_sidecar_load [true][memorySidecarVisible] {
+txn memory_sidecar_load [true][memorySidecar.visible] {
     memory_sidecar_action("load", 0);
     term;
 };
 
-txn memory_sidecar_store [true][memorySidecarVisible] {
+txn memory_sidecar_store [true][memorySidecar.visible] {
     memory_sidecar_action("store", 0);
     term;
 };
 
-txn memory_sidecar_rmw [true][memorySidecarVisible] {
-    memory_sidecar_action("rmw", memorySidecarSession.r2);
+txn memory_sidecar_rmw [true][memorySidecar.visible] {
+    memory_sidecar_action("rmw", memorySidecar.session.r2);
     term;
 };
 
-txn memory_sidecar_sell [true][memorySidecarVisible] {
+txn memory_sidecar_sell [true][memorySidecar.visible] {
+    let current: AcademyAssignment = assignmentAt(academyIndex);
     let request: Int = parseInspectOffset(memorySidecarRequest);
     when request <= 0 || request > 255 {
-        memorySidecarFault = true;
-        memorySidecarEvent = emptyInspectEvent();
-        memorySidecarDeltaText = "No write · invalid request";
-        memorySidecarNotice = "Enter a whole request from 1 to 255. Nothing was written.";
+        memorySidecar = memorySidecarSellState(memorySidecar, current.id, request);
         memory_sidecar_refresh_result();
         checkOutcome = 1;
-        runSummary = memorySidecarNotice;
+        runSummary = memorySidecar.notice;
         refresh_tutorial_guide();
     };
     when request > 0 && request <= 255 {
@@ -5002,17 +4858,10 @@ txn memory_sidecar_sell [true][memorySidecarVisible] {
     term;
 };
 
-txn memory_sidecar_reset [true][memorySidecarVisible] {
+txn memory_sidecar_reset [true][memorySidecar.visible] {
     let current: AcademyAssignment = assignmentAt(academyIndex);
-    memorySidecarSession = memorySidecarInitial(current.id);
-    memorySidecarSaleCommitted = false;
-    memorySidecarSaleRefused = false;
-    memorySidecarSaleOrderOk = false;
+    memorySidecar = memorySidecarResetState(memorySidecar, current.id);
     memory_sidecar_set_request("2");
-    memorySidecarEvent = emptyInspectEvent();
-    memorySidecarDeltaText = "No memory change yet.";
-    memorySidecarFault = false;
-    memorySidecarNotice = "Sidecar reset. The selected cell stayed at " + to_string(memorySidecarSelected) + ".";
     memory_sidecar_refresh_result();
     checkOutcome = 0;
     runSummary = "";
@@ -5020,18 +4869,18 @@ txn memory_sidecar_reset [true][memorySidecarVisible] {
     term;
 };
 
-txn memory_sidecar_check_attempt [true][memorySidecarVisible] {
+txn memory_sidecar_check_attempt [true][memorySidecar.visible] {
     let current: AcademyAssignment = assignmentAt(academyIndex);
     let result: AcademyResult = memorySidecarGrade(
         current.id,
-        memorySidecarSession,
-        memorySidecarSelected,
-        memorySidecarSaleCommitted,
-        memorySidecarSaleRefused,
-        memorySidecarSaleOrderOk
+        memorySidecar.session,
+        memorySidecar.selected,
+        memorySidecar.sale_committed,
+        memorySidecar.sale_refused,
+        memorySidecar.sale_order_ok
     );
     when result.stars > 0 {
-        let proof: String = to_string(result.stars) + ":" + to_string(memorySidecarSelected);
+        let proof: String = to_string(result.stars) + ":" + to_string(memorySidecar.selected);
         let version: Int = current.version;
         let existing: Int = savedAttemptSlot(current.id, version, proof);
         let target: Int = existing;
@@ -5045,7 +4894,7 @@ txn memory_sidecar_check_attempt [true][memorySidecarVisible] {
         when saved > 0 {
             academyNotice = "Saved attempt #" + to_string(saved) + " · "
                 + starText(result.stars) + " · selection cell "
-                + to_string(memorySidecarSelected) + ".";
+                + to_string(memorySidecar.selected) + ".";
         };
         when saved == 0 {
             academyNotice = "Check passed, but attempt history is full ("
@@ -5074,75 +4923,17 @@ txn memory_sidecar_reopen(seat: Int) [true][count >= 0] {
         academyNotice = "That saved attempt is no longer available.";
     };
     when score > 0 {
-        memorySidecarVisible = true;
-        memorySidecarSession = memorySidecarInitial(current.id);
-        memorySidecarSelected = memorySidecarSavedSelection(saved);
-        memorySidecarSaleCommitted = false;
-        memorySidecarSaleRefused = false;
-        memorySidecarSaleOrderOk = false;
+        let savedCell: Int = memorySidecarSavedSelection(saved);
+        memorySidecar = memorySidecarReopenState(
+            memorySidecar, current.id, savedCell, score, seat
+        );
         memory_sidecar_set_request("2");
-        memorySidecarEvent = emptyInspectEvent();
-        memorySidecarDeltaText = "Reopened saved sidecar state.";
-        memorySidecarFault = false;
-        let target: Int = memorySidecarTarget(current.id);
-        when score >= 1 && current.id != "memory.sale" {
-            let kind: String = match current.id {
-                "memory.load" => "load",
-                "memory.store" => "store",
-                _ => "rmw",
-            };
-            let amount: Int = match current.id {
-                "memory.rmw" => 5,
-                _ => 0,
-            };
-            let action: MemoryAction = MemoryAction {
-                kind: kind,
-                address: memorySidecarCellAddress(target),
-                amount: amount,
-            };
-            let outcome: MemorySidecarOutcome = applyMemoryAction(
-                memorySidecarSession, action
-            );
-            memorySidecarSession = outcome.session;
-        };
-        when current.id == "memory.sale" {
-            when score >= 1 {
-                let first: MemoryAction = MemoryAction {
-                    kind: "sale",
-                    address: memorySidecarCellAddress(target),
-                    amount: 2,
-                };
-                let firstOutcome: MemorySidecarOutcome = applyMemoryAction(
-                    memorySidecarSession, first
-                );
-                when firstOutcome.status == "committed" {
-                    memorySidecarSession = firstOutcome.session;
-                    memorySidecarSaleCommitted = true;
-                };
-            };
-            when score >= 2 {
-                let second: MemoryAction = MemoryAction {
-                    kind: "sale",
-                    address: memorySidecarCellAddress(target),
-                    amount: 5,
-                };
-                let secondOutcome: MemorySidecarOutcome = applyMemoryAction(
-                    memorySidecarSession, second
-                );
-                when secondOutcome.status == "refused" {
-                    memorySidecarSaleRefused = true;
-                    memorySidecarSaleOrderOk = memorySidecarSaleCommitted;
-                };
-            };
-        };
-        memorySidecarNotice = "Reopened attempt #" + to_string(seat) + " · "
-            + starText(score) + " · selection cell " + to_string(memorySidecarSelected) + ".";
         memory_sidecar_refresh_result();
         checkOutcome = match score { 0 => 0, _ => 2 };
         runSummary = "Reopened saved sidecar attempt.";
         refresh_tutorial_guide();
         sync_attempt_view();
-        academyNotice = memorySidecarNotice;
+        academyNotice = memorySidecar.notice;
     };
     term;
 };
@@ -6527,10 +6318,9 @@ txn sync_academy_stage [true][count >= 0] {
         memory_sidecar_init_job();
     };
     when !academyMemorySidecarJob(current.id) {
-        memorySidecarVisible = false;
+        memorySidecar = memorySidecarHideState(memorySidecar);
+        memorySidecarView = emptyMemorySidecarView();
         memory_sidecar_cells = [];
-        memorySidecarCellHint = 0 - 1;
-        memorySidecarActionHint = 0 - 1;
     };
     sync_attempt_view();
     refresh_academy_result();
