@@ -1718,3 +1718,20 @@ Scope — migrate the 16 `UnprovenIntegerDivision` obligations reported by compi
 Behavior — explicit nonzero guards/contracts/postconditions and clamp helper (`positiveRowHeight`) added across encoding, framebuffer blending, input normalization, audio mixing, fixed rounding, memory alignment/pages, crowd/routes, editor row height, layout alignment, pixel channels and ABI stack planning. Existing validation error codes and runtime semantics preserved.
 Checks — Candidate `brievc` from compiler main `a5feaf765`: `brievc check index.rbv` changed from 16 errors to `OK`; all 52 Briev test files passed including `tests/academy-store.bv` 5/5, `tests/inspect.bv` 17/17, `tests/framebuffer.bv` 3/3, `tests/layout/structure-layout.bv` 8/8, `tests/library.bv` 17/17, `tests/abi.bv` 13/13 and `tests/boot/board.bv` 5/5; build, full Chromium smoke including QEMU/portrait, `make format-check`, and `git diff --check` passed.
 Next — rerun `scripts/verify_compiler_upgrade.py` against migrated commit `2c4c7506` and pin the new baseline if all stages pass.
+
+
+## R4 first slice · done · 2026-12-24T18:30:00+01:00 · codex
+
+Baseline and plan — `388d4dd` after R3; plan [index-rbv-modularization](../plans/2026-12-24-124137-index-rbv-modularization.md).
+Scope — extract pure state machines and view projections for the memory sidecar and target comparison while leaving persistence, storage keys, timers and transaction dispatch in thin root adapters.
+Behavior — added `src/controllers/memory_sidecar.bv` and `src/controllers/target_compare.bv`; root bindings publish flat display projections where RBV cannot bind nested struct fields, while grouped controller state remains authoritative. Existing selection/proof persistence, sale behavior and DOM IDs/classes are unchanged.
+Checks — controller tests 8/8; memory-sidecar 7/7; compare 3/3; Academy 34/34; execution 16/16; inspect 17/17; view/lab rows 3/3; `make format-check` (160 files); `git diff --check`; `brievc check index.rbv` OK; `make build`; full Chromium smoke including portrait, target comparison, memory sidecar, Academy and QEMU passed.
+Next — extract the remaining compact lab/editor controllers and complete R5 composition-root/documentation cleanup.
+
+
+## Compiler promotion gate · passed · 2026-12-24T18:30:00+01:00 · codex
+
+Candidate — compiler `5716a55a1`; release `brievc` SHA-256 `35132d6e11fcb9c39715e777df9616bf42a246d433d370fd4740bfe2e2b65b28`.
+Baseline — migrated AssemBLOCK `2c4c7506cf56ab99f8e277ca423117a07e832aec`.
+Result — upgrade gate passed at `smoke`: `check index.rbv` 134.1 s, browser bundle build 625.8 s, full Chromium `smoke.cjs` 442.9 s. Evidence: `/home/randozart/briev-evidence/promotion2-20261224-gate2/logs/`.
+Next — merge compiler maintenance branches once the active PE working tree settles, then promote the compiler pin.
