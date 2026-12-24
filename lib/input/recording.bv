@@ -63,6 +63,8 @@ defn normalizeInput(raw: RawInput, view: InputViewport, stamp: InputStamp) -> Re
     };
     when raw.source != "keyboard" {
         when !viewportValid(view) { term Err("invalid-viewport"); };
+        when view.width < 1 { term Err("invalid-viewport"); };
+        when view.height < 1 { term Err("invalid-viewport"); };
         when raw.x < view.left || raw.y < view.top
             || raw.x >= view.left + view.width || raw.y >= view.top + view.height {
             term Err("outside-viewport");

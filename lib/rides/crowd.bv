@@ -83,6 +83,7 @@ defn advanceCrowd(world: CrowdWorld, tick: Int, budget: Int) -> CrowdDelta {
     let work: Int = budget;
     when work > guests::Length { work = guests::Length; };
     foreach i in 0..work {
+        when guests::Length == 0 { trap; };
         let slot: Int = (world.cursor + i) % guests::Length;
         let guest: CrowdGuest = guests[slot];
         let movement: GuestMove = moveCrowdGuest(guest, world.map, world.goal);
@@ -129,6 +130,7 @@ defn advanceCrowd(world: CrowdWorld, tick: Int, budget: Int) -> CrowdDelta {
             boarded += 1;
         };
     };
+    when guests::Length == 0 { trap; };
     let next: CrowdWorld = CrowdWorld {
         map: world.map, guests: guests, queue: queue, arrivals: arrivals, goal: world.goal,
         rideCapacity: world.rideCapacity, cursor: (world.cursor + work) % guests::Length, tick: tick + 1,

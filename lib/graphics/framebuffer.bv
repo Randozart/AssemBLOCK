@@ -159,6 +159,7 @@ defn pixelOver(src: PixelColor, dst: PixelColor) -> PixelColor {
     let front: Int = src.alpha * 255;
     let back: Int = dst.alpha * (255 - src.alpha);
     let weight: Int = front + back;
+    when weight == 0 { trap; };
     let half: Int = weight / 2;
     term pixelColor(
         (src.red * front + dst.red * back + half) / weight,

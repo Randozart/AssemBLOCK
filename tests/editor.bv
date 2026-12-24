@@ -34,6 +34,7 @@ import {
     maxInstructions,
     orderIds,
     overscanRows,
+    positiveRowHeight,
     rowHeight,
     window,
     withinInstructionLimit
@@ -87,6 +88,13 @@ defn applied(result: Result<EditResult, List<Diagnostic>>) -> EditResult {
 
 defn viewport(scrollTop: Int, height: Int, row: Int, margin: Int) -> WindowViewport {
     term WindowViewport { scrollTop: scrollTop, height: height, rowHeight: row, overscan: margin };
+};
+
+test positive_row_height_clamps_zero_and_negative_to_one {
+    expect positiveRowHeight(0) == 1;
+    expect positiveRowHeight(-8) == 1;
+    expect positiveRowHeight(1) == 1;
+    expect positiveRowHeight(72) == 72;
 };
 
 test window_is_bounded_and_clamps_to_program {

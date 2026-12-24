@@ -60,6 +60,7 @@ defn pixValidPixel(value: Int) -> Bool {
 };
 
 defn pixChannel(pixel: Int, shift: Int) -> Int {
+    when shift == 0 { trap; };
     term (pixel / shift) % 256;
 };
 

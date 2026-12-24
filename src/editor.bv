@@ -117,9 +117,13 @@ defn orderIds(document: Document) -> List<String> {
 // Return a bounded set of stable IDs plus the offsets needed by a virtual
 // scroller. When anchorId is supplied and outside the current viewport, the
 // returned scrollTop reveals it; otherwise scrollTop is clamped unchanged.
+defn positiveRowHeight(value: Int) [true][term >= 1] -> Int {
+    when value < 1 { term 1; };
+    term value;
+};
+
 defn window(order: List<String>, anchorId: String, viewport: WindowViewport) -> EditorWindow {
-    let rowH: Int = viewport.rowHeight;
-    when rowH < 1 { rowH = 1; };
+    let rowH: Int = positiveRowHeight(viewport.rowHeight);
     let height: Int = viewport.height;
     when height < rowH { height = rowH; };
     let overscan: Int = viewport.overscan;

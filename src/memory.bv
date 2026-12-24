@@ -284,6 +284,13 @@ defn map(space: AddressSpace, region: Region) -> Result<AddressSpace, List<Diagn
             region.id
         ));
     };
+    when region.alignment == 0 {
+        term Err(oneFault(
+            "invalid-alignment",
+            "Region alignment must be a positive power of two.",
+            region.id
+        ));
+    };
     when !addressFitsWidth(space.addressWidth, region.start) {
         term Err(oneFault(
             "address-out-of-range",
@@ -494,7 +501,7 @@ defn validSignedness(signedness: Int) -> Bool {
     term signedness == 0 || signedness == 1;
 };
 
-defn pageSize() -> Int {
+defn pageSize() [true][term > 0] -> Int {
     term 32;
 };
 

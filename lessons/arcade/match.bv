@@ -68,6 +68,9 @@ defn arcadeStep(state: ArcadeState, move: Int) -> ArcadeState {
 defn playMatch(seed: Int, recording: List<Int>, presentationRate: Int) -> MatchReplay {
     let state: ArcadeState = arcadeStart(seed);
     let checkpoints: List<Int> = [];
+    when presentationRate < 1 {
+        term MatchReplay { ok: false, state: state, checkpoints: checkpoints };
+    };
     when seed < 0 || seed > 65535 || recording::Length > 24
         || (presentationRate != 30 && presentationRate != 60) {
         term MatchReplay { ok: false, state: state, checkpoints: checkpoints };
