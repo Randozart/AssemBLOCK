@@ -287,6 +287,7 @@ defn abiPreservedLive(site: AbiCallSite) -> List<String> {
 defn planCall(signature: AbiSignature, site: AbiCallSite) -> Result<AbiCallPlan, AbiFault> {
     let stack: StackProfile = stackProfile(site.profile);
     when !stack.known { term Err(AbiFault { code: "unknown-profile", register: "" }); };
+    when stack.alignment == 0 { trap; };
     when signature.argumentCount < 0 || signature.argumentCount > 2 {
         term Err(AbiFault { code: "unsupported-arity", register: "" });
     };

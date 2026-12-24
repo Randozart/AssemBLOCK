@@ -8240,8 +8240,11 @@ txn toggle_workspace_panel(panel: Int) [panel >= 0 && panel <= 3]
     term;
 };
 
-defn canvasZoom() -> Int {
-    when mode == 1 && workbenchTheme == 1 { term blueprintZoom; };
+defn canvasZoom() [true][term > 0] -> Int {
+    when mode == 1 && workbenchTheme == 1 {
+        when blueprintZoom <= 0 { trap; };
+        term blueprintZoom;
+    };
     term 100;
 };
 

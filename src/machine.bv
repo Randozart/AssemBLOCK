@@ -113,6 +113,7 @@ defn machineFrameSize(layout: FramebufferLayout, limit: Int) -> Result<Int, Stri
     when layout.stride < layout.width * 4 || layout.stride > 4096 || layout.stride % 4 != 0 {
         term Err("invalid-framebuffer-stride");
     };
+    when layout.stride == 0 { term Err("invalid-framebuffer-stride"); };
     when layout.height > limit / layout.stride { term Err("framebuffer-limit"); };
     term Ok(layout.stride * layout.height);
 };

@@ -79,7 +79,9 @@ defn encodingBitAt(bytes: List<Int>, index: Int) -> Int {
     let byteIndex: Int = index / 8;
     when byteIndex < 0 || byteIndex >= bytes::Length { term 0; };
     let bit: Int = index % 8;
-    term (bytes[byteIndex] / encodingPow2(bit)) % 2;
+    let power: Int = encodingPow2(bit);
+    when power == 0 { trap; };
+    term (bytes[byteIndex] / power) % 2;
 };
 
 defn encodingFieldBits(bytes: List<Int>, lo: Int, hi: Int) -> Int {

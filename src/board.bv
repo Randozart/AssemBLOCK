@@ -105,6 +105,7 @@ defn layoutImage(boardId: String, sections: List<BootSection>, entry: Int) -> Re
     when boardId != board.id {
         term Err(bootFault("unsupported-board", "Only the documented QEMU RV64 virt profile is supported.", boardId));
     };
+    when board.entryAlignment == 0 { trap; };
     when entry % board.entryAlignment != 0 {
         term Err(bootFault("entry-alignment", "The RV64I firmware entry needs four-byte alignment.", boardId));
     };

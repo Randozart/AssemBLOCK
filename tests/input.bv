@@ -71,3 +71,11 @@ test out_of_bounds_selection_changes_no_frame_and_pointer_can_release_outside {
     expect released.events[0].kind == "pointer-up" && released.events[0].x == 0;
     expect unwrap_err(applyInput(released.focus, keyboard(1, "down", 1), view, 0)) == "input-order";
 };
+
+test zero_sized_viewport_is_rejected_before_pointer_division {
+    let stamp: InputStamp = InputStamp { tick: 0, sequence: 0 };
+    expect unwrap_err(normalizeInput(pointer("pointer", "down", 61, 8), viewport(0, 100), stamp))
+        == "invalid-viewport";
+    expect unwrap_err(normalizeInput(pointer("pointer", "down", 61, 8), viewport(100, 0), stamp))
+        == "invalid-viewport";
+};

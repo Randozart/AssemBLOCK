@@ -28,6 +28,7 @@ defn fixedRoundingValid(rounding: String) -> Bool {
 };
 
 defn fixedRound(raw: Int, divisor: Int, rounding: String) -> Int {
+    when divisor == 0 { trap; };
     let magnitude: Int = raw;
     when raw < 0 { magnitude = 0 - raw; };
     let quotient: Int = magnitude / divisor;

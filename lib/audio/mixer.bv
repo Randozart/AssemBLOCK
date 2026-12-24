@@ -33,6 +33,7 @@ struct AudioOutput {
 };
 
 defn sampleAtTick(tick: Int, hz: Int, rate: Int) -> Int {
+    when hz == 0 { trap; };
     term (tick / hz) * rate + (tick % hz) * rate / hz;
 };
 
@@ -42,6 +43,7 @@ defn voiceValid(voice: AudioVoice) -> Bool {
 };
 
 defn voiceSample(voice: AudioVoice, sample: Int, hz: Int, rate: Int) -> Int {
+    when voice.period == 0 { trap; };
     let from: Int = sampleAtTick(voice.tick, hz, rate);
     let to: Int = sampleAtTick(voice.tick + voice.length, hz, rate);
     when sample < from || sample >= to { term 0; };

@@ -101,6 +101,7 @@ defn alignUp(
     alignment: Int,
     subject: String
 ) -> Result<Int, List<Diagnostic>> {
+    when alignment == 0 { trap; };
     when value < 0 {
         term Err(oneFault(
             "layout-overflow",

@@ -30,6 +30,7 @@ defn routeContains(nodes: List<SearchNode>, index: Int) -> Bool {
 
 defn routeNeighbors(index: Int, world: CrowdMap) -> List<Int> {
     let next: List<Int> = [];
+    when world.width == 0 { trap; };
     let x: Int = index % world.width;
     let y: Int = index / world.width;
     // The ordering is stable under equal-length route alternatives.
