@@ -1,4 +1,4 @@
-BRIEV_ROOT ?= ../briev-lang
+BRIEV_ROOT ?= ../briev-lang-final-gate
 BRIEVC = $(abspath $(BRIEV_ROOT))/target/release/brievc
 
 .PHONY: build test format-check
@@ -81,4 +81,4 @@ test: build format-check
 	$(BRIEVC) test $(CURDIR)/tests/library.bv
 	$(BRIEVC) test $(CURDIR)/tests/isolation/runner.bv
 	BRIEVC=$(BRIEVC) node --test $(CURDIR)/tests/isolation/host.test.cjs $(CURDIR)/tests/isolation/native.test.cjs
-	NODE_PATH=$(abspath $(BRIEV_ROOT))/node_modules BRIEVC=$(BRIEVC) node smoke.cjs
+	NODE_PATH=$(abspath ../briev-lang)/node_modules BRIEVC=$(BRIEVC) node smoke.cjs
