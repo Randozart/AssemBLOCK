@@ -1744,3 +1744,12 @@ Scope — group encoding-lab state (`profile`, `lab_open`, `field_id`) into `src
 Behavior — encoding visibility, AArch64/RV64 selection, selected-field decode, piece/field rows and register notes are unchanged; stale profile/field inputs normalize to valid fixture values. No persistence keys or DOM IDs changed; no second writer was introduced.
 Checks — `tests/controllers/encoding_lab.bv` 2/2; `tests/encoding.bv` 2/2; target-comparison controller 3/3; memory-sidecar controller 5/5; `brievc check index.rbv` OK; `make build` wrote `build/index.ll`, `index.wasm`, `index.html`; `make format-check` passed (162 files); `git diff --check`; full Chromium `smoke.cjs` passed including encoding-lab trust/decode checks, portrait, Academy, memory sidecar and QEMU target runs.
 Next — extract remaining compact-lab/editor controllers and finish R5 composition-root/documentation cleanup.
+
+
+## R4 third slice · machine adder and ripple controllers · done · 2026-12-24T19:45:00+01:00 · codex
+
+Baseline and plan — `2837eb8` after encoding-lab controller; plan [index-rbv-modularization](../plans/2026-12-24-124137-index-rbv-modularization.md).
+Scope — move machine-lens full-adder and four-bit ripple-carry lab state and transitions into `src/controllers/machine_adder.bv` and `src/controllers/machine_ripple.bv`, keeping only thin adapters and existing flat display projections in `index.rbv`.
+Behavior — adder input bits, eight-row table, sum/carry text; ripple operands, bit toggles, carry toggle, three presets, result columns and A/B bit rows are pure state/projections. Defaults, invalid-control behavior, summaries, DOM IDs and transaction entrypoints are preserved; no persistence or single-writer rules changed.
+Checks — `tests/controllers/machine_adder.bv` 2/2; `tests/controllers/machine_ripple.bv` 2/2; all controller tests 14/14; `brievc check index.rbv` OK; `make build` wrote `build/index.ll`, `index.wasm` and `index.html`; `make format-check` passed (166 files); `git diff --check`; full Chromium `smoke.cjs` passed including machine lens full-adder/ripple checks, portrait, Academy, memory sidecar and QEMU target runs.
+Next — remaining compact-lab/editor controllers and R5 composition-root/documentation cleanup.

@@ -1,0 +1,135 @@
+// R4: pure controller and projection for the four-bit ripple-carry lab.
+// Operands, carry-in, preset, and bit toggles are explicit state; every row,
+// bit button, summary, and result is a pure projection.
+import { to_string } from "std/string";
+import { Ripple4Result, rippleAdd4 } from "../trace.bv";
+import {
+    MachineRippleBitRow,
+    MachineRippleRow,
+    buildMachineRippleBitRows,
+    buildMachineRippleRows,
+    rippleBitMask
+} from "../view/machine_rows.bv";
+
+struct MachineRippleState {
+    a: Int;
+    b: Int;
+    carry_in: Int;
+};
+
+struct MachineRippleView {
+    a: Int;
+    b: Int;
+    carry_in: Int;
+    sum: Int;
+    carry_out: Int;
+    summary: String;
+    rows: List<MachineRippleRow>;
+    bits_a: List<MachineRippleBitRow>;
+    bits_b: List<MachineRippleBitRow>;
+};
+
+defn emptyMachineRippleState() -> MachineRippleState {
+    term MachineRippleState { a: 6, b: 7, carry_in: 0 };
+};
+
+defn emptyMachineRippleView() -> MachineRippleView {
+    let rows: List<MachineRippleRow> = [];
+    let bits_a: List<MachineRippleBitRow> = [];
+    let bits_b: List<MachineRippleBitRow> = [];
+    term MachineRippleView {
+        a: 6,
+        b: 7,
+        carry_in: 0,
+        sum: 13,
+        carry_out: 0,
+        summary: "6 + 7 + carry 0 = 13 · carry-out 0",
+        rows: rows,
+        bits_a: bits_a,
+        bits_b: bits_b,
+    };
+};
+
+defn machineRippleNibble(value: Int) -> Int {
+    when value < 0 || value > 15 { term 0; };
+    term value;
+};
+
+defn machineRippleCarryBit(value: Int) -> Int {
+    when value == 1 { term 1; };
+    term 0;
+};
+
+defn machineRippleNormalizeState(
+    state: MachineRippleState
+) -> MachineRippleState {
+    term MachineRippleState {
+        a: machineRippleNibble(state.a),
+        b: machineRippleNibble(state.b),
+        carry_in: machineRippleCarryBit(state.carry_in),
+    };
+};
+
+defn machineRippleToggleBitState(
+    state: MachineRippleState,
+    which: Int,
+    bit: Int
+) -> MachineRippleState {
+    let normalized: MachineRippleState = machineRippleNormalizeState(state);
+    let a: Int = normalized.a;
+    let b: Int = normalized.b;
+    when bit >= 0 && bit <= 3 {
+        when which == 0 { a = a ^ rippleBitMask(bit); };
+        when which == 1 { b = b ^ rippleBitMask(bit); };
+    };
+    term MachineRippleState {
+        a: a,
+        b: b,
+        carry_in: normalized.carry_in,
+    };
+};
+
+defn machineRippleToggleCarryState(
+    state: MachineRippleState
+) -> MachineRippleState {
+    let normalized: MachineRippleState = machineRippleNormalizeState(state);
+    term MachineRippleState {
+        a: normalized.a,
+        b: normalized.b,
+        carry_in: 1 - normalized.carry_in,
+    };
+};
+
+defn machineRipplePresetState(
+    state: MachineRippleState,
+    kind: Int
+) -> MachineRippleState {
+    when kind == 0 { term MachineRippleState { a: 6, b: 7, carry_in: 0 }; };
+    when kind == 1 { term MachineRippleState { a: 15, b: 1, carry_in: 0 }; };
+    when kind == 2 { term MachineRippleState { a: 9, b: 3, carry_in: 1 }; };
+    term machineRippleNormalizeState(state);
+};
+
+defn machineRippleViewFor(state: MachineRippleState) -> MachineRippleView {
+    let normalized: MachineRippleState = machineRippleNormalizeState(state);
+    let result: Ripple4Result = rippleAdd4(
+        normalized.a, normalized.b, normalized.carry_in
+    );
+    let rows: List<MachineRippleRow> = buildMachineRippleRows(result);
+    let bits_a: List<MachineRippleBitRow> = buildMachineRippleBitRows(normalized.a, "A");
+    let bits_b: List<MachineRippleBitRow> = buildMachineRippleBitRows(normalized.b, "B");
+    let summary: String = to_string(normalized.a) + " + "
+        + to_string(normalized.b) + " + carry " + to_string(normalized.carry_in)
+        + " = " + to_string(result.sum) + " · carry-out " + to_string(result.carryOut);
+    term MachineRippleView {
+        a: normalized.a,
+        b: normalized.b,
+        carry_in: normalized.carry_in,
+        sum: result.sum,
+        carry_out: result.carryOut,
+        summary: summary,
+        rows: rows,
+        bits_a: bits_a,
+        bits_b: bits_b,
+    };
+};

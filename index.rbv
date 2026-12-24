@@ -73,6 +73,26 @@ import {
     encodingLabViewFor
 } from "./src/controllers/encoding_lab.bv";
 import {
+    MachineAdderState,
+    MachineAdderView,
+    emptyMachineAdderState,
+    emptyMachineAdderView,
+    machineAdderNormalizeState,
+    machineAdderToggleState,
+    machineAdderViewFor
+} from "./src/controllers/machine_adder.bv";
+import {
+    MachineRippleState,
+    MachineRippleView,
+    emptyMachineRippleState,
+    emptyMachineRippleView,
+    machineRippleNormalizeState,
+    machineRipplePresetState,
+    machineRippleToggleBitState,
+    machineRippleToggleCarryState,
+    machineRippleViewFor
+} from "./src/controllers/machine_ripple.bv";
+import {
     ExecState,
     Fixture,
     Session,
@@ -248,13 +268,9 @@ import {
     buildBitNibbleRows,
     buildEncodingFieldOptions,
     buildEncodingPieceRows,
-    buildMachineAdderRows,
     buildMachinePhaseRows,
     buildMachineReadRows,
-    buildMachineRippleBitRows,
-    buildMachineRippleRows,
-    machineValueText,
-    rippleBitMask
+    machineValueText
 } from "./src/view/machine_rows.bv";
 import {
     BlockChoice,
@@ -360,18 +376,14 @@ import {
 } from "./src/emit.bv";
 import {
     BranchTrace,
-    FullAdder,
     MachineLens,
     MachinePhase,
     MachineRead,
-    Ripple4Result,
-    fullAdder,
     branchTraceForEvent,
     branchTraceForInstruction,
     latestTraceEventIndex,
     machineLensForEvent,
-    machineLensForInstruction,
-    rippleAdd4
+    machineLensForInstruction
 } from "./src/trace.bv";
 import { nativeExport } from "./src/trace.bv";
 import { PixelColor } from "./lib/graphics/framebuffer.bv";
@@ -702,6 +714,10 @@ let targetCompareOverride: String = "";
 let target_compare_rows: List<TargetCompareRow> = [];
 let machine_lens_reads: List<MachineReadRow> = [];
 let machine_lens_phases: List<MachinePhaseRow> = [];
+let machineAdder: MachineAdderState = emptyMachineAdderState();
+let machineAdderView: MachineAdderView = emptyMachineAdderView();
+let machineRipple: MachineRippleState = emptyMachineRippleState();
+let machineRippleView: MachineRippleView = emptyMachineRippleView();
 let machineAdderA: Int = 1;
 let machineAdderB: Int = 1;
 let machineAdderCarry: Int = 0;
@@ -3178,29 +3194,32 @@ defn branchDetailText(trace: BranchTrace, width: Int, signedness: Int) -> String
 };
 
 txn refresh_machine_adder [true][machineAdderA >= 0 && machineAdderA <= 1] {
-    let result: FullAdder = fullAdder(machineAdderA, machineAdderB, machineAdderCarry);
-    machineAdderSum = result.sum;
-    machineAdderCarryOut = result.carryOut;
-    machineAdderText = to_string(machineAdderA) + " + " + to_string(machineAdderB)
-        + " + carry " + to_string(machineAdderCarry);
-    machine_adder_rows = buildMachineAdderRows(
-        machineAdderA, machineAdderB, machineAdderCarry
-    );
+    machineAdder = machineAdderNormalizeState(machineAdder);
+    let view: MachineAdderView = machineAdderViewFor(machineAdder);
+    machineAdderView = view;
+    machineAdderA = view.a;
+    machineAdderB = view.b;
+    machineAdderCarry = view.carry_in;
+    machineAdderSum = view.sum;
+    machineAdderCarryOut = view.carry_out;
+    machineAdderText = view.input_text;
+    machine_adder_rows = view.rows;
     term;
 };
 
 txn refresh_machine_ripple [true][machineRippleA >= 0 && machineRippleA <= 15] {
-    let result: Ripple4Result = rippleAdd4(machineRippleA, machineRippleB, machineRippleCarry);
-    when result.ok {
-        machineRippleSum = result.sum;
-        machineRippleCarryOut = result.carryOut;
-        machineRippleSummary = to_string(machineRippleA) + " + " + to_string(machineRippleB)
-            + " + carry " + to_string(machineRippleCarry) + " = "
-            + to_string(result.sum) + " · carry-out " + to_string(result.carryOut);
-        machine_ripple_rows = buildMachineRippleRows(result);
-        machine_ripple_a_bits = buildMachineRippleBitRows(machineRippleA, "A");
-        machine_ripple_b_bits = buildMachineRippleBitRows(machineRippleB, "B");
-    };
+    machineRipple = machineRippleNormalizeState(machineRipple);
+    let view: MachineRippleView = machineRippleViewFor(machineRipple);
+    machineRippleView = view;
+    machineRippleA = view.a;
+    machineRippleB = view.b;
+    machineRippleCarry = view.carry_in;
+    machineRippleSum = view.sum;
+    machineRippleCarryOut = view.carry_out;
+    machineRippleSummary = view.summary;
+    machine_ripple_rows = view.rows;
+    machine_ripple_a_bits = view.bits_a;
+    machine_ripple_b_bits = view.bits_b;
     term;
 };
 
@@ -3331,45 +3350,31 @@ txn machine_select_stage(stage: Int) [true][machineLensStage >= 0] {
 };
 
 txn machine_toggle_adder(which: Int) [true][machineAdderA >= 0 && machineAdderA <= 1] {
-    when which == 0 { machineAdderA = 1 - machineAdderA; };
-    when which == 1 { machineAdderB = 1 - machineAdderB; };
-    when which == 2 { machineAdderCarry = 1 - machineAdderCarry; };
+    machineAdder = machineAdderToggleState(machineAdder, which);
     refresh_machine_adder();
     term;
 };
 
 txn machine_ripple_toggle_a(bit: Int) [true][machineRippleA >= 0 && machineRippleA <= 15] {
-    when bit >= 0 && bit <= 3 {
-        machineRippleA = machineRippleA ^ rippleBitMask(bit);
-        refresh_machine_ripple();
-    };
+    machineRipple = machineRippleToggleBitState(machineRipple, 0, bit);
+    refresh_machine_ripple();
     term;
 };
 
 txn machine_ripple_toggle_b(bit: Int) [true][machineRippleB >= 0 && machineRippleB <= 15] {
-    when bit >= 0 && bit <= 3 {
-        machineRippleB = machineRippleB ^ rippleBitMask(bit);
-        refresh_machine_ripple();
-    };
+    machineRipple = machineRippleToggleBitState(machineRipple, 1, bit);
+    refresh_machine_ripple();
     term;
 };
 
 txn machine_ripple_carry_toggle [true][machineRippleCarry >= 0 && machineRippleCarry <= 1] {
-    machineRippleCarry = 1 - machineRippleCarry;
+    machineRipple = machineRippleToggleCarryState(machineRipple);
     refresh_machine_ripple();
     term;
 };
 
 txn machine_ripple_preset(kind: Int) [true][machineRippleA >= 0 && machineRippleA <= 15] {
-    when kind == 0 {
-        machineRippleA = 6; machineRippleB = 7; machineRippleCarry = 0;
-    };
-    when kind == 1 {
-        machineRippleA = 15; machineRippleB = 1; machineRippleCarry = 0;
-    };
-    when kind == 2 {
-        machineRippleA = 9; machineRippleB = 3; machineRippleCarry = 1;
-    };
+    machineRipple = machineRipplePresetState(machineRipple, kind);
     refresh_machine_ripple();
     term;
 };

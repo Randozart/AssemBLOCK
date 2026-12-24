@@ -1,0 +1,87 @@
+// R4: pure four-bit ripple-carry controller and projection regressions.
+import {
+    MachineRippleState,
+    MachineRippleView,
+    emptyMachineRippleState,
+    emptyMachineRippleView,
+    machineRippleNormalizeState,
+    machineRipplePresetState,
+    machineRippleToggleBitState,
+    machineRippleToggleCarryState,
+    machineRippleViewFor
+} from "../../src/controllers/machine_ripple.bv";
+
+test machine_ripple_projects_columns_and_bit_controls {
+    let state: MachineRippleState = emptyMachineRippleState();
+    let view: MachineRippleView = machineRippleViewFor(state);
+    expect view.a == 6;
+    expect view.b == 7;
+    expect view.carry_in == 0;
+    expect view.sum == 13;
+    expect view.carry_out == 0;
+    expect view.summary == "6 + 7 + carry 0 = 13 · carry-out 0";
+    expect view.rows::Length == 4;
+    expect view.bits_a::Length == 4;
+    expect view.bits_b::Length == 4;
+
+    let sawA1: Bool = false;
+    let sawA0: Bool = false;
+    foreach bit in view.bits_a {
+        when bit.bit == 1 && bit.on { sawA1 = true; };
+        when bit.bit == 0 && !bit.on { sawA0 = true; };
+    };
+    expect sawA1;
+    expect sawA0;
+
+    let empty: MachineRippleView = emptyMachineRippleView();
+    expect empty.rows::Length == 0;
+    expect empty.bits_a::Length == 0;
+    expect empty.summary == "6 + 7 + carry 0 = 13 · carry-out 0";
+};
+
+test machine_ripple_presets_toggles_and_normalizes_invalid_state {
+    let state: MachineRippleState = emptyMachineRippleState();
+    let carry: MachineRippleState = machineRippleToggleCarryState(state);
+    let carryView: MachineRippleView = machineRippleViewFor(carry);
+    expect carryView.summary == "6 + 7 + carry 1 = 14 · carry-out 0";
+
+    let toggledA: MachineRippleState = machineRippleToggleBitState(state, 0, 0);
+    expect toggledA.a == 7;
+    expect toggledA.b == 7;
+    expect machineRippleViewFor(toggledA).summary
+        == "7 + 7 + carry 0 = 14 · carry-out 0";
+
+    let toggledB: MachineRippleState = machineRippleToggleBitState(state, 1, 0);
+    expect toggledB.a == 6;
+    expect toggledB.b == 6;
+
+    let ignored: MachineRippleState = machineRippleToggleBitState(state, 0, 9);
+    expect ignored.a == 6;
+    expect ignored.b == 7;
+
+    let preset1: MachineRippleState = machineRipplePresetState(state, 1);
+    let preset1View: MachineRippleView = machineRippleViewFor(preset1);
+    expect preset1View.a == 15;
+    expect preset1View.b == 1;
+    expect preset1View.sum == 0;
+    expect preset1View.carry_out == 1;
+    expect preset1View.summary == "15 + 1 + carry 0 = 0 · carry-out 1";
+
+    let preset2: MachineRippleState = machineRipplePresetState(state, 2);
+    let preset2View: MachineRippleView = machineRippleViewFor(preset2);
+    expect preset2View.a == 9;
+    expect preset2View.b == 3;
+    expect preset2View.carry_in == 1;
+    expect preset2View.sum == 13;
+
+    let unknownPreset: MachineRippleState = machineRipplePresetState(carry, 7);
+    expect unknownPreset.a == 6;
+    expect unknownPreset.b == 7;
+    expect unknownPreset.carry_in == 1;
+
+    let invalid: MachineRippleState = MachineRippleState { a: 16, b: 0 - 1, carry_in: 2 };
+    let normalized: MachineRippleState = machineRippleNormalizeState(invalid);
+    expect normalized.a == 0;
+    expect normalized.b == 0;
+    expect normalized.carry_in == 0;
+};

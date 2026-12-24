@@ -1,0 +1,71 @@
+// R4: pure full-adder controller and projection regressions.
+import {
+    MachineAdderState,
+    MachineAdderView,
+    emptyMachineAdderState,
+    emptyMachineAdderView,
+    machineAdderNormalizeState,
+    machineAdderToggleState,
+    machineAdderViewFor
+} from "../../src/controllers/machine_adder.bv";
+
+test machine_adder_projects_all_eight_rows_and_current_input {
+    let state: MachineAdderState = emptyMachineAdderState();
+    let view: MachineAdderView = machineAdderViewFor(state);
+    expect view.a == 1;
+    expect view.b == 1;
+    expect view.carry_in == 0;
+    expect view.sum == 0;
+    expect view.carry_out == 1;
+    expect view.input_text == "1 + 1 + carry 0";
+    expect view.rows::Length == 8;
+    let current: Int = 0;
+    let sawCurrent: Bool = false;
+    foreach row in view.rows {
+        when row.current {
+            current += 1;
+            when row.id == "110" && row.sum == "0" && row.carryOut == "1" {
+                sawCurrent = true;
+            };
+        };
+    };
+    expect current == 1;
+    expect sawCurrent;
+};
+
+test machine_adder_toggles_inputs_and_rejects_unknown_controls {
+    let state: MachineAdderState = emptyMachineAdderState();
+    let toggledA: MachineAdderState = machineAdderToggleState(state, 0);
+    expect toggledA.a == 0;
+    expect toggledA.b == 1;
+    expect toggledA.carry_in == 0;
+    let aView: MachineAdderView = machineAdderViewFor(toggledA);
+    expect aView.sum == 1;
+    expect aView.carry_out == 0;
+    expect aView.input_text == "0 + 1 + carry 0";
+
+    let toggledB: MachineAdderState = machineAdderToggleState(state, 1);
+    expect toggledB.a == 1;
+    expect toggledB.b == 0;
+    let toggledCarry: MachineAdderState = machineAdderToggleState(state, 2);
+    expect toggledCarry.carry_in == 1;
+    expect machineAdderViewFor(toggledCarry).sum == 1;
+    expect machineAdderViewFor(toggledCarry).carry_out == 1;
+
+    let unchanged: MachineAdderState = machineAdderToggleState(state, 9);
+    expect unchanged.a == 1;
+    expect unchanged.b == 1;
+    expect unchanged.carry_in == 0;
+
+    let invalid: MachineAdderState = MachineAdderState { a: 9, b: 1, carry_in: 0 - 1 };
+    let normalized: MachineAdderState = machineAdderNormalizeState(invalid);
+    expect normalized.a == 0;
+    expect normalized.b == 1;
+    expect normalized.carry_in == 0;
+
+    let empty: MachineAdderView = emptyMachineAdderView();
+    expect empty.rows::Length == 0;
+    expect empty.sum == 0;
+    expect empty.carry_out == 0;
+    expect empty.input_text == "1 + 1 + carry 0";
+};
