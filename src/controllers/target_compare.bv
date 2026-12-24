@@ -1,0 +1,87 @@
+// R4: pure controller for the target-comparison lab. Variant and open state
+// stay event-driven; every displayed string and row is a pure projection.
+import { to_string } from "std/string";
+import {
+    TargetComparisonReport,
+    targetArmSource,
+    targetComparisonForVariant,
+    targetOverrideExercise
+} from "../compare.bv";
+import { TargetCompareRow, buildTargetCompareRows } from "../view/lab_rows.bv";
+
+struct TargetCompareState {
+    variant: Int;
+    open: Bool;
+};
+
+struct TargetCompareView {
+    visible: Bool;
+    status: String;
+    first: String;
+    note: String;
+    arm_a: String;
+    arm_b: String;
+    override_text: String;
+    normal: Bool;
+    changed: Bool;
+    unavailable: Bool;
+    rows: List<TargetCompareRow>;
+};
+
+defn emptyTargetCompareState() -> TargetCompareState {
+    term TargetCompareState { variant: 0, open: false };
+};
+
+defn emptyTargetCompareView() -> TargetCompareView {
+    let rows: List<TargetCompareRow> = [];
+    term TargetCompareView {
+        visible: false,
+        status: "",
+        first: "",
+        note: "",
+        arm_a: "",
+        arm_b: "",
+        override_text: "",
+        normal: true,
+        changed: false,
+        unavailable: false,
+        rows: rows,
+    };
+};
+
+defn targetCompareToggleState(state: TargetCompareState) -> TargetCompareState {
+    term TargetCompareState { variant: state.variant, open: !state.open };
+};
+
+defn targetCompareSelectState(
+    state: TargetCompareState,
+    variant: Int
+) -> TargetCompareState {
+    when variant < 0 || variant > 2 { term state; };
+    term TargetCompareState { variant: variant, open: state.open };
+};
+
+defn targetCompareViewFor(
+    state: TargetCompareState,
+    academyIndex: Int
+) -> TargetCompareView {
+    let report: TargetComparisonReport = targetComparisonForVariant(state.variant);
+    let rows: List<TargetCompareRow> = buildTargetCompareRows(report);
+    let status: String = match report.ok {
+        true => "match · " + to_string(report.compared) + " fixtures",
+        false => "divergence · " + report.firstDivergence,
+    };
+    term TargetCompareView {
+        visible: state.open || academyIndex >= 37,
+        status: status,
+        first: report.firstDivergence,
+        note: report.note,
+        arm_a: targetArmSource(1, state.variant),
+        arm_b: targetArmSource(2, state.variant),
+        override_text: targetOverrideExercise(),
+        normal: state.variant == 0,
+        changed: state.variant == 1,
+        unavailable: state.variant == 2,
+        rows: rows,
+    };
+};
