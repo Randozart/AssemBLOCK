@@ -1,0 +1,64 @@
+// ISAED-002: observational boundary comparison for the booth target arms.
+import { contains } from "std/string";
+import {
+    TargetComparisonReport,
+    TargetCaseRow,
+    boothTargetResult,
+    targetArmSource,
+    targetBoundaryCases,
+    targetComparisonForVariant,
+    targetOverrideExercise
+} from "../src/compare.bv";
+
+test booth_targets_match_on_normal_boundary_fixtures {
+    let report: TargetComparisonReport = targetComparisonForVariant(0);
+    expect report.ok;
+    expect report.compared == 8;
+    expect report.rows::Length == 8;
+    expect report.firstDivergence == "";
+    expect contains(report.note, "not a proof of equivalence");
+    expect targetBoundaryCases()::Length == 8;
+    let exactRow: TargetCaseRow = report.rows[0];
+    expect exactRow.name == "exact payment" && exactRow.matches;
+    expect exactRow.aarch64R0 == "0" && exactRow.riscv64R0 == "0";
+    let surplusRow: TargetCaseRow = report.rows[1];
+    expect surplusRow.aarch64R0 == "2" && surplusRow.riscv64R0 == "2";
+    let signedBelowRow: TargetCaseRow = report.rows[6];
+    expect signedBelowRow.aarch64R0 == "-1" && signedBelowRow.matches;
+    let signedAboveRow: TargetCaseRow = report.rows[7];
+    expect signedAboveRow.aarch64R0 == "101" && signedAboveRow.matches;
+
+    let normal: (Int, Int, Int) = boothTargetResult(9, 7, false);
+    expect normal.0 == 2 && normal.1 == 7 && normal.2 == 1;
+    let refused: (Int, Int, Int) = boothTargetResult(5, 7, false);
+    expect refused.0 == 5 && refused.1 == 7 && refused.2 == 0;
+};
+
+test changed_rv64_arm_locates_the_first_divergence {
+    let report: TargetComparisonReport = targetComparisonForVariant(1);
+    expect report.ok == false;
+    expect contains(report.firstDivergence, "surplus payment");
+    expect contains(report.firstDivergence, "r0");
+    expect contains(report.firstDivergence, "AArch64 2");
+    expect contains(report.firstDivergence, "RV64 9");
+    expect report.rows[0].matches;
+    expect report.rows[1].matches == false;
+    expect report.rows[1].status == "diverged";
+    expect contains(targetArmSource(1, 1), "b.lt");
+    expect contains(targetArmSource(2, 0), "blt");
+    expect contains(targetArmSource(2, 1), "bgt");
+    let override: String = targetOverrideExercise();
+    expect contains(override, "targ");
+    expect contains(override, "default");
+    expect contains(override, "aarch64");
+    expect contains(override, "riscv64");
+};
+
+test unavailable_arm_never_claims_equivalence {
+    let report: TargetComparisonReport = targetComparisonForVariant(2);
+    expect report.ok == false;
+    expect report.compared == 0;
+    expect contains(report.firstDivergence, "unavailable");
+    expect report.rows[0].status == "unavailable";
+    expect report.rows[0].matches == false;
+};

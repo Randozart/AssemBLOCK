@@ -613,3 +613,25 @@ register mapping from `src/profiles.bv`. RV64 `x0` resolves to `zero` with
 read-only access and `destinationAllowed=false`, while logical `r0` maps to
 `a0 (x10)`. The fixture is display-only: the browser never executes these
 native bytes.
+
+## Target comparison and overrides (ISAED-002, 2026-12-24)
+
+`src/compare.bv` compares eight trusted booth boundary fixtures in order:
+exact, surplus, short, free-ticket, empty-wallet, large-exact, signed-below
+and signed-above. Each row records the AArch64 and RV64 `r0`/`r1` outputs,
+whether they agree, and a divergence status. The report says explicitly that
+this is an observational comparison, not a proof of equivalence or speed.
+
+The Inspect panel exposes normal arms, a changed RV64 branch arm (`bgt`
+instead of `blt`), and an unavailable-arm state. Changing one arm locates the
+first divergence: the surplus-payment fixture reports AArch64 `r0=2` versus
+RV64 `r0=9`. An unavailable arm reports `unavailable` and makes no equivalence
+claim. The retained `targ` override is shown in full next to the target arms;
+unsupported features remain unavailable rather than being silently replaced
+by the portable fallback.
+
+Real QEMU smoke runs compile the trusted booth `.bad` source for both targets,
+check every boundary fixture's `r0` and preserved `r1` through a generated
+harness, and run a `targ` override exercise. The normal override targets agree
+(`lsl`/`slli` on input 3 -> 6); a changed RV64 arm (`addi a0, a0, 1`) yields 4
+on RV64 versus 6 on AArch64, proving the first divergence on a real target run.

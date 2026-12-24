@@ -1656,3 +1656,15 @@ Compiler-boundary note — Verification used the validated Dec 22 release binary
 Evidence — portable label `isaed-001-from-blocks-to-bytes`; private logs remain outside the checkout.
 Blockers — none.
 Next — ISAED-002: port the booth with `.bad`.
+
+
+## ISAED-002 · done · 2026-12-24T08:55:00+01:00 · codex
+
+Baseline and plan — `9f54309`; plan [isaed-002-port-the-booth-with-bad](../plans/2026-12-24-080231-isaed-002-port-the-booth-with-bad.md); ISAED-001 complete.
+Scope — Add an observational target comparison for the ticket booth over eight language/upper-bit/signedness boundary fixtures, compare AArch64 flag-based branches with RV64 register branches, expose normal, changed-RV64 and unavailable arms, retain the full `targ` override, and validate real QEMU boundary runs plus a `targ` override/portable fallback exercise.
+Behavior — `src/compare.bv` now reports per-case AArch64/RV64 `r0` and `r1` agreement and the first divergence. Normal arms match on all eight cases. A changed RV64 arm (`bgt`) first diverges at surplus payment (`AArch64 2`, `RV64 9`); the unavailable-arm variant reports unavailable and claims no equivalence. The *Port the booth* Inspect panel shows the explicit arms, retained `targ` override, first divergence and observational-only note. QEMU smoke compiles the booth `.bad` source for both targets and validates all eight cases' `r0` and preserved `r1`, then runs the `targ` override (normal `lsl`/`slli` agrees on 6; changed RV64 `addi +1` diverges 6 vs 4).
+Checks — `tests/compare.bv` 3/3, `tests/encoding.bv` 2/2; `brievc check index.rbv` printed `OK`; `make build` wrote `build/index.html`, `build/index.ll` and `build/index.wasm`; `make format-check` passed (136 files); `praetor validate --warn` passed; `node --check smoke.cjs`, queue check and `git diff --check` pass. Full Chromium `smoke.cjs` passed, including `Passed target comparison: boundary fixtures, changed arm, unavailable arm and targ override`, `Passed booth boundary target runs on AArch64 and RV64` and `Passed targ override, portable fallback and changed-arm divergence on AArch64/RV64`.
+Compiler-boundary note — Verification used the validated Dec 22 release binary `../briev-lang/target/release/deps/brievc-997cd94a0f8bef01` with `BRIEV_HOME=../briev-lang`; the current sibling release binary enforces the in-progress integer-division proof migration and rejects unchanged baseline AssemBLOCK. No compiler or baseline behavior was weakened.
+Evidence — portable label `isaed-002-port-the-booth-with-bad`; private logs remain outside the checkout.
+Blockers — none.
+Next — DATA-001: first memory sidecar.

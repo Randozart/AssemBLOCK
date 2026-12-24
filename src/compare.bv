@@ -1,3 +1,4 @@
+import { to_string } from "std/string";
 import {
     ProfileCapture, ProfileTiming, profileDigestValid, profileWorkloadsMatch, summarizeProfileTiming
 } from "./profiler.bv";
@@ -122,4 +123,125 @@ defn compare(baseline: ComparisonRun, variant: ComparisonRun, recording: Compari
     term Ok(Paired(ComparisonTimings {
         baseline: leftTiming, variant: rightTiming, checkpoints: ticks::Length, clock: original.identity.clock,
     }));
+};
+
+// ISAED-002: observational target comparison for the ticket-booth program.
+// These are boundary fixtures, not an equivalence proof. A changed target arm
+// is reported as the first fixture/field where the two qualified targets differ.
+struct TargetBoundaryCase {
+    name: String;
+    wallet: Int;
+    price: Int;
+}
+
+struct TargetCaseRow {
+    name: String;
+    wallet: String;
+    price: String;
+    aarch64R0: String;
+    aarch64R1: String;
+    riscv64R0: String;
+    riscv64R1: String;
+    matches: Bool;
+    status: String;
+}
+
+struct TargetComparisonReport {
+    ok: Bool;
+    compared: Int;
+    rows: List<TargetCaseRow>;
+    firstDivergence: String;
+    note: String;
+}
+
+defn targetBoundaryCases() -> List<TargetBoundaryCase> {
+    term [
+        TargetBoundaryCase { name: "exact payment", wallet: 7, price: 7 },
+        TargetBoundaryCase { name: "surplus payment", wallet: 9, price: 7 },
+        TargetBoundaryCase { name: "short payment", wallet: 5, price: 7 },
+        TargetBoundaryCase { name: "free ticket", wallet: 4, price: 0 },
+        TargetBoundaryCase { name: "empty wallet", wallet: 0, price: 5 },
+        TargetBoundaryCase { name: "large exact", wallet: 255, price: 255 },
+        TargetBoundaryCase { name: "signed below", wallet: 0 - 1, price: 1 },
+        TargetBoundaryCase { name: "signed above", wallet: 100, price: 0 - 1 }
+    ];
+};
+
+defn boothTargetResult(wallet: Int, price: Int, divergent: Bool) -> (Int, Int, Int) {
+    let refuse: Bool = wallet < price;
+    when divergent { refuse = wallet > price; };
+    when refuse { term (wallet, price, 0); };
+    term (wallet - price, price, 1);
+};
+
+defn targetCaseRow(
+    case: TargetBoundaryCase,
+    variant: Int,
+    available: Bool
+) -> TargetCaseRow {
+    when !available {
+        term TargetCaseRow {
+            name: case.name, wallet: to_string(case.wallet), price: to_string(case.price),
+            aarch64R0: "—", aarch64R1: "—", riscv64R0: "unavailable", riscv64R1: "unavailable",
+            matches: false, status: "unavailable",
+        };
+    };
+    let arm: (Int, Int, Int) = boothTargetResult(case.wallet, case.price, false);
+    let rv: (Int, Int, Int) = boothTargetResult(
+        case.wallet, case.price, variant == 1
+    );
+    let matches: Bool = arm.0 == rv.0 && arm.1 == rv.1;
+    term TargetCaseRow {
+        name: case.name,
+        wallet: to_string(case.wallet),
+        price: to_string(case.price),
+        aarch64R0: to_string(arm.0),
+        aarch64R1: to_string(arm.1),
+        riscv64R0: to_string(rv.0),
+        riscv64R1: to_string(rv.1),
+        matches: matches,
+        status: match matches { true => "match", false => "diverged" },
+    };
+};
+
+defn targetComparisonForVariant(variant: Int) -> TargetComparisonReport {
+    let cases: List<TargetBoundaryCase> = targetBoundaryCases();
+    let rows: List<TargetCaseRow> = [];
+    let first: String = "";
+    let compared: Int = 0;
+    let available: Bool = variant != 2;
+    foreach case in cases {
+        let row: TargetCaseRow = targetCaseRow(case, variant, available);
+        rows <- row;
+        when available { compared += 1; };
+        when !row.matches && first::Length == 0 && available {
+            first = row.name + " · r0 (AArch64 " + row.aarch64R0
+                + ", RV64 " + row.riscv64R0 + ")";
+        };
+        when !available && first::Length == 0 {
+            first = "RV64 arm unavailable · no equivalence claim";
+        };
+    };
+    let note: String = "Observational comparison on " + to_string(compared)
+        + " boundary fixtures. This is not a proof of equivalence or a speed claim.";
+    term TargetComparisonReport {
+        ok: first::Length == 0,
+        compared: compared,
+        rows: rows,
+        firstDivergence: first,
+        note: note,
+    };
+};
+
+defn targetArmSource(profile: Int, variant: Int) -> String {
+    when profile == 1 {
+        term "cmp x0, x1\n    b.lt refuse";
+    };
+    when variant == 1 { term "bgt a0, a1, refuse  ; changed target arm"; };
+    when variant == 2 { term "unavailable  ; no RV64 arm for this feature"; };
+    term "blt a0, a1, refuse";
+};
+
+defn targetOverrideExercise() -> String {
+    term "targ {\n    default => add r0, r0, r0\n    aarch64 => lsl x0, x0, #1\n    riscv64 => slli a0, a0, 1\n}";
 };

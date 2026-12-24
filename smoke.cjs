@@ -201,6 +201,125 @@ function verifyAbiTargets() {
 
 // SRC-001: the five-instruction golden program must match the real AArch64
 // and RV64 compiler outputs, not only the preview catalogue.
+const BOOTH_TARGET_SOURCE = `section .text
+global shipment
+shipment:
+    jlt r0, r1, refuse
+    sub r0, r0, r1
+    mov r2, 1
+    jmp done
+refuse:
+    mov r2, 0
+done:
+    ret`;
+
+function prepareTargetObject(source, arch, stem) {
+    const options = { cwd: 'build', stdio: 'pipe', timeout: 10000 };
+    writeFileSync('build/' + stem + '.bad', source + '\n');
+    execFileSync(process.env.BRIEVC, ['bad', stem + '.bad', '--target', arch], options);
+    return stem + '.o';
+}
+
+function boothTargetHarness(arch, wallet, price, expectedR0, expectedR1) {
+    if (arch === 'aarch64') {
+        return `ldr x0, =${wallet}
+ldr x1, =${price}
+bl shipment
+ldr x2, =${expectedR0}
+cmp x0, x2
+b.ne booth_fail
+ldr x2, =${expectedR1}
+cmp x1, x2
+b.ne booth_fail
+mov x0, #0
+mov x8, #93
+svc #0
+booth_fail:
+mov x0, #1
+mov x8, #93
+svc #0`;
+    }
+    return `li a0, ${wallet}
+li a1, ${price}
+call shipment
+li a2, ${expectedR0}
+bne a0, a2, booth_fail
+li a2, ${expectedR1}
+bne a1, a2, booth_fail
+li a0, 0
+li a7, 93
+ecall
+booth_fail:
+li a0, 1
+li a7, 93
+ecall`;
+}
+
+function runBoothTargetCase(arch, objectPath, wallet, price, expectedR0, expectedR1) {
+    const prefix = arch + '-linux-gnu-';
+    const options = { cwd: 'build', stdio: 'pipe', timeout: 10000 };
+    const entry = arch + '-booth-entry';
+    const test = arch + '-booth-test';
+    writeFileSync('build/' + entry + '.s', '.global _start\n_start:\n'
+        + boothTargetHarness(arch, wallet, price, expectedR0, expectedR1) + '\n');
+    const abi = arch === 'riscv64' ? ['-mabi=lp64'] : [];
+    execFileSync(prefix + 'as', [...abi, '-o', entry + '.o', entry + '.s'], options);
+    execFileSync(prefix + 'ld', [entry + '.o', objectPath, '-o', test], options);
+    const run = spawnSync('qemu-' + arch, ['./' + test], options);
+    assert.equal(run.status, 0, `${arch} booth case ${wallet}/${price}: ${String(run.error || run.stderr)}`);
+}
+
+function verifyBoothTargets() {
+    const cases = [
+        ['exact', 7, 7, 0, 7],
+        ['surplus', 9, 7, 2, 7],
+        ['short', 5, 7, 5, 7],
+        ['free ticket', 4, 0, 4, 0],
+        ['empty wallet', 0, 5, 0, 5],
+        ['large exact', 255, 255, 0, 255],
+        ['signed below', -1, 1, -1, 1],
+        ['signed above', 100, -1, 101, -1],
+    ];
+    for (const arch of ['aarch64', 'riscv64']) {
+        const objectPath = prepareTargetObject(BOOTH_TARGET_SOURCE, arch, 'booth-' + arch);
+        for (const [, wallet, price, expectedR0, expectedR1] of cases) {
+            runBoothTargetCase(arch, objectPath, wallet, price, expectedR0, expectedR1);
+        }
+    }
+    console.log('Passed booth boundary target runs on AArch64 and RV64');
+}
+
+function verifyTargetOverrideExercise() {
+    const normal = `section .text
+global shipment
+shipment:
+    mov r0, 3
+    targ {
+        default => add r0, r0, r0
+        aarch64 => lsl x0, x0, #1
+        riscv64 => slli a0, a0, 1
+    }
+    ret`;
+    checkTarget(normal, 'aarch64', 6);
+    checkTarget(normal, 'riscv64', 6);
+    assert.match(readFileSync('build/aarch64.s', 'utf8'), /lsl x0, x0, #1/);
+    assert.match(readFileSync('build/riscv64.s', 'utf8'), /slli a0, a0, 1/);
+
+    const changed = `section .text
+global shipment
+shipment:
+    mov r0, 3
+    targ {
+        default => add r0, r0, r0
+        aarch64 => lsl x0, x0, #1
+        riscv64 => addi a0, a0, 1
+    }
+    ret`;
+    checkTarget(changed, 'aarch64', 6);
+    checkTarget(changed, 'riscv64', 4);
+    console.log('Passed targ override, portable fallback and changed-arm divergence on AArch64/RV64');
+}
+
 function verifyControlFlowTargets() {
     const source = 'section .text\nglobal shipment\nshipment:\n    mov r0, 3\n    mov r1, 1\nloop:\n    sub r0, r0, r1\n    jge r0, r1, loop\n    ret';
     checkTarget(source, 'aarch64', 0);
@@ -686,6 +805,46 @@ async function encodingLab(page) {
     await page.setViewportSize({ width: 320, height: 780 });
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     console.log('Passed encoding lab: trusted booth bytes, expansions, field decode and RV64 x0');
+}
+
+async function targetComparison(page) {
+    const text = async sel => ((await page.textContent(sel)) || '').trim();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await freshPage(page);
+    await page.click('#dev');
+    await page.click('#openTargetCompare');
+    const details = page.locator('#targetCompareLab');
+    if (!(await details.evaluate(el => el.open))) await details.locator(':scope > summary').click();
+    assert.match(await text('#targetCompareStatus'), /match · 8 fixtures/);
+    assert.equal(await page.locator('#targetCompareLab .targetCompareRow:not(.targetCompareHead)').count(), 8);
+    assert.match(await text('#targetCompareNote'), /not a proof of equivalence/);
+    assert.match(await text('#targetCompareArmA'), /b\.lt/);
+    assert.match(await text('#targetCompareArmB'), /blt/);
+    const override = await text('#targetCompareOverride');
+    assert.match(override, /targ/);
+    assert.match(override, /default/);
+    assert.match(override, /aarch64/);
+    assert.match(override, /riscv64/);
+
+    await page.locator('#targetCompareChanged').click();
+    assert.match(await text('#targetCompareStatus'), /divergence/);
+    assert.match(await text('#targetCompareFirst'), /surplus payment/);
+    assert.match(await text('#targetCompareFirst'), /AArch64 2/);
+    assert.match(await text('#targetCompareFirst'), /RV64 9/);
+    assert.match(await text('#targetCompareArmB'), /bgt/);
+    assert.equal(await page.locator('#targetCompareLab .targetCompareRow.diverged').count(), 5);
+
+    await page.locator('#targetCompareUnavailable').click();
+    assert.match(await text('#targetCompareStatus'), /unavailable/);
+    assert.match(await text('#targetCompareFirst'), /no equivalence claim/);
+    assert.equal(await page.locator('#targetCompareLab .targetCompareRow').filter({ hasText: 'unavailable' }).count(), 8);
+
+    await page.locator('#targetCompareNormal').click();
+    assert.match(await text('#targetCompareStatus'), /match · 8 fixtures/);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.setViewportSize({ width: 320, height: 780 });
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    console.log('Passed target comparison: boundary fixtures, changed arm, unavailable arm and targ override');
 }
 
 async function definitionsLab(page) {
@@ -6299,6 +6458,7 @@ async function main() {
         await developer(page);
         await registerBanks(page);
         await encodingLab(page);
+        await targetComparison(page);
         await definitionsLab(page);
         await libraryLab(page);
         await abiLab(page);
@@ -6349,6 +6509,8 @@ async function main() {
         verifyArithmeticTargets();
         verifyShiftTargets();
         verifyControlFlowTargets();
+        verifyBoothTargets();
+        verifyTargetOverrideExercise();
         verifyAbiTargets();
         console.log('Passed portrait editor and shipment.bad on AArch64 and RV64');
     } finally {

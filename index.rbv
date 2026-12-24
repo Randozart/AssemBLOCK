@@ -61,6 +61,13 @@ import {
     widthSupportSummary
 } from "./src/instructions.bv";
 import {
+    TargetCaseRow,
+    TargetComparisonReport,
+    targetArmSource,
+    targetComparisonForVariant,
+    targetOverrideExercise
+} from "./src/compare.bv";
+import {
     EncodedPiece,
     EncodingField,
     EncodingFieldSpec,
@@ -617,6 +624,18 @@ obj EncodingFieldOption {
     chosen: Bool;
 };
 
+obj TargetCompareRow {
+    name: String;
+    wallet: String;
+    price: String;
+    armR0: String;
+    armR1: String;
+    rvR0: String;
+    rvR1: String;
+    status: String;
+    matches: Bool;
+};
+
 obj MachinePhaseRow {
     id: String;
     label: String;
@@ -817,6 +836,16 @@ let encoding_register_note: String = "";
 let encoding_field_result: String = "";
 let encoding_pieces: List<EncodingPieceRow> = [];
 let encoding_field_options: List<EncodingFieldOption> = [];
+let targetCompareVariant: Int = 0;
+let targetCompareOpen: Bool = false;
+let targetCompareVisible: Bool = false;
+let targetCompareStatus: String = "";
+let targetCompareFirst: String = "";
+let targetCompareNote: String = "";
+let targetCompareArmA: String = "";
+let targetCompareArmB: String = "";
+let targetCompareOverride: String = "";
+let target_compare_rows: List<TargetCompareRow> = [];
 let machine_lens_reads: List<MachineReadRow> = [];
 let machine_lens_phases: List<MachinePhaseRow> = [];
 let machineAdderA: Int = 1;
@@ -2505,6 +2534,7 @@ txn sync_view(fullDocument: Int) [true][count >= 0] {
     };
     refresh_machine_lens();
     refresh_encoding_lab();
+    refresh_target_compare();
     term;
 };
 
@@ -4190,6 +4220,52 @@ txn encoding_select_profile(profile: Int) [true][profile >= 1 && profile <= 2] {
 txn encoding_select_field(id: String) [true][id::Length > 0] {
     encodingFieldId = id;
     refresh_encoding_lab();
+    term;
+};
+
+defn buildTargetCompareRows(report: TargetComparisonReport) -> List<TargetCompareRow> {
+    let rows: List<TargetCompareRow> = [];
+    foreach case in report.rows {
+        rows <- TargetCompareRow {
+            name: case.name,
+            wallet: case.wallet,
+            price: case.price,
+            armR0: case.aarch64R0,
+            armR1: case.aarch64R1,
+            rvR0: case.riscv64R0,
+            rvR1: case.riscv64R1,
+            status: case.status,
+            matches: case.matches,
+        };
+    };
+    term rows;
+};
+
+txn refresh_target_compare [true][targetCompareVariant >= 0 && targetCompareVariant <= 2] {
+    targetCompareVisible = targetCompareOpen || academyIndex >= 37;
+    let report: TargetComparisonReport = targetComparisonForVariant(targetCompareVariant);
+    targetCompareStatus = match report.ok {
+        true => "match · " + to_string(report.compared) + " fixtures",
+        false => "divergence · " + report.firstDivergence,
+    };
+    targetCompareFirst = report.firstDivergence;
+    targetCompareNote = report.note;
+    targetCompareArmA = targetArmSource(1, targetCompareVariant);
+    targetCompareArmB = targetArmSource(2, targetCompareVariant);
+    targetCompareOverride = targetOverrideExercise();
+    target_compare_rows = buildTargetCompareRows(report);
+    term;
+};
+
+txn toggle_target_compare [true][targetCompareVisible == (targetCompareOpen || academyIndex >= 37)] {
+    targetCompareOpen = !targetCompareOpen;
+    refresh_target_compare();
+    term;
+};
+
+txn target_compare_set(variant: Int) [true][variant >= 0 && variant <= 2] {
+    targetCompareVariant = variant;
+    refresh_target_compare();
     term;
 };
 
@@ -10167,6 +10243,27 @@ hold true { reside; };
 <p id="encodingFieldResult" class="encodingFieldResult" b-text="encoding_field_result"></p>
 <p id="encodingRegisterNote" class="supportText" b-text="encoding_register_note"></p>
 </div>
+</details>
+<button id="openTargetCompare" type="button" class="encodingOpenBtn" b-class="{ 'chosen': targetCompareVisible }" b-on:click="toggle_target_compare">Target comparison</button>
+<details id="targetCompareLab" class="targetCompareLab" b-show="targetCompareVisible">
+<summary>Port the booth <small id="targetCompareStatus" b-text="targetCompareStatus"></small></summary>
+<div class="targetCompareControls" role="group" aria-label="Target comparison variant">
+<button id="targetCompareNormal" type="button" b-class="{ 'chosen': targetCompareVariant == 0 }" b-on:click="target_compare_set(0)">Normal arms</button>
+<button id="targetCompareChanged" type="button" b-class="{ 'chosen': targetCompareVariant == 1 }" b-on:click="target_compare_set(1)">Changed RV64 arm</button>
+<button id="targetCompareUnavailable" type="button" b-class="{ 'chosen': targetCompareVariant == 2 }" b-on:click="target_compare_set(2)">Unavailable arm</button>
+</div>
+<p id="targetCompareFirst" class="targetCompareFirst" b-show="targetCompareFirst != ''" b-text="targetCompareFirst"></p>
+<div class="targetCompareArms">
+<div><small>AArch64 arm</small><pre id="targetCompareArmA" b-text="targetCompareArmA"></pre></div>
+<div><small>RV64 arm</small><pre id="targetCompareArmB" b-text="targetCompareArmB"></pre></div>
+</div>
+<small>Retained target override</small>
+<pre id="targetCompareOverride" class="targetCompareOverride" b-text="targetCompareOverride"></pre>
+<div class="targetCompareTable" aria-label="Booth boundary target comparison">
+<div class="targetCompareRow targetCompareHead"><span>Case</span><span>Wallet</span><span>Price</span><span>AArch64 r0</span><span>AArch64 r1</span><span>RV64 r0</span><span>RV64 r1</span><span>Status</span></div>
+<div b-each:row="target_compare_rows" b-key="row.name"><div class="targetCompareRow" b-class="{ 'diverged': row.matches == false }"><span b-text="row.name"></span><span b-text="row.wallet"></span><span b-text="row.price"></span><span b-text="row.armR0"></span><span b-text="row.armR1"></span><span b-text="row.rvR0"></span><span b-text="row.rvR1"></span><b b-text="row.status"></b></div></div>
+</div>
+<p id="targetCompareNote" class="targetCompareNote" b-text="targetCompareNote"></p>
 </details>
 <article class="register">
 <div class="label"><h2><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5H19V19H5ZM9 9H15V15H9ZM9 2V5M15 2V5M9 19V22M15 19V22M2 9H5M2 15H5M19 9H22M19 15H22"/></svg> Register</h2><small><i></i>Simulated</small></div>
