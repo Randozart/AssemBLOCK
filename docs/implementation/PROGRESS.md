@@ -1735,3 +1735,12 @@ Candidate — compiler `5716a55a1`; release `brievc` SHA-256 `35132d6e11fcb9c397
 Baseline — migrated AssemBLOCK `2c4c7506cf56ab99f8e277ca423117a07e832aec`.
 Result — upgrade gate passed at `smoke`: `check index.rbv` 134.1 s, browser bundle build 625.8 s, full Chromium `smoke.cjs` 442.9 s. Evidence: `/home/randozart/briev-evidence/promotion2-20261224-gate2/logs/`.
 Next — merge compiler maintenance branches once the active PE working tree settles, then promote the compiler pin.
+
+
+## R4 second slice · encoding lab controller · done · 2026-12-24T19:10:00+01:00 · codex
+
+Baseline and plan — `4489222` after R4 first slice; plan [index-rbv-modularization](../plans/2026-12-24-124137-index-rbv-modularization.md).
+Scope — group encoding-lab state (`profile`, `lab_open`, `field_id`) into `src/controllers/encoding_lab.bv`, move field-decoding result formatting and all fixture/view projections there, and leave only thin transaction adapters and flat display projections in `index.rbv`.
+Behavior — encoding visibility, AArch64/RV64 selection, selected-field decode, piece/field rows and register notes are unchanged; stale profile/field inputs normalize to valid fixture values. No persistence keys or DOM IDs changed; no second writer was introduced.
+Checks — `tests/controllers/encoding_lab.bv` 2/2; `tests/encoding.bv` 2/2; target-comparison controller 3/3; memory-sidecar controller 5/5; `brievc check index.rbv` OK; `make build` wrote `build/index.ll`, `index.wasm`, `index.html`; `make format-check` passed (162 files); `git diff --check`; full Chromium `smoke.cjs` passed including encoding-lab trust/decode checks, portrait, Academy, memory sidecar and QEMU target runs.
+Next — extract remaining compact-lab/editor controllers and finish R5 composition-root/documentation cleanup.

@@ -62,15 +62,16 @@ import {
     widthSupportSummary
 } from "./src/instructions.bv";
 import {
-    EncodingField,
-    EncodingFieldSpec,
-    EncodingFixture,
-    encodingDecodeField,
-    encodingFieldFor,
-    encodingFixtureFor,
-    encodingFixtures,
-    encodingRegisterNote
-} from "./src/encoding.bv";
+    EncodingLabState,
+    EncodingLabView,
+    emptyEncodingLabState,
+    emptyEncodingLabView,
+    encodingLabNormalizeState,
+    encodingLabSelectFieldState,
+    encodingLabSelectProfileState,
+    encodingLabToggleState,
+    encodingLabViewFor
+} from "./src/controllers/encoding_lab.bv";
 import {
     ExecState,
     Fixture,
@@ -673,10 +674,11 @@ let machineLensBranch: Bool = false;
 let machineLensBranchRelation: String = "";
 let machineLensBranchSuccessor: String = "";
 let machineLensBranchDetail: String = "";
+let encodingLabState: EncodingLabState = emptyEncodingLabState();
+let encodingLabView: EncodingLabView = emptyEncodingLabView();
+// Flat display projections published by refresh_encoding_lab.
 let encodingProfile: Int = 1;
-let encodingLabOpen: Bool = false;
 let encodingVisible: Bool = false;
-let encodingFieldId: String = "Rd";
 let encoding_title: String = "";
 let encoding_summary: String = "";
 let encoding_provenance: String = "";
@@ -3202,53 +3204,43 @@ txn refresh_machine_ripple [true][machineRippleA >= 0 && machineRippleA <= 15] {
     term;
 };
 
-defn encodingFieldResultFor(
-    fixture: EncodingFixture,
-    selected: String,
-    profile: Int
-) -> String {
-    let spec: EncodingFieldSpec = encodingFieldFor(fixture, selected);
-    when spec.id::Length == 0 { term "Choose a field."; };
-    let decoded: EncodingField = encodingDecodeField(spec, profile);
-    term spec.label + " [" + decoded.bits + "] = " + to_string(decoded.value)
-        + " · " + decoded.meaning + " · source: " + spec.sourceText;
-};
-
 txn refresh_encoding_lab [true][encodingProfile >= 1 && encodingProfile <= 2] {
-    encodingVisible = encodingLabOpen || academyIndex >= 37;
-    let fixture: EncodingFixture = encodingFixtureFor(encodingProfile);
-    when encodingFieldFor(fixture, encodingFieldId).id::Length == 0 {
-        encodingFieldId = fixture.fields[0].id;
-    };
-    encoding_title = fixture.title;
-    encoding_summary = fixture.summary;
-    encoding_provenance = fixture.provenance;
-    encoding_note = fixture.note;
-    encoding_register_note = encodingRegisterNote(encodingProfile);
-    encoding_pieces = buildEncodingPieceRows(fixture);
-    encoding_field_options = buildEncodingFieldOptions(fixture, encodingFieldId);
-    encoding_field_result = encodingFieldResultFor(fixture, encodingFieldId, encodingProfile);
+    encodingLabState = encodingLabNormalizeState(encodingLabState);
+    let view: EncodingLabView = encodingLabViewFor(encodingLabState, academyIndex);
+    encodingLabView = view;
+    encodingVisible = view.visible;
+    encodingProfile = view.profile;
+    encoding_title = view.title;
+    encoding_summary = view.summary;
+    encoding_provenance = view.provenance;
+    encoding_note = view.note;
+    encoding_register_note = view.register_note;
+    encoding_pieces = view.pieces;
+    encoding_field_options = view.field_options;
+    encoding_field_result = view.field_result;
     term;
 };
 
-txn toggle_encoding_lab [true][encodingVisible == (encodingLabOpen || academyIndex >= 37)] {
-    encodingLabOpen = !encodingLabOpen;
+txn toggle_encoding_lab [true][
+    encodingVisible == (encodingLabState.lab_open || academyIndex >= 37)
+] {
+    encodingLabState = encodingLabToggleState(encodingLabState);
     refresh_encoding_lab();
     term;
 };
 
 txn encoding_select_profile(profile: Int) [true][profile >= 1 && profile <= 2] {
-    encodingProfile = profile;
-    encodingFieldId = match profile { 1 => "Rd", _ => "rd" };
+    encodingLabState = encodingLabSelectProfileState(encodingLabState, profile);
     refresh_encoding_lab();
     term;
 };
 
 txn encoding_select_field(id: String) [true][id::Length > 0] {
-    encodingFieldId = id;
+    encodingLabState = encodingLabSelectFieldState(encodingLabState, id);
     refresh_encoding_lab();
     term;
 };
+
 txn refresh_target_compare [true][targetCompare.variant >= 0 && targetCompare.variant <= 2] {
     let view: TargetCompareView = targetCompareViewFor(targetCompare, academyIndex);
     targetCompareView = view;

@@ -1,0 +1,149 @@
+// R4: pure controller and projection for the ISA encoding lab. Profile,
+// panel-open state and selected field are explicit inputs; fixture rows,
+// decoded-field text and register notes are pure view output. Root storage
+// and transaction dispatch stay in index.rbv.
+import {
+    EncodingField,
+    EncodingFieldSpec,
+    EncodingFixture,
+    encodingDecodeField,
+    encodingFieldFor,
+    encodingFixtureFor,
+    encodingRegisterNote
+} from "../encoding.bv";
+import {
+    EncodingFieldOption,
+    EncodingPieceRow,
+    buildEncodingFieldOptions,
+    buildEncodingPieceRows
+} from "../view/machine_rows.bv";
+
+struct EncodingLabState {
+    profile: Int;
+    lab_open: Bool;
+    field_id: String;
+};
+
+struct EncodingLabView {
+    visible: Bool;
+    profile: Int;
+    field_id: String;
+    title: String;
+    summary: String;
+    provenance: String;
+    note: String;
+    register_note: String;
+    field_result: String;
+    pieces: List<EncodingPieceRow>;
+    field_options: List<EncodingFieldOption>;
+};
+
+defn emptyEncodingLabState() -> EncodingLabState {
+    term EncodingLabState { profile: 1, lab_open: false, field_id: "Rd" };
+};
+
+defn emptyEncodingLabView() -> EncodingLabView {
+    let pieces: List<EncodingPieceRow> = [];
+    let options: List<EncodingFieldOption> = [];
+    term EncodingLabView {
+        visible: false,
+        profile: 1,
+        field_id: "Rd",
+        title: "",
+        summary: "",
+        provenance: "",
+        note: "",
+        register_note: "",
+        field_result: "",
+        pieces: pieces,
+        field_options: options,
+    };
+};
+
+defn encodingFieldResultFor(
+    fixture: EncodingFixture,
+    selected: String,
+    profile: Int
+) -> String {
+    let spec: EncodingFieldSpec = encodingFieldFor(fixture, selected);
+    when spec.id::Length == 0 { term "Choose a field."; };
+    let decoded: EncodingField = encodingDecodeField(spec, profile);
+    term spec.label + " [" + decoded.bits + "] = " + to_string(decoded.value)
+        + " · " + decoded.meaning + " · source: " + spec.sourceText;
+};
+
+defn encodingLabNormalizeState(state: EncodingLabState) -> EncodingLabState {
+    let profile: Int = state.profile;
+    when profile < 1 || profile > 2 { profile = 1; };
+    let fixture: EncodingFixture = encodingFixtureFor(profile);
+    let field_id: String = state.field_id;
+    when encodingFieldFor(fixture, field_id).id::Length == 0 {
+        field_id = fixture.fields[0].id;
+    };
+    term EncodingLabState {
+        profile: profile,
+        lab_open: state.lab_open,
+        field_id: field_id,
+    };
+};
+
+defn encodingLabToggleState(state: EncodingLabState) -> EncodingLabState {
+    term EncodingLabState {
+        profile: state.profile,
+        lab_open: !state.lab_open,
+        field_id: state.field_id,
+    };
+};
+
+defn encodingLabSelectProfileState(
+    state: EncodingLabState,
+    profile: Int
+) -> EncodingLabState {
+    when profile < 1 || profile > 2 { term state; };
+    let field_id: String = match profile { 1 => "Rd", _ => "rd" };
+    term EncodingLabState {
+        profile: profile,
+        lab_open: state.lab_open,
+        field_id: field_id,
+    };
+};
+
+defn encodingLabSelectFieldState(
+    state: EncodingLabState,
+    id: String
+) -> EncodingLabState {
+    when id::Length == 0 { term state; };
+    term EncodingLabState {
+        profile: state.profile,
+        lab_open: state.lab_open,
+        field_id: id,
+    };
+};
+
+defn encodingLabViewFor(
+    state: EncodingLabState,
+    academyIndex: Int
+) -> EncodingLabView {
+    let normalized: EncodingLabState = encodingLabNormalizeState(state);
+    let fixture: EncodingFixture = encodingFixtureFor(normalized.profile);
+    let pieces: List<EncodingPieceRow> = buildEncodingPieceRows(fixture);
+    let options: List<EncodingFieldOption> = buildEncodingFieldOptions(
+        fixture, normalized.field_id
+    );
+    let field_result: String = encodingFieldResultFor(
+        fixture, normalized.field_id, normalized.profile
+    );
+    term EncodingLabView {
+        visible: normalized.lab_open || academyIndex >= 37,
+        profile: normalized.profile,
+        field_id: normalized.field_id,
+        title: fixture.title,
+        summary: fixture.summary,
+        provenance: fixture.provenance,
+        note: fixture.note,
+        register_note: encodingRegisterNote(normalized.profile),
+        field_result: field_result,
+        pieces: pieces,
+        field_options: options,
+    };
+};

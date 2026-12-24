@@ -1,0 +1,87 @@
+// R4: pure ISA encoding-lab controller and projection regressions.
+import {
+    EncodingLabState,
+    EncodingLabView,
+    emptyEncodingLabState,
+    emptyEncodingLabView,
+    encodingLabNormalizeState,
+    encodingLabSelectFieldState,
+    encodingLabSelectProfileState,
+    encodingLabToggleState,
+    encodingLabViewFor
+} from "../../src/controllers/encoding_lab.bv";
+
+test encoding_lab_projects_architecture_and_visibility {
+    let state: EncodingLabState = emptyEncodingLabState();
+    let hidden: EncodingLabView = encodingLabViewFor(state, 36);
+    expect hidden.visible == false;
+    expect hidden.profile == 1;
+    expect hidden.field_id == "Rd";
+    expect hidden.title == "Ticket booth on AArch64";
+    expect hidden.pieces::Length == 10;
+    expect hidden.field_options::Length == 4;
+    expect hidden.field_options[0].chosen;
+    expect hidden.register_note::Length > 0;
+    expect hidden.field_result::Length > 0;
+    expect hidden.note::Length > 0;
+
+    let stageVisible: EncodingLabView = encodingLabViewFor(state, 37);
+    expect stageVisible.visible;
+
+    let opened: EncodingLabState = encodingLabToggleState(state);
+    expect opened.lab_open;
+    expect encodingLabViewFor(opened, 36).visible;
+
+    let rv: EncodingLabState = encodingLabSelectProfileState(opened, 2);
+    expect rv.profile == 2;
+    expect rv.field_id == "rd";
+    let rvView: EncodingLabView = encodingLabViewFor(rv, 36);
+    expect rvView.profile == 2;
+    expect rvView.field_id == "rd";
+    expect rvView.title == "Ticket booth on RV64";
+    expect rvView.pieces::Length == 6;
+    expect rvView.field_options::Length == 4;
+    expect rvView.field_options[0].id == "rd";
+    expect rvView.field_options[0].chosen;
+    expect rvView.field_result::Length > 0;
+};
+
+test encoding_lab_normalizes_stale_state_and_rejects_invalid_changes {
+    let invalidProfile: EncodingLabState = encodingLabSelectProfileState(
+        emptyEncodingLabState(), 9
+    );
+    expect invalidProfile.profile == 1;
+    expect invalidProfile.field_id == "Rd";
+
+    let emptyField: EncodingLabState = encodingLabSelectFieldState(
+        invalidProfile, ""
+    );
+    expect emptyField.field_id == "Rd";
+
+    let stale: EncodingLabState = EncodingLabState {
+        profile: 2,
+        lab_open: true,
+        field_id: "missing"
+    };
+    let normalized: EncodingLabState = encodingLabNormalizeState(stale);
+    expect normalized.profile == 2;
+    expect normalized.field_id == "rd";
+    expect normalized.lab_open;
+
+    let staleView: EncodingLabView = encodingLabViewFor(stale, 36);
+    expect staleView.visible;
+    expect staleView.profile == 2;
+    expect staleView.field_id == "rd";
+    expect staleView.field_options[0].chosen;
+
+    let outOfRange: EncodingLabState = EncodingLabState {
+        profile: 9,
+        lab_open: false,
+        field_id: "missing"
+    };
+    let repaired: EncodingLabView = encodingLabViewFor(outOfRange, 36);
+    expect repaired.profile == 1;
+    expect repaired.field_id == "Rd";
+    expect repaired.visible == false;
+    expect emptyEncodingLabView().visible == false;
+};
