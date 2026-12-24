@@ -1700,3 +1700,21 @@ Behavior — `styles/assemblock.css` holds the former inline CSS verbatim and is
 Checks — R1: bundled and `--split` output match the CSS file exactly once and in order; full Chromium smoke passed. R2: `tests/view/academy_rows.bv` 3/3, `tests/academy.bv` 34/34, `tests/academy-grade.bv` 15/15, `tests/academy-guide.bv` 12/12, `brievc check index.rbv` OK, full build, `make format-check` (139 files), `git diff --check`, and full Chromium smoke including portrait, Academy, memory sidecar and QEMU coverage passed.
 Gap — browser verification used the CSS-enabled compatibility compiler `../briev-lang-r1-compat`; clean compiler promotion remains blocked by the separate unfinished integer-division proof migration. `tests/academy-store.bv` remains deferred until promotion.
 Next — R3 pure view models, then R4 controllers and R5 composition-root/documentation cleanup.
+
+
+## Index modularization R3 · done (with R4 handoff) · 2026-12-24T17:45:00+01:00 · codex
+
+Baseline and plan — `4d1793b` after R0–R2; plan [index-rbv-modularization](../plans/2026-12-24-124137-index-rbv-modularization.md).
+Scope — extract pure projections from `index.rbv` into `src/view/`: trace/inspector/register rows, target-comparison and memory-sidecar cells, layout rows, machine/adder/ripple/encoding rows, picker catalogue/filtering, graph rows, definition/library rows, editor rows and stack rows. Shared pure entry-body/instruction lookups moved to `src/program_queries.bv`.
+Behavior — `index.rbv` fell from 11,344 to 9,912 lines while retaining the same templates, persistence and single-writer transactions. No game behavior changed. Remaining R3 leftovers are module-tree presentation lookups and storage-backed Academy fixture/attempt rows; the latter move with R4 controllers.
+Checks — All `tests/view/*.bv` 27/27; focused debug/inspect/profiles/lab suites; `brievc check index.rbv` OK; `make build`; `make format-check` (156 files); `git diff --check`; full Chromium smoke including portrait, Academy, Developer, machine lens, layout, stack, library, QEMU/target and legacy features passed.
+Gap — verification used the CSS-enabled compatibility compiler while compiler promotion was blocked.
+Next — R4: type state snapshots and extract pure controllers for compact labs behind thin root transaction adapters.
+
+
+## Compiler promotion · division-proof migration · done · 2026-12-24T17:45:00+01:00 · codex
+
+Scope — migrate the 16 `UnprovenIntegerDivision` obligations reported by compiler promotion, plus stricter test-only diagnostics in `src/machine.bv`, `src/board.bv`, and `src/abi.bv`; no proof-system weakening and no AssemBLOCK-specific compiler paths.
+Behavior — explicit nonzero guards/contracts/postconditions and clamp helper (`positiveRowHeight`) added across encoding, framebuffer blending, input normalization, audio mixing, fixed rounding, memory alignment/pages, crowd/routes, editor row height, layout alignment, pixel channels and ABI stack planning. Existing validation error codes and runtime semantics preserved.
+Checks — Candidate `brievc` from compiler main `a5feaf765`: `brievc check index.rbv` changed from 16 errors to `OK`; all 52 Briev test files passed including `tests/academy-store.bv` 5/5, `tests/inspect.bv` 17/17, `tests/framebuffer.bv` 3/3, `tests/layout/structure-layout.bv` 8/8, `tests/library.bv` 17/17, `tests/abi.bv` 13/13 and `tests/boot/board.bv` 5/5; build, full Chromium smoke including QEMU/portrait, `make format-check`, and `git diff --check` passed.
+Next — rerun `scripts/verify_compiler_upgrade.py` against migrated commit `2c4c7506` and pin the new baseline if all stages pass.
