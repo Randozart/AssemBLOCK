@@ -1,0 +1,122 @@
+// R3: pure instruction-picker catalogue and row projection. The root adapter
+// supplies the active stage, practice step, beginner mode, and tried commands.
+import { to_lower_str, to_string, trim_str } from "std/string.bv";
+import { searchMatches } from "../instructions.bv";
+import { academyGuideAllows } from "../academy-guide.bv";
+
+obj BlockChoice {
+    id: String;
+    command: Int;
+    label: String;
+    help: String;
+};
+
+obj PickerRow {
+    id: String;
+    command: Int;
+    label: String;
+    help: String;
+    unfamiliar: Bool;
+    tutorialTarget: Bool;
+};
+
+defn searchableBlocks() -> List<BlockChoice> {
+    term [
+        BlockChoice { id: "mov.imm", command: 11, label: "MOV", help: "Load a literal" },
+        BlockChoice { id: "mov.reg", command: 29, label: "MOV copy", help: "Copy a register into another" },
+        BlockChoice { id: "add", command: 12, label: "ADD", help: "Add two registers" },
+        BlockChoice { id: "sub", command: 13, label: "SUB", help: "Subtract registers" },
+        BlockChoice { id: "mul", command: 20, label: "MUL", help: "Multiply two registers" },
+        BlockChoice { id: "div", command: 21, label: "DIV", help: "Keep whole groups (quotient)" },
+        BlockChoice { id: "mod", command: 22, label: "MOD", help: "Keep the remainder" },
+        BlockChoice { id: "shl", command: 23, label: "SHL", help: "Shift A left by B bits" },
+        BlockChoice { id: "shr", command: 24, label: "SHR", help: "Shift A right by B bits" },
+        BlockChoice { id: "sar", command: 26, label: "SAR", help: "Shift A right, filling with the sign bit" },
+        BlockChoice { id: "not", command: 25, label: "NOT", help: "Invert every active-width bit" },
+        BlockChoice { id: "and", command: 14, label: "AND", help: "Keep matching set bits" },
+        BlockChoice { id: "or", command: 15, label: "OR", help: "Combine set bits" },
+        BlockChoice { id: "xor", command: 16, label: "XOR", help: "Toggle differing bits" },
+        BlockChoice { id: "sexth", command: 17, label: "SEXTH", help: "Sign-extend the low 16 bits" },
+        BlockChoice { id: "add.double.aarch64", command: 28, label: "LSL", help: "Double with an AArch64 shift" },
+        BlockChoice { id: "add.double.riscv64", command: 18, label: "SLLI", help: "Double with an RV64 shift" },
+        BlockChoice { id: "label", command: 60, label: "LABEL", help: "Name a position" },
+        BlockChoice { id: "jmp", command: 61, label: "JMP", help: "Jump to a label" },
+        BlockChoice { id: "jz", command: 62, label: "JZ", help: "Jump if equal" },
+        BlockChoice { id: "jnz", command: 63, label: "JNZ", help: "Jump if different" },
+        BlockChoice { id: "jlt", command: 64, label: "JLT", help: "Jump if signed less" },
+        BlockChoice { id: "jle", command: 65, label: "JLE", help: "Jump if signed less or equal" },
+        BlockChoice { id: "jgt", command: 66, label: "JGT", help: "Jump if signed greater" },
+        BlockChoice { id: "jge", command: 67, label: "JGE", help: "Jump if signed greater or equal" },
+        BlockChoice { id: "jlo", command: 68, label: "JLO", help: "Jump if unsigned lower" },
+        BlockChoice { id: "jls", command: 69, label: "JLS", help: "Jump if unsigned lower or same" },
+        BlockChoice { id: "jhi", command: 70, label: "JHI", help: "Jump if unsigned higher" },
+        BlockChoice { id: "jhs", command: 71, label: "JHS", help: "Jump if unsigned higher or same" },
+        BlockChoice { id: "djnz", command: 72, label: "DJNZ", help: "Decrement a register and jump while non-zero" }
+    ];
+};
+
+defn operandTip(cmd: Int) -> String {
+    term match cmd {
+        11 => "Choose where to write, then enter a number. For example, MOV r1, 5 replaces the old value in r1 with 5.",
+        29 => "Choose the destination and the source register. For example, MOV copy r1, r0 copies r0 into r1 and leaves r0 unchanged.",
+        12 => "Choose two registers to read and one to write. If A holds 3 and B holds 4, the result is 7. Both are read before the write.",
+        13 => "Subtract B from A, then write the result. If A holds 9 and B holds 4, the result is 5. Swapping them gives −5.",
+        20 => "Multiply A by B, then write the product. If A holds 12 and B holds 9, the result is 108.",
+        21 => "Divide A by B and keep the whole groups in the destination. If A holds 13 and B holds 4, three cars are full.",
+        22 => "Divide A by B and keep only the remainder. If A holds 13 and B holds 4, one rider is left.",
+        23 => "Shift A left by the count in B. With 6 in A and 1 in B, the result is 12; zero bits enter on the right.",
+        24 => "Shift A right by the count in B. With 13 in A and 1 in B, the result is 6; zero bits enter on the left.",
+        26 => "Arithmetic-shift A right by the count in B. The sign bit fills the left edge: at 8 bits, −4 becomes −2, while logical SHR would give 126.",
+        25 => "Invert every bit inside the active width. At 8 bits, 0x26 becomes 0xD9; the value is not sign-extended.",
+        60 => "Name a spot in your program. Place the label before the block you want to jump to. A label changes no registers.",
+        61 => "Type an existing label name. JMP skips straight to that spot, even if the next block would have changed a register.",
+        64 => "Choose A and B, then name a label. JLT jumps if A is less than B. With 2 and 5 it jumps. Otherwise execution continues below.",
+        66 => "Choose A and B, then name a label. JGT jumps if A is greater than B. With 5 and 2 it jumps. Equal values continue below.",
+        72 => "Choose a register and a label. DJNZ decrements the register and jumps back while the result is not zero. Guard zero trips first.",
+        _ => "",
+    };
+};
+
+defn triedCommand(tried: List<String>, command: Int) -> Bool {
+    let key: String = to_string(command);
+    foreach item in tried {
+        when item == key { term true; };
+    };
+    term false;
+};
+
+defn buildPickerRows(
+    text: String,
+    showArmChoice: Bool,
+    showRvChoice: Bool,
+    stage: Int,
+    practiceStep: Int,
+    beginner: Bool,
+    tried: List<String>
+) -> List<PickerRow> {
+    let queryText: String = to_lower_str(trim_str(text));
+    let choices: List<PickerRow> = [];
+    foreach choice in searchableBlocks() {
+        let eligible: Bool = match choice.command {
+            28 => showArmChoice,
+            18 => showRvChoice,
+            _ => true,
+        };
+        let allowed: Bool = true;
+        when stage >= 0 {
+            allowed = academyGuideAllows(choice.command, stage, practiceStep);
+        };
+        when eligible && allowed && searchMatches(choice.id, queryText) {
+            choices <- PickerRow {
+                id: choice.id,
+                command: choice.command,
+                label: choice.label,
+                help: choice.help,
+                unfamiliar: beginner && operandTip(choice.command)::Length > 0
+                    && !triedCommand(tried, choice.command),
+                tutorialTarget: false,
+            };
+        };
+    };
+    term choices;
+};

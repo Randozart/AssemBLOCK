@@ -1,0 +1,67 @@
+// R3: picker row projection filters explicit stage/visibility/beginner inputs.
+import {
+    BlockChoice,
+    PickerRow,
+    buildPickerRows,
+    operandTip,
+    searchableBlocks
+} from "../../src/view/picker_rows.bv";
+
+test searchable_blocks_keep_catalogue_order_and_operand_tips {
+    let catalogue: List<BlockChoice> = searchableBlocks();
+    expect catalogue::Length == 30;
+    expect catalogue[0].id == "mov.imm";
+    expect catalogue[0].command == 11;
+    expect catalogue[29].id == "djnz";
+    expect catalogue[29].command == 72;
+    expect operandTip(11)::Length > 0;
+    expect operandTip(62) == "";
+    expect operandTip(72)::Length > 0;
+};
+
+test picker_rows_filter_visibility_stage_and_beginner_marks {
+    let all: List<PickerRow> = buildPickerRows("", false, false, 0 - 1, 0, true, []);
+    expect all::Length == 28;
+    expect all[0].id == "mov.imm";
+    expect all[0].unfamiliar;
+    expect all[0].tutorialTarget == false;
+    expect all[1].id == "mov.reg";
+    expect all[1].unfamiliar;
+
+    let visible: List<PickerRow> = buildPickerRows("", true, false, 0 - 1, 0, false, []);
+    let hasArm: Bool = false;
+    let hasRv: Bool = false;
+    foreach choice in visible {
+        when choice.id == "add.double.aarch64" { hasArm = true; };
+        when choice.id == "add.double.riscv64" { hasRv = true; };
+        expect choice.unfamiliar == false;
+    };
+    expect hasArm;
+    expect hasRv == false;
+
+    let rv: List<PickerRow> = buildPickerRows("", false, true, 0 - 1, 0, false, []);
+    let rvHasArm: Bool = false;
+    let rvHasRv: Bool = false;
+    foreach choice in rv {
+        when choice.id == "add.double.aarch64" { rvHasArm = true; };
+        when choice.id == "add.double.riscv64" { rvHasRv = true; };
+    };
+    expect rvHasArm == false;
+    expect rvHasRv;
+};
+
+test picker_rows_match_query_and_tried_commands {
+    let results: List<PickerRow> = buildPickerRows("mov", false, false, 0 - 1, 0, true, []);
+    expect results::Length >= 2;
+    expect results[0].id == "mov.imm";
+    expect results[0].command == 11;
+    expect results[0].unfamiliar;
+    expect results[1].id == "mov.reg";
+
+    let tried: List<String> = [];
+    tried <- "11";
+    let after: List<PickerRow> = buildPickerRows("mov", false, false, 0 - 1, 0, true, tried);
+    expect after::Length >= 2;
+    expect after[0].unfamiliar == false;
+    expect after[1].unfamiliar;
+};

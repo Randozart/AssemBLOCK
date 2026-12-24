@@ -2,6 +2,7 @@
 // snapshots only; state reads and mutation stay in the composition root.
 import { TargetComparisonReport } from "../compare.bv";
 import { InspectStripCell } from "../inspect.bv";
+import { StackRow } from "../stack.bv";
 
 obj TargetCompareRow {
     name: String;
@@ -30,6 +31,19 @@ obj MemorySidecarCellRow {
     isWrite: Bool;
     title: String;
     target: Bool;
+};
+
+// MEM-008: local stack rows keep imported StackRow structs out of b-each.
+obj StackViewRow {
+    id: String;
+    addressText: String;
+    valueText: String;
+    label: String;
+    kindText: String;
+    observed: Bool;
+    inferred: Bool;
+    current: Bool;
+    title: String;
 };
 
 defn buildTargetCompareRows(report: TargetComparisonReport) -> List<TargetCompareRow> {
@@ -74,4 +88,22 @@ defn buildMemorySidecarCellRows(
         };
     };
     term rows;
+};
+
+defn buildStackViewRows(rows: List<StackRow>) -> List<StackViewRow> {
+    let result: List<StackViewRow> = [];
+    foreach row in rows {
+        result <- StackViewRow {
+            id: row.id,
+            addressText: row.addressText,
+            valueText: row.valueText,
+            label: row.label,
+            kindText: row.kindText,
+            observed: row.observed,
+            inferred: row.inferred,
+            current: row.current,
+            title: row.title,
+        };
+    };
+    term result;
 };

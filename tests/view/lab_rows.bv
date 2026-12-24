@@ -1,10 +1,13 @@
 // R3: compact-lab row projections format explicit domain snapshots only.
 import { TargetCaseRow, TargetComparisonReport } from "../../src/compare.bv";
 import { InspectStripCell } from "../../src/inspect.bv";
+import { StackRow } from "../../src/stack.bv";
 import {
     MemorySidecarCellRow,
+    StackViewRow,
     TargetCompareRow,
     buildMemorySidecarCellRows,
+    buildStackViewRows,
     buildTargetCompareRows
 } from "../../src/view/lab_rows.bv";
 
@@ -97,4 +100,32 @@ test memory_sidecar_rows_keep_address_data_and_highlights_distinct {
     expect rows[1].isRead == false;
     expect rows[1].isWrite;
     expect rows[1].target;
+};
+
+test stack_rows_preserve_provenance_and_current_marks {
+    let stack: List<StackRow> = [];
+    stack <- StackRow {
+        id: "sp-0",
+        address: 32760,
+        addressText: "0x7ff8",
+        value: 42,
+        valueText: "42",
+        label: "return",
+        kindText: "observed",
+        observed: true,
+        inferred: false,
+        current: true,
+        title: "return address",
+    };
+    let rows: List<StackViewRow> = buildStackViewRows(stack);
+    expect rows::Length == 1;
+    expect rows[0].id == "sp-0";
+    expect rows[0].addressText == "0x7ff8";
+    expect rows[0].valueText == "42";
+    expect rows[0].label == "return";
+    expect rows[0].kindText == "observed";
+    expect rows[0].observed;
+    expect rows[0].inferred == false;
+    expect rows[0].current;
+    expect rows[0].title == "return address";
 };
