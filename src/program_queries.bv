@@ -1,0 +1,50 @@
+// R3: pure document/instruction lookups shared by root controllers and view
+// projections. These helpers read explicit Document inputs only.
+import {
+    Body,
+    Document,
+    Instruction,
+    findBodyIndex,
+    findInstructionIndex
+} from "./program.bv";
+
+defn entryBodyOf(document: Document) -> Body {
+    let index: Int = findBodyIndex(document.bodies, document.entryBodyId);
+    when index < 0 {
+        let empty: List<Instruction> = [];
+        term Body { id: "", kind: "entry", name: "", instructions: empty };
+    };
+    term document.bodies[index];
+};
+
+defn instructionById(document: Document, instructionId: String) -> Instruction {
+    let body: Body = entryBodyOf(document);
+    let index: Int = findInstructionIndex(body.instructions, instructionId);
+    when index < 0 {
+        term Instruction {
+            id: "", kind: 0, dst: 0, lhs: 0, rhs: 0, literal: 0,
+            overrideMask: 0, symbol: "", authored: "",
+        };
+    };
+    term body.instructions[index];
+};
+
+defn colorForInstruction(instruction: Instruction) -> Int {
+    term match instruction.kind {
+        1 => 1,
+        2 => 2,
+        3 => 2,
+        8 => 2,
+        24 => 2,
+        25 => 2,
+        26 => 2,
+        27 => 2,
+        28 => 2,
+        29 => 2,
+        _ => 0,
+    };
+};
+
+defn canShiftInstruction(instruction: Instruction) -> Bool {
+    term (instruction.kind == 2 || instruction.kind == 8) && instruction.lhs == instruction.rhs;
+};

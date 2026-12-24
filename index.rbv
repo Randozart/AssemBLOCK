@@ -178,12 +178,14 @@ import {
 } from "./src/view/lab_rows.bv";
 import {
     DebugTraceRow,
+    EditorRow,
     InspectByteRow,
     InspectEventRow,
     InspectFieldRow,
     InspectGuestRow,
     RegisterRow,
     buildDebugTrace,
+    buildEditorRows,
     buildInspectByteRows,
     buildInspectEventRows,
     buildInspectFieldRows,
@@ -193,6 +195,14 @@ import {
     profileOperandLabel,
     registerCanonical
 } from "./src/view/editor_rows.bv";
+import {
+    GraphRow,
+    buildGraphRows
+} from "./src/view/graph_rows.bv";
+import {
+    entryBodyOf,
+    instructionById
+} from "./src/program_queries.bv";
 import {
     LayoutByteCell,
     LayoutDiffRow,
@@ -478,38 +488,8 @@ import {
 // UI-001: the typed Document is authoritative. The visible rows are a bounded
 // window over stable instruction IDs; no fixed-slot adapter remains.
 
-obj EditorRow {
-    id: String;
-    n: Int;
-    line: String;
-    arm: String;
-    rv: String;
-    color: Int;
-    nextRow: Bool;
-    selected: Bool;
-    showArm: Bool;
-    showRv: Bool;
-    canShift: Bool;
-    lslOn: Bool;
-    slliOn: Bool;
-    breakpoint: Bool;
-};
-
 // REG-001: generated register inspector rows. Only logical r0/r1 carry live
 // values; target aliases and ABI/reserved metadata come from src/profiles.bv.
-obj GraphRow {
-    id: String;
-    ordinal: Int;
-    label: String;
-    rangeText: String;
-    lines: String;
-    successors: String;
-    reachableText: String;
-    selected: Bool;
-    unreachable: Bool;
-    focusId: String;
-    breakpoint: Bool;
-};
 
 obj ModuleTreeRow {
     id: String;
@@ -1180,14 +1160,6 @@ defn download_url(text: String) -> String {
     term url + text[start:text::Length];
 }
 // ── Derived view and virtual rows (UI-001) ────────────────────────────────
-defn entryBodyOf(document: Document) -> Body {
-    let index: Int = findBodyIndex(document.bodies, document.entryBodyId);
-    when index < 0 {
-        let empty: List<Instruction> = [];
-        term Body { id: "", kind: "entry", name: "", instructions: empty };
-    };
-    term document.bodies[index];
-};
 
 defn bodyById(document: Document, bodyId: String) -> Body {
     let index: Int = findBodyIndex(document.bodies, bodyId);
@@ -1546,18 +1518,6 @@ defn firstExecutableInstructionId(document: Document) -> String {
     term "";
 };
 
-defn instructionById(document: Document, instructionId: String) -> Instruction {
-    let body: Body = entryBodyOf(document);
-    let index: Int = findInstructionIndex(body.instructions, instructionId);
-    when index < 0 {
-        term Instruction {
-             id: "", kind: 0, dst: 0, lhs: 0, rhs: 0, literal: 0,
-             overrideMask: 0, symbol: "", authored: "",
-         };
-    };
-    term body.instructions[index];
-};
-
 // Primitive snapshots of an instruction keep RBV transactions on scalar values;
 // this avoids the backend's struct-return field access defect in txn lowering.
 defn instructionOpAt(document: Document, oneBased: Int) -> Int {
@@ -1592,26 +1552,6 @@ defn slotOfId(document: Document, instructionId: String) -> Int {
 defn callTargetForOp(document: Document, op: Int) -> String {
     when op == 10 { term firstDefinitionId(document); };
     term "";
-};
-
-defn colorForInstruction(instruction: Instruction) -> Int {
-    term match instruction.kind {
-        1 => 1,
-        2 => 2,
-        3 => 2,
-        8 => 2,
-        24 => 2,
-        25 => 2,
-        26 => 2,
-        27 => 2,
-        28 => 2,
-        29 => 2,
-        _ => 0,
-    };
-};
-
-defn canShiftInstruction(instruction: Instruction) -> Bool {
-    term (instruction.kind == 2 || instruction.kind == 8) && instruction.lhs == instruction.rhs;
 };
 
 defn stackIsPortable(document: Document) -> Bool {
@@ -1707,53 +1647,6 @@ defn executionFixture() -> Fixture {
     term runFixture;
 };
 
-defn buildGraphRows(
-    document: Document,
-    graph: FlowGraph,
-    selectedId: String,
-    breakpoints: List<Breakpoint>
-) -> List<GraphRow> {
-    let rows: List<GraphRow> = [];
-    foreach i in 0..graph.blocks::Length {
-        let block: GraphBlock = graph.blocks[i];
-        let lines: String = "";
-        foreach id in block.instructionIds {
-            let instruction: Instruction = instructionById(document, id);
-            when lines::Length > 0 { lines = lines + "\n"; };
-            lines = lines + instructionLine(document, instruction);
-        };
-        let label: String = "block " + block.blockId;
-        when block.labelName::Length > 0 { label = block.labelName + ":"; };
-        let selected: Bool = false;
-        foreach id in block.instructionIds {
-            when id == selectedId { selected = true; };
-        };
-        let reachableText: String = "unreachable";
-        when block.reachable { reachableText = "reachable"; };
-        let focusId: String = block.blockId;
-        when block.terminatorId::Length > 0 { focusId = block.terminatorId; };
-        let hasBreakpoint: Bool = false;
-        foreach id in block.instructionIds {
-            when breakpointContains(breakpoints, id) { hasBreakpoint = true; };
-        };
-        let rangeText: String = "#" + to_string(block.start + 1) + "–#" + to_string(block.end);
-        rows <- GraphRow {
-            id: block.blockId,
-            ordinal: i + 1,
-            label: label,
-            rangeText: rangeText,
-            lines: lines,
-            successors: graphSuccessorText(graph, block.blockId),
-            reachableText: reachableText,
-            selected: selected,
-            unreachable: !block.reachable,
-            focusId: focusId,
-            breakpoint: hasBreakpoint,
-        };
-    };
-    term rows;
-};
-
 defn currentWindow(document: Document, scrollTop: Int, height: Int) -> EditorWindow {
     term window(orderIds(document), "", WindowViewport {
         scrollTop: scrollTop,
@@ -1761,44 +1654,6 @@ defn currentWindow(document: Document, scrollTop: Int, height: Int) -> EditorWin
         rowHeight: rowHeight(),
         overscan: overscanRows(),
     });
-};
-
-defn buildEditorRows(
-    document: Document,
-    win: EditorWindow,
-    selected: String,
-    activeSlot: Int,
-    programCounterId: String,
-    showAArch64: Bool,
-    showRV64: Bool,
-    breakpoints: List<Breakpoint>
-) -> List<EditorRow> {
-    let rows: List<EditorRow> = [];
-    let body: Body = entryBodyOf(document);
-    foreach i in 0..win.ids::Length {
-        let instruction: Instruction = instructionById(document, win.ids[i]);
-        let ordinal: Int = win.start + i + 1;
-        when instruction.id::Length > 0 {
-            let mask: Int = instruction.overrideMask;
-            rows <- EditorRow {
-                id: instruction.id,
-                n: ordinal,
-                line: instructionLine(document, instruction),
-                arm: renderPreview(document, instruction, 1),
-                rv: renderPreview(document, instruction, 2),
-                color: colorForInstruction(instruction),
-                nextRow: programCounterId::Length > 0 && instruction.id == programCounterId,
-                selected: activeSlot == ordinal && selected == instruction.id,
-                showArm: showAArch64,
-                showRv: showRV64,
-                canShift: canShiftInstruction(instruction),
-                lslOn: mask >= 2,
-                slliOn: mask % 2 == 1,
-                breakpoint: breakpointContains(breakpoints, instruction.id),
-            };
-        };
-    };
-    term rows;
 };
 
 // Keep txn code on primitive returns: register metadata is resolved inside

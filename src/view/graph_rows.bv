@@ -1,0 +1,73 @@
+// R3: pure control-flow graph row projection. The graph and document are
+// explicit snapshots; formatting and reachability labels contain no root state.
+import { to_string } from "std/string.bv";
+import { Document, Instruction } from "../program.bv";
+import { Breakpoint, breakpointContains } from "../debug.bv";
+import { instructionLine } from "../emit.bv";
+import {
+    FlowGraph,
+    GraphBlock,
+    graphSuccessorText
+} from "../flow.bv";
+import { instructionById } from "../program_queries.bv";
+
+obj GraphRow {
+    id: String;
+    ordinal: Int;
+    label: String;
+    rangeText: String;
+    lines: String;
+    successors: String;
+    reachableText: String;
+    selected: Bool;
+    unreachable: Bool;
+    focusId: String;
+    breakpoint: Bool;
+};
+
+defn buildGraphRows(
+    document: Document,
+    graph: FlowGraph,
+    selectedId: String,
+    breakpoints: List<Breakpoint>
+) -> List<GraphRow> {
+    let rows: List<GraphRow> = [];
+    foreach i in 0..graph.blocks::Length {
+        let block: GraphBlock = graph.blocks[i];
+        let lines: String = "";
+        foreach id in block.instructionIds {
+            let instruction: Instruction = instructionById(document, id);
+            when lines::Length > 0 { lines = lines + "\n"; };
+            lines = lines + instructionLine(document, instruction);
+        };
+        let label: String = "block " + block.blockId;
+        when block.labelName::Length > 0 { label = block.labelName + ":"; };
+        let selected: Bool = false;
+        foreach id in block.instructionIds {
+            when id == selectedId { selected = true; };
+        };
+        let reachableText: String = "unreachable";
+        when block.reachable { reachableText = "reachable"; };
+        let focusId: String = block.blockId;
+        when block.terminatorId::Length > 0 { focusId = block.terminatorId; };
+        let hasBreakpoint: Bool = false;
+        foreach id in block.instructionIds {
+            when breakpointContains(breakpoints, id) { hasBreakpoint = true; };
+        };
+        let rangeText: String = "#" + to_string(block.start + 1) + "–#" + to_string(block.end);
+        rows <- GraphRow {
+            id: block.blockId,
+            ordinal: i + 1,
+            label: label,
+            rangeText: rangeText,
+            lines: lines,
+            successors: graphSuccessorText(graph, block.blockId),
+            reachableText: reachableText,
+            selected: selected,
+            unreachable: !block.reachable,
+            focusId: focusId,
+            breakpoint: hasBreakpoint,
+        };
+    };
+    term rows;
+};

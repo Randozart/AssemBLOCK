@@ -1,12 +1,16 @@
 // R3: editor row projections derive display state from explicit records.
-import { DebugEvent } from "../../src/debug.bv";
+import { Breakpoint, DebugEvent } from "../../src/debug.bv";
+import { Body, Document, Instruction } from "../../src/program.bv";
+import { EditorWindow } from "../../src/editor.bv";
 import {
     InspectByteCell,
     InspectEvent,
     InspectFieldCell
 } from "../../src/inspect.bv";
 import {
+    EditorRow,
     buildDebugTrace,
+    buildEditorRows,
     buildInspectByteRows,
     buildInspectEventRows,
     buildInspectFieldRows,
@@ -170,4 +174,68 @@ test register_rows_keep_logical_value_and_target_visibility {
     expect rows[2].logical == 2;
     expect profileOperandLabel(1, true, false)::Length > 2;
     expect registerCanonical(0, 0)::Length > 0;
+};
+
+defn editorFixture() -> Document {
+    let instructions: List<Instruction> = [];
+    instructions <- Instruction {
+        id: "i0", kind: 1, dst: 0, lhs: 0, rhs: 0, literal: 6,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+    instructions <- Instruction {
+        id: "i1", kind: 2, dst: 2, lhs: 1, rhs: 1, literal: 0,
+        overrideMask: 3, symbol: "", authored: "",
+    };
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "entry", kind: "entry", name: "main", instructions: instructions };
+    term Document {
+        revision: 1,
+        nextId: 3,
+        entryBodyId: "entry",
+        bodies: bodies,
+        definitions: [],
+    };
+};
+
+test editor_rows_keep_order_state_flags_and_breakpoints {
+    let document: Document = editorFixture();
+    let ids: List<String> = [];
+    ids <- "i0";
+    ids <- "i1";
+    let win: EditorWindow = EditorWindow {
+        start: 0,
+        end: 2,
+        ids: ids,
+        topOffset: 0,
+        bottomOffset: 96,
+        scrollTop: 0,
+    };
+    let breakpoints: List<Breakpoint> = [];
+    breakpoints <- Breakpoint { instructionId: "i1" };
+    let rows: List<EditorRow> = buildEditorRows(
+        document, win, "i1", 2, "i0", true, false, breakpoints
+    );
+    expect rows::Length == 2;
+    expect rows[0].id == "i0";
+    expect rows[0].n == 1;
+    expect rows[0].line::Length > 0;
+    expect rows[0].color == 1;
+    expect rows[0].nextRow;
+    expect rows[0].selected == false;
+    expect rows[0].showArm;
+    expect rows[0].showRv == false;
+    expect rows[0].canShift == false;
+    expect rows[0].breakpoint == false;
+
+    expect rows[1].id == "i1";
+    expect rows[1].n == 2;
+    expect rows[1].arm::Length > 0;
+    expect rows[1].rv::Length > 0;
+    expect rows[1].color == 2;
+    expect rows[1].nextRow == false;
+    expect rows[1].selected;
+    expect rows[1].canShift;
+    expect rows[1].lslOn;
+    expect rows[1].slliOn;
+    expect rows[1].breakpoint;
 };

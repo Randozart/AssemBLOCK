@@ -1,7 +1,20 @@
 // R3: pure editor/trace/inspector/register row projections. Callers pass all
 // state explicitly; these helpers perform no transaction, DOM, or persistence work.
 import { to_string } from "std/string";
-import { DebugEvent, debugEventSummary } from "../debug.bv";
+import { Document, Instruction } from "../program.bv";
+import { EditorWindow } from "../editor.bv";
+import { instructionLine, renderPreview } from "../emit.bv";
+import {
+    canShiftInstruction,
+    colorForInstruction,
+    instructionById
+} from "../program_queries.bv";
+import {
+    Breakpoint,
+    DebugEvent,
+    breakpointContains,
+    debugEventSummary
+} from "../debug.bv";
 import {
     InspectByteCell,
     InspectEvent,
@@ -14,6 +27,23 @@ import {
     operandLabel,
     registerMeta
 } from "../profiles.bv";
+
+obj EditorRow {
+    id: String;
+    n: Int;
+    line: String;
+    arm: String;
+    rv: String;
+    color: Int;
+    nextRow: Bool;
+    selected: Bool;
+    showArm: Bool;
+    showRv: Bool;
+    canShift: Bool;
+    lslOn: Bool;
+    slliOn: Bool;
+    breakpoint: Bool;
+};
 
 obj DebugTraceRow {
     id: String;
@@ -239,5 +269,42 @@ defn buildRegisterRows(
     rows <- makeRegisterRow(0, v0, lastWrite, showArm, showRv);
     rows <- makeRegisterRow(1, v1, lastWrite, showArm, showRv);
     rows <- makeRegisterRow(2, v2, lastWrite, showArm, showRv);
+    term rows;
+};
+
+defn buildEditorRows(
+    document: Document,
+    win: EditorWindow,
+    selected: String,
+    activeSlot: Int,
+    programCounterId: String,
+    showAArch64: Bool,
+    showRV64: Bool,
+    breakpoints: List<Breakpoint>
+) -> List<EditorRow> {
+    let rows: List<EditorRow> = [];
+    foreach i in 0..win.ids::Length {
+        let instruction: Instruction = instructionById(document, win.ids[i]);
+        let ordinal: Int = win.start + i + 1;
+        when instruction.id::Length > 0 {
+            let mask: Int = instruction.overrideMask;
+            rows <- EditorRow {
+                id: instruction.id,
+                n: ordinal,
+                line: instructionLine(document, instruction),
+                arm: renderPreview(document, instruction, 1),
+                rv: renderPreview(document, instruction, 2),
+                color: colorForInstruction(instruction),
+                nextRow: programCounterId::Length > 0 && instruction.id == programCounterId,
+                selected: activeSlot == ordinal && selected == instruction.id,
+                showArm: showAArch64,
+                showRv: showRV64,
+                canShift: canShiftInstruction(instruction),
+                lslOn: mask >= 2,
+                slliOn: mask % 2 == 1,
+                breakpoint: breakpointContains(breakpoints, instruction.id),
+            };
+        };
+    };
     term rows;
 };

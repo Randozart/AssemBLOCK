@@ -1,0 +1,42 @@
+// R3: graph row projection preserves document order, selection and breakpoints.
+import { Breakpoint } from "../../src/debug.bv";
+import { Body, Document, Instruction } from "../../src/program.bv";
+import { buildGraph } from "../../src/flow.bv";
+import { GraphRow, buildGraphRows } from "../../src/view/graph_rows.bv";
+
+test graph_rows_mark_selected_block_and_breakpoint {
+    let instructions: List<Instruction> = [];
+    instructions <- Instruction {
+        id: "i0", kind: 1, dst: 0, lhs: 0, rhs: 0, literal: 6,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+    instructions <- Instruction {
+        id: "i1", kind: 2, dst: 2, lhs: 0, rhs: 1, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+    let body: Body = Body {
+        id: "entry", kind: "entry", name: "main", instructions: instructions,
+    };
+    let document: Document = Document {
+        revision: 1,
+        nextId: 3,
+        entryBodyId: "entry",
+        bodies: [body],
+        definitions: [],
+    };
+    let graph = buildGraph(body, []);
+    let breakpoints: List<Breakpoint> = [];
+    breakpoints <- Breakpoint { instructionId: "i1" };
+    let rows: List<GraphRow> = buildGraphRows(document, graph, "i1", breakpoints);
+    expect rows::Length == 1;
+    expect rows[0].id == "i0";
+    expect rows[0].ordinal == 1;
+    expect rows[0].rangeText == "#1–#2";
+    expect rows[0].lines::Length > 0;
+    expect rows[0].successors::Length > 0;
+    expect rows[0].reachableText == "reachable";
+    expect rows[0].selected;
+    expect rows[0].unreachable == false;
+    expect rows[0].focusId == "i0";
+    expect rows[0].breakpoint;
+};

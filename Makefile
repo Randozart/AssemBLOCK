@@ -39,6 +39,7 @@ test: build format-check
 	$(BRIEVC) test $(CURDIR)/tests/view/layout_rows.bv
 	$(BRIEVC) test $(CURDIR)/tests/view/machine_rows.bv
 	$(BRIEVC) test $(CURDIR)/tests/view/picker_rows.bv
+	$(BRIEVC) test $(CURDIR)/tests/view/graph_rows.bv
 	$(BRIEVC) test $(CURDIR)/tests/encoding.bv
 	$(BRIEVC) test $(CURDIR)/tests/compare.bv
 	$(BRIEVC) test $(CURDIR)/tests/tickets.bv
