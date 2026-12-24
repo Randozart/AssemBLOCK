@@ -2,7 +2,7 @@
 schema: "codex-work-plan/v1"
 created_at: "2026-12-24T12:41:37+01:00"
 timezone: "Europe/Amsterdam"
-status: "planned"
+status: "active"
 baseline_commit: "75fcd13208d83b306ee6d83f2954423bf092cb2b"
 supersedes: []
 superseded_by: []
@@ -178,7 +178,14 @@ Before compiler C1 is available, use the focused test subset and explicitly carr
 
 Record actual outcomes, affected contracts/docs, commits, and evidence links as work completes. Do not mark a package complete from line-count reduction alone.
 
+## Results and evidence (interim)
+
+- **R0/R1 — done, merged at `a95ee4a` (`Externalize AssemBLOCK stylesheet through CSS import`).** The complete 1,670-line inline stylesheet moved verbatim to `styles/assemblock.css`; `index.rbv` now imports it and dropped from 13,015 to 11,344 lines. `make format-check`, `git diff --check`, bundled and `--split` builds, stylesheet byte/order checks, and the full Chromium `smoke.cjs` suite passed. Verification used the temporary CSS-enabled compatibility compiler at `/home/randozart/Desktop/Projects/briev-lang-r1-compat` because the clean candidate compiler still fails unchanged AssemBLOCK on the separate integer-division proof migration.
+- **R2 — done, commit `78fd1fe` (`Render Academy map from typed stage rows`).** Added `src/view/academy_rows.bv` with `obj AcademyStageRow`, pure builders/updaters, and shared `starText`; removed all 46 `academyBestN`, `academyMasteredN`, and `academyStarsN` scalar families and replaced 46 hand-written `.academyMapCell` blocks with one keyed `b-each:academy_stage_rows`. Job IDs/order/versions, persistence keys, saved proofs, selection, mastery, challenge actions, focus, and Academy navigation were preserved. Verification: `tests/view/academy_rows.bv` 3/3, `tests/academy.bv` 34/34, `tests/academy-grade.bv` 15/15, `tests/academy-guide.bv` 12/12, `brievc check index.rbv` OK, full build, `make format-check` (139 files), `git diff --check`, and full Chromium smoke including portrait and memory/QEMU coverage passed. `tests/academy-store.bv` remains deferred until compiler promotion.
+- **Current state:** AssemBLOCK `main` contains R0–R2; compiler scale fix, `b-each` fixes, upgrade gate, and CSS import support are merged on the Briev compiler side. R3 pure view models are now in progress, followed by R4 controllers/state snapshots and R5 composition-root/documentation cleanup.
+
 ## Change history
 
 - 2026-12-24T12:41:37+01:00 — Plan created before implementation.
 - 2026-12-24T12:41:37+01:00 — Expanded into ordered work packages R0–R5 with baseline inventory, ownership boundaries, compiler dependencies, verification, and rollback criteria.
+- 2026-12-24 — Recorded R0–R2 completion, verification evidence, promotion caveat, and remaining R3–R5 work.
