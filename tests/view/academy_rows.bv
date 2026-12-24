@@ -1,0 +1,61 @@
+// R2: the Academy stage map is a pure projection of best-star progress.
+import { assignmentCount } from "../../src/academy.bv";
+import {
+    AcademyStageRow,
+    buildAcademyStageRows,
+    countMasteredAcademyStages,
+    normalizeAcademyStageRows,
+    starText,
+    updateAcademyStageBest
+} from "../../src/view/academy_rows.bv";
+
+defn bestValues(count: Int) -> List<Int> {
+    let values: List<Int> = [];
+    foreach i in 0..count { values <- 0; };
+    term values;
+};
+
+test build_stage_rows_preserves_order_identity_and_labels {
+    let rows: List<AcademyStageRow> = buildAcademyStageRows(
+        bestValues(assignmentCount()), 2
+    );
+    expect rows::Length == assignmentCount();
+    expect rows[0].id == "stage-0";
+    expect rows[0].stage_id == "stage0";
+    expect rows[0].challenge_id == "challenge0";
+    expect rows[0].number_text == "01";
+    expect rows[45].number_text == "46";
+    expect rows[0].title == "MOV";
+    expect rows[45].title == "Guarded sale";
+    expect rows[2].chosen;
+    expect rows[0].chosen == false;
+    expect rows[0].mastered == false;
+    expect starText(3) == "★★★";
+};
+
+test update_best_updates_one_row_and_derives_stars_and_mastery {
+    let before: List<AcademyStageRow> = buildAcademyStageRows(
+        bestValues(assignmentCount()), 2
+    );
+    let after: List<AcademyStageRow> = updateAcademyStageBest(before, 2, 3, 2);
+    expect after[2].best_stars == 3;
+    expect after[2].stars_text == "★★★";
+    expect after[2].mastered;
+    expect after[2].chosen;
+    expect countMasteredAcademyStages(after) == 1;
+    expect after[1].best_stars == 0;
+    expect after[1].chosen == false;
+};
+
+test normalize_updates_selection_without_losing_progress {
+    let rows: List<AcademyStageRow> = buildAcademyStageRows(
+        bestValues(assignmentCount()), 2
+    );
+    let updated: List<AcademyStageRow> = updateAcademyStageBest(rows, 2, 2, 2);
+    let selected: List<AcademyStageRow> = normalizeAcademyStageRows(updated, 5);
+    expect selected[5].chosen;
+    expect selected[2].chosen == false;
+    expect selected[2].best_stars == 2;
+    expect selected[2].mastered;
+    expect countMasteredAcademyStages(selected) == 1;
+};
