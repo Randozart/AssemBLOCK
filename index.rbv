@@ -69,11 +69,9 @@ import {
     targetOverrideExercise
 } from "./src/compare.bv";
 import {
-    EncodedPiece,
     EncodingField,
     EncodingFieldSpec,
     EncodingFixture,
-    encodingBytesText,
     encodingDecodeField,
     encodingFieldFor,
     encodingFixtureFor,
@@ -193,6 +191,42 @@ import {
     profileOperandLabel,
     registerCanonical
 } from "./src/view/editor_rows.bv";
+import {
+    LayoutByteCell,
+    LayoutDiffRow,
+    LayoutFieldRow,
+    LayoutTypeRow,
+    LayoutUseRow,
+    buildLayoutByteCells,
+    buildLayoutDiffRows,
+    buildLayoutFallbackFieldRows,
+    buildLayoutFieldRows,
+    buildLayoutTypeRows,
+    buildLayoutUseRows,
+    layoutFirstError,
+    layoutProfileLabel
+} from "./src/view/layout_rows.bv";
+import {
+    BitNibbleRow,
+    EncodingFieldOption,
+    EncodingPieceRow,
+    MachineAdderRow,
+    MachinePhaseRow,
+    MachineReadRow,
+    MachineRippleBitRow,
+    MachineRippleRow,
+    buildBitNibbleRows,
+    buildEncodingFieldOptions,
+    buildEncodingPieceRows,
+    buildMachineAdderRows,
+    buildMachinePhaseRows,
+    buildMachineReadRows,
+    buildMachineRippleBitRows,
+    buildMachineRippleRows,
+    encodingAddressText,
+    machineValueText,
+    rippleBitMask
+} from "./src/view/machine_rows.bv";
 import {
     AcademyGuide,
     AcademyGuideState,
@@ -482,45 +516,6 @@ obj GraphRow {
     focusId: String;
     breakpoint: Bool;
 };
-obj LayoutTypeRow {
-    id: String;
-    ordinal: Int;
-    name: String;
-    summary: String;
-    selected: Bool;
-};
-
-obj LayoutFieldRow {
-    id: String;
-    ordinal: Int;
-    name: String;
-    width: Int;
-    alignment: Int;
-    detail: String;
-    changed: Bool;
-};
-
-obj LayoutByteCell {
-    id: String;
-    offset: Int;
-    label: String;
-    first: Bool;
-    padding: Bool;
-    tail: Bool;
-    title: String;
-};
-
-obj LayoutDiffRow {
-    id: String;
-    text: String;
-};
-
-obj LayoutUseRow {
-    id: String;
-    expression: String;
-    detail: String;
-    affected: Bool;
-};
 
 obj ModuleTreeRow {
     id: String;
@@ -544,88 +539,9 @@ obj StackViewRow {
 };
 // ACA-001: campaign rows. Attempts are rendered as separate saved copies;
 // fixture rows choose the input used by Academy's live simulator.
-obj BitNibbleRow {
-    id: String;
-    label: String;
-    hex: String;
-    byteIndex: Int;
-    b0: Int;
-    b1: Int;
-    b2: Int;
-    b3: Int;
-    i0: Int;
-    i1: Int;
-    i2: Int;
-    i3: Int;
-    p0: String;
-    p1: String;
-    p2: String;
-    p3: String;
-    a0: String;
-    a1: String;
-    a2: String;
-    a3: String;
-};
 
 // CHIP-001: local view rows for the machine lens. Pure trace structs stay out
 // of b-each; all displayed values are already formatted.
-obj MachineReadRow {
-    id: String;
-    label: String;
-    value: String;
-    role: String;
-};
-
-obj EncodingPieceRow {
-    id: String;
-    blockId: String;
-    sourceText: String;
-    address: String;
-    bytes: String;
-    disassembly: String;
-    expansion: String;
-    status: String;
-    isData: Bool;
-};
-
-obj EncodingFieldOption {
-    id: String;
-    label: String;
-    chosen: Bool;
-};
-obj MachinePhaseRow {
-    id: String;
-    label: String;
-    detail: String;
-    active: Bool;
-};
-
-obj MachineAdderRow {
-    id: String;
-    a: String;
-    b: String;
-    carryIn: String;
-    sum: String;
-    carryOut: String;
-    current: Bool;
-};
-
-obj MachineRippleRow {
-    id: String;
-    bit: String;
-    a: String;
-    b: String;
-    carryIn: String;
-    sum: String;
-    carryOut: String;
-};
-
-obj MachineRippleBitRow {
-    id: String;
-    bit: Int;
-    label: String;
-    on: Bool;
-};
 
 obj AcademyFixtureRow {
     id: String;
@@ -2379,18 +2295,6 @@ txn sync_view(fullDocument: Int) [true][count >= 0] {
 
 // ── MEM-005: visual structure editor ─────────────────────────────────────
 
-defn signedDelta(value: Int) -> String {
-    when value > 0 { term "+" + to_string(value); };
-    term to_string(value);
-};
-
-defn layoutFirstError(errors: List<Diagnostic>) -> String {
-    term match errors::Length {
-        0 => "The layout draft is invalid.",
-        _ => errors[0].message,
-    };
-};
-
 defn emptyLayoutValue() -> Layout {
     let fields: List<FieldLayout> = [];
     term Layout {
@@ -2417,218 +2321,6 @@ defn savedLayoutOrEmpty(types: List<LayoutType>, typeId: String) -> Layout {
         },
         Err(_) => { term emptyLayoutValue(); },
     };
-};
-
-defn layoutProfileLabel(profile: Int, showArm: Bool, showRv: Bool) -> String {
-    when profile == 0 { term "Portable"; };
-    when profile == 1 {
-        when showArm { term layoutProfileName(1); };
-        term "Target profile";
-    };
-    when profile == 2 {
-        when showRv { term layoutProfileName(2); };
-        term "Target profile";
-    };
-    term layoutProfileName(profile);
-};
-
-defn buildLayoutTypeRows(
-    types: List<LayoutType>,
-    selectedId: String,
-    showArm: Bool,
-    showRv: Bool
-) -> List<LayoutTypeRow> {
-    let rows: List<LayoutTypeRow> = [];
-    foreach i in 0..types::Length {
-        let layoutType: LayoutType = types[i];
-        let summary: String = "";
-        match layoutForType(layoutType) {
-            Ok(value) => {
-                summary = to_string(value.stride) + " B · " + layoutType.packing
-                    + " · " + layoutProfileLabel(layoutType.profile, showArm, showRv);
-            },
-            Err(errors) => { summary = "invalid · " + layoutFirstError(errors); },
-        };
-        rows <- LayoutTypeRow {
-            id: layoutType.id,
-            ordinal: i + 1,
-            name: layoutType.name,
-            summary: summary,
-            selected: layoutType.id == selectedId,
-        };
-    };
-    term rows;
-};
-
-defn fieldChangedInPreview(preview: LayoutPreview, name: String) -> Bool {
-    foreach shift in preview.fieldDiffs {
-        when shift.fieldName == name {
-            when shift.changed { term true; };
-        };
-    };
-    term false;
-};
-
-defn layoutFieldDetail(field: FieldLayout) -> String {
-    let text: String = "@" + to_string(field.offset)
-        + " · " + to_string(field.width) + " B · align " + to_string(field.effectiveAlignment);
-    when field.paddingBefore > 0 {
-        text = text + " · pad " + to_string(field.paddingBefore) + " B";
-    };
-    term text;
-};
-
-defn buildLayoutFieldRows(draft: LayoutType, preview: LayoutPreview) -> List<LayoutFieldRow> {
-    let rows: List<LayoutFieldRow> = [];
-    foreach i in 0..draft.fields::Length {
-        let field: FieldSpec = draft.fields[i];
-        let rendered: FieldLayout = preview.after.fields[i];
-        rows <- LayoutFieldRow {
-            id: draft.id + "." + field.name,
-            ordinal: i + 1,
-            name: field.name,
-            width: field.width,
-            alignment: field.alignment,
-            detail: layoutFieldDetail(rendered),
-            changed: fieldChangedInPreview(preview, field.name),
-        };
-    };
-    term rows;
-};
-
-defn buildLayoutFallbackFieldRows(draft: LayoutType) -> List<LayoutFieldRow> {
-    let rows: List<LayoutFieldRow> = [];
-    foreach i in 0..draft.fields::Length {
-        let field: FieldSpec = draft.fields[i];
-        rows <- LayoutFieldRow {
-            id: draft.id + "." + field.name,
-            ordinal: i + 1,
-            name: field.name,
-            width: field.width,
-            alignment: field.alignment,
-            detail: to_string(field.width) + " B · align " + to_string(field.alignment)
-                + " · draft invalid",
-            changed: true,
-        };
-    };
-    term rows;
-};
-
-defn layoutShiftText(shift: FieldShift) -> String {
-    when shift.beforeOffset < 0 {
-        term shift.fieldName + ": added at offset " + to_string(shift.afterOffset);
-    };
-    when shift.afterOffset < 0 {
-        term shift.fieldName + ": removed from offset " + to_string(shift.beforeOffset);
-    };
-    let text: String = shift.fieldName + ": offset " + to_string(shift.beforeOffset)
-        + " → " + to_string(shift.afterOffset);
-    when shift.offsetDelta != 0 {
-        text = text + " (" + signedDelta(shift.offsetDelta) + ")";
-    };
-    when shift.beforeWidth != shift.afterWidth {
-        text = text + " · width " + to_string(shift.beforeWidth)
-            + " → " + to_string(shift.afterWidth);
-    };
-    when shift.beforeAlignment != shift.afterAlignment {
-        text = text + " · align " + to_string(shift.beforeAlignment)
-            + " → " + to_string(shift.afterAlignment);
-    };
-    when shift.beforePadding != shift.afterPadding {
-        text = text + " · pad " + to_string(shift.beforePadding)
-            + " → " + to_string(shift.afterPadding);
-    };
-    term text;
-};
-
-defn buildLayoutDiffRows(preview: LayoutPreview) -> List<LayoutDiffRow> {
-    let rows: List<LayoutDiffRow> = [];
-    foreach shift in preview.fieldDiffs {
-        when shift.changed {
-            rows <- LayoutDiffRow {
-                id: "diff." + shift.fieldName,
-                text: layoutShiftText(shift),
-            };
-        };
-    };
-    term rows;
-};
-
-defn buildLayoutUseRows(
-    uses: List<LayoutUse>,
-    typeId: String,
-    before: Layout,
-    after: Layout,
-    draftValid: Bool
-) -> List<LayoutUseRow> {
-    let rows: List<LayoutUseRow> = [];
-    foreach usage in uses {
-        when usage.typeId == typeId {
-            let detail: String = "not evaluated";
-            let affected: Bool = false;
-            when draftValid {
-                let beforeField: FieldLayout = findFieldLayout(before, usage.fieldName);
-                let afterField: FieldLayout = findFieldLayout(after, usage.fieldName);
-                let moved: Bool = beforeField.offset < 0 || afterField.offset < 0
-                    || beforeField.offset != afterField.offset
-                    || beforeField.width != afterField.width
-                    || before.stride != after.stride;
-                affected = moved;
-                when beforeField.offset >= 0 && afterField.offset >= 0 {
-                    detail = "field @" + to_string(beforeField.offset)
-                        + " → @" + to_string(afterField.offset);
-                    when !moved { detail = detail + " · unchanged"; };
-                };
-                when beforeField.offset >= 0 && afterField.offset < 0 {
-                    detail = "field removed · blocked";
-                };
-                when beforeField.offset < 0 && afterField.offset >= 0 {
-                    detail = "field added at @" + to_string(afterField.offset);
-                };
-            };
-            rows <- LayoutUseRow {
-                id: usage.id,
-                expression: usage.expression,
-                detail: detail,
-                affected: affected,
-            };
-        };
-    };
-    term rows;
-};
-
-defn buildLayoutByteCells(layoutValue: Layout, typeId: String) -> List<LayoutByteCell> {
-    let fieldEnd: Int = 0;
-    foreach field in layoutValue.fields {
-        when field.offset + field.width > fieldEnd {
-            fieldEnd = field.offset + field.width;
-        };
-    };
-    let cells: List<LayoutByteCell> = [];
-    foreach i in 0..layoutValue.stride {
-        let owner: String = "";
-        let first: Bool = false;
-        foreach field in layoutValue.fields {
-            when i >= field.offset && i < field.offset + field.width {
-                owner = field.name;
-                first = i == field.offset;
-            };
-        };
-        let padding: Bool = owner::Length == 0;
-        let tail: Bool = padding && i >= fieldEnd;
-        let title: String = "byte " + to_string(i) + " · padding";
-        when !padding { title = "byte " + to_string(i) + " · " + owner; };
-        cells <- LayoutByteCell {
-            id: typeId + ".byte." + to_string(i),
-            offset: i,
-            label: owner,
-            first: first,
-            padding: padding,
-            tail: tail,
-            title: title,
-        };
-    };
-    term cells;
 };
 
 // ── MEM-007: memory inspector workbench ──────────────────────────────────
@@ -3616,35 +3308,6 @@ defn flagText(defined: Bool, set: Bool) -> String {
     term "0 · clear";
 };
 
-defn buildBitNibbleRows(nibbles: List<BitNibble>) -> List<BitNibbleRow> {
-    let rows: List<BitNibbleRow> = [];
-    foreach nibble in nibbles {
-        rows <- BitNibbleRow {
-            id: nibble.id,
-            label: nibble.label,
-            hex: nibble.hex,
-            byteIndex: nibble.byteIndex,
-            b0: nibble.b0,
-            b1: nibble.b1,
-            b2: nibble.b2,
-            b3: nibble.b3,
-            i0: nibble.i0,
-            i1: nibble.i1,
-            i2: nibble.i2,
-            i3: nibble.i3,
-            p0: nibble.p0,
-            p1: nibble.p1,
-            p2: nibble.p2,
-            p3: nibble.p3,
-            a0: nibble.a0,
-            a1: nibble.a1,
-            a2: nibble.a2,
-            a3: nibble.a3,
-        };
-    };
-    term rows;
-};
-
 txn refresh_bit_lab [true][calculatorWidth >= 0] {
     let view: BitView = bitView(bitLabValue, calculatorWidth);
     bitLabSupported = view.supported;
@@ -3662,98 +3325,6 @@ txn refresh_bit_lab [true][calculatorWidth >= 0] {
 // CHIP-001: pure row builders keep imported trace structs out of b-each.
 // Trace values are canonical signed Int bits; the view formats them in the
 // active fixture's width and signedness so an 8-bit 255 never reads as -1.
-defn machineValueText(raw: Int, width: Int, signedness: Int) -> String {
-    when signedness == 0 { term unsignedText(raw, width); };
-    term to_string(raw);
-};
-
-defn buildMachineReadRows(
-    reads: List<MachineRead>,
-    width: Int,
-    signedness: Int
-) -> List<MachineReadRow> {
-    let rows: List<MachineReadRow> = [];
-    foreach read in reads {
-        rows <- MachineReadRow {
-            id: read.id,
-            label: "r" + to_string(read.register),
-            value: machineValueText(read.value, width, signedness),
-            role: read.role,
-        };
-    };
-    term rows;
-};
-
-defn buildMachinePhaseRows(phases: List<MachinePhase>) -> List<MachinePhaseRow> {
-    let rows: List<MachinePhaseRow> = [];
-    foreach phase in phases {
-        rows <- MachinePhaseRow {
-            id: phase.id,
-            label: phase.label,
-            detail: phase.detail,
-            active: phase.active,
-        };
-    };
-    term rows;
-};
-
-defn buildMachineAdderRows(a: Int, b: Int, carryIn: Int) -> List<MachineAdderRow> {
-    let rows: List<MachineAdderRow> = [];
-    foreach ai in 0..2 {
-        foreach bi in 0..2 {
-            foreach ci in 0..2 {
-                let result: FullAdder = fullAdder(ai, bi, ci);
-                rows <- MachineAdderRow {
-                    id: to_string(ai) + to_string(bi) + to_string(ci),
-                    a: to_string(ai),
-                    b: to_string(bi),
-                    carryIn: to_string(ci),
-                    sum: to_string(result.sum),
-                    carryOut: to_string(result.carryOut),
-                    current: ai == a && bi == b && ci == carryIn,
-                };
-            };
-        };
-    };
-    term rows;
-};
-
-defn buildMachineRippleRows(result: Ripple4Result) -> List<MachineRippleRow> {
-    let rows: List<MachineRippleRow> = [];
-    foreach column in result.columns {
-        rows <- MachineRippleRow {
-            id: column.id,
-            bit: to_string(column.bit),
-            a: to_string(column.aBit),
-            b: to_string(column.bBit),
-            carryIn: to_string(column.carryIn),
-            sum: to_string(column.sum),
-            carryOut: to_string(column.carryOut),
-        };
-    };
-    term rows;
-};
-
-defn rippleBitMask(bit: Int) -> Int {
-    term match bit { 0 => 1, 1 => 2, 2 => 4, _ => 8 };
-};
-
-defn buildMachineRippleBitRows(
-    value: Int,
-    prefix: String
-) -> List<MachineRippleBitRow> {
-    let rows: List<MachineRippleBitRow> = [];
-    foreach bit in 0..4 {
-        let mask: Int = rippleBitMask(bit);
-        rows <- MachineRippleBitRow {
-            id: prefix + to_string(bit),
-            bit: bit,
-            label: prefix + to_string(bit),
-            on: (value & mask) != 0,
-        };
-    };
-    term rows;
-};
 
 defn machineLensInstructionLabel(lens: MachineLens) -> String {
     when lens.instructionText::Length > 0 { term lens.instructionText; };
@@ -3885,43 +3456,6 @@ txn refresh_machine_ripple [true][machineRippleA >= 0 && machineRippleA <= 15] {
         machine_ripple_b_bits = buildMachineRippleBitRows(machineRippleB, "B");
     };
     term;
-};
-
-defn encodingAddressText(address: Int) -> String {
-    term "0x" + hexString(address, 16);
-};
-
-defn buildEncodingPieceRows(fixture: EncodingFixture) -> List<EncodingPieceRow> {
-    let rows: List<EncodingPieceRow> = [];
-    foreach piece in fixture.pieces {
-        rows <- EncodingPieceRow {
-            id: piece.id,
-            blockId: piece.blockId,
-            sourceText: piece.sourceText,
-            address: encodingAddressText(piece.address),
-            bytes: encodingBytesText(piece.bytes),
-            disassembly: piece.disassembly,
-            expansion: piece.expansion,
-            status: piece.status,
-            isData: piece.isData,
-        };
-    };
-    term rows;
-};
-
-defn buildEncodingFieldOptions(
-    fixture: EncodingFixture,
-    selected: String
-) -> List<EncodingFieldOption> {
-    let options: List<EncodingFieldOption> = [];
-    foreach field in fixture.fields {
-        options <- EncodingFieldOption {
-            id: field.id,
-            label: field.label,
-            chosen: field.id == selected,
-        };
-    };
-    term options;
 };
 
 defn encodingFieldResultFor(

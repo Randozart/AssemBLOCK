@@ -1,0 +1,257 @@
+// R3: pure bit-lab, machine-lens, and encoding row projections. Trace and
+// encoding structs stay in their domain modules; callers pass explicit inputs.
+import { to_string } from "std/string";
+import { hexString, unsignedText } from "../instructions.bv";
+import { BitNibble } from "../inspect.bv";
+import {
+    EncodingFixture,
+    encodingBytesText
+} from "../encoding.bv";
+import {
+    FullAdder,
+    MachinePhase,
+    MachineRead,
+    Ripple4Result,
+    fullAdder
+} from "../trace.bv";
+
+obj BitNibbleRow {
+    id: String;
+    label: String;
+    hex: String;
+    byteIndex: Int;
+    b0: Int;
+    b1: Int;
+    b2: Int;
+    b3: Int;
+    i0: Int;
+    i1: Int;
+    i2: Int;
+    i3: Int;
+    p0: String;
+    p1: String;
+    p2: String;
+    p3: String;
+    a0: String;
+    a1: String;
+    a2: String;
+    a3: String;
+};
+
+obj MachineReadRow {
+    id: String;
+    label: String;
+    value: String;
+    role: String;
+};
+
+obj EncodingPieceRow {
+    id: String;
+    blockId: String;
+    sourceText: String;
+    address: String;
+    bytes: String;
+    disassembly: String;
+    expansion: String;
+    status: String;
+    isData: Bool;
+};
+
+obj EncodingFieldOption {
+    id: String;
+    label: String;
+    chosen: Bool;
+};
+
+obj MachinePhaseRow {
+    id: String;
+    label: String;
+    detail: String;
+    active: Bool;
+};
+
+obj MachineAdderRow {
+    id: String;
+    a: String;
+    b: String;
+    carryIn: String;
+    sum: String;
+    carryOut: String;
+    current: Bool;
+};
+
+obj MachineRippleRow {
+    id: String;
+    bit: String;
+    a: String;
+    b: String;
+    carryIn: String;
+    sum: String;
+    carryOut: String;
+};
+
+obj MachineRippleBitRow {
+    id: String;
+    bit: Int;
+    label: String;
+    on: Bool;
+};
+
+defn buildBitNibbleRows(nibbles: List<BitNibble>) -> List<BitNibbleRow> {
+    let rows: List<BitNibbleRow> = [];
+    foreach nibble in nibbles {
+        rows <- BitNibbleRow {
+            id: nibble.id,
+            label: nibble.label,
+            hex: nibble.hex,
+            byteIndex: nibble.byteIndex,
+            b0: nibble.b0,
+            b1: nibble.b1,
+            b2: nibble.b2,
+            b3: nibble.b3,
+            i0: nibble.i0,
+            i1: nibble.i1,
+            i2: nibble.i2,
+            i3: nibble.i3,
+            p0: nibble.p0,
+            p1: nibble.p1,
+            p2: nibble.p2,
+            p3: nibble.p3,
+            a0: nibble.a0,
+            a1: nibble.a1,
+            a2: nibble.a2,
+            a3: nibble.a3,
+        };
+    };
+    term rows;
+};
+
+defn machineValueText(raw: Int, width: Int, signedness: Int) -> String {
+    when signedness == 0 { term unsignedText(raw, width); };
+    term to_string(raw);
+};
+
+defn buildMachineReadRows(
+    reads: List<MachineRead>,
+    width: Int,
+    signedness: Int
+) -> List<MachineReadRow> {
+    let rows: List<MachineReadRow> = [];
+    foreach read in reads {
+        rows <- MachineReadRow {
+            id: read.id,
+            label: "r" + to_string(read.register),
+            value: machineValueText(read.value, width, signedness),
+            role: read.role,
+        };
+    };
+    term rows;
+};
+
+defn buildMachinePhaseRows(phases: List<MachinePhase>) -> List<MachinePhaseRow> {
+    let rows: List<MachinePhaseRow> = [];
+    foreach phase in phases {
+        rows <- MachinePhaseRow {
+            id: phase.id,
+            label: phase.label,
+            detail: phase.detail,
+            active: phase.active,
+        };
+    };
+    term rows;
+};
+
+defn buildMachineAdderRows(a: Int, b: Int, carryIn: Int) -> List<MachineAdderRow> {
+    let rows: List<MachineAdderRow> = [];
+    foreach ai in 0..2 {
+        foreach bi in 0..2 {
+            foreach ci in 0..2 {
+                let result: FullAdder = fullAdder(ai, bi, ci);
+                rows <- MachineAdderRow {
+                    id: to_string(ai) + to_string(bi) + to_string(ci),
+                    a: to_string(ai),
+                    b: to_string(bi),
+                    carryIn: to_string(ci),
+                    sum: to_string(result.sum),
+                    carryOut: to_string(result.carryOut),
+                    current: ai == a && bi == b && ci == carryIn,
+                };
+            };
+        };
+    };
+    term rows;
+};
+
+defn buildMachineRippleRows(result: Ripple4Result) -> List<MachineRippleRow> {
+    let rows: List<MachineRippleRow> = [];
+    foreach column in result.columns {
+        rows <- MachineRippleRow {
+            id: column.id,
+            bit: to_string(column.bit),
+            a: to_string(column.aBit),
+            b: to_string(column.bBit),
+            carryIn: to_string(column.carryIn),
+            sum: to_string(column.sum),
+            carryOut: to_string(column.carryOut),
+        };
+    };
+    term rows;
+};
+
+defn rippleBitMask(bit: Int) -> Int {
+    term match bit { 0 => 1, 1 => 2, 2 => 4, _ => 8 };
+};
+
+defn buildMachineRippleBitRows(
+    value: Int,
+    prefix: String
+) -> List<MachineRippleBitRow> {
+    let rows: List<MachineRippleBitRow> = [];
+    foreach bit in 0..4 {
+        let mask: Int = rippleBitMask(bit);
+        rows <- MachineRippleBitRow {
+            id: prefix + to_string(bit),
+            bit: bit,
+            label: prefix + to_string(bit),
+            on: (value & mask) != 0,
+        };
+    };
+    term rows;
+};
+
+defn encodingAddressText(address: Int) -> String {
+    term "0x" + hexString(address, 16);
+};
+
+defn buildEncodingPieceRows(fixture: EncodingFixture) -> List<EncodingPieceRow> {
+    let rows: List<EncodingPieceRow> = [];
+    foreach piece in fixture.pieces {
+        rows <- EncodingPieceRow {
+            id: piece.id,
+            blockId: piece.blockId,
+            sourceText: piece.sourceText,
+            address: encodingAddressText(piece.address),
+            bytes: encodingBytesText(piece.bytes),
+            disassembly: piece.disassembly,
+            expansion: piece.expansion,
+            status: piece.status,
+            isData: piece.isData,
+        };
+    };
+    term rows;
+};
+
+defn buildEncodingFieldOptions(
+    fixture: EncodingFixture,
+    selected: String
+) -> List<EncodingFieldOption> {
+    let options: List<EncodingFieldOption> = [];
+    foreach field in fixture.fields {
+        options <- EncodingFieldOption {
+            id: field.id,
+            label: field.label,
+            chosen: field.id == selected,
+        };
+    };
+    term options;
+};

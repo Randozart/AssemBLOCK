@@ -1,0 +1,143 @@
+// R3: bit, machine-lens, and encoding projections format explicit rows only.
+import { BitNibble } from "../../src/inspect.bv";
+import {
+    EncodedPiece,
+    EncodingFieldSpec,
+    EncodingFixture
+} from "../../src/encoding.bv";
+import {
+    MachinePhase,
+    MachineRead
+} from "../../src/trace.bv";
+import {
+    BitNibbleRow,
+    EncodingFieldOption,
+    EncodingPieceRow,
+    MachineAdderRow,
+    MachinePhaseRow,
+    MachineReadRow,
+    MachineRippleBitRow,
+    buildBitNibbleRows,
+    buildEncodingFieldOptions,
+    buildEncodingPieceRows,
+    buildMachineAdderRows,
+    buildMachinePhaseRows,
+    buildMachineReadRows,
+    buildMachineRippleBitRows,
+    encodingAddressText,
+    machineValueText
+} from "../../src/view/machine_rows.bv";
+
+test bit_nibble_rows_preserve_all_coded_fields {
+    let nibbles: List<BitNibble> = [];
+    nibbles <- BitNibble {
+        id: "n0", label: "low", hex: "5", byteIndex: 0,
+        b0: 1, b1: 0, b2: 1, b3: 0,
+        i0: 1, i1: 0, i2: 1, i3: 0,
+        p0: "1", p1: "0", p2: "1", p3: "0",
+        a0: "on", a1: "off", a2: "on", a3: "off",
+    };
+    let rows: List<BitNibbleRow> = buildBitNibbleRows(nibbles);
+    expect rows::Length == 1;
+    expect rows[0].id == "n0";
+    expect rows[0].byteIndex == 0;
+    expect rows[0].b2 == 1;
+    expect rows[0].p3 == "0";
+    expect rows[0].a0 == "on";
+};
+
+test machine_read_rows_format_by_width_and_signedness {
+    let reads: List<MachineRead> = [];
+    reads <- MachineRead { id: "read-0", register: 0, value: 0 - 1, role: "operand" };
+    let unsignedRows: List<MachineReadRow> = buildMachineReadRows(reads, 8, 0);
+    expect unsignedRows::Length == 1;
+    expect unsignedRows[0].id == "read-0";
+    expect unsignedRows[0].label == "r0";
+    expect unsignedRows[0].value == "255";
+    expect unsignedRows[0].role == "operand";
+    expect machineValueText(0 - 4, 8, 1) == "-4";
+
+    let signedRows: List<MachineReadRow> = buildMachineReadRows(reads, 8, 1);
+    expect signedRows[0].value == "-1";
+};
+
+test machine_phase_and_adder_rows_keep_active_and_current_marks {
+    let phases: List<MachinePhase> = [];
+    phases <- MachinePhase { id: "fetch", label: "Fetch", detail: "PC", active: true };
+    phases <- MachinePhase { id: "decode", label: "Decode", detail: "IR", active: false };
+    let phaseRows: List<MachinePhaseRow> = buildMachinePhaseRows(phases);
+    expect phaseRows::Length == 2;
+    expect phaseRows[0].id == "fetch";
+    expect phaseRows[0].active;
+    expect phaseRows[1].active == false;
+
+    let adders: List<MachineAdderRow> = buildMachineAdderRows(1, 1, 1);
+    expect adders::Length == 8;
+    expect adders[7].id == "111";
+    expect adders[7].current;
+    expect adders[7].sum == "1";
+    expect adders[7].carryOut == "1";
+    expect adders[0].current == false;
+};
+
+test ripple_bit_rows_use_bitmask_and_prefix {
+    let rows: List<MachineRippleBitRow> = buildMachineRippleBitRows(5, "A");
+    expect rows::Length == 4;
+    expect rows[0].id == "A0";
+    expect rows[0].label == "A0";
+    expect rows[0].on;
+    expect rows[1].on == false;
+    expect rows[2].on;
+    expect rows[3].on == false;
+};
+
+test encoding_rows_preserve_piece_bytes_and_field_selection {
+    let bytes: List<Int> = [];
+    bytes <- 0;
+    bytes <- 255;
+    let pieces: List<EncodedPiece> = [];
+    pieces <- EncodedPiece {
+        id: "p0",
+        blockId: "b0",
+        sourceText: "MOV r0, 1",
+        address: 26,
+        bytes: bytes,
+        disassembly: "mov r0, #1",
+        expansion: "one word",
+        status: "verified",
+        isData: false,
+    };
+    let fields: List<EncodingFieldSpec> = [];
+    fields <- EncodingFieldSpec {
+        id: "rd",
+        label: "Rd",
+        sourceText: "r0",
+        bytes: bytes,
+        lo: 0,
+        hi: 4,
+        kind: "register",
+    };
+    let fixture: EncodingFixture = EncodingFixture {
+        id: "fx",
+        title: "Fixture",
+        profile: 1,
+        summary: "two pieces",
+        provenance: "test",
+        note: "display only",
+        pieces: pieces,
+        fields: fields,
+    };
+    let rows: List<EncodingPieceRow> = buildEncodingPieceRows(fixture);
+    expect rows::Length == 1;
+    expect rows[0].id == "p0";
+    expect rows[0].address == "0x001A";
+    expect encodingAddressText(26) == "0x001A";
+    expect rows[0].bytes == "00 ff";
+    expect rows[0].isData == false;
+
+    let options: List<EncodingFieldOption> = buildEncodingFieldOptions(fixture, "rd");
+    expect options::Length == 1;
+    expect options[0].id == "rd";
+    expect options[0].label == "Rd";
+    expect options[0].chosen;
+};

@@ -1,0 +1,179 @@
+// R3: structure-layout row projections keep formatting pure and explicit.
+import {
+    FieldLayout,
+    FieldShift,
+    FieldSpec,
+    Layout,
+    LayoutPreview,
+    LayoutType,
+    LayoutUse
+} from "../../src/layout.bv";
+import {
+    LayoutByteCell,
+    LayoutDiffRow,
+    LayoutFieldRow,
+    LayoutTypeRow,
+    LayoutUseRow,
+    buildLayoutByteCells,
+    buildLayoutDiffRows,
+    buildLayoutFallbackFieldRows,
+    buildLayoutFieldRows,
+    buildLayoutTypeRows,
+    buildLayoutUseRows,
+    layoutProfileLabel
+} from "../../src/view/layout_rows.bv";
+
+defn fieldSpecAt(name: String, width: Int, alignment: Int) -> FieldSpec {
+    term FieldSpec { name: name, width: width, alignment: alignment };
+};
+
+defn fieldLayoutAt(name: String, width: Int, offset: Int) -> FieldLayout {
+    term FieldLayout {
+        name: name,
+        width: width,
+        declaredAlignment: width,
+        effectiveAlignment: width,
+        offset: offset,
+        paddingBefore: 0,
+    };
+};
+
+defn layoutAt(fields: List<FieldLayout>, stride: Int) -> Layout {
+    term Layout {
+        fields: fields,
+        packing: "natural",
+        profileId: 0,
+        profileName: "Portable",
+        byteOrder: "little",
+        strictAlignment: false,
+        maxAlignment: 4,
+        stride: stride,
+        payloadBytes: stride,
+        paddingBytes: 0,
+    };
+};
+
+test layout_type_rows_preserve_order_selection_and_profile_label {
+    let specs: List<FieldSpec> = [];
+    specs <- fieldSpecAt("a", 4, 4);
+    specs <- fieldSpecAt("b", 1, 1);
+    let types: List<LayoutType> = [];
+    types <- LayoutType {
+        id: "type-a", name: "Alpha", packing: "natural", profile: 0, fields: specs,
+    };
+    let rows: List<LayoutTypeRow> = buildLayoutTypeRows(types, "type-a", false, false);
+    expect rows::Length == 1;
+    expect rows[0].id == "type-a";
+    expect rows[0].ordinal == 1;
+    expect rows[0].name == "Alpha";
+    expect rows[0].selected;
+    expect rows[0].summary::Length > 0;
+    expect rows[0].summary == "8 B · natural · Portable";
+    expect layoutProfileLabel(1, false, false) == "Target profile";
+    expect layoutProfileLabel(1, true, false)::Length > 0;
+};
+
+test layout_field_rows_use_rendered_offsets_and_changed_flags {
+    let specs: List<FieldSpec> = [];
+    specs <- fieldSpecAt("a", 4, 4);
+    specs <- fieldSpecAt("b", 1, 1);
+    let draft: LayoutType = LayoutType {
+        id: "draft", name: "Draft", packing: "natural", profile: 0, fields: specs,
+    };
+    let beforeFields: List<FieldLayout> = [];
+    beforeFields <- fieldLayoutAt("a", 4, 0);
+    beforeFields <- fieldLayoutAt("b", 1, 4);
+    let afterFields: List<FieldLayout> = [];
+    afterFields <- fieldLayoutAt("a", 4, 0);
+    afterFields <- fieldLayoutAt("b", 1, 5);
+    let shifts: List<FieldShift> = [];
+    shifts <- FieldShift {
+        fieldName: "b",
+        beforeOffset: 4,
+        afterOffset: 5,
+        offsetDelta: 1,
+        beforeWidth: 1,
+        afterWidth: 1,
+        beforeAlignment: 1,
+        afterAlignment: 1,
+        beforePadding: 0,
+        afterPadding: 1,
+        changed: true,
+    };
+    let preview: LayoutPreview = LayoutPreview {
+        typeId: "draft",
+        before: layoutAt(beforeFields, 5),
+        after: layoutAt(afterFields, 6),
+        fieldDiffs: shifts,
+        affectedUses: [],
+        strideDelta: 1,
+        paddingDelta: 1,
+        changed: true,
+    };
+    let rows: List<LayoutFieldRow> = buildLayoutFieldRows(draft, preview);
+    expect rows::Length == 2;
+    expect rows[0].id == "draft.a";
+    expect rows[0].detail == "@0 · 4 B · align 4";
+    expect rows[0].changed == false;
+    expect rows[1].id == "draft.b";
+    expect rows[1].detail == "@5 · 1 B · align 1";
+    expect rows[1].changed;
+
+    let fallback: List<LayoutFieldRow> = buildLayoutFallbackFieldRows(draft);
+    expect fallback::Length == 2;
+    expect fallback[1].detail == "1 B · align 1 · draft invalid";
+    expect fallback[1].changed;
+
+    let diffs: List<LayoutDiffRow> = buildLayoutDiffRows(preview);
+    expect diffs::Length == 1;
+    expect diffs[0].id == "diff.b";
+    expect diffs[0].text::Length > 0;
+};
+
+test layout_byte_cells_mark_owner_padding_first_and_tail {
+    let fields: List<FieldLayout> = [];
+    fields <- fieldLayoutAt("a", 2, 0);
+    fields <- fieldLayoutAt("b", 1, 3);
+    let layout: Layout = layoutAt(fields, 5);
+    let cells: List<LayoutByteCell> = buildLayoutByteCells(layout, "row");
+    expect cells::Length == 5;
+    expect cells[0].id == "row.byte.0";
+    expect cells[0].label == "a";
+    expect cells[0].first;
+    expect cells[0].padding == false;
+    expect cells[1].label == "a";
+    expect cells[1].first == false;
+    expect cells[2].padding;
+    expect cells[2].tail == false;
+    expect cells[3].label == "b";
+    expect cells[3].first;
+    expect cells[4].padding;
+    expect cells[4].tail;
+    expect cells[4].title == "byte 4 · padding";
+};
+
+test layout_use_rows_report_moves_and_unaffected_fields {
+    let uses: List<LayoutUse> = [];
+    uses <- LayoutUse {
+        id: "use-a", typeId: "row", fieldName: "a", expression: "row.a",
+    };
+    uses <- LayoutUse {
+        id: "use-b", typeId: "row", fieldName: "b", expression: "row.b",
+    };
+    let beforeFields: List<FieldLayout> = [];
+    beforeFields <- fieldLayoutAt("a", 2, 0);
+    beforeFields <- fieldLayoutAt("b", 1, 3);
+    let afterFields: List<FieldLayout> = [];
+    afterFields <- fieldLayoutAt("a", 2, 0);
+    afterFields <- fieldLayoutAt("b", 1, 3);
+    let rows: List<LayoutUseRow> = buildLayoutUseRows(
+        uses, "row", layoutAt(beforeFields, 5), layoutAt(afterFields, 5), true
+    );
+    expect rows::Length == 2;
+    expect rows[0].id == "use-a";
+    expect rows[0].expression == "row.a";
+    expect rows[0].affected == false;
+    expect rows[0].detail == "field @0 → @0 · unchanged";
+    expect rows[1].affected == false;
+    expect rows[1].detail::Length > 0;
+};

@@ -1,0 +1,280 @@
+// R3: pure structure-layout row projections. Callers pass layout snapshots;
+// these helpers format rows without reading root state or touching the DOM.
+import { to_string } from "std/string";
+import { Diagnostic } from "../program.bv";
+import { profileName } from "../profiles.bv";
+import {
+    FieldLayout,
+    FieldShift,
+    FieldSpec,
+    Layout,
+    LayoutPreview,
+    LayoutType,
+    LayoutUse,
+    findFieldLayout,
+    layoutForType
+} from "../layout.bv";
+
+obj LayoutTypeRow {
+    id: String;
+    ordinal: Int;
+    name: String;
+    summary: String;
+    selected: Bool;
+};
+
+obj LayoutFieldRow {
+    id: String;
+    ordinal: Int;
+    name: String;
+    width: Int;
+    alignment: Int;
+    detail: String;
+    changed: Bool;
+};
+
+obj LayoutByteCell {
+    id: String;
+    offset: Int;
+    label: String;
+    first: Bool;
+    padding: Bool;
+    tail: Bool;
+    title: String;
+};
+
+obj LayoutDiffRow {
+    id: String;
+    text: String;
+};
+
+obj LayoutUseRow {
+    id: String;
+    expression: String;
+    detail: String;
+    affected: Bool;
+};
+
+defn signedDelta(value: Int) -> String {
+    when value > 0 { term "+" + to_string(value); };
+    term to_string(value);
+};
+
+defn layoutFirstError(errors: List<Diagnostic>) -> String {
+    term match errors::Length {
+        0 => "The layout draft is invalid.",
+        _ => errors[0].message,
+    };
+};
+
+defn layoutProfileLabel(profile: Int, showArm: Bool, showRv: Bool) -> String {
+    when profile == 0 { term "Portable"; };
+    when profile == 1 {
+        when showArm { term profileName(1); };
+        term "Target profile";
+    };
+    when profile == 2 {
+        when showRv { term profileName(2); };
+        term "Target profile";
+    };
+    term profileName(profile);
+};
+
+defn buildLayoutTypeRows(
+    types: List<LayoutType>,
+    selectedId: String,
+    showArm: Bool,
+    showRv: Bool
+) -> List<LayoutTypeRow> {
+    let rows: List<LayoutTypeRow> = [];
+    foreach i in 0..types::Length {
+        let layoutType: LayoutType = types[i];
+        let summary: String = "";
+        match layoutForType(layoutType) {
+            Ok(value) => {
+                summary = to_string(value.stride) + " B · " + layoutType.packing
+                    + " · " + layoutProfileLabel(layoutType.profile, showArm, showRv);
+            },
+            Err(errors) => { summary = "invalid · " + layoutFirstError(errors); },
+        };
+        rows <- LayoutTypeRow {
+            id: layoutType.id,
+            ordinal: i + 1,
+            name: layoutType.name,
+            summary: summary,
+            selected: layoutType.id == selectedId,
+        };
+    };
+    term rows;
+};
+
+defn fieldChangedInPreview(preview: LayoutPreview, name: String) -> Bool {
+    foreach shift in preview.fieldDiffs {
+        when shift.fieldName == name {
+            when shift.changed { term true; };
+        };
+    };
+    term false;
+};
+
+defn layoutFieldDetail(field: FieldLayout) -> String {
+    let text: String = "@" + to_string(field.offset)
+        + " · " + to_string(field.width) + " B · align " + to_string(field.effectiveAlignment);
+    when field.paddingBefore > 0 {
+        text = text + " · pad " + to_string(field.paddingBefore) + " B";
+    };
+    term text;
+};
+
+defn buildLayoutFieldRows(draft: LayoutType, preview: LayoutPreview) -> List<LayoutFieldRow> {
+    let rows: List<LayoutFieldRow> = [];
+    foreach i in 0..draft.fields::Length {
+        let field: FieldSpec = draft.fields[i];
+        let rendered: FieldLayout = preview.after.fields[i];
+        rows <- LayoutFieldRow {
+            id: draft.id + "." + field.name,
+            ordinal: i + 1,
+            name: field.name,
+            width: field.width,
+            alignment: field.alignment,
+            detail: layoutFieldDetail(rendered),
+            changed: fieldChangedInPreview(preview, field.name),
+        };
+    };
+    term rows;
+};
+
+defn buildLayoutFallbackFieldRows(draft: LayoutType) -> List<LayoutFieldRow> {
+    let rows: List<LayoutFieldRow> = [];
+    foreach i in 0..draft.fields::Length {
+        let field: FieldSpec = draft.fields[i];
+        rows <- LayoutFieldRow {
+            id: draft.id + "." + field.name,
+            ordinal: i + 1,
+            name: field.name,
+            width: field.width,
+            alignment: field.alignment,
+            detail: to_string(field.width) + " B · align " + to_string(field.alignment)
+                + " · draft invalid",
+            changed: true,
+        };
+    };
+    term rows;
+};
+
+defn layoutShiftText(shift: FieldShift) -> String {
+    when shift.beforeOffset < 0 {
+        term shift.fieldName + ": added at offset " + to_string(shift.afterOffset);
+    };
+    when shift.afterOffset < 0 {
+        term shift.fieldName + ": removed from offset " + to_string(shift.beforeOffset);
+    };
+    let text: String = shift.fieldName + ": offset " + to_string(shift.beforeOffset)
+        + " → " + to_string(shift.afterOffset);
+    when shift.offsetDelta != 0 {
+        text = text + " (" + signedDelta(shift.offsetDelta) + ")";
+    };
+    when shift.beforeWidth != shift.afterWidth {
+        text = text + " · width " + to_string(shift.beforeWidth)
+            + " → " + to_string(shift.afterWidth);
+    };
+    when shift.beforeAlignment != shift.afterAlignment {
+        text = text + " · align " + to_string(shift.beforeAlignment)
+            + " → " + to_string(shift.afterAlignment);
+    };
+    when shift.beforePadding != shift.afterPadding {
+        text = text + " · pad " + to_string(shift.beforePadding)
+            + " → " + to_string(shift.afterPadding);
+    };
+    term text;
+};
+
+defn buildLayoutDiffRows(preview: LayoutPreview) -> List<LayoutDiffRow> {
+    let rows: List<LayoutDiffRow> = [];
+    foreach shift in preview.fieldDiffs {
+        when shift.changed {
+            rows <- LayoutDiffRow {
+                id: "diff." + shift.fieldName,
+                text: layoutShiftText(shift),
+            };
+        };
+    };
+    term rows;
+};
+
+defn buildLayoutUseRows(
+    uses: List<LayoutUse>,
+    typeId: String,
+    before: Layout,
+    after: Layout,
+    draftValid: Bool
+) -> List<LayoutUseRow> {
+    let rows: List<LayoutUseRow> = [];
+    foreach usage in uses {
+        when usage.typeId == typeId {
+            let detail: String = "not evaluated";
+            let affected: Bool = false;
+            when draftValid {
+                let beforeField: FieldLayout = findFieldLayout(before, usage.fieldName);
+                let afterField: FieldLayout = findFieldLayout(after, usage.fieldName);
+                let moved: Bool = beforeField.offset < 0 || afterField.offset < 0
+                    || beforeField.offset != afterField.offset
+                    || beforeField.width != afterField.width
+                    || before.stride != after.stride;
+                affected = moved;
+                when beforeField.offset >= 0 && afterField.offset >= 0 {
+                    detail = "field @" + to_string(beforeField.offset)
+                        + " → @" + to_string(afterField.offset);
+                    when !moved { detail = detail + " · unchanged"; };
+                };
+                when beforeField.offset >= 0 && afterField.offset < 0 {
+                    detail = "field removed · blocked";
+                };
+                when beforeField.offset < 0 && afterField.offset >= 0 {
+                    detail = "field added at @" + to_string(afterField.offset);
+                };
+            };
+            rows <- LayoutUseRow {
+                id: usage.id,
+                expression: usage.expression,
+                detail: detail,
+                affected: affected,
+            };
+        };
+    };
+    term rows;
+};
+
+defn buildLayoutByteCells(layoutValue: Layout, typeId: String) -> List<LayoutByteCell> {
+    let fieldEnd: Int = 0;
+    foreach field in layoutValue.fields {
+        when field.offset + field.width > fieldEnd {
+            fieldEnd = field.offset + field.width;
+        };
+    };
+    let cells: List<LayoutByteCell> = [];
+    foreach i in 0..layoutValue.stride {
+        let owner: String = "";
+        let first: Bool = false;
+        foreach field in layoutValue.fields {
+            when i >= field.offset && i < field.offset + field.width {
+                owner = field.name;
+                first = i == field.offset;
+            };
+        };
+        let padding: Bool = owner::Length == 0;
+        let tail: Bool = padding && i >= fieldEnd;
+        let title: String = "byte " + to_string(i) + " · padding";
+        when !padding { title = "byte " + to_string(i) + " · " + owner; };
+        cells <- LayoutByteCell {
+            id: typeId + ".byte." + to_string(i),
+            offset: i,
+            label: owner,
+            first: first,
+            padding: padding,
+            tail: tail,
+            title: title,
+        };
+    };
+    term cells;
+};
