@@ -1,0 +1,36 @@
+// R4: pure calculator projection regressions.
+import { CalculatorView, calculatorViewFor } from "../../src/controllers/calculator.bv";
+
+test calculator_projects_signed_32bit_export_ok {
+    let view: CalculatorView = calculatorViewFor(32, 1, 42, 0, 0);
+    expect view.width == 32;
+    expect view.exportAllowed;
+    expect view.wideBinary == "00000000000000000000000000101010";
+    expect view.wideHex == "0000002A";
+    expect view.unsignedValue == "42";
+    expect view.academyR0 == "42";
+    expect view.supportText::Length > 0;
+};
+
+test calculator_exports_unsigned_and_keeps_unsigned_registers {
+    let view: CalculatorView = calculatorViewFor(32, 0, 42, 0, 0);
+    expect !view.exportAllowed; // 32-bit unsigned is the export ceiling
+    expect view.academyR0 == "42";
+    expect view.wideBinary == "—";
+    expect view.unsignedValue == "—";
+};
+
+test calculator_non_export_width_shows_dash_and_unsigned_text {
+    let view: CalculatorView = calculatorViewFor(64, 1, 255, 0, 0);
+    expect !view.exportAllowed;
+    expect view.wideBinary == "—";
+    expect view.wideHex == "—";
+    expect view.unsignedValue == "—";
+};
+
+test calculator_academy_registers_follow_signedness {
+    let signedView: CalculatorView = calculatorViewFor(32, 1, -8, 3, 0);
+    expect signedView.academyR0 == "-8";
+    let unsignedView: CalculatorView = calculatorViewFor(8, 0, 250, 0, 0);
+    expect unsignedView.academyR0 == "250";
+};

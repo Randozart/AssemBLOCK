@@ -1,0 +1,52 @@
+// R4: pure calculator projection. The calculator's display flats are a pure
+// function of width, signedness and the current r0/r1/r2; root remains the
+// single writer of the flat bindings and the source of fixture/mode inputs.
+import { to_string } from "std/string";
+import { unsignedText, bitString, hexString, exportableWidth, widthSupportSummary } from "../instructions.bv";
+
+struct CalculatorView {
+    width: Int;
+    exportAllowed: Bool;
+    supportText: String;
+    wideBinary: String;
+    wideHex: String;
+    unsignedValue: String;
+    academyR0: String;
+    academyR1: String;
+    academyR2: String;
+};
+
+defn academyRegisterText(raw: Int, width: Int, signedness: Int) -> String {
+    when signedness == 0 { term unsignedText(raw, width); };
+    term to_string(raw);
+};
+
+defn calculatorViewFor(
+    width: Int,
+    signedness: Int,
+    value: Int,
+    other: Int,
+    third: Int
+) -> CalculatorView {
+    let exportAllowed: Bool = exportableWidth(width, signedness);
+    let supportText: String = widthSupportSummary(width, signedness);
+    let wideBinary: String = "—";
+    let wideHex: String = "—";
+    let unsignedValue: String = "—";
+    when exportAllowed {
+        wideBinary = bitString(value, width);
+        wideHex = hexString(value, width);
+        unsignedValue = unsignedText(value, width);
+    };
+    term CalculatorView {
+        width: width,
+        exportAllowed: exportAllowed,
+        supportText: supportText,
+        wideBinary: wideBinary,
+        wideHex: wideHex,
+        unsignedValue: unsignedValue,
+        academyR0: academyRegisterText(value, width, signedness),
+        academyR1: academyRegisterText(other, width, signedness),
+        academyR2: academyRegisterText(third, width, signedness),
+    };
+};

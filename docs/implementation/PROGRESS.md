@@ -1762,3 +1762,12 @@ Scope — move the machine-lens observation labels and view projection (stage se
 Behavior — machine-lens visibility, stage selection, branch relation/detail, instruction/ALU/write/PC/summary labels, read/phase rows and display flats are pure functions of the trace; defaults and stale-stage behavior, DOM IDs, persistence and transaction entrypoints unchanged; no second writer introduced.
 Checks — `tests/controllers/machine_lens.bv` 4/4; full `make test` including build, format-check and Chromium smoke passed.
 Next — remaining compact-lab/editor controllers and R5 composition-root/documentation cleanup.
+
+
+## R4 fifth slice · calculator controller · done · 2026-12-25T22:00:00+01:00 · codex
+
+Baseline and plan — `03a1fff` after machine-lens controller; plan [calculator-controller](../plans/2026-12-25-211500-calculator-controller.md).
+Scope — move the word-calculator flat projections (wide binary/hex/unsigned, export allowance, support summary, register display) out of index.rbv into `src/controllers/calculator.bv`, leaving `refresh_calculator` as a thin adapter that owns fixture/sidecar/mode inputs.
+Behavior — export ceiling, academy register text, wide fields and support summary are pure functions of width/signedness/registers; conditional academy register display, DOM IDs, persistence and transaction entrypoints unchanged; no second writer introduced.
+Checks — `tests/controllers/calculator.bv` 4/4; `brievc check index.rbv` OK; `make format-check` passed (172 files); full `make test` including build, tests and Chromium smoke passed.
+Next — remaining compact-lab/editor controllers and R5 composition-root/documentation cleanup.

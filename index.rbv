@@ -49,17 +49,12 @@ import {
 import {
     OpArgs,
     OpSpec,
-    bitString,
-    exportableWidth,
-    hexString,
     lookupByKind,
     mnemonicForKind,
     overrideMask,
     roleForKind,
     searchMatches,
-    unsignedText,
-    validate,
-    widthSupportSummary
+    validate
 } from "./src/instructions.bv";
 import {
     EncodingLabState,
@@ -81,6 +76,10 @@ import {
     machineAdderToggleState,
     machineAdderViewFor
 } from "./src/controllers/machine_adder.bv";
+import {
+    CalculatorView,
+    calculatorViewFor
+} from "./src/controllers/calculator.bv";
 import {
     BitLabFrameProjection,
     BitLabFrameResult,
@@ -3285,33 +3284,20 @@ txn machine_ripple_preset(kind: Int) [true][machineRippleA >= 0 && machineRipple
 // the support sentence visible instead of inventing a 64-bit value.
 txn refresh_calculator [true][width >= 0] {
     let fixture: Fixture = executionFixture();
-    calculatorWidth = fixture.width;
+    let view: CalculatorView = calculatorViewFor(
+        fixture.width, fixture.signedness, value, other, third
+    );
+    calculatorWidth = view.width;
     when !memorySidecar.visible || mode == 1 {
-        academyR0 = match fixture.signedness {
-            0 => unsignedText(value, calculatorWidth),
-            _ => to_string(value),
-        };
-        academyR1 = match fixture.signedness {
-            0 => unsignedText(other, calculatorWidth),
-            _ => to_string(other),
-        };
-        academyR2 = match fixture.signedness {
-            0 => unsignedText(third, calculatorWidth),
-            _ => to_string(third),
-        };
+        academyR0 = view.academyR0;
+        academyR1 = view.academyR1;
+        academyR2 = view.academyR2;
     };
-    exportAllowed = exportableWidth(calculatorWidth, fixture.signedness);
-    supportText = widthSupportSummary(calculatorWidth, fixture.signedness);
-    when exportAllowed {
-        wideBinary = bitString(value, calculatorWidth);
-        wideHex = hexString(value, calculatorWidth);
-        unsignedValue = unsignedText(value, calculatorWidth);
-    };
-    when !exportAllowed {
-        wideBinary = "—";
-        wideHex = "—";
-        unsignedValue = "—";
-    };
+    exportAllowed = view.exportAllowed;
+    supportText = view.supportText;
+    wideBinary = view.wideBinary;
+    wideHex = view.wideHex;
+    unsignedValue = view.unsignedValue;
     refresh_bit_lab();
     term;
 };
