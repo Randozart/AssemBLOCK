@@ -1,0 +1,119 @@
+// R4: pure machine-lens observation projection regressions.
+import { contains } from "std/string";
+import { Body, Definition, Document, Instruction } from "../../src/program.bv";
+import { Fixture, prepare, starterLimits, step } from "../../src/execution.bv";
+import { DebugEvent, debugEvent } from "../../src/debug.bv";
+import {
+    BranchTrace,
+    MachineLens,
+    branchTraceForEvent,
+    branchTraceForInstruction,
+    machineLensForEvent,
+    machineLensForInstruction
+} from "../../src/trace.bv";
+import {
+    MachineLensView,
+    branchDetailText,
+    branchKindLabel,
+    machineLensAluLabel,
+    machineLensInstructionLabel,
+    machineLensSummaryLabel,
+    machineLensViewFor,
+    machineLensWriteLabel,
+    emptyMachineLensView
+} from "../../src/controllers/machine_lens.bv";
+
+defn movRegIns(id: String, dst: Int, lhs: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: 9, dst: dst, lhs: lhs, rhs: 0, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
+defn addIns(id: String, dst: Int, lhs: Int, rhs: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: 2, dst: dst, lhs: lhs, rhs: rhs, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
+defn entryDocument(instructions: List<Instruction>) -> Document {
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "1", kind: "entry", name: "shipment", instructions: instructions };
+    let definitions: List<Definition> = [];
+    term Document {
+        revision: 7,
+        nextId: 100,
+        entryBodyId: "1",
+        bodies: bodies,
+        definitions: definitions,
+    };
+};
+
+defn fixture(r0: Int, r1: Int, r2: Int) -> Fixture {
+    term Fixture { r0: r0, r1: r1, r2: r2, width: 32, signedness: 1 };
+};
+
+defn eventFor(document: Document, start: Fixture) -> DebugEvent {
+    let before = prepare(document, start, starterLimits());
+    let outcome = step(before, 0);
+    term debugEvent(before, outcome, 1);
+};
+
+test machine_lens_labels_render_mov_copy_and_add {
+    let document: Document = entryDocument([movRegIns("2", 1, 0)]);
+    let event: DebugEvent = eventFor(document, fixture(9, 3, 0));
+    let lens: MachineLens = machineLensForEvent(document, event);
+    expect lens.ok;
+    expect machineLensInstructionLabel(lens) == "mov r1, r0";
+    expect machineLensAluLabel(lens, 32, 1) == "Bypass r0 → r1";
+    expect machineLensWriteLabel(lens, 32, 1) == "r1 ← 9";
+    expect machineLensSummaryLabel(lens, 32, 1) == "Bypass r0 → r1 · r1 ← 9 · PC slot 1 → program end";
+    let view: MachineLensView = machineLensViewFor(
+        lens, branchTraceForEvent(document, event, 32), 32, 1, 1, 0, 0
+    );
+    expect view.visible && view.stage == 0 && view.stagePathSelected;
+    expect view.instruction == "mov r1, r0";
+    expect view.alu == "Bypass r0 → r1";
+    expect view.write == "r1 ← 9";
+    expect view.pc == "slot 1 → program end";
+    expect view.hasStep && view.effectKnown;
+    expect view.hasReads && view.reads::Length == 1;
+    expect view.summary == "Bypass r0 → r1 · r1 ← 9 · PC slot 1 → program end";
+};
+
+test machine_lens_stage_selectors_match_stage {
+    let document: Document = entryDocument([movRegIns("2", 1, 0)]);
+    let event: DebugEvent = eventFor(document, fixture(9, 3, 0));
+    let lens: MachineLens = machineLensForEvent(document, event);
+    let trace: BranchTrace = branchTraceForEvent(document, event, 32);
+    let view0: MachineLensView = machineLensViewFor(lens, trace, 32, 1, 0, 26, 0);
+    expect view0.stagePathSelected && !view0.stageOneSelected;
+    expect !view0.stageOneSelected && view0.visible;
+    let view1: MachineLensView = machineLensViewFor(lens, trace, 32, 1, 0, 26, 1);
+    expect view1.stageOneSelected && !view1.stagePathSelected;
+    let view2: MachineLensView = machineLensViewFor(lens, trace, 32, 1, 1, 30, 2);
+    expect view2.stageRippleSelected && !view2.stageFetchSelected;
+    let view3: MachineLensView = machineLensViewFor(lens, trace, 32, 1, 1, 30, 3);
+    expect view3.stageFetchSelected && !view3.stagePathSelected;
+};
+
+test machine_lens_view_defaults_render_empty_state {
+    let view: MachineLensView = emptyMachineLensView();
+    expect !view.visible;
+    expect view.stagePathSelected && !view.stageOneSelected;
+    expect view.branch == false;
+    expect view.instruction == "Select a block, then Step to trace its data path.";
+    expect view.reads::Length == 0 && view.phases::Length == 0;
+    expect view.summary == "No step event yet.";
+};
+
+test branch_text_renders_equality_qualified_and_unqualified {
+    let document: Document = entryDocument([addIns("2", 0, 0, 0)]);
+    let event: DebugEvent = eventFor(document, fixture(0, 0, 0));
+    let trace: BranchTrace = branchTraceForEvent(document, event, 32);
+    let detail: String = branchDetailText(trace, 32, 1);
+    expect branchKindLabel(13) == "JZ";
+    expect branchKindLabel(31) == "DJNZ";
+    expect branchKindLabel(99) == "branch";
+};

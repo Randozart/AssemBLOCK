@@ -46,6 +46,7 @@ test: build format-check
 	$(BRIEVC) test $(CURDIR)/tests/controllers/encoding_lab.bv
 	$(BRIEVC) test $(CURDIR)/tests/controllers/memory_sidecar.bv
 	$(BRIEVC) test $(CURDIR)/tests/controllers/machine_adder.bv
+	$(BRIEVC) test $(CURDIR)/tests/controllers/machine_lens.bv
 	$(BRIEVC) test $(CURDIR)/tests/controllers/machine_ripple.bv
 	$(BRIEVC) test $(CURDIR)/tests/encoding.bv
 	$(BRIEVC) test $(CURDIR)/tests/compare.bv

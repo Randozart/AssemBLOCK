@@ -106,6 +106,10 @@ import {
     machineRippleViewFor
 } from "./src/controllers/machine_ripple.bv";
 import {
+    MachineLensView,
+    machineLensViewFor
+} from "./src/controllers/machine_lens.bv";
+import {
     ExecState,
     Fixture,
     Session,
@@ -280,8 +284,6 @@ import {
     MachineRippleRow,
     buildEncodingFieldOptions,
     buildEncodingPieceRows,
-    buildMachinePhaseRows,
-    buildMachineReadRows,
     machineValueText
 } from "./src/view/machine_rows.bv";
 import {
@@ -3089,115 +3091,6 @@ txn refresh_bit_lab [true][calculatorWidth >= 0] {
     term;
 };
 
-// CHIP-001: pure row builders keep imported trace structs out of b-each.
-// Trace values are canonical signed Int bits; the view formats them in the
-// active fixture's width and signedness so an 8-bit 255 never reads as -1.
-
-defn machineLensInstructionLabel(lens: MachineLens) -> String {
-    when lens.instructionText::Length > 0 { term lens.instructionText; };
-    when lens.fault::Length > 0 { term lens.fault; };
-    term "No selected block";
-};
-
-defn machineLensAluLabel(
-    lens: MachineLens,
-    width: Int,
-    signedness: Int
-) -> String {
-    when !lens.ok { term lens.fault; };
-    when !lens.hasStep { term "Step to observe the ALU/bypass path."; };
-    when !lens.effectKnown { term "Call boundary · routine body has its own register path"; };
-    let aText: String = machineValueText(lens.aluA, width, signedness);
-    let bText: String = machineValueText(lens.aluB, width, signedness);
-    let resultText: String = machineValueText(lens.aluResult, width, signedness);
-    when lens.bypass {
-        let source: Int = 0;
-        when lens.reads::Length > 0 { source = lens.reads[0].register; };
-        term "Bypass r" + to_string(source) + " → r" + to_string(lens.writeRegister);
-    };
-    when lens.mnemonic == "mov" && lens.readCount == 0 {
-        term "Immediate " + machineValueText(lens.writeValue, width, signedness)
-            + " → r" + to_string(lens.writeRegister);
-    };
-    when lens.mnemonic == "label" { term "Label marker · no register path"; };
-    when lens.mnemonic == "jmp" { term "Jump · choose the target logical slot"; };
-    when lens.aluActive && !lens.writeback {
-        term "Compare " + aText + " with " + bText + " · no stored flags";
-    };
-    when lens.aluActive && lens.readCount >= 2 {
-        term lens.mnemonic + " " + aText + ", " + bText + " → " + resultText;
-    };
-    when lens.aluActive {
-        term lens.mnemonic + " " + aText + " → " + resultText;
-    };
-    term "No ALU operation.";
-};
-
-defn machineLensWriteLabel(
-    lens: MachineLens,
-    width: Int,
-    signedness: Int
-) -> String {
-    when !lens.ok { term lens.fault; };
-    when !lens.hasStep { term "Step to observe writeback."; };
-    when !lens.effectKnown { term "Not fixed by this block."; };
-    when lens.writeback {
-        term "r" + to_string(lens.writeRegister) + " ← "
-            + machineValueText(lens.writeValue, width, signedness);
-    };
-    term "No register write.";
-};
-
-defn machineLensSummaryLabel(
-    lens: MachineLens,
-    width: Int,
-    signedness: Int
-) -> String {
-    when !lens.ok { term lens.fault; };
-    when !lens.hasStep {
-        term "Selected block · " + lens.instructionText + " · Step to trace it.";
-    };
-    let aluText: String = machineLensAluLabel(lens, width, signedness);
-    let writeText: String = machineLensWriteLabel(lens, width, signedness);
-    term aluText + " · " + writeText + " · PC " + lens.pcText;
-};
-
-defn branchKindLabel(kind: Int) -> String {
-    term match kind {
-        13 => "JZ",
-        14 => "JNZ",
-        15 => "JLT",
-        16 => "JLE",
-        17 => "JGT",
-        18 => "JGE",
-        19 => "JLO",
-        20 => "JLS",
-        21 => "JHI",
-        22 => "JHS",
-        31 => "DJNZ",
-        _ => "branch",
-    };
-};
-
-defn branchOperandText(value: Int, width: Int, signedness: Int, kind: Int) -> String {
-    when kind >= 19 && kind <= 22 { term unsignedText(value, width); };
-    term machineValueText(value, width, signedness);
-};
-
-defn branchDetailText(trace: BranchTrace, width: Int, signedness: Int) -> String {
-    when !trace.isBranch { term ""; };
-    let qualifier: String = "";
-    when (trace.kind == 13 || trace.kind == 14) && trace.equalityQualified {
-        qualifier = " · equality qualified (signed and unsigned agree)";
-    };
-    term branchKindLabel(trace.kind) + " · "
-        + branchOperandText(trace.a, width, signedness, trace.kind) + " "
-        + trace.relation + " "
-        + branchOperandText(trace.b, width, signedness, trace.kind)
-        + " → " + trace.successor + qualifier
-        + " · computed for this branch; no persistent flags";
-};
-
 txn refresh_machine_adder [true][machineAdderA >= 0 && machineAdderA <= 1] {
     machineAdder = machineAdderNormalizeState(machineAdder);
     let view: MachineAdderView = machineAdderViewFor(machineAdder);
@@ -3295,7 +3188,6 @@ txn target_compare_set(variant: Int) [true][variant >= 0 && variant <= 2] {
 };
 
 txn refresh_machine_lens [true][academyIndex >= 0 && mode >= 0] {
-    machineLensVisible = mode == 1 || (mode == 0 && academyIndex >= 25);
     let revisionNow: Int = documentRevision();
     let eventIndex: Int = latestTraceEventIndex(debug_events, selectedId, revisionNow);
     let lens: MachineLens = machineLensForInstruction(documents[0], selectedId);
@@ -3321,25 +3213,29 @@ txn refresh_machine_lens [true][academyIndex >= 0 && mode >= 0] {
             documents[0], debug_events[eventIndex], activeWidth
         );
     };
-    machineLensBranch = branchTrace.isBranch;
-    machineLensBranchRelation = branchTrace.relation;
-    machineLensBranchSuccessor = branchTrace.successor;
-    machineLensBranchDetail = branchDetailText(branchTrace, activeWidth, activeSignedness);
-    machineLensHasStep = lens.hasStep;
-    machineLensEffectKnown = lens.effectKnown;
-    machineLensHasReads = lens.readCount > 0;
-    machineStagePathSelected = machineLensStage == 0;
-    machineStageOneSelected = machineLensStage == 1;
-    machineStageRippleSelected = machineLensStage == 2;
-    machineStageFetchSelected = machineLensStage == 3;
-    machineLensInstruction = machineLensInstructionLabel(lens);
-    machineLensAlu = machineLensAluLabel(lens, activeWidth, activeSignedness);
-    machineLensWrite = machineLensWriteLabel(lens, activeWidth, activeSignedness);
-    machineLensPc = lens.pcText;
-    machineLensSummary = machineLensSummaryLabel(lens, activeWidth, activeSignedness);
-    machineLensDetail = machineLensSummary;
-    machine_lens_reads = buildMachineReadRows(lens.reads, activeWidth, activeSignedness);
-    machine_lens_phases = buildMachinePhaseRows(lens.phases);
+    let view: MachineLensView = machineLensViewFor(
+        lens, branchTrace, activeWidth, activeSignedness, mode, academyIndex, machineLensStage
+    );
+    machineLensVisible = view.visible;
+    machineLensBranch = view.branch;
+    machineLensBranchRelation = view.branchRelation;
+    machineLensBranchSuccessor = view.branchSuccessor;
+    machineLensBranchDetail = view.branchDetail;
+    machineLensHasStep = view.hasStep;
+    machineLensEffectKnown = view.effectKnown;
+    machineLensHasReads = view.hasReads;
+    machineStagePathSelected = view.stagePathSelected;
+    machineStageOneSelected = view.stageOneSelected;
+    machineStageRippleSelected = view.stageRippleSelected;
+    machineStageFetchSelected = view.stageFetchSelected;
+    machineLensInstruction = view.instruction;
+    machineLensAlu = view.alu;
+    machineLensWrite = view.write;
+    machineLensPc = view.pc;
+    machineLensSummary = view.summary;
+    machineLensDetail = view.detail;
+    machine_lens_reads = view.reads;
+    machine_lens_phases = view.phases;
     refresh_machine_adder();
     refresh_machine_ripple();
     term;

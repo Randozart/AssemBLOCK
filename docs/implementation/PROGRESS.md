@@ -1753,3 +1753,12 @@ Scope — move machine-lens full-adder and four-bit ripple-carry lab state and t
 Behavior — adder input bits, eight-row table, sum/carry text; ripple operands, bit toggles, carry toggle, three presets, result columns and A/B bit rows are pure state/projections. Defaults, invalid-control behavior, summaries, DOM IDs and transaction entrypoints are preserved; no persistence or single-writer rules changed.
 Checks — `tests/controllers/machine_adder.bv` 2/2; `tests/controllers/machine_ripple.bv` 2/2; all controller tests 14/14; `brievc check index.rbv` OK; `make build` wrote `build/index.ll`, `index.wasm` and `index.html`; `make format-check` passed (166 files); `git diff --check`; full Chromium `smoke.cjs` passed including machine lens full-adder/ripple checks, portrait, Academy, memory sidecar and QEMU target runs.
 Next — remaining compact-lab/editor controllers and R5 composition-root/documentation cleanup.
+
+
+## R4 fourth slice · machine lens controller · done · 2026-12-25T14:20:00+01:00 · codex
+
+Baseline and plan — `5247b96` after bit-lab slice; plan [machine-lens-controller](../plans/2026-12-25-135307-machine-lens-controller.md).
+Scope — move the machine-lens observation labels and view projection (stage selectors, branch text, reads/phases rows) out of index.rbv into `src/controllers/machine_lens.bv`, leaving `refresh_machine_lens` as a thin adapter that owns document/debug/fixture inputs and calls the projection.
+Behavior — machine-lens visibility, stage selection, branch relation/detail, instruction/ALU/write/PC/summary labels, read/phase rows and display flats are pure functions of the trace; defaults and stale-stage behavior, DOM IDs, persistence and transaction entrypoints unchanged; no second writer introduced.
+Checks — `tests/controllers/machine_lens.bv` 4/4; full `make test` including build, format-check and Chromium smoke passed.
+Next — remaining compact-lab/editor controllers and R5 composition-root/documentation cleanup.
