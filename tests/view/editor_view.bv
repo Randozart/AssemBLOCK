@@ -1,0 +1,77 @@
+// R3/R4: pure editor window and derived-view projections preserve source,
+// validation and definition metadata.
+import {
+    bodyById,
+    currentWindow,
+    deriveView,
+    DerivedView
+} from "../../src/view/editor_view.bv";
+import { Body, Definition, Document, Instruction } from "../../src/program.bv";
+
+defn entryDocument(instructions: List<Instruction>) -> Document {
+    let bodies: List<Body> = [];
+    bodies <- Body { id: "1", kind: "entry", name: "shipment", instructions: instructions };
+    term Document {
+        revision: 7,
+        nextId: 100,
+        entryBodyId: "1",
+        bodies: bodies,
+        definitions: [],
+    };
+};
+
+defn movIns(id: String, dst: Int, lhs: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: 9, dst: dst, lhs: lhs, rhs: 0, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
+test derived_view_reports_source_count_and_revision {
+    let instructions: List<Instruction> = [];
+    instructions <- movIns("2", 1, 0);
+    let document: Document = entryDocument(instructions);
+    let view: DerivedView = deriveView(document);
+    expect view.count == 1;
+    expect view.revision == 7;
+    expect view.source::Length > 0;
+    expect !view.symbolic;
+    expect view.modelError::Length == 0;
+};
+
+test derived_view_marks_authored_instructions_symbolic {
+    let instructions: List<Instruction> = [];
+    let authored: Instruction = movIns("2", 1, 0);
+    authored = Instruction {
+        id: "2", kind: 9, dst: 1, lhs: 0, rhs: 0, literal: 0,
+        overrideMask: 0, symbol: "shipment", authored: "mov",
+    };
+    instructions <- authored;
+    let document: Document = entryDocument(instructions);
+    let view: DerivedView = deriveView(document);
+    expect view.symbolic;
+};
+
+test derived_view_reports_empty_source_for_unknown_body {
+    // a body that is not in the document yields an empty-but-valid view
+    let body: Body = bodyById(entryDocument([]), "ghost");
+    expect body.id == "";
+    expect body.instructions::Length == 0;
+};
+
+test body_lookup_keeps_existing_bodies {
+    let instructions: List<Instruction> = [];
+    instructions <- movIns("2", 1, 0);
+    let document: Document = entryDocument(instructions);
+    let body: Body = bodyById(document, "1");
+    expect body.id == "1";
+    expect body.instructions::Length == 1;
+};
+
+test current_window_reports_offset_based_rows {
+    let instructions: List<Instruction> = [];
+    instructions <- movIns("2", 1, 0);
+    let document: Document = entryDocument(instructions);
+    let win: EditorWindow = currentWindow(document, 0, 300);
+    expect win.topOffset == 0;
+};

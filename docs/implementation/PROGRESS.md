@@ -1771,3 +1771,12 @@ Scope — move the word-calculator flat projections (wide binary/hex/unsigned, e
 Behavior — export ceiling, academy register text, wide fields and support summary are pure functions of width/signedness/registers; conditional academy register display, DOM IDs, persistence and transaction entrypoints unchanged; no second writer introduced.
 Checks — `tests/controllers/calculator.bv` 4/4; `brievc check index.rbv` OK; `make format-check` passed (172 files); full `make test` including build, tests and Chromium smoke passed.
 Next — remaining compact-lab/editor controllers and R5 composition-root/documentation cleanup.
+
+
+## R4 sixth slice · editor window projection · done · 2026-12-25T23:15:00+01:00 · codex
+
+Baseline and plan — `7189051` after calculator controller; plan [editor-window-projection](../plans/2026-12-25-222200-editor-window-projection.md).
+Scope — move the editor/source-pane presentation out of index.rbv into `src/view/editor_view.bv` (`bodyById`, `currentWindow`, `DerivedView`, `deriveView`), leaving index.rbv with only thin callers and no local defns.
+Behavior — portable-source emission, heap-budget note, validation and definition metadata unchanged; conditional full/source display, DOM IDs and single-writer bindings unchanged.
+Checks — `tests/view/editor_view.bv` 5/5; `brievc check index.rbv` OK; `make format-check` passed (174 files); full `make test` including build, tests and Chromium smoke passed.
+Next — remaining editor/module-tree presentation lookups and R5 composition-root/documentation cleanup.

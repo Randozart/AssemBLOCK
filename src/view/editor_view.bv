@@ -1,0 +1,74 @@
+// R3: pure editor/source-pane projections. Callers pass the document
+// explicitly; this layer performs no transaction, DOM, or persistence work.
+import { Body, Document, Definition, Diagnostic, Instruction, findBodyIndex } from "../program.bv";
+import { EditorWindow, WindowViewport, rowHeight, overscanRows, orderIds, window } from "../editor.bv";
+import { EmitResult, emit } from "../emit.bv";
+import { validateDocument } from "../edits.bv";
+import { entryBodyOf } from "../program_queries.bv";
+import { definitionSignatureLabel } from "./definition_rows.bv";
+
+defn bodyById(document: Document, bodyId: String) -> Body {
+    let index: Int = findBodyIndex(document.bodies, bodyId);
+    when index < 0 {
+        let empty: List<Instruction> = [];
+        term Body { id: "", kind: "", name: "", instructions: empty };
+    };
+    term document.bodies[index];
+};
+
+defn currentWindow(document: Document, scrollTop: Int, height: Int) -> EditorWindow {
+    term window(orderIds(document), "", WindowViewport {
+        scrollTop: scrollTop,
+        height: height,
+        rowHeight: rowHeight(),
+        overscan: overscanRows(),
+    });
+};
+
+struct DerivedView {
+    count: Int;
+    source: String;
+    bodySize: Int;
+    customName: String;
+    customSignature: String;
+    symbolic: Bool;
+    revision: Int;
+    modelError: String;
+};
+
+defn deriveView(document: Document) -> DerivedView {
+    let body: Body = entryBodyOf(document);
+    let instructions: List<Instruction> = body.instructions;
+    let instructionCount: Int = instructions::Length;
+    let definitionBodySize: Int = 0;
+    let definitionName: String = "";
+    let definitionSig: String = "";
+    when document.definitions::Length > 0 {
+        let definition: Definition = document.definitions[0];
+        definitionName = definition.name;
+        definitionSig = definitionSignatureLabel(definition);
+        definitionBodySize = bodyById(document, definition.bodyId).instructions::Length;
+    };
+    let hasAuthored: Bool = false;
+    foreach i in 0..instructions::Length {
+        when instructions[i].authored::Length > 0 { hasAuthored = true; };
+    };
+    // Source pane and download need portable bytes only; target cells are
+    // rendered per visible row. Avoiding full target profiles keeps each edit
+    // within the browser heap budget at the 512-instruction limit.
+    let emitted: EmitResult = emit(document, []);
+    let errors: List<Diagnostic> = validateDocument(document);
+    let code: String = "";
+    when errors::Length > 0 { code = errors[0].code; };
+    when code::Length == 0 && emitted.diagnostics::Length > 0 { code = emitted.diagnostics[0].code; };
+    term DerivedView {
+        count: instructionCount,
+        source: emitted.source,
+        bodySize: definitionBodySize,
+        customName: definitionName,
+        customSignature: definitionSig,
+        symbolic: hasAuthored,
+        revision: document.revision,
+        modelError: code,
+    };
+};
