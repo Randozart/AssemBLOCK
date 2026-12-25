@@ -278,7 +278,6 @@ import {
     MachineReadRow,
     MachineRippleBitRow,
     MachineRippleRow,
-    buildBitNibbleRows,
     buildEncodingFieldOptions,
     buildEncodingPieceRows,
     buildMachinePhaseRows,
@@ -344,11 +343,6 @@ import {
     replaceLayoutType
 } from "./src/layout.bv";
 import {
-    BitLogicResult,
-    BitNibble,
-    BitShiftFrame,
-    BitToggleResult,
-    BitView,
     InspectEvent,
     InspectFieldSpec,
     InspectMemory,
@@ -360,12 +354,7 @@ import {
     inspectBuildSample,
     inspectEventChangedBytes,
     inspectUpdateGuestHunger,
-    inspectWorkspace,
-    bitArithmeticShiftFrame,
-    bitLogicResult,
-    bitShiftFrame,
-    bitView,
-    toggleBit
+    inspectWorkspace
 } from "./src/inspect.bv";
 import {
     StackEventResult,
