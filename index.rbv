@@ -82,6 +82,19 @@ import {
     machineAdderViewFor
 } from "./src/controllers/machine_adder.bv";
 import {
+    BitLabFrameProjection,
+    BitLabFrameResult,
+    BitLabProjection,
+    BitLabToggleResult,
+    bitLabProjectionFor,
+    bitLabToggleState,
+    bitLabShiftState,
+    bitLabLogicState,
+    bitLabViewVisible,
+    emptyBitLabProjection
+} from "./src/controllers/bit_lab.bv";
+
+import {
     MachineRippleState,
     MachineRippleView,
     emptyMachineRippleState,
@@ -3071,16 +3084,19 @@ defn flagText(defined: Bool, set: Bool) -> String {
 };
 
 txn refresh_bit_lab [true][calculatorWidth >= 0] {
-    let view: BitView = bitView(bitLabValue, calculatorWidth);
+    let view: BitLabProjection = bitLabProjectionFor(
+        bitLabValue, calculatorWidth, bitLabNotice, bitLabViewVisible(mode, academyIndex)
+    );
     bitLabSupported = view.supported;
     bitLabWidth = view.width;
     bitLabBinary = view.binary;
     bitLabHex = view.hex;
-    bitLabUnsigned = view.unsignedText;
-    bitLabSigned = view.signedText;
+    bitLabUnsigned = view.unsigned;
+    bitLabSigned = view.signed;
     bitLabSummary = view.summary;
-    bit_lab_tiles = buildBitNibbleRows(view.nibbles);
-    bitLabVisible = mode == 1 || (mode == 0 && (academyIndex == 2 || (academyIndex >= 25 && academyIndex <= 27)));
+    bitLabNotice = view.notice;
+    bit_lab_tiles = view.tiles;
+    bitLabVisible = view.visible;
     term;
 };
 
@@ -8409,7 +8425,7 @@ txn calculator_preset(kind: Int) [true][width >= 0] {
 };
 
 txn toggle_bit(index: Int) [true][calculatorWidth >= 0] {
-    let outcome: BitToggleResult = toggleBit(bitLabValue, calculatorWidth, index);
+    let outcome: BitLabToggleResult = bitLabToggleState(bitLabValue, calculatorWidth, index);
     when outcome.ok {
         bitLabValue = outcome.value;
         bitFrameVisible = false;
@@ -8418,17 +8434,12 @@ txn toggle_bit(index: Int) [true][calculatorWidth >= 0] {
         bitFrameAfter = "";
         bitFrameSummary = "";
         bitFrameNeighbor = "";
+        bitLabNotice = outcome.notice;
         refresh_bit_lab();
-        bitLabNotice = "Bit " + to_string(index)
-            + " toggled · preview only; program and saved attempts unchanged.";
     };
     when !outcome.ok {
-        bitLabNotice = match outcome.fault {
-            "unsupported-width" => "Bit editing supports 8, 16 and 32 bits.",
-            "value-out-of-width" => "The stored value does not fit the active width; refusing to truncate it.",
-            "bit-out-of-range" => "That bit lies outside the active width.",
-            _ => "Bit toggle rejected.",
-        };
+        bitLabNotice = outcome.notice;
+        refresh_bit_lab();
     };
     term;
 };
@@ -8447,90 +8458,52 @@ txn bit_apply(op: Int) [true][calculatorWidth >= 0] {
     bitFrameNeighbor = "";
     when op == 6 {
         let count: Int = parse_literal(bitShiftCount);
-        when count < 0 {
-            bitFrameVisible = true;
-            bitFrameSummary = "Enter a whole-number shift count from 0 to the active width minus one.";
-        };
-        when count >= 0 {
-            let frame: BitShiftFrame = bitArithmeticShiftFrame(
-                bitLabValue, calculatorWidth, count
-            );
-            bitFrameVisible = true;
-            when frame.ok {
-                bitLabValue = frame.resultValue;
-                refresh_bit_lab();
-                bitFrameBefore = frame.sourceBinary;
-                bitFrameAfter = frame.resultBinary;
-                bitFrameSummary = frame.summary;
-                let edge: String = match frame.sourceValue < 0 {
-                    true => "the sign bit 1 fills the vacated edge.",
-                    false => "the sign bit 0 fills the vacated edge.",
-                };
-                bitFrameNeighbor = match frame.count {
-                    0 => "Count 0 leaves every bit beside its neighbour.",
-                    _ => "Each bit moves " + to_string(frame.count) + " place(s) right; "
-                        + edge,
-                };
-            };
-            when !frame.ok {
-                bitFrameSummary = "Shift rejected: " + frame.fault;
-                bitFrameNeighbor = "No bits moved; the preview value is unchanged.";
-            };
+        let result: BitLabFrameResult = bitLabShiftState(
+            bitLabValue, calculatorWidth, count, false, true
+        );
+        bitFrameVisible = result.frameVisible;
+        bitFrameBefore = result.before;
+        bitFrameOther = result.other;
+        bitFrameAfter = result.after;
+        bitFrameSummary = result.summary;
+        bitFrameNeighbor = result.neighbor;
+        when result.ok {
+            bitLabValue = result.value;
+            refresh_bit_lab();
         };
     };
     when op == 0 || op == 1 {
         let count: Int = parse_literal(bitShiftCount);
-        when count < 0 {
-            bitFrameVisible = true;
-            bitFrameSummary = "Enter a whole-number shift count from 0 to the active width minus one.";
-        };
-        when count >= 0 {
-            let frame: BitShiftFrame = bitShiftFrame(
-                bitLabValue, calculatorWidth, count, op == 0
-            );
-            bitFrameVisible = true;
-            when frame.ok {
-                bitLabValue = frame.resultValue;
-                refresh_bit_lab();
-                bitFrameBefore = frame.sourceBinary;
-                bitFrameAfter = frame.resultBinary;
-                bitFrameSummary = frame.summary;
-                let direction: String = match op == 0 { true => "left", false => "right" };
-                bitFrameNeighbor = match frame.count {
-                    0 => "Count 0 leaves every bit beside its neighbour.",
-                    _ => "Each bit moves " + to_string(frame.count) + " place(s) "
-                        + direction + "; the vacated edge fills with 0.",
-                };
-            };
-            when !frame.ok {
-                bitFrameSummary = "Shift rejected: " + frame.fault;
-                bitFrameNeighbor = "No bits moved; the preview value is unchanged.";
-            };
+        let result: BitLabFrameResult = bitLabShiftState(
+            bitLabValue, calculatorWidth, count, op == 0, false
+        );
+        bitFrameVisible = result.frameVisible;
+        bitFrameBefore = result.before;
+        bitFrameOther = result.other;
+        bitFrameAfter = result.after;
+        bitFrameSummary = result.summary;
+        bitFrameNeighbor = result.neighbor;
+        when result.ok {
+            bitLabValue = result.value;
+            refresh_bit_lab();
         };
     };
     when op >= 2 && op <= 5 {
         let logicOp: String = match op {
             2 => "not", 3 => "and", 4 => "or", _ => "xor",
         };
-        let result: BitLogicResult = bitLogicResult(
+        let result: BitLabFrameResult = bitLabLogicState(
             bitLabValue, other, calculatorWidth, logicOp
         );
-        bitFrameVisible = true;
+        bitFrameVisible = result.frameVisible;
+        bitFrameBefore = result.before;
+        bitFrameOther = result.other;
+        bitFrameAfter = result.after;
+        bitFrameSummary = result.summary;
+        bitFrameNeighbor = result.neighbor;
         when result.ok {
             bitLabValue = result.value;
             refresh_bit_lab();
-            bitFrameBefore = result.beforeA;
-            when logicOp != "not" { bitFrameOther = result.beforeB; };
-            bitFrameAfter = result.result;
-            bitFrameSummary = result.summary;
-            bitFrameNeighbor = match logicOp {
-                "not" => "Every bit flips inside the active width; no bit moves to a neighbour.",
-                _ => "Each result bit combines the same-position bit in A and B; neighbours never borrow or carry.",
-            };
-        };
-        when !result.ok {
-            bitFrameSummary = "Bitwise operation rejected: " + result.fault;
-            bitFrameNeighbor = "No bits changed; the preview value is unchanged.";
         };
     };
     term;

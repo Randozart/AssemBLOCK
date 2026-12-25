@@ -1,0 +1,262 @@
+// R4: pure bit lab / bit frame controller and projections. Snapshot and view
+// structs are explicit inputs; root transaction dispatch and storage stay
+// in index.rbv as thin adapters.
+import { to_string } from "std/string";
+import {
+    BitView,
+    BitToggleResult,
+    BitShiftFrame,
+    BitLogicResult,
+    bitView,
+    toggleBit,
+    bitArithmeticShiftFrame,
+    bitShiftFrame,
+    bitLogicResult,
+    bitWidthSupported
+} from "../inspect.bv";
+import { BitNibbleRow, buildBitNibbleRows } from "../view/machine_rows.bv";
+
+struct BitLabSnapshot {
+    value: Int;
+    width: Int;
+    notice: String;
+    visible: Bool;
+};
+
+struct BitLabProjection {
+    visible: Bool;
+    supported: Bool;
+    width: Int;
+    binary: String;
+    hex: String;
+    unsigned: String;
+    signed: String;
+    summary: String;
+    notice: String;
+    tiles: List<BitNibbleRow>;
+};
+
+struct BitLabFrameProjection {
+    visible: Bool;
+    before: String;
+    other: String;
+    after: String;
+    summary: String;
+    neighbor: String;
+};
+
+struct BitLabToggleResult {
+    ok: Bool;
+    value: Int;
+    fault: String;
+    notice: String;
+};
+
+struct BitLabFrameResult {
+    ok: Bool;
+    value: Int;
+    frameVisible: Bool;
+    before: String;
+    other: String;
+    after: String;
+    summary: String;
+    neighbor: String;
+    fault: String;
+};
+
+defn emptyBitLabSnapshot() -> BitLabSnapshot {
+    term BitLabSnapshot {
+        value: 0,
+        width: 32,
+        notice: "Preview only · toggling bits does not edit your program or saved attempts.",
+        visible: false,
+    };
+};
+
+defn bitLabProjectionFor(
+    value: Int,
+    width: Int,
+    notice: String,
+    visible: Bool
+) -> BitLabProjection {
+    let view: BitView = bitView(value, width);
+    term BitLabProjection {
+        visible: visible,
+        supported: view.supported,
+        width: view.width,
+        binary: view.binary,
+        hex: view.hex,
+        unsigned: view.unsignedText,
+        signed: view.signedText,
+        summary: view.summary,
+        notice: notice,
+        tiles: buildBitNibbleRows(view.nibbles),
+    };
+};
+
+defn emptyBitLabProjection() -> BitLabProjection {
+    term BitLabProjection {
+        visible: false,
+        supported: true,
+        width: 32,
+        binary: "00000000000000000000000000000000",
+        hex: "00000000",
+        unsigned: "0",
+        signed: "0",
+        summary: "32-bit · 0x00000000 · 8 nibbles",
+        notice: "Preview only · toggling bits does not edit your program or saved attempts.",
+        tiles: [],
+    };
+};
+
+defn bitLabToggleState(value: Int, width: Int, index: Int) -> BitLabToggleResult {
+    let outcome: BitToggleResult = toggleBit(value, width, index);
+    when outcome.ok {
+        term BitLabToggleResult {
+            ok: true,
+            value: outcome.value,
+            fault: "",
+            notice: "Bit " + to_string(index)
+                + " toggled · preview only; program and saved attempts unchanged.",
+        };
+    };
+    term BitLabToggleResult {
+        ok: false,
+        value: value,
+        fault: outcome.fault,
+        notice: match outcome.fault {
+            "unsupported-width" => "Bit editing supports 8, 16 and 32 bits.",
+            "value-out-of-width" => "The stored value does not fit the active width; refusing to truncate it.",
+            "bit-out-of-range" => "That bit lies outside the active width.",
+            _ => "Bit toggle rejected.",
+        },
+    };
+};
+
+defn emptyBitLabFrame() -> BitLabFrameProjection {
+    term BitLabFrameProjection {
+        visible: false,
+        before: "",
+        other: "",
+        after: "",
+        summary: "",
+        neighbor: "",
+    };
+};
+
+defn bitLabShiftState(
+    value: Int,
+    width: Int,
+    count: Int,
+    left: Bool,
+    arithmetic: Bool
+) -> BitLabFrameResult {
+    when !bitWidthSupported(width) {
+        term BitLabFrameResult {
+            ok: false,
+            value: value,
+            frameVisible: true,
+            before: "",
+            other: "",
+            after: "",
+            summary: "Bit builder supports 8, 16 and 32 bits.",
+            neighbor: "",
+            fault: "unsupported-width",
+        };
+    };
+    when count < 0 {
+        term BitLabFrameResult {
+            ok: false,
+            value: value,
+            frameVisible: true,
+            before: "",
+            other: "",
+            after: "",
+            summary: "Enter a whole-number shift count from 0 to the active width minus one.",
+            neighbor: "",
+            fault: "illegal-shift",
+        };
+    };
+    let frame: BitShiftFrame = match arithmetic {
+        true => bitArithmeticShiftFrame(value, width, count),
+        false => bitShiftFrame(value, width, count, left),
+    };
+    when !frame.ok {
+        term BitLabFrameResult {
+            ok: false,
+            value: value,
+            frameVisible: true,
+            before: "",
+            other: "",
+            after: "",
+            summary: "Shift rejected: " + frame.fault,
+            neighbor: "No bits moved; the preview value is unchanged.",
+            fault: frame.fault,
+        };
+    };
+    let direction: String = match left { true => "left", false => "right", };
+    let edge: String = match arithmetic {
+        true => match frame.sourceValue < 0 {
+            true => "the sign bit 1 fills the vacated edge.",
+            false => "the sign bit 0 fills the vacated edge.",
+        },
+        false => "the vacated edge fills with 0.",
+    };
+    let neighbor: String = match frame.count {
+        0 => "Count 0 leaves every bit beside its neighbour.",
+        _ => "Each bit moves " + to_string(frame.count) + " place(s) " + direction + "; " + edge,
+    };
+    term BitLabFrameResult {
+        ok: true,
+        value: frame.resultValue,
+        frameVisible: true,
+        before: frame.sourceBinary,
+        other: "",
+        after: frame.resultBinary,
+        summary: frame.summary,
+        neighbor: neighbor,
+        fault: "",
+    };
+};
+
+defn bitLabLogicState(
+    value: Int,
+    other: Int,
+    width: Int,
+    op: String
+) -> BitLabFrameResult {
+    let result: BitLogicResult = bitLogicResult(value, other, width, op);
+    when !result.ok {
+        term BitLabFrameResult {
+            ok: false,
+            value: value,
+            frameVisible: true,
+            before: "",
+            other: "",
+            after: "",
+            summary: "Bitwise operation rejected: " + result.fault,
+            neighbor: "No bits changed; the preview value is unchanged.",
+            fault: result.fault,
+        };
+    };
+    let neighbor: String = match op {
+        "not" => "Every bit flips inside the active width; no bit moves to a neighbour.",
+        _ => "Each result bit combines the same-position bit in A and B; neighbours never borrow or carry.",
+    };
+    let otherText: String = match op == "not" { true => "", false => result.beforeB };
+    term BitLabFrameResult {
+        ok: true,
+        value: result.value,
+        frameVisible: true,
+        before: result.beforeA,
+        other: otherText,
+        after: result.result,
+        summary: result.summary,
+        neighbor: neighbor,
+        fault: "",
+    };
+};
+
+defn bitLabViewVisible(mode: Int, academyIndex: Int) -> Bool {
+    term mode == 1 || (mode == 0 && (academyIndex == 2 || (academyIndex >= 25 && academyIndex <= 27)));
+};

@@ -1,0 +1,87 @@
+// R4: pure bit lab / bit frame controller and projection regressions.
+import {
+    BitLabFrameProjection,
+    BitLabProjection,
+    BitLabToggleResult,
+    bitLabProjectionFor,
+    bitLabToggleState,
+    bitLabShiftState,
+    bitLabLogicState,
+    bitLabViewVisible,
+    emptyBitLabProjection,
+    emptyBitLabSnapshot,
+    emptyBitLabFrame
+} from "../../src/controllers/bit_lab.bv";
+
+test bit_lab_projection_builds_tiles_and_summary {
+    let view: BitLabProjection = bitLabProjectionFor(0x55, 16, "Preview only", false);
+    expect !view.visible;
+    expect view.supported;
+    expect view.width == 16;
+    expect view.binary == "0000000001010101";
+    expect view.hex == "0055";
+    expect view.unsigned == "85";
+    expect view.signed == "85";
+    expect view.summary == "16-bit · 0x0055 · 4 nibbles";
+    expect view.tiles::Length == 4;
+    let supports64Bit: Bool = false;
+    let unsupported: BitLabProjection = bitLabProjectionFor(0, 64, "Preview only", true);
+    expect !unsupported.supported;
+    expect unsupported.tiles::Length == 0;
+};
+
+test bit_lab_toggle_changes_value_and_notice {
+    let result: BitLabToggleResult = bitLabToggleState(0x11, 8, 3);
+    expect result.ok;
+    expect result.value == 25;
+    expect result.notice == "Bit 3 toggled · preview only; program and saved attempts unchanged.";
+    let bad: BitLabToggleResult = bitLabToggleState(0x11, 8, 99);
+    expect !bad.ok;
+    expect bad.value == 0x11;
+    expect bad.notice == "That bit lies outside the active width.";
+    let width: BitLabToggleResult = bitLabToggleState(0x111, 8, 1);
+    expect !width.ok;
+    expect width.notice == "The stored value does not fit the active width; refusing to truncate it.";
+};
+
+test bit_lab_shift_returns_frame_and_verdict {
+    let shl: BitLabToggleResult = bitLabToggleState(4, 8, 0);
+    let frame: BitLabFrameResult = bitLabShiftState(4, 8, 1, true, false);
+    expect frame.ok;
+    expect frame.before == "00000100";
+    expect frame.after == "00001000";
+    expect frame.summary == "4 << 1 = 8 · zero enters bit 0 · bit 7 leaves";
+    expect frame.neighbor == "Each bit moves 1 place(s) left; the vacated edge fills with 0.";
+    expect frame.value == 8;
+    let reject: BitLabFrameResult = bitLabShiftState(4, 8, 9, true, false);
+    expect !reject.ok;
+    expect reject.value == 4;
+    expect reject.summary == "Shift rejected: illegal-shift";
+    let arithmetic: BitLabFrameResult = bitLabShiftState(-4, 8, 1, false, true);
+    expect arithmetic.ok;
+    expect arithmetic.value == -2;
+    expect arithmetic.before == "11111100";
+    expect arithmetic.after == "11111110";
+    let zeroCount: BitLabFrameResult = bitLabShiftState(4, 8, 0, true, false);
+    expect zeroCount.ok;
+    expect zeroCount.neighbor == "Count 0 leaves every bit beside its neighbour.";
+    expect zeroCount.value == 4;
+};
+
+test bit_lab_logic_and_visibility {
+    let result: BitLabFrameResult = bitLabLogicState(0x55, 0x33, 8, "and");
+    expect result.ok;
+    expect result.value == 17;
+    expect result.before == "01010101";
+    expect result.other == "00110011";
+    expect result.after == "00010001";
+    expect result.summary != "";
+    expect bitLabViewVisible(1, 0);
+    expect bitLabViewVisible(0, 2);
+    expect bitLabViewVisible(0, 26);
+    expect !bitLabViewVisible(0, 0);
+    let notResult: BitLabFrameResult = bitLabLogicState(0x0F, 0xFF, 8, "not");
+    expect notResult.ok;
+    expect notResult.value == 0 - 16;
+    expect notResult.other == "";
+};
