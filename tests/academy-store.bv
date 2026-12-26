@@ -1,5 +1,6 @@
 // LEARN-002: preserve every legacy Academy attempt while separating lab proof
 // strings from executable documents and deriving scores from fresh evidence.
+import { replace } from "std/string";
 import { unwrap } from "std/result";
 import {
     AcademyChapter,
@@ -26,6 +27,7 @@ import {
     AcademyStoreOutcome,
     AcademyStoredDraft,
     academyAttemptKind,
+    academyAttemptKindForKey,
     academyAttemptStorageKey,
     academyDraftFromAttempt,
     academyDraftStorageKey,
@@ -376,4 +378,44 @@ test lab_attempts_stay_distinct_and_score_from_fresh_proofs {
     );
     expect missing.found == false;
     expect missing.diagnostic.code == "attempt-missing";
+};
+
+defn inventoryTrackProof() -> String {
+    let source: String = sampleSixJson();
+    let instructions: String =
+        "[{\"id\":\"3\",\"op\":\"inventory.load-quantity\",\"args\":[{\"imm\":\"10\"}],\"overrides\":{}},"
+        + "{\"id\":\"4\",\"op\":\"add\",\"args\":[{\"reg\":\"r0\"},{\"reg\":\"r0\"},{\"reg\":\"r2\"}],\"overrides\":{}},"
+        + "{\"id\":\"5\",\"op\":\"inventory.store-quantity\",\"args\":[{\"imm\":\"10\"}],\"overrides\":{}}]";
+    source = replace(source, "\"nextId\":\"4\"", "\"nextId\":\"6\"");
+    term replace(source,
+        "[{\"id\":\"3\",\"op\":\"mov\",\"args\":[{\"reg\":\"r0\"},{\"imm\":\"6\"}],\"overrides\":{}}]",
+        instructions
+    );
+};
+
+test authored_inventory_regrades_documents_without_overwriting_legacy_proofs {
+    let legacy: AcademyJobKey = academyJobKey("inventory", 1);
+    let authored: AcademyJobKey = academyJobKey("inventory", 2);
+    expect academyAttemptKindForKey(legacy) != academyAttemptKindForKey(authored);
+    let old: AcademyStoreOutcome = academySaveAttempt(
+        storageEmpty(), legacy, 1, academyAttemptKindForKey(legacy), "2"
+    );
+    expect old.ok;
+    let project: String = inventoryTrackProof();
+    let saved: AcademyStoreOutcome = academySaveAttempt(
+        old.state, authored, 1, academyAttemptKindForKey(authored), project
+    );
+    expect saved.ok;
+    expect academyBestEvidence(saved.state, legacy).stars == 2;
+    expect academyBestEvidence(saved.state, authored).stars == 3;
+    let forged: AcademyStoreOutcome = academySaveAttempt(
+        saved.state, authored, 2, academyAttemptKindForKey(authored), "3"
+    );
+    expect !forged.ok;
+    let fixed: String = replace(project, "{\"imm\":\"10\"}", "{\"imm\":\"7\"}");
+    let other: AcademyStoreOutcome = academySaveAttempt(
+        old.state, authored, 1, academyAttemptKindForKey(authored), fixed
+    );
+    expect other.ok;
+    expect academyBestEvidence(other.state, authored).stars == 0;
 };

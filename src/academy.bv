@@ -889,7 +889,20 @@ defn assignmentIndexById(id: String) -> Int {
     };
 };
 
+defn inventoryTrackVersion() -> Int { term 2; };
+
 defn assignmentByKey(id: String, version: Int) -> AcademyAssignment {
+    when id == "inventory" && version == inventoryTrackVersion() {
+        term AcademyAssignment {
+            id: "inventory", version: version, title: "Inventory with blocks", category: "Memory project",
+            prompt: "Restock the selected record with blocks. Run the same track on two fixtures.",
+            hint: "Load quantity, add the amount in r2, then store the result.",
+            criterion0: "Update the selected quantity in both fixtures",
+            criterion1: "Distinguish the quantity watchpoint from the padding watchpoint",
+            criterion2: "Restore and replay the recorded write",
+            compactSteps: 3,
+        };
+    };
     when id == "double" && version == OPENING_DOUBLE_VERSION { term assignmentAt(18); };
     when id == "calculator" && version == OPENING_CALCULATOR_VERSION {
         term assignmentAt(27);

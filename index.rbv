@@ -4,7 +4,8 @@
 import "styles/assemblock.css";
 import {
     InventoryBlock, InventoryProgramRun, inventoryBlocksFromDocument, inventoryProgramFixture,
-    inventoryProgramMastered, inventoryProgramRun, inventoryRunSummary, inventoryRewindSummary, inventoryReplaySummary
+    inventoryProgramMastered, inventoryProgramRun, inventoryRunSummary, inventoryRewindSummary, inventoryReplaySummary,
+    inventoryWatchMatches, inventoryRestored, inventoryReplayMatches
 } from "./src/inventory_program.bv";
 import { to_int, to_lower_str, to_string, trim_str } from "std/string.bv";
 import { char_at } from "std/char.bv";
@@ -204,6 +205,7 @@ import {
     fixtureInputSummaryFor,
     inventoryFixture,
     inventoryLayout,
+    inventoryTrackVersion,
     maxAttempts,
     memorySidecarCellAddress,
     memorySidecarCellCount,
@@ -353,7 +355,7 @@ import {
     AcademyAttemptRead,
     AcademyEvidence,
     AcademyStoreOutcome,
-    academyAttemptKind,
+    academyAttemptKindForKey,
     academyAttemptStorageKey,
     academyBestEvidence,
     academyFindFreeSlot,
@@ -1131,6 +1133,9 @@ let inventoryTrackReceipt: String = "";
 let inventoryTrackRuns: List<InventoryProgramRun> = [];
 let inventoryTrackRevision: Int = 0;
 let inventoryTrackPassed: Bool = false;
+let inventoryTrackWatched: Bool = false;
+let inventoryTrackRestored: Bool = false;
+let inventoryTrackReady: Bool = false;
 let inventoryTrackRecord: Int = 7;
 let composeInventoryTarget: Int = 10;
 let inventoryStep: Int = 0;
@@ -4762,6 +4767,9 @@ txn inventory_track_clear_run [true][count >= 0] {
     inventoryTrackRuns = [];
     inventoryTrackReceipt = "";
     inventoryTrackPassed = false;
+    inventoryTrackWatched = false;
+    inventoryTrackRestored = false;
+    inventoryTrackReady = false;
     term;
 };
 
@@ -4776,6 +4784,7 @@ txn inventory_track_open [mode == 0 && academyIndex == 4][count >= 0] {
 };
 
 txn inventory_track_run(record: Int) [inventoryTrackOpen][count >= 0] {
+    inventory_track_clear_run();
     let blocks: List<InventoryBlock> = inventoryBlocksFromDocument(documents[0]);
     let amount: Int = match record { 7 => 2, _ => 5 };
     let run: InventoryProgramRun = inventoryProgramRun(blocks, inventoryProgramFixture(record, amount));
@@ -4789,17 +4798,64 @@ txn inventory_track_run(record: Int) [inventoryTrackOpen][count >= 0] {
     term;
 };
 
-txn inventory_track_rewind [inventoryTrackOpen][count >= 0] {
-    when inventoryTrackRuns::Length > 0 && inventoryTrackRevision == documentRevision() {
-        inventoryTrackReceipt = inventoryRewindSummary(inventoryTrackRuns[0]);
+txn inventory_track_watch(quantity: Bool) [inventoryTrackOpen][count >= 0] {
+    when inventoryTrackPassed && inventoryTrackRevision == documentRevision() {
+        let blocks: List<InventoryBlock> = inventoryBlocksFromDocument(documents[0]);
+        let amount: Int = match inventoryTrackRecord { 7 => 2, _ => 5 };
+        let observed: Bool = inventoryWatchMatches(blocks, inventoryTrackRecord, amount);
+        inventoryTrackWatched = quantity && observed;
+        inventoryTrackRestored = false;
+        inventoryTrackReady = false;
+        inventoryTrackReceipt = match inventoryTrackWatched {
+            true => "Correct. The quantity write matched its watchpoint. The adjacent padding watch stays silent.",
+            false => "The store writes quantity at offset 2. Padding at offset 3 stays untouched.",
+        };
     };
+    refresh_academy_result();
+    term;
+};
+
+txn inventory_track_rewind [inventoryTrackOpen][count >= 0] {
+    when inventoryTrackWatched && inventoryTrackRuns::Length > 0 && inventoryTrackRevision == documentRevision() {
+        inventoryTrackReceipt = inventoryRewindSummary(inventoryTrackRuns[0]);
+        inventoryTrackRestored = inventoryRestored(inventoryTrackRuns[0]);
+        inventoryTrackReady = false;
+    };
+    refresh_academy_result();
     term;
 };
 
 txn inventory_track_replay [inventoryTrackOpen][count >= 0] {
-    when inventoryTrackRuns::Length > 0 && inventoryTrackRevision == documentRevision() {
+    when inventoryTrackRestored && inventoryTrackRuns::Length > 0 && inventoryTrackRevision == documentRevision() {
         inventoryTrackReceipt = inventoryReplaySummary(inventoryTrackRuns[0], inventoryTrackRecord);
+        inventoryTrackReady = inventoryReplayMatches(inventoryTrackRuns[0]);
     };
+    refresh_academy_result();
+    term;
+};
+
+txn inventory_track_save [inventoryTrackOpen][count >= 0] {
+    when inventoryTrackReady && inventoryTrackRevision == documentRevision() {
+        let projectText: String = currentProjectText();
+        let key: AcademyJobKey = academyJobKey("inventory", inventoryTrackVersion());
+        let saved: AcademyAutosaveResult = academyLocalSaveAttempt(key, projectText);
+        inventoryTrackReceipt = saved.message;
+        when saved.ok { inventoryTrackReceipt = saved.message + " · ★★★"; };
+        sync_attempt_view();
+    };
+    term;
+};
+
+txn inventory_track_reopen(seat: Int) [inventoryTrackOpen][count >= 0] {
+    let key: AcademyJobKey = academyJobKey("inventory", inventoryTrackVersion());
+    let saved: AcademyAttemptRead = academyReadAttempt(academyLocalState(key), key, seat);
+    when saved.ok {
+        apply_project_snapshot(saved.attempt.payload);
+        inventory_track_clear_run();
+        inventoryTrackReceipt = "Reopened authored attempt #" + to_string(seat) + ".";
+    };
+    when !saved.ok { inventoryTrackReceipt = "That authored attempt is unavailable."; };
+    refresh_academy_result();
     term;
 };
 
@@ -5822,7 +5878,7 @@ defn academyLocalSaveAttempt(key: AcademyJobKey, projectText: String) -> Academy
         };
     };
     let saved: AcademyStoreOutcome = academySaveAttempt(
-        state, key, slot, academyAttemptKind(key.id), projectText
+        state, key, slot, academyAttemptKindForKey(key), projectText
     );
     when !saved.ok {
         term AcademyAutosaveResult {
@@ -5966,9 +6022,17 @@ txn refresh_academy_result [true][count >= 0] {
     when current.id == "saves" { recovery_refresh(); };
     when academyMemorySidecarJob(current.id) { memory_sidecar_refresh_result(); };
     when current.id == "inventory" && inventoryTrackOpen {
+        academyCriterion0 = "Update the selected quantity in both fixtures";
+        academyCriterion1 = "Distinguish the quantity watchpoint from padding";
+        academyCriterion2 = "Restore and replay the recorded write";
         academyCriterion0Met = inventoryTrackPassed && inventoryTrackRevision == documentRevision();
-        academyCriterion1Met = false;
-        academyCriterion2Met = false;
+        academyCriterion1Met = inventoryTrackWatched;
+        academyCriterion2Met = inventoryTrackReady;
+        academyCurrentStars = 0;
+        when academyCriterion0Met { academyCurrentStars += 1; };
+        when academyCriterion1Met { academyCurrentStars += 1; };
+        when academyCriterion2Met { academyCurrentStars += 1; };
+        academyStarsText = starText(academyCurrentStars);
         academyFailure = "";
     };
     when practiceStep == 0 && !labAssignment(current.id)
@@ -6010,12 +6074,21 @@ txn refresh_academy_result [true][count >= 0] {
 
 txn sync_attempt_view [true][count >= 0] {
     let current: AcademyAssignment = assignmentAt(academyIndex);
-    let stats: AttemptStats = attemptStats(current.id, current.version);
+    let version: Int = current.version;
+    when current.id == "inventory" && inventoryTrackOpen { version = inventoryTrackVersion(); };
+    let stats: AttemptStats = attemptStats(current.id, version);
+    let mastery: Int = stats.bestStars;
+    when current.id == "inventory" {
+        let otherVersion: Int = current.version;
+        when !inventoryTrackOpen { otherVersion = inventoryTrackVersion(); };
+        let otherStats: AttemptStats = attemptStats(current.id, otherVersion);
+        when otherStats.bestStars > mastery { mastery = otherStats.bestStars; };
+    };
     academy_stage_rows = updateAcademyStageBest(
-        academy_stage_rows, academyIndex, stats.bestStars, academyIndex
+        academy_stage_rows, academyIndex, mastery, academyIndex
     );
     let rows: List<AcademyAttemptRow> = buildAcademyAttemptRows(
-        current.id, current.version, stats.bestSlot
+        current.id, version, stats.bestSlot
     );
     academy_attempts = rows;
     academyAttemptCount = rows::Length;
@@ -6115,7 +6188,10 @@ txn sync_academy_progress [true][count >= 0] {
     best <- doubleStats.bestStars;
     best <- calculatorStats.bestStars;
     best <- guessStats.bestStars;
-    best <- inventoryStats.bestStars;
+    let authoredInventoryStats: AttemptStats = attemptStats("inventory", inventoryTrackVersion());
+    let inventoryBest: Int = inventoryStats.bestStars;
+    when authoredInventoryStats.bestStars > inventoryBest { inventoryBest = authoredInventoryStats.bestStars; };
+    best <- inventoryBest;
     let ticketStats: AttemptStats = attemptStats("tickets", version);
     best <- ticketStats.bestStars;
     let pixelStats: AttemptStats = attemptStats("pixels", version);
@@ -6310,7 +6386,7 @@ txn select_academy_fixture(n: Int) [true][count >= 0] {
 txn check_academy [true][count >= 0] {
     refresh_academy_result();
     let current: AcademyAssignment = assignmentAt(academyIndex);
-    when current.id == "inventory" {
+    when current.id == "inventory" && !inventoryTrackOpen {
         inventory_check_attempt();
     };
     when current.id == "tickets" { ticket_check_attempt(); };
@@ -6396,7 +6472,8 @@ txn retry_academy_save [true][count >= 0] {
 
 txn load_attempt(seat: Int) [true][count >= 0] {
     let current: AcademyAssignment = assignmentAt(academyIndex);
-    when current.id == "inventory" {
+    when current.id == "inventory" && inventoryTrackOpen { inventory_track_reopen(seat); };
+    when current.id == "inventory" && !inventoryTrackOpen {
         let savedText: String = local_get(
             academyAttemptKey(current.id, current.version, seat), ""
         );
@@ -8721,9 +8798,17 @@ hold true { reside; };
 <div class="inventoryActions">
 <button id="inventoryRunSeven" type="button" b-on:click="inventory_track_run(7)">Run record 7 · +2</button>
 <button id="inventoryRunTwo" type="button" b-on:click="inventory_track_run(2)">Run record 2 · +5</button>
-<button id="inventoryTrackRewind" type="button" b-on:click="inventory_track_rewind">Rewind run</button>
-<button id="inventoryTrackReplay" type="button" b-on:click="inventory_track_replay">Replay result</button>
 </div>
+<div b-show="inventoryTrackPassed" class="inventoryActions">
+<p>Which watchpoint should fire on the store?</p>
+<button id="inventoryWatchQuantity" type="button" b-on:click="inventory_track_watch(true)">Quantity · offset 2</button>
+<button id="inventoryWatchPadding" type="button" b-on:click="inventory_track_watch(false)">Padding · offset 3</button>
+</div>
+<div class="inventoryActions" b-show="inventoryTrackWatched">
+<button id="inventoryTrackRewind" type="button" b-on:click="inventory_track_rewind">Rewind run</button>
+<button id="inventoryTrackReplay" b-show="inventoryTrackRestored" type="button" b-on:click="inventory_track_replay">Replay result</button>
+</div>
+<button id="inventoryTrackSave" b-show="inventoryTrackReady" type="button" b-on:click="inventory_track_save">Save mastered attempt</button>
 <p id="inventoryTrackReceipt" role="status" b-text="inventoryTrackReceipt"></p>
 </div>
 </div>

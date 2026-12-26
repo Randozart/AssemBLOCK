@@ -2,6 +2,8 @@
 // readable forever; new writes use envelopes that name their job, version,
 // seat, kind and payload. Lab proof strings and executable documents never
 // share a kind, and scores are recomputed instead of being trusted.
+import { inventoryTrackVersion } from "./academy.bv";
+import { inventoryBlocksFromDocument, inventoryProgramMastered } from "./inventory_program.bv";
 import { byte_at, to_string } from "std/string";
 import { json_parse, JsonValue } from "std/json.bv";
 import {
@@ -130,6 +132,11 @@ defn academyStorageDiagnostic(code: String, message: String, subject: String) ->
 defn academyAttemptKind(id: String) -> Int {
     when academyLabAssignment(id) { term ATTEMPT_LAB; };
     term ATTEMPT_DOCUMENT;
+};
+
+defn academyAttemptKindForKey(key: AcademyJobKey) -> Int {
+    when key.id == "inventory" && key.version == inventoryTrackVersion() { term ATTEMPT_DOCUMENT; };
+    term academyAttemptKind(key.id);
 };
 
 defn academyLegacyStorageKey(key: AcademyJobKey, slot: Int) -> String {
@@ -270,7 +277,7 @@ defn academyAttemptProblem(
             "attempt-revision-invalid", "Attempt revision cannot be negative.", key.id
         );
     };
-    let expected: Int = academyAttemptKind(key.id);
+    let expected: Int = academyAttemptKindForKey(key);
     when kind != expected {
         term academyStorageDiagnostic(
             "attempt-kind-mismatch", "The stored kind does not match the job type.", key.id
@@ -406,7 +413,7 @@ defn academyReadAttempt(state: StorageState, key: AcademyJobKey, slot: Int) -> A
             diagnostic: firstProblem,
         };
     };
-    let kind: Int = academyAttemptKind(key.id);
+    let kind: Int = academyAttemptKindForKey(key);
     let legacyProblem: Diagnostic = academyAttemptPayloadProblem(key.id, kind, legacyRaw);
     when legacyProblem.code != "" {
         term AcademyAttemptRead {
@@ -507,7 +514,7 @@ defn academySaveAttempt(
 defn academyEncodeDraft(key: AcademyJobKey, kind: Int, payload: String) -> Result<String, Diagnostic> {
     let lookup = academyLookupJob(key.id, key.version);
     when lookup.diagnostic.code != "" { term Err(lookup.diagnostic); };
-    let expected: Int = academyAttemptKind(key.id);
+    let expected: Int = academyAttemptKindForKey(key);
     when kind != expected {
         term Err(academyStorageDiagnostic(
             "attempt-kind-mismatch", "The draft kind does not match the job type.", key.id
@@ -578,7 +585,7 @@ defn academyDecodeDraft(text: String, key: AcademyJobKey) -> Result<AcademyStore
             "draft-key-mismatch", "The stored draft belongs to another job or version.", key.id
         ));
     };
-    let expected: Int = academyAttemptKind(key.id);
+    let expected: Int = academyAttemptKindForKey(key);
     when kind != expected {
         term Err(academyStorageDiagnostic(
             "attempt-kind-mismatch", "The draft kind does not match the job type.", key.id
@@ -730,6 +737,10 @@ defn academyAttemptStars(attempt: AcademyStoredAttempt) -> Result<Int, Diagnosti
             ));
         },
     };
+    when attempt.key.id == "inventory" && attempt.key.version == inventoryTrackVersion() {
+        let passed: Bool = inventoryProgramMastered(inventoryBlocksFromDocument(document));
+        term Ok(match passed { true => 3, false => 0 });
+    };
     let result: AcademyResult = evaluateAttempt(
         attempt.key.id, attempt.key.version, document
     );
@@ -751,7 +762,7 @@ defn academyBestEvidence(
             found: false, slot: 0, kind: 0, stars: 0, diagnostic: lookup.diagnostic,
         };
     };
-    let kind: Int = academyAttemptKind(key.id);
+    let kind: Int = academyAttemptKindForKey(key);
     let found: Bool = false;
     let bestSlot: Int = 0;
     let bestStars: Int = 0 - 1;
@@ -796,7 +807,7 @@ defn academyMigrateLegacy(state: StorageState) -> AcademyMigrationOutcome {
     let stopped: Bool = false;
     let keys: List<AcademyJobKey> = academyOrderedJobKeys(academyChapterCatalogue());
     foreach key in keys {
-        let kind: Int = academyAttemptKind(key.id);
+        let kind: Int = academyAttemptKindForKey(key);
         foreach seat in 1..(maxAttempts() + 1) {
             when !stopped {
                 let storedKey: String = academyAttemptStorageKey(key, seat);

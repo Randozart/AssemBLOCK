@@ -122,6 +122,7 @@ defn inventoryProgramRun(blocks: List<InventoryBlock>, input: InventoryProgramIn
 defn inventoryProgramPasses(blocks: List<InventoryBlock>, input: InventoryProgramInput) -> Bool {
     let result: InventoryProgramRun = inventoryProgramRun(blocks, input);
     when result.fault != "" || result.writes != 1 || result.hitCount != 1 { term false; };
+    when !inventoryRestored(result) || !inventoryReplayMatches(result) { term false; };
     let shape: Layout = inventoryLayout();
     let quantity: FieldLayout = inventoryFindField(shape, "quantity");
     let before: AddressSpace = result.history.base.space;
@@ -135,6 +136,16 @@ defn inventoryProgramPasses(blocks: List<InventoryBlock>, input: InventoryProgra
 defn inventoryProgramMastered(blocks: List<InventoryBlock>) -> Bool {
     when !inventoryProgramPasses(blocks, inventoryProgramFixture(7, 2)) { term false; };
     term inventoryProgramPasses(blocks, inventoryProgramFixture(2, 5));
+};
+
+defn inventoryWatchMatches(blocks: List<InventoryBlock>, record: Int, amount: Int) -> Bool {
+    let address: Int = inventoryQuantityAddress(record);
+    let watch: InventoryProgramRun = inventoryProgramRun(blocks, inventoryProgramFixture(record, amount));
+    let padding: InventoryProgramRun = inventoryProgramRun(blocks, InventoryProgramInput {
+        record: record, amount: amount, watchedAddress: address + 1,
+    });
+    term watch.fault == "" && watch.hitCount == 1
+        && padding.fault == "" && padding.writes == 1 && padding.hitCount == 0;
 };
 
 defn inventoryBlocksFromDocument(document: Document) -> List<InventoryBlock> {
@@ -164,14 +175,29 @@ defn inventoryRunSummary(outcome: InventoryProgramRun, record: Int) -> String {
         + " → " + to_string(after) + " · watched writes " + to_string(outcome.hitCount) + ".";
 };
 
-defn inventoryRewindSummary(outcome: InventoryProgramRun) -> String {
-    when outcome.writes == 0 { term "Run a store before rewinding."; };
+defn inventoryRestored(outcome: InventoryProgramRun) -> Bool {
+    when outcome.fault != "" || outcome.writes != 1 { term false; };
     let restored: HistoryRewind = rewind(outcome.history, 0);
-    when !restored.ok { term restored.message; };
-    when !inventoryRecordsEqual(restored.state.space, outcome.history.base.space, inventoryLayout()) {
-        term "Rewind did not restore the seeded inventory.";
-    };
-    term "Rewound the run to its initial registers and all 80 record bytes.";
+    when !restored.ok { term false; };
+    let base = outcome.history.base;
+    term restored.state.pc == base.pc && restored.state.r0 == base.r0
+        && restored.state.r1 == base.r1 && restored.state.r2 == base.r2
+        && inventoryRecordsEqual(restored.state.space, base.space, inventoryLayout());
+};
+
+defn inventoryRewindSummary(outcome: InventoryProgramRun) -> String {
+    when inventoryRestored(outcome) { term "Rewound the run to its initial registers and all 80 record bytes."; };
+    term "The retained store could not be restored.";
+};
+
+defn inventoryReplayMatches(outcome: InventoryProgramRun) -> Bool {
+    when outcome.fault != "" || outcome.writes != 1 { term false; };
+    let replayed: HistoryReplay = historyReplay(outcome.history, outcome.history.nextIndex);
+    when !replayed.ok { term false; };
+    let finalState = historyCurrent(outcome.history);
+    term replayed.state.pc == finalState.pc && replayed.state.r0 == finalState.r0
+        && replayed.state.r1 == finalState.r1 && replayed.state.r2 == finalState.r2
+        && inventoryRecordsEqual(replayed.state.space, finalState.space, inventoryLayout());
 };
 
 defn inventoryReplaySummary(outcome: InventoryProgramRun, record: Int) -> String {

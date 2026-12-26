@@ -6620,10 +6620,30 @@ async function authoredInventory(page) {
     await page.click('#inventoryRunTwo');
     await page.waitForFunction(() => document.getElementById('inventoryTrackReceipt').textContent
         .includes('90 → 95 · watched writes 1. Both restock fixtures passed.'));
+    assert(!(await page.isVisible('#inventoryTrackRewind')));
+    await page.click('#inventoryWatchPadding');
+    assert.match(await receipt.textContent(), /Padding at offset 3 stays untouched/);
+    assert(!(await page.isVisible('#inventoryTrackRewind')));
+    await page.click('#inventoryWatchQuantity');
+    assert(await page.isVisible('#inventoryTrackRewind'));
     await page.click('#inventoryTrackRewind');
     assert.match(await receipt.textContent(), /Rewound.*80 record bytes/);
     await page.click('#inventoryTrackReplay');
     assert.match(await receipt.textContent(), /Record 2 quantity is 95/);
+    await page.click('#inventoryTrackSave');
+    await page.waitForFunction(() => document.getElementById('inventoryTrackReceipt').textContent.includes('★★★'));
+    await reloadPage(page);
+    await page.click('#inventoryOpenTrack');
+    await page.click('#clear');
+    const map = page.locator('#academyJobsDisclosure');
+    if (!(await map.evaluate(el => el.open))) await map.locator('summary').click();
+    await page.click('#resumeBestAttempt');
+    await page.waitForFunction(() => document.getElementById('inventoryTrackReceipt').textContent
+        .includes('Reopened authored attempt #'));
+    await page.click('#inventoryRunSeven');
+    await page.waitForFunction(() => document.getElementById('inventoryTrackReceipt').textContent
+        .includes('65 → 67 · watched writes 1. Both restock fixtures passed.'));
+
     console.log('Passed authored Inventory blocks on two records and watched history');
 }
 
