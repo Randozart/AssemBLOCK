@@ -42,6 +42,27 @@ function codeLength(line) {
     return count;
 }
 
+// These checks protect the composition root's source shape. Browser behavior
+// still belongs to the build and smoke suites.
+function checkUiStructure(text) {
+    const source = text.replace(/<!--[^]*?-->/g, '').replace(/^\s*\/\/[^\n]*/gm, '');
+    const issues = [];
+    if (/<style\b/i.test(source)) {
+        issues.push('import the application stylesheet instead of using inline style blocks');
+    }
+    if (/<script\b/i.test(source) || /^\s*import\b[^;]*["'][^"'\n]+\.(?:[cm]?js)["']/m.test(source)) {
+        issues.push('keep application behavior in Briev source');
+    }
+    if (/^\s*let\s+academy(?:Best|Mastered|Stars)\d+\b/m.test(source)) {
+        issues.push('store Academy progress in keyed stage rows');
+    }
+    const maps = source.match(/\bb-each:[\w-]+\s*=\s*(?:"academy_stage_rows"|'academy_stage_rows')/g) || [];
+    if (maps.length !== 1) {
+        issues.push('declare exactly one Academy stage map');
+    }
+    return issues.map((message) => ({ line: 0, message }));
+}
+
 function checkSource(relativePath, text) {
     const extension = path.extname(relativePath);
     const isBriev = BRIEV_EXTENSIONS.has(extension);
@@ -93,6 +114,9 @@ function checkSource(relativePath, text) {
         }
     }
 
+    if (relativePath === 'index.rbv') {
+        issues.push(...checkUiStructure(text));
+    }
     return issues;
 }
 

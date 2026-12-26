@@ -60,8 +60,30 @@ test('exempts dense view and style markup but checks surrounding code', () => {
         `</style>`,
         ''
     ].join('\n');
-    assert.deepEqual(messages('index.rbv', text), []);
+    assert.deepEqual(messages('examples/demo.rbv', text), []);
 
     const longCode = `let value: Int = ${Array.from({ length: 30 }, () => '1').join(' + ')};\n`;
     assert.ok(messages('index.rbv', longCode).includes('keep code within 120 columns'));
+});
+
+test('accepts the shared Academy map and an imported stylesheet in the composition root', () => {
+    const source = 'import "styles/assemblock.css";\n<view>\n<div b-each:stage="academy_stage_rows"></div>\n</view>\n';
+    assert.deepEqual(messages('index.rbv', source), []);
+});
+
+test('rejects duplicated maps, inline code and legacy progress bindings in the composition root', () => {
+    const row = '<div b-each:stage="academy_stage_rows"></div>';
+    const source = [
+        'import "./manual.mjs";',
+        'let academyBest1: Int = 0;',
+        '<view>', row, row, '<script src="./manual.js"></script>', '</view>',
+        '<style>.row { color: red; }</style>', ''
+    ].join('\n');
+    const found = messages('index.rbv', source);
+    assert.ok(found.includes('declare exactly one Academy stage map'));
+    assert.ok(found.includes('keep application behavior in Briev source'));
+    assert.ok(found.includes('store Academy progress in keyed stage rows'));
+    assert.ok(found.includes('import the application stylesheet instead of using inline style blocks'));
+    assert.ok(messages('index.rbv', 'import "./manual.mjs";\n').includes('keep application behavior in Briev source'));
+    assert.ok(messages('index.rbv', '<view>\n</view>\n').includes('declare exactly one Academy stage map'));
 });

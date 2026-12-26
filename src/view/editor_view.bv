@@ -1,10 +1,12 @@
 // R3: pure editor/source-pane projections. Callers pass the document
 // explicitly; this layer performs no transaction, DOM, or persistence work.
+import { to_string } from "std/string";
+import { DebugEvent } from "../debug.bv";
 import { Body, Document, Definition, Diagnostic, Instruction, findBodyIndex } from "../program.bv";
 import { EditorWindow, WindowViewport, rowHeight, overscanRows, orderIds, window } from "../editor.bv";
-import { EmitResult, emit } from "../emit.bv";
+import { EmitResult, emit, instructionLine } from "../emit.bv";
 import { validateDocument } from "../edits.bv";
-import { entryBodyOf } from "../program_queries.bv";
+import { entryBodyOf, instructionById } from "../program_queries.bv";
 import { definitionSignatureLabel } from "./definition_rows.bv";
 
 defn bodyById(document: Document, bodyId: String) -> Body {
@@ -71,4 +73,37 @@ defn deriveView(document: Document) -> DerivedView {
         revision: document.revision,
         modelError: code,
     };
+};
+
+defn stepTraceForEvent(document: Document, event: DebugEvent) -> String {
+    let instruction: Instruction = instructionById(document, event.instructionId);
+    let current: String = match instruction.id::Length { 0 => "instruction", _ => instructionLine(document, instruction) };
+    let changed: String = match event.lastWrite {
+        0 => "wrote r0",
+        1 => "wrote r1",
+        2 => "wrote r2",
+        _ => "no register write",
+    };
+    term "Step " + to_string(event.cursor) + " · " + current
+        + " · read r0=" + to_string(event.r0Before)
+        + ", r1=" + to_string(event.r1Before)
+        + ", r2=" + to_string(event.r2Before)
+        + " → after r0=" + to_string(event.r0)
+        + ", r1=" + to_string(event.r1)
+        + ", r2=" + to_string(event.r2) + " · " + changed;
+};
+
+defn stepNextForEvent(document: Document, event: DebugEvent, halted: Bool) -> String {
+    when event.stop == "fault" || event.error::Length > 0 {
+        let detail: String = event.error;
+        when detail::Length == 0 { detail = "execution fault"; };
+        term "Next: fault · " + detail;
+    };
+    when halted || event.stop == "halted" { term "Next: program finished."; };
+    let body: Body = entryBodyOf(document);
+    when event.nextBlockIndex < 0 || event.nextBlockIndex >= body.instructions::Length {
+        term "Next: program finished.";
+    };
+    let next: Instruction = body.instructions[event.nextBlockIndex];
+    term "Next: " + instructionLine(document, next);
 };

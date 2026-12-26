@@ -1805,3 +1805,7 @@ Scope — move the three Academy row structs and pure helpers (fixtureRowsFor, a
 Behavior — fixture/attempt/stats projections are pure functions of the reads/texts; storage reads stay in root; DOM IDs, flat bindings and single-writer rules unchanged.
 Checks — `tests/controllers/academy_storage_rows.bv` 4/4; `brievc check index.rbv` OK; `make format-check` passed (180 files); full `make test` incl. Chromium smoke passed.
 Next — R5 composition-root/documentation cleanup; remaining composition-root lookups.
+
+## R5 composition root and source checks
+
+See [the closing R5 plan](../plans/2026-12-26-142813-r5-composition-root.md) and [UI structure](../architecture/ui-structure.md). Step labels live in the editor view and the format gate checks the shared Academy map and Briev-only source.
