@@ -1797,3 +1797,11 @@ Scope — move `bestAttemptText` and `nextRequirementText` into `src/controllers
 Behavior — best-attempt text and next-requirement text are pure text projections; DOM IDs, flat bindings, transaction entrypoints and single-writer rules unchanged.
 Checks — `tests/controllers/academy_attempt_rows.bv` 3/3; `brievc check index.rbv` OK; `make format-check` passed (178 files); full `make test` including Chromium smoke passed.
 Next — remaining composition-root lookups and R5 documentation cleanup; deeper Academy storage-backed slices deferred.
+
+## R5 second slice · academy storage-rows controller · done · 2026-12-26T11:15:00+01:00 · codex
+
+Baseline and plan — `c809346` after attempt-rows slice; plan [academy-storage-rows-controller](../plans/2026-12-26-111500-academy-storage-rows-controller.md).
+Scope — move the three Academy row structs and pure helpers (fixtureRowsFor, attemptStatsFromEvidence, attemptRowsForReads, savedAttemptSlotIn, freeAttemptSlotFrom) into `src/controllers/academy_storage_rows.bv`; index.rbv keeps thin storage-backed adapters.
+Behavior — fixture/attempt/stats projections are pure functions of the reads/texts; storage reads stay in root; DOM IDs, flat bindings and single-writer rules unchanged.
+Checks — `tests/controllers/academy_storage_rows.bv` 4/4; `brievc check index.rbv` OK; `make format-check` passed (180 files); full `make test` incl. Chromium smoke passed.
+Next — R5 composition-root/documentation cleanup; remaining composition-root lookups.

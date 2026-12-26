@@ -1,0 +1,97 @@
+// R5: pure Academy storage-backed row projections. Root stays the single
+// writer of the flat bindings and the source of storage inputs; every helper
+// here is a pure function of the reads or texts it receives.
+import { to_string } from "std/string";
+import { fixtureAt, fixtureCountAt } from "../academy.bv";
+import { starText } from "../view/academy_rows.bv";
+import { AcademyEvidence, AcademyAttemptRead, academyAttemptStars } from "../academy-store.bv";
+
+obj AcademyFixtureRow {
+    id: String;
+    ordinal: Int;
+    label: String;
+    chosen: Bool;
+};
+
+obj AcademyAttemptRow {
+    id: String;
+    slot: Int;
+    label: String;
+    stars: String;
+    summary: String;
+    best: Bool;
+};
+
+struct AttemptStats {
+    bestStars: Int;
+    bestSlot: Int;
+};
+
+defn fixtureRowsFor(assignmentId: String, version: Int, selected: Int) -> List<AcademyFixtureRow> {
+    let rows: List<AcademyFixtureRow> = [];
+    let total: Int = fixtureCountAt(assignmentId, version);
+    foreach i in 0..total {
+        let f: AcademyFixture = fixtureAt(assignmentId, version, i);
+        rows <- AcademyFixtureRow {
+            id: "fixture-" + to_string(i),
+            ordinal: i,
+            label: match assignmentId == "calculator" {
+                true => match i { 0 => "8-bit", 1 => "16-bit", 2 => "Signed", _ => "Zero" },
+                _ => f.name,
+            },
+            chosen: i == selected,
+        };
+    };
+    term rows;
+};
+
+defn attemptStatsFromEvidence(evidence: AcademyEvidence) -> AttemptStats {
+    let best: Int = 0;
+    let bestSlot: Int = 0;
+    when evidence.found && evidence.stars > 0 {
+        best = evidence.stars;
+        bestSlot = evidence.slot;
+    };
+    term AttemptStats { bestStars: best, bestSlot: bestSlot };
+};
+
+defn attemptRowsForReads(reads: List<AcademyAttemptRead>, bestSlot: Int) -> List<AcademyAttemptRow> {
+    let rows: List<AcademyAttemptRow> = [];
+    foreach read in reads {
+        when read.ok {
+            let scored: Result<Int, Diagnostic> = academyAttemptStars(read.attempt);
+            match scored {
+                Ok(score) => {
+                    let slot: Int = read.attempt.slot;
+                    let summary: String = to_string(score) + "/3";
+                    when slot == bestSlot { summary = "best · " + summary; };
+                    rows <- AcademyAttemptRow {
+                        id: "attempt-" + to_string(slot),
+                        slot: slot,
+                        label: "Attempt " + to_string(slot),
+                        stars: starText(score),
+                        summary: summary,
+                        best: slot == bestSlot,
+                    };
+                },
+                Err(_) => {},
+            };
+        };
+    };
+    term rows;
+};
+
+defn savedAttemptSlotIn(texts: List<String>, projectText: String) -> Int {
+    when projectText::Length == 0 { term 0; };
+    foreach i in 0..texts::Length {
+        when texts[i] == projectText { term i + 1; };
+    };
+    term 0;
+};
+
+defn freeAttemptSlotFrom(texts: List<String>) -> Int {
+    foreach i in 0..texts::Length {
+        when texts[i]::Length == 0 { term i + 1; };
+    };
+    term 0;
+};

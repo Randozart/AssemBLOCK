@@ -216,6 +216,16 @@ import {
     updateAcademyStageBest
 } from "./src/view/academy_rows.bv";
 import {
+    AcademyFixtureRow,
+    AcademyAttemptRow,
+    AttemptStats,
+    fixtureRowsFor,
+    attemptStatsFromEvidence,
+    attemptRowsForReads,
+    savedAttemptSlotIn,
+    freeAttemptSlotFrom
+} from "./src/controllers/academy_storage_rows.bv";
+import {
     bestAttemptText,
     nextRequirementText
 } from "./src/controllers/academy_attempt_rows.bv";
@@ -335,7 +345,6 @@ import {
     AcademyEvidence,
     AcademyStoreOutcome,
     academyAttemptKind,
-    academyAttemptStars,
     academyAttemptStorageKey,
     academyBestEvidence,
     academyFindFreeSlot,
@@ -549,26 +558,6 @@ import {
 
 // CHIP-001: local view rows for the machine lens. Pure trace structs stay out
 // of b-each; all displayed values are already formatted.
-
-obj AcademyFixtureRow {
-    id: String;
-    ordinal: Int;
-    label: String;
-    chosen: Bool;
-};
-
-obj AcademyAttemptRow {
-    id: String;
-    slot: Int;
-    label: String;
-    stars: String;
-    summary: String;
-    best: Bool;
-};
-struct AttemptStats {
-    bestStars: Int;
-    bestSlot: Int;
-};
 
 struct AcademyAutosaveResult {
     ok: Bool;
@@ -5729,76 +5718,40 @@ defn academyLocalSaveAttempt(key: AcademyJobKey, projectText: String) -> Academy
 defn attemptStats(assignmentId: String, version: Int) -> AttemptStats {
     let key: AcademyJobKey = academyJobKey(assignmentId, version);
     let evidence: AcademyEvidence = academyBestEvidence(academyLocalState(key), key);
-    let best: Int = 0;
-    let bestSlot: Int = 0;
-    when evidence.found && evidence.stars > 0 {
-        best = evidence.stars;
-        bestSlot = evidence.slot;
-    };
-    term AttemptStats { bestStars: best, bestSlot: bestSlot };
+    term attemptStatsFromEvidence(evidence);
 };
 
 defn buildAcademyFixtureRows(assignmentId: String, version: Int, selected: Int) -> List<AcademyFixtureRow> {
-    let rows: List<AcademyFixtureRow> = [];
-    let total: Int = fixtureCountAt(assignmentId, version);
-    foreach i in 0..total {
-        let f: AcademyFixture = fixtureAt(assignmentId, version, i);
-        rows <- AcademyFixtureRow {
-            id: "fixture-" + to_string(i),
-            ordinal: i,
-            label: match assignmentId == "calculator" {
-                true => match i { 0 => "8-bit", 1 => "16-bit", 2 => "Signed", _ => "Zero" },
-                _ => f.name,
-            },
-            chosen: i == selected,
-        };
-    };
-    term rows;
+    term fixtureRowsFor(assignmentId, version, selected);
 };
 
 defn buildAcademyAttemptRows(assignmentId: String, version: Int, bestSlot: Int) -> List<AcademyAttemptRow> {
-    let rows: List<AcademyAttemptRow> = [];
     let key: AcademyJobKey = academyJobKey(assignmentId, version);
     let state: StorageState = academyLocalState(key);
+    let reads: List<AcademyAttemptRead> = [];
     foreach candidate in 1..(maxAttempts() + 1) {
         let read: AcademyAttemptRead = academyReadAttempt(state, key, candidate);
-        when read.ok {
-            let scored: Result<Int, Diagnostic> = academyAttemptStars(read.attempt);
-            match scored {
-                Ok(score) => {
-                    let summary: String = to_string(score) + "/3";
-                    when candidate == bestSlot { summary = "best · " + summary; };
-                    rows <- AcademyAttemptRow {
-                        id: "attempt-" + to_string(candidate),
-                        slot: candidate,
-                        label: "Attempt " + to_string(candidate),
-                        stars: starText(score),
-                        summary: summary,
-                        best: candidate == bestSlot,
-                    };
-                },
-                Err(_) => {},
-            };
-        };
+        when read.ok { reads <- read; };
     };
-    term rows;
+    term attemptRowsForReads(reads, bestSlot);
 };
 
 defn savedAttemptSlot(assignmentId: String, version: Int, projectText: String) -> Int {
-    when projectText::Length == 0 { term 0; };
+    let texts: List<String> = [];
     foreach candidate in 1..(maxAttempts() + 1) {
         let saved: String = local_get(academyAttemptKey(assignmentId, version, candidate), "");
-        when saved == projectText { term candidate; };
+        texts <- saved;
     };
-    term 0;
+    term savedAttemptSlotIn(texts, projectText);
 };
 
 defn nextAttemptSlot(assignmentId: String, version: Int) -> Int {
+    let texts: List<String> = [];
     foreach candidate in 1..(maxAttempts() + 1) {
         let saved: String = local_get(academyAttemptKey(assignmentId, version, candidate), "");
-        when saved::Length == 0 { term candidate; };
+        texts <- saved;
     };
-    term 0;
+    term freeAttemptSlotFrom(texts);
 };
 
 // Only a checked solution may advance to the next exercise. Keep the track

@@ -52,6 +52,7 @@ test: build format-check
 	$(BRIEVC) test $(CURDIR)/tests/controllers/calculator.bv
 	$(BRIEVC) test $(CURDIR)/tests/controllers/machine_ripple.bv
 	$(BRIEVC) test $(CURDIR)/tests/controllers/academy_attempt_rows.bv
+	$(BRIEVC) test $(CURDIR)/tests/controllers/academy_storage_rows.bv
 	$(BRIEVC) test $(CURDIR)/tests/encoding.bv
 	$(BRIEVC) test $(CURDIR)/tests/compare.bv
 	$(BRIEVC) test $(CURDIR)/tests/tickets.bv

@@ -1,0 +1,54 @@
+// R5: pure Academy storage-backed row projection regressions.
+import {
+    AcademyFixtureRow,
+    AttemptStats,
+    fixtureRowsFor,
+    attemptStatsFromEvidence,
+    savedAttemptSlotIn,
+    freeAttemptSlotFrom
+} from "../../src/controllers/academy_storage_rows.bv";
+import { AcademyEvidence } from "../../src/academy-store.bv";
+import { emptyDiagnostic } from "../../src/program.bv";
+import { fixtureCountAt } from "../../src/academy.bv";
+
+defn emptyEvidence() -> AcademyEvidence {
+    term AcademyEvidence { found: false, slot: 0, kind: 0, stars: 0, diagnostic: emptyDiagnostic() };
+};
+
+test fixture_rows_for_calculator_assigns_units_and_chosen {
+    let rows: List<AcademyFixtureRow> = fixtureRowsFor("calculator", 1, 2);
+    let total: Int = fixtureCountAt("calculator", 1);
+    expect rows::Length == total;
+    expect rows[0].label == "8-bit";
+    expect rows[1].label == "16-bit";
+    expect rows[2].label == "Signed";
+    expect rows[2].chosen;
+    expect !rows[0].chosen;
+};
+
+test attempt_stats_from_evidence_empty_and_found {
+    let empty: AttemptStats = attemptStatsFromEvidence(emptyEvidence());
+    expect empty.bestStars == 0 && empty.bestSlot == 0;
+    let found: AcademyEvidence = AcademyEvidence {
+        found: true, slot: 2, kind: 2, stars: 3, diagnostic: emptyDiagnostic(),
+    };
+    let stats: AttemptStats = attemptStatsFromEvidence(found);
+    expect stats.bestStars == 3 && stats.bestSlot == 2;
+    let none: AttemptStats = attemptStatsFromEvidence(AcademyEvidence {
+        found: true, slot: 2, kind: 2, stars: 0, diagnostic: emptyDiagnostic(),
+    });
+    expect none.bestStars == 0 && none.bestSlot == 0;
+};
+
+test saved_attempt_slot_in_picks_loaded_text_and_empty_project {
+    let texts: List<String> = ["", "", "proj", ""];
+    expect savedAttemptSlotIn(texts, "proj") == 3;
+    expect savedAttemptSlotIn(texts, "") == 0;
+    expect savedAttemptSlotIn(texts, "other") == 0;
+};
+
+test free_attempt_slot_from_picks_first_empty_seat {
+    let texts: List<String> = ["saved", "", "", "x"];
+    expect freeAttemptSlotFrom(texts) == 2;
+    expect freeAttemptSlotFrom(["a", "b", "c"]) == 0;
+};
