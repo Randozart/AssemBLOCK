@@ -1817,3 +1817,7 @@ The shared Load strip now has a two-byte prediction exercise. See [the slice pla
 ## DATA-002 · done · 2026-12-26T15:43:11+01:00 · codex
 
 The shared Load strip teaches byte order, strict alignment and checked field addressing. Inventory examples cover padding, stride, first and last records, bounds and overflow. See [the implementation plan](../plans/2026-12-26-154120-data-002-alignment-and-record-addresses.md). The package gate covers both controllers and the browser exercise.
+
+## DATA-003 · active · 2026-12-26T16:50:33+01:00 · codex
+
+The typed Inventory runner executes submitted loads, arithmetic and watched stores against two fixture indices, retaining the actual block snapshots and byte deltas. The legacy form remains live while the shared editor and save format are wired. See [the implementation plan](../plans/2026-12-26-164822-data-003-authored-inventory.md).

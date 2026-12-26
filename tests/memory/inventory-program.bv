@@ -1,0 +1,60 @@
+import { inventoryLayout, inventoryReadValue, inventoryRecordsEqual } from "../../src/academy.bv";
+import { HistoryReplay, HistoryRewind, historyCurrent, historyReplay, rewind } from "../../src/history.bv";
+import {
+    InventoryBlock, InventoryProgramInput, InventoryProgramRun, inventoryProgramFixture, inventoryProgramMastered,
+    inventoryProgramPasses, inventoryProgramRun, inventoryQuantityAddress
+} from "../../src/inventory_program.bv";
+
+defn inventoryRestockBlocks(selected: Bool) -> List<InventoryBlock> {
+    term [
+        InventoryBlock { id: "load", op: "load.u8", selectedRecord: selected, fixedRecord: 7 },
+        InventoryBlock { id: "add", op: "add", selectedRecord: true, fixedRecord: 0 },
+        InventoryBlock { id: "store", op: "store.u8", selectedRecord: selected, fixedRecord: 7 }
+    ];
+};
+
+test authored_program_uses_the_selected_record_on_both_fixtures {
+    expect inventoryProgramMastered(inventoryRestockBlocks(true));
+    let hardCoded: List<InventoryBlock> = inventoryRestockBlocks(false);
+    expect inventoryProgramPasses(hardCoded, inventoryProgramFixture(7, 2));
+    expect !inventoryProgramMastered(hardCoded);
+};
+
+test watch_matches_quantity_and_ignores_the_adjacent_padding {
+    let blocks: List<InventoryBlock> = inventoryRestockBlocks(true);
+    let address: Int = inventoryQuantityAddress(7);
+    let wrongWatch: InventoryProgramInput = InventoryProgramInput { record: 7, amount: 2, watchedAddress: address + 1 };
+    let run: InventoryProgramRun = inventoryProgramRun(blocks, wrongWatch);
+    expect run.fault == "" && run.writes == 1 && run.hitCount == 0;
+    expect inventoryReadValue(historyCurrent(run.history).space, address, 1, 0) == 67;
+};
+
+test history_rewinds_the_actual_store_and_replays_its_snapshot {
+    let run: InventoryProgramRun = inventoryProgramRun(inventoryRestockBlocks(true), inventoryProgramFixture(7, 2));
+    let address: Int = inventoryQuantityAddress(7);
+    expect run.history.events::Length == 3;
+    expect run.history.events[2].instructionId == "store";
+    expect run.history.events[2].delta.memory[0].address == address;
+    let back: HistoryRewind = rewind(run.history, 2);
+    let replayed: HistoryReplay = historyReplay(run.history, 3);
+    expect back.ok && replayed.ok;
+    expect back.state.pc == 2 && back.state.r0 == 67;
+    expect inventoryRecordsEqual(back.state.space, run.history.base.space, inventoryLayout());
+    expect inventoryReadValue(replayed.state.space, address, 1, 0) == 67;
+};
+
+test failed_address_and_overwide_store_leave_memory_untouched {
+    let blocks: List<InventoryBlock> = inventoryRestockBlocks(true);
+    let invalid: InventoryProgramRun = inventoryProgramRun(blocks, inventoryProgramFixture(10, 2));
+    expect invalid.fault == "index-out-of-range" && invalid.writes == 0;
+    let overflow: InventoryProgramRun = inventoryProgramRun(blocks, inventoryProgramFixture(7, 200));
+    expect overflow.fault == "quantity-out-of-range" && overflow.writes == 0;
+    let finalState = historyCurrent(overflow.history);
+    expect inventoryRecordsEqual(finalState.space, overflow.history.base.space, inventoryLayout());
+};
+
+test moving_store_before_add_cannot_satisfy_the_grader {
+    let correct: List<InventoryBlock> = inventoryRestockBlocks(true);
+    let reordered: List<InventoryBlock> = [correct[0], correct[2], correct[1]];
+    expect !inventoryProgramPasses(reordered, inventoryProgramFixture(7, 2));
+};

@@ -1,0 +1,132 @@
+// DATA-003 uses the Inventory layout but executes the submitted blocks.
+import {
+    inventoryEmptyPointer, inventoryFindField, inventoryLayout, inventoryReadValue,
+    inventorySeedSpace, inventoryUnrelatedIntact
+} from "./academy.bv";
+import { MemoryWatchResult, executeMemoryWatched } from "./debug.bv";
+import { MemorySession, makeMemorySessionWithR2, memorySnapshotForHistory, memorySessionFromHistory } from "./execution.bv";
+import { HistoryRecord, ReversibleSession, historyCurrent, historyNew, historyRecord } from "./history.bv";
+import { AddressExpression, MemoryInstruction, EvalInputs, EvalResult, evaluate } from "./instructions.bv";
+import { FieldLayout, Layout } from "./layout.bv";
+import { AddressSpace, MemoryDelta, WatchpointSubscription } from "./memory.bv";
+import { accessProfile } from "./profiles.bv";
+import { StackMachine, newStackMachine } from "./stack.bv";
+
+struct InventoryBlock {
+    id: String;
+    op: String;
+    selectedRecord: Bool;
+    fixedRecord: Int;
+};
+
+struct InventoryProgramInput {
+    record: Int;
+    amount: Int;
+    watchedAddress: Int;
+};
+
+struct InventoryProgramRun {
+    history: ReversibleSession;
+    fault: String;
+    hitCount: Int;
+    writes: Int;
+};
+
+defn inventoryQuantityAddress(record: Int) -> Int {
+    let shape: Layout = inventoryLayout();
+    let quantity: FieldLayout = inventoryFindField(shape, "quantity");
+    term 4096 + record * shape.stride + quantity.offset;
+};
+
+defn inventoryProgramFixture(record: Int, amount: Int) -> InventoryProgramInput {
+    term InventoryProgramInput { record: record, amount: amount, watchedAddress: inventoryQuantityAddress(record) };
+};
+
+defn inventoryProgramInitial(amount: Int) -> MemorySession {
+    let shape: Layout = inventoryLayout();
+    let quantity: FieldLayout = inventoryFindField(shape, "quantity");
+    let space: AddressSpace = inventorySeedSpace(shape, quantity, accessProfile(0));
+    term makeMemorySessionWithR2(0, space, shape, "inventory", 1, 0, 4096, amount);
+};
+
+defn inventoryProgramAccess(block: InventoryBlock, input: InventoryProgramInput) -> MemoryInstruction {
+    let target: Int = block.fixedRecord;
+    when block.selectedRecord { target = input.record; };
+    let address: AddressExpression = AddressExpression {
+        blockId: block.id, form: 1, baseReg: 1, indexReg: 0 - 1, indexImmediate: target,
+        scale: 0, displacement: 0, layoutTypeId: "inventory", fieldName: "quantity", count: 10,
+    };
+    term MemoryInstruction { id: block.id, blockId: block.id, op: block.op, register: 0, address: address };
+};
+
+defn inventoryProgramRun(blocks: List<InventoryBlock>, input: InventoryProgramInput) -> InventoryProgramRun {
+    let session: MemorySession = inventoryProgramInitial(input.amount);
+    let stack: StackMachine = newStackMachine(0);
+    let trail: ReversibleSession = historyNew(memorySnapshotForHistory(session, stack, 0, 1), 12);
+    when blocks::Length > 12 {
+        term InventoryProgramRun { history: trail, fault: "instruction-limit", hitCount: 0, writes: 0 };
+    };
+    let watches: List<WatchpointSubscription> = [WatchpointSubscription {
+        id: "quantity-write", address: input.watchedAddress, length: 1, kind: "write", enabled: true,
+    }];
+    let hits: Int = 0;
+    let writes: Int = 0;
+    foreach i in 0..blocks::Length {
+        let block: InventoryBlock = blocks[i];
+        let deltas: List<MemoryDelta> = [];
+        let fault: String = "";
+        when block.op == "add" {
+            let inputs: EvalInputs = EvalInputs { a: session.r0, b: session.r2, shift: 0 };
+            let added: EvalResult = evaluate("add", 32, 1, inputs);
+            when !added.ok { fault = "invalid-add"; };
+            when added.ok {
+                session = memorySessionWithValues(session, session.space, added.bits, session.r1, session.r2);
+            };
+        };
+        when block.op == "load.u8" || block.op == "store.u8" {
+            let access: MemoryInstruction = inventoryProgramAccess(block, input);
+            when block.op == "store.u8" && (session.r0 < 0 || session.r0 > 255) {
+                fault = "quantity-out-of-range";
+            };
+            when fault == "" {
+                let step: MemoryWatchResult = executeMemoryWatched(session, access, inventoryEmptyPointer(), watches);
+                when !step.ok { fault = step.fault; };
+                when step.ok {
+                    session = step.session;
+                    hits += step.hitIds::Length;
+                    when block.op == "store.u8" {
+                        writes += 1;
+                        deltas <- step.access.delta;
+                    };
+                };
+            };
+        };
+        when block.op != "add" && block.op != "load.u8" && block.op != "store.u8" { fault = "unknown-operation"; };
+        when fault != "" {
+            term InventoryProgramRun { history: trail, fault: fault, hitCount: hits, writes: writes };
+        };
+        trail = historyRecord(trail, HistoryRecord {
+            snapshot: memorySnapshotForHistory(session, stack, i + 1, 1),
+            memoryDeltas: deltas, instructionId: block.id, blockId: block.id, kind: block.op, external: false,
+        });
+    };
+    term InventoryProgramRun { history: trail, fault: "", hitCount: hits, writes: writes };
+};
+
+defn inventoryProgramPasses(blocks: List<InventoryBlock>, input: InventoryProgramInput) -> Bool {
+    let result: InventoryProgramRun = inventoryProgramRun(blocks, input);
+    when result.fault != "" || result.writes != 1 || result.hitCount != 1 { term false; };
+    let shape: Layout = inventoryLayout();
+    let quantity: FieldLayout = inventoryFindField(shape, "quantity");
+    let before: AddressSpace = result.history.base.space;
+    let after: AddressSpace = historyCurrent(result.history).space;
+    let address: Int = inventoryQuantityAddress(input.record);
+    let expected: Int = inventoryReadValue(before, address, 1, 0) + input.amount;
+    term inventoryReadValue(after, address, 1, 0) == expected
+        && inventoryUnrelatedIntact(before, after, shape, input.record, quantity);
+};
+
+defn inventoryProgramMastered(blocks: List<InventoryBlock>) -> Bool {
+    when !inventoryProgramPasses(blocks, inventoryProgramFixture(7, 2)) { term false; };
+    term inventoryProgramPasses(blocks, inventoryProgramFixture(2, 5));
+};
