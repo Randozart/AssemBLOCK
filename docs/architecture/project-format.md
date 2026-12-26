@@ -287,3 +287,11 @@ but each module may declare a relative file path and explicit dependencies:
 Compatibility: modules without `path` or `imports` retain the exact previous
 v1 encoding. The resolver derives a stable internal relative path for legacy
 single-module projects without writing it to disk.
+
+## Inventory scratch cells
+
+`inventory.load-scratch` and `inventory.store-scratch` take a single
+immediate argument. Cells 0, 1, and 2 are `low`, `high`, and `mid`.
+The load copies the cell into `r2`, and the store copies `r2` into the cell.
+These two operations require the Inventory fixture and are rejected by
+standalone emission.

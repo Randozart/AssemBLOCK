@@ -1,5 +1,8 @@
 import { to_string } from "std/string";
-import { Body, Document, Instruction, encodeInstruction, findInstructionIndex, isInventoryScanInstruction } from "./program.bv";
+import {
+    Body, Document, Instruction, encodeInstruction, findInstructionIndex,
+    isInventoryScanInstruction, isInventoryScratchInstruction
+} from "./program.bv";
 import { entryBodyOf } from "./program_queries.bv";
 import { EvalResult, evaluateEncodedRegs } from "./instructions.bv";
 import { FlowCursor, FlowResult, isBranchKind, nextPCResolved } from "./flow.bv";
@@ -13,6 +16,7 @@ struct ScanInput {
 struct ScanRun {
     registers: List<Int>;
     reads: Int;
+    scratch: List<Int>;
     fault: String;
 };
 
@@ -40,11 +44,12 @@ defn scanBranch(body: Body, instruction: Instruction, cursor: FlowCursor) -> Flo
 defn runInventoryScan(document: Document, input: ScanInput) -> ScanRun {
     let body: Body = entryBodyOf(document);
     let registers: List<Int> = [0, input.target, 0];
+    let scratch: List<Int> = [0, input.keys::Length, 0];
     let pc: Int = 0;
     let reads: Int = 0;
     foreach iteration in 0..1024 {
         when pc == body.instructions::Length {
-            term ScanRun { registers: registers, reads: reads, fault: "" };
+            term ScanRun { registers: registers, reads: reads, scratch: scratch, fault: "" };
         };
         let instruction: Instruction = body.instructions[pc];
         let kind: Int = instruction.kind;
@@ -52,17 +57,27 @@ defn runInventoryScan(document: Document, input: ScanInput) -> ScanRun {
             let data: Result<Int, String> = scanShelfRead(input, registers, kind);
             match data {
                 Ok(value) => { registers = [registers[0], registers[1], value]; },
-                Err(fault) => { term ScanRun { registers: registers, reads: reads, fault: fault }; },
+                Err(fault) => { term ScanRun { registers: registers, reads: reads, scratch: scratch, fault: fault }; },
             };
             when kind == 35 { reads += 1; };
             pc += 1;
         };
-        when kind == 1 || kind == 2 {
+        when isInventoryScratchInstruction(kind) {
+            let cell: Int = instruction.literal;
+            when cell < 0 || cell > 2 {
+                term ScanRun { registers: registers, reads: reads, scratch: scratch, fault: "Invalid scratch cell." };
+            };
+            when kind == 36 { registers[2] = scratch[cell]; };
+            when kind == 37 { scratch[cell] = registers[2]; };
+            pc += 1;
+        };
+        let arithmetic: Bool = kind == 1 || kind == 2 || kind == 9 || kind == 28;
+        when arithmetic {
             let evaluated: EvalResult = evaluateEncodedRegs(
                 encodeInstruction(instruction), registers[0], registers[1], registers[2], 32, 1
             );
             when !evaluated.ok || instruction.dst < 0 || instruction.dst > 2 {
-                term ScanRun { registers: registers, reads: reads, fault: "Invalid arithmetic operands." };
+                term ScanRun { registers: registers, reads: reads, scratch: scratch, fault: "Invalid arithmetic operands." };
             };
             registers[instruction.dst] = evaluated.bits;
             pc += 1;
@@ -74,15 +89,16 @@ defn runInventoryScan(document: Document, input: ScanInput) -> ScanRun {
             };
             let next: FlowResult = scanBranch(body, instruction, cursor);
             when !next.ok {
-                term ScanRun { registers: registers, reads: reads, fault: "A branch needs a valid label." };
+                term ScanRun { registers: registers, reads: reads, scratch: scratch, fault: "A branch needs a valid label." };
             };
             pc = next.nextPC;
         };
-        when kind != 1 && kind != 2 && !(kind >= 11 && kind <= 22) && !isInventoryScanInstruction(kind) {
-            term ScanRun { registers: registers, reads: reads, fault: "This block is unavailable in the scan runner." };
+        when !arithmetic && !(kind >= 11 && kind <= 22)
+            && !isInventoryScanInstruction(kind) && !isInventoryScratchInstruction(kind) {
+            term ScanRun { registers: registers, reads: reads, scratch: scratch, fault: "This block is unavailable in the scan runner." };
         };
     };
-    term ScanRun { registers: registers, reads: reads, fault: "Instruction limit reached. Check the loop exit." };
+    term ScanRun { registers: registers, reads: reads, scratch: scratch, fault: "Instruction limit reached. Check the loop exit." };
 };
 
 defn scanFixtureProblem(run: ScanRun, input: ScanInput) -> String {

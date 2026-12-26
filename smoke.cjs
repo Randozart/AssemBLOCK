@@ -6700,9 +6700,40 @@ async function authoredInventory(page) {
     await page.click('#inventoryRunScan');
     assert.match(await scan.textContent(), /Passed all five test shelves/);
     await page.click('#inventoryReturnRestock');
+    await page.click('#inventoryAuthorBinary');
+    await page.getByRole('heading', { name: 'Repair binary search' }).waitFor();
+    await page.click('#inventoryRunBinary');
+    assert.match(await scan.textContent(), /ran out of steps.*low must advance/);
+    const low = await page.locator('#inventoryScratchLow').textContent();
+    assert.equal(await page.locator('#inventoryScratchMid').textContent(), low);
+    assert.equal(Number(await page.locator('#inventoryScratchHigh').textContent()), Number(low) + 1);
+    await page.click('#inventoryEditRight');
+    assert.equal(await page.inputValue('#composeNumber'), '0');
+    await page.fill('#composeNumber', '1');
+    await page.tap('#placeBlock');
+    assert.match(await page.locator('#inventoryDraftNotice').textContent(), /Draft saved/);
+    await page.click('#inventoryRunBinary');
+    assert.match(await scan.textContent(), /r0 = 3 .*Linear scan: 4 reads.*Passed all five test shelves/);
+    await page.click('#inventoryRunBinaryMissing');
+    assert.match(await scan.textContent(), /SKU 99 · r0 = 9 .*Linear scan: 9 reads.*Passed/);
+
+    await reloadPage(page);
+    await page.locator('#inventoryRunSeven').waitFor();
+    await page.click('#inventoryRunSeven');
+    assert.match(await receipt.textContent(), /Both restock fixtures passed/);
+    const searchPanel = page.locator('#inventorySearchExercise');
+    if (!(await searchPanel.evaluate(el => el.open))) await searchPanel.locator('summary').click();
+    await page.click('#inventoryAuthorBinary');
+    await page.click('#inventoryRunBinary');
+    assert.match(await scan.textContent(), /Passed all five test shelves/);
+    await page.click('#inventoryReturnRestock');
+    await page.click('#inventoryAuthorScan');
+    await page.click('#inventoryRunScan');
+    assert.match(await scan.textContent(), /Passed all five test shelves/);
+    await page.click('#inventoryReturnRestock');
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 
-    console.log('Passed authored Inventory blocks on two records and watched history');
+    console.log('Passed Inventory restock, authored scans, binary repair, and independent draft reloads');
 }
 
 async function main() {

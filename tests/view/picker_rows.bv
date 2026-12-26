@@ -4,17 +4,18 @@ import {
     PickerRow,
     buildPickerRows,
     inventoryScanPickerStage,
+    inventoryBinaryPickerStage,
     operandTip,
     searchableBlocks
 } from "../../src/view/picker_rows.bv";
 
 test searchable_blocks_keep_catalogue_order_and_operand_tips {
     let catalogue: List<BlockChoice> = searchableBlocks();
-    expect catalogue::Length == 34;
+    expect catalogue::Length == 36;
     expect catalogue[0].id == "mov.imm";
     expect catalogue[0].command == 11;
-    expect catalogue[33].id == "djnz";
-    expect catalogue[33].command == 72;
+    expect catalogue[35].id == "djnz";
+    expect catalogue[35].command == 72;
     expect operandTip(11)::Length > 0;
     expect operandTip(62)::Length > 0;
     expect operandTip(72)::Length > 0;
@@ -89,4 +90,12 @@ test scan_picker_offers_the_loop_and_checked_reads {
     expect sku[0].command == 76 && sku[0].unfamiliar;
     let restock: List<PickerRow> = buildPickerRows("load sku", false, false, 4, 0, true, []);
     expect restock::Length == 0;
+};
+
+test scratch_blocks_are_available_only_for_binary_search {
+    let binary: List<PickerRow> = buildPickerRows("scratch", false, false, inventoryBinaryPickerStage(), 0, true, []);
+    expect binary::Length == 2;
+    expect binary[0].command == 77 && binary[1].command == 78;
+    let linear: List<PickerRow> = buildPickerRows("scratch", false, false, inventoryScanPickerStage(), 0, true, []);
+    expect linear::Length == 0;
 };

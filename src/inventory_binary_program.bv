@@ -1,0 +1,101 @@
+import { to_string } from "std/string";
+import { Body, Document, Instruction, inventoryScanInstruction, inventoryScratchInstruction } from "./program.bv";
+import { InventorySearch, inventoryScan, inventorySearchKeys, inventorySearchOrdered } from "./inventory_search.bv";
+import { ScanInput, ScanRun, runInventoryScan } from "./inventory_scan_program.bv";
+
+defn binaryBlock(kind: Int, id: String, dst: Int, lhs: Int, rhs: Int, literal: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: kind, dst: dst, lhs: lhs, rhs: rhs, literal: literal,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
+defn binaryFlow(kind: Int, id: String, lhs: Int, rhs: Int, target: String) -> Instruction {
+    term Instruction {
+        id: id, kind: kind, dst: 0, lhs: lhs, rhs: rhs, literal: 0,
+        overrideMask: 0, symbol: target, authored: "",
+    };
+};
+
+// The right branch loads mid, but its increment literal is initially zero.
+// The lower-bound loop converges once every branch shrinks [low, high).
+defn inventoryBinaryStarter(increment: Int) -> Document {
+    let instructions: List<Instruction> = [
+        binaryFlow(11, "2", 0, 0, "loop"),
+        inventoryScratchInstruction(36, 0, "3"),
+        binaryBlock(9, "4", 0, 2, 0, 0),
+        inventoryScratchInstruction(36, 1, "5"),
+        binaryFlow(18, "6", 0, 2, "25"),
+        binaryBlock(2, "7", 0, 0, 2, 0),
+        binaryBlock(1, "8", 2, 0, 0, 1),
+        binaryBlock(28, "9", 0, 0, 2, 0),
+        binaryBlock(9, "10", 2, 0, 0, 0),
+        inventoryScratchInstruction(37, 2, "11"),
+        inventoryScanInstruction(35, "12"),
+        binaryFlow(15, "13", 2, 1, "17"),
+        inventoryScratchInstruction(36, 2, "14"),
+        inventoryScratchInstruction(37, 1, "15"),
+        binaryFlow(12, "16", 0, 0, "2"),
+        binaryFlow(11, "17", 0, 0, "right"),
+        inventoryScratchInstruction(36, 2, "18"),
+        binaryBlock(9, "19", 0, 2, 0, 0),
+        binaryBlock(1, "20", 2, 0, 0, increment),
+        binaryBlock(2, "21", 2, 0, 2, 0),
+        inventoryScratchInstruction(37, 0, "22"),
+        binaryFlow(12, "23", 0, 0, "2"),
+        binaryFlow(11, "25", 0, 0, "verify"),
+        inventoryScanInstruction(34, "26"),
+        binaryFlow(18, "27", 0, 2, "34"),
+        inventoryScanInstruction(35, "28"),
+        binaryFlow(13, "29", 2, 1, "34"),
+        inventoryScanInstruction(34, "30"),
+        binaryBlock(9, "31", 0, 2, 0, 0),
+        binaryFlow(11, "34", 0, 0, "done")
+    ];
+    let body: Body = Body { id: "1", kind: "entry", name: "shipment", instructions: instructions };
+    term Document { revision: 0, nextId: 35, entryBodyId: "1", bodies: [body], definitions: [] };
+};
+
+defn binaryReadLimit(length: Int) -> Int {
+    when length == 0 { term 0; };
+    let remaining: Int = length;
+    let limit: Int = 1;
+    foreach step in 0..32 {
+        when remaining == 0 { term limit; };
+        remaining = remaining / 2;
+        limit += 1;
+    };
+    term limit;
+};
+
+defn inventoryBinaryProblem(run: ScanRun, input: ScanInput) -> String {
+    when !inventorySearchOrdered(input.keys) { term "Sort the shelf before running binary search."; };
+    when run.fault != "" { term run.fault; };
+    let reference: InventorySearch = inventoryScan(input.keys, input.target);
+    let expected: Int = reference.index;
+    when expected < 0 { expected = input.keys::Length; };
+    when run.registers[0] != expected {
+        term "Expected r0 = " + to_string(expected) + ", got " + to_string(run.registers[0]) + ".";
+    };
+    let limit: Int = binaryReadLimit(input.keys::Length);
+    when run.reads > limit {
+        term "Expected at most " + to_string(limit) + " SKU reads here, got " + to_string(run.reads) + ".";
+    };
+    term "";
+};
+
+defn checkInventoryBinary(document: Document) -> String {
+    let inputs: List<ScanInput> = [
+        ScanInput { keys: [10, 12, 14, 18, 18, 24, 26, 30], target: 18 },
+        ScanInput { keys: [3, 5, 9], target: 7 },
+        ScanInput { keys: [], target: 0 },
+        ScanInput { keys: [42], target: 42 },
+        ScanInput { keys: inventorySearchKeys(64), target: 136 }
+    ];
+    foreach input in inputs {
+        let run: ScanRun = runInventoryScan(document, input);
+        let problem: String = inventoryBinaryProblem(run, input);
+        when problem != "" { term "Target " + to_string(input.target) + " · " + problem; };
+    };
+    term "";
+};

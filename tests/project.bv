@@ -47,6 +47,7 @@ import {
     makeModuleImport
 } from "../src/modules.bv";
 import { inventoryBlocksFromDocument, inventoryProgramMastered } from "../src/inventory_program.bv";
+import { inventoryBinaryStarter, checkInventoryBinary } from "../src/inventory_binary_program.bv";
 import { EmitResult, emit } from "../src/emit.bv";
 import {
     Fixture,
@@ -1247,4 +1248,20 @@ test inventory_scan_blocks_round_trip_as_zero_argument_fixture_reads {
     expect native.diagnostics[0].code == "inventory-fixture-only";
     let invalid: String = replace(source, "\"inventory.load-sku\",\"args\":[]", "\"inventory.load-sku\",\"args\":[{\"reg\":\"r0\"}]");
     expect is_err(decode(invalid, defaultProjectLimits()));
+};
+
+test inventory_binary_draft_retains_scratch_operands_and_labels {
+    let starter: Document = inventoryBinaryStarter(1);
+    let project: Project = unwrap(documentToProjectAuto(starter, "inventory", [], [], []));
+    let raw: String = unwrap(encode(project));
+    expect contains(raw, "\"op\":\"inventory.store-scratch\",\"args\":[{\"imm\":\"2\"}]");
+    let restored: Document = unwrap(projectToDocument(unwrap(decode(raw, defaultProjectLimits()))));
+    expect checkInventoryBinary(restored) == "";
+    let invalid: String = replace(
+        raw, "\"inventory.store-scratch\",\"args\":[{\"imm\":\"2\"}]",
+        "\"inventory.store-scratch\",\"args\":[{\"imm\":\"3\"}]"
+    );
+    expect errorCodeProject(decode(invalid, defaultProjectLimits())) == "invalid-inventory-block";
+    let emitted: EmitResult = emit(restored, []);
+    expect emitted.source == "" && emitted.diagnostics[0].code == "inventory-fixture-only";
 };

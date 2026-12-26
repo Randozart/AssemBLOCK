@@ -4,7 +4,8 @@
 // references, limits and paths before returning a candidate; it never mutates
 // caller state. The existing Document remains an in-memory adapter target.
 import {
-    isInventoryQuantityInstruction, inventoryQuantityInstruction, isInventoryScanInstruction, inventoryScanInstruction
+    isInventoryQuantityInstruction, inventoryQuantityInstruction, isInventoryScanInstruction, inventoryScanInstruction,
+    isInventoryScratchInstruction, inventoryScratchInstruction
 } from "./program.bv";
 import { to_int, to_string } from "std/string";
 import { json_parse, json_stringify, JsonValue } from "std/json.bv";
@@ -979,6 +980,26 @@ defn decodeInstructionFields(fields: List<(String, JsonValue)>, path: String, li
             Ok(inner) => inner,
             Err(errors) => { term Err(errors); },
         };
+    };
+
+    when op == "inventory.load-scratch" || op == "inventory.store-scratch" {
+        match requireArity(args, 1, op, path) {
+            Ok(_) => {},
+            Err(errors) => { term Err(errors); },
+        };
+        let cell: Int = match argAsImmediateOperand(args[0], path + ".args[0]") {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        when cell > 2 || authored != "" {
+            term Err(oneError("invalid-inventory-block", "Use scratch cell low (0), high (1), or mid (2).", path));
+        };
+        match decodeOverrides(overridesValue, path + ".overrides", false, 2, 0, 0, limits) {
+            Ok(_) => {},
+            Err(errors) => { term Err(errors); },
+        };
+        let kind: Int = match op { "inventory.load-scratch" => 36, _ => 37 };
+        term Ok(inventoryScratchInstruction(kind, cell, id));
     };
 
     when op == "inventory.shelf-length" || op == "inventory.load-sku" {
@@ -1985,8 +2006,10 @@ defn checkInstructionShape(instruction: Instruction, path: String, limits: Proje
     when instruction.authored::Length > limits.maxStringLength {
         term projectDiagnostic("string-too-long", "Authored text exceeds the configured string limit.", path + ".authored");
     };
-    when isInventoryScanInstruction(instruction.kind) {
-        when instruction.dst != 2 || instruction.lhs != 0 || instruction.rhs != 0 || instruction.literal != 0
+    when isInventoryScanInstruction(instruction.kind) || isInventoryScratchInstruction(instruction.kind) {
+        let maxCell: Int = match isInventoryScratchInstruction(instruction.kind) { true => 2, _ => 0 };
+        when instruction.dst != 2 || instruction.lhs != 0 || instruction.rhs != 0
+            || instruction.literal < 0 || instruction.literal > maxCell
             || instruction.overrideMask != 0 || instruction.symbol != "" || instruction.authored != "" {
             term projectDiagnostic("invalid-inventory-block", "Scan blocks use fixed operands.", path);
         };
@@ -2700,6 +2723,10 @@ defn callArgsText(instruction: Instruction) -> String {
 defn instructionCompact(instruction: Instruction, definitions: List<Definition>) -> String {
     let op: String = "unknown";
     let args: String = "";
+    when isInventoryScratchInstruction(instruction.kind) {
+        op = match instruction.kind { 36 => "inventory.load-scratch", _ => "inventory.store-scratch" };
+        args = literalArgText(instruction.literal);
+    };
     when instruction.kind == 34 { op = "inventory.shelf-length"; };
     when instruction.kind == 35 { op = "inventory.load-sku"; };
     when instruction.kind == 32 {

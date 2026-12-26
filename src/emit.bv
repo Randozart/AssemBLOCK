@@ -7,6 +7,8 @@ import { contains } from "std/string";
 import {
     isInventoryQuantityInstruction,
     isInventoryScanInstruction,
+    isInventoryScratchInstruction,
+    inventoryScratchName,
     Body,
     Definition,
     Diagnostic,
@@ -356,6 +358,8 @@ defn labelNameAnywhere(document: Document, labelId: String) -> String {
 // legacy integer encoding. Controlled branches resolve their stable label ID
 // to text only after validation.
 defn listingInstruction(document: Document, instruction: Instruction, target: Int) -> String {
+    when instruction.kind == 36 { term "LOAD [" + inventoryScratchName(instruction.literal) + "] → r2"; };
+    when instruction.kind == 37 { term "STORE r2 → [" + inventoryScratchName(instruction.literal) + "]"; };
     when instruction.kind == 34 { term "SHELF LENGTH → r2"; };
     when instruction.kind == 35 { term "LOAD SKU [r0] → r2"; };
     when isInventoryQuantityInstruction(instruction.kind) {
@@ -1111,7 +1115,8 @@ defn emit(document: Document, profiles: List<String>) -> EmitResult {
     let errors: List<Diagnostic> = unresolvedCallDiagnostics(document);
     foreach body in document.bodies {
         foreach instruction in body.instructions {
-            when isInventoryQuantityInstruction(instruction.kind) || isInventoryScanInstruction(instruction.kind) {
+            when isInventoryQuantityInstruction(instruction.kind) || isInventoryScanInstruction(instruction.kind)
+                || isInventoryScratchInstruction(instruction.kind) {
                 errors <- emitError("inventory-fixture-only", "Run Inventory blocks in the Academy fixture.", instruction.id);
             };
         };

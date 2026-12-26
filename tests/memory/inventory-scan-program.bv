@@ -1,6 +1,8 @@
 import { Body, Document, Instruction } from "../../src/program.bv";
 import { ScanInput, ScanRun, runInventoryScan, checkInventoryScan } from "../../src/inventory_scan_program.bv";
 
+import { inventoryBinaryStarter, checkInventoryBinary, inventoryBinaryProblem } from "../../src/inventory_binary_program.bv";
+import { inventorySearchKeys } from "../../src/inventory_search.bv";
 defn scanBlock(kind: Int, id: String, symbol: String, lhs: Int, rhs: Int, literal: Int) -> Instruction {
     let dst: Int = match kind { 1 => 2, _ => 0 };
     term Instruction {
@@ -42,4 +44,24 @@ test scan_reports_bounds_bad_labels_and_infinite_loops {
     expect endless.fault == "Instruction limit reached. Check the loop exit.";
     let empty: List<Instruction> = [];
     expect checkInventoryScan(scanDocument(empty)) == "Target 18 · Expected r0 = 2, got 0.";
+};
+
+test repaired_binary_loop_checks_all_shelves {
+    expect checkInventoryBinary(inventoryBinaryStarter(1)) == "";
+};
+
+test broken_right_branch_exposes_a_stalled_interval {
+    let input: ScanInput = ScanInput { keys: [10, 12, 14, 18, 18, 24, 26, 30], target: 18 };
+    let run: ScanRun = runInventoryScan(inventoryBinaryStarter(0), input);
+    expect run.fault == "Instruction limit reached. Check the loop exit.";
+    expect run.scratch[0] == 2 && run.scratch[1] == 3 && run.scratch[2] == 2;
+};
+
+test binary_grader_requires_sorted_input_and_logarithmic_reads {
+    let keys: List<Int> = inventorySearchKeys(64);
+    let input: ScanInput = ScanInput { keys: keys, target: 136 };
+    let tooMany: ScanRun = ScanRun { registers: [63, 136, 0], reads: 64, scratch: [0, 0, 0], fault: "" };
+    expect inventoryBinaryProblem(tooMany, input) == "Expected at most 8 SKU reads here, got 64.";
+    let shuffled: ScanInput = ScanInput { keys: [30, 18], target: 18 };
+    expect inventoryBinaryProblem(tooMany, shuffled) == "Sort the shelf before running binary search.";
 };

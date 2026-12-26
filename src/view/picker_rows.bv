@@ -7,6 +7,13 @@ import { academyGuideAllows } from "../academy-guide.bv";
 // This picker context is separate from the numbered Academy assignments.
 defn inventoryScanPickerStage() -> Int { term 1000; };
 
+defn inventoryBinaryPickerStage() -> Int { term 1001; };
+
+defn inventoryBinaryCommand(command: Int) -> Bool {
+    term inventoryScanCommand(command) || command == 24 || command == 29
+        || command == 64 || command == 77 || command == 78;
+};
+
 defn inventoryScanCommand(command: Int) -> Bool {
     term command == 11 || command == 12 || command == 60 || command == 61
         || command == 62 || command == 67 || command == 75 || command == 76;
@@ -51,6 +58,8 @@ defn searchableBlocks() -> List<BlockChoice> {
         BlockChoice { id: "inventory.store-quantity", command: 74, label: "STB quantity", help: "Write r0 into a quantity byte" },
         BlockChoice { id: "inventory.shelf-length", command: 75, label: "SHELF LENGTH", help: "Write the number of SKUs to r2" },
         BlockChoice { id: "inventory.load-sku", command: 76, label: "LOAD SKU", help: "Read shelf[r0] into r2" },
+        BlockChoice { id: "inventory.load-scratch", command: 77, label: "LOAD scratch", help: "Copy the selected cell into r2" },
+        BlockChoice { id: "inventory.store-scratch", command: 78, label: "STORE scratch", help: "Copy r2 into the selected cell" },
         BlockChoice { id: "label", command: 60, label: "LABEL", help: "Name a position" },
         BlockChoice { id: "jmp", command: 61, label: "JMP", help: "Jump to a label" },
         BlockChoice { id: "jz", command: 62, label: "JZ", help: "Jump if equal" },
@@ -87,6 +96,8 @@ defn operandTip(cmd: Int) -> String {
         67 => "Jump if A is greater than or equal to B. The last valid shelf index is one less than the shelf length.",
         75 => "Put the shelf length into r2. For five SKUs, the valid indices are 0 through 4.",
         76 => "Use r0 as the index and replace r2 with the SKU at that index. Reading past the end stops the run.",
+        77 => "Copy low, high or mid into r2. The chosen cell still holds its value.",
+        78 => "Save r2 into low, high or mid. You can reuse r2 and load the saved value later.",
         66 => "Choose A and B, then name a label. JGT jumps if A is greater than B. With 5 and 2 it jumps. Equal values continue below.",
         72 => "Choose a register and a label. DJNZ decrements the register and jumps back while the result is not zero. Guard zero trips first.",
         _ => "",
@@ -102,7 +113,7 @@ defn triedCommand(tried: List<String>, command: Int) -> Bool {
 };
 
 defn inventoryChoiceMatches(choice: BlockChoice, query: String) -> Bool {
-    when choice.command < 73 || choice.command > 76 { term false; };
+    when choice.command < 73 || choice.command > 78 { term false; };
     term contains(to_lower_str(choice.label + " " + choice.help), query);
 };
 
@@ -124,12 +135,16 @@ defn buildPickerRows(
             _ => true,
         };
         when choice.command == 73 || choice.command == 74 { eligible = stage == 4; };
-        when choice.command >= 75 { eligible = stage == inventoryScanPickerStage(); };
+        when choice.command == 75 || choice.command == 76 {
+            eligible = stage == inventoryScanPickerStage() || stage == inventoryBinaryPickerStage();
+        };
+        when choice.command >= 77 { eligible = stage == inventoryBinaryPickerStage(); };
         let allowed: Bool = true;
         when stage >= 0 {
             allowed = academyGuideAllows(choice.command, stage, practiceStep);
         };
         when stage == inventoryScanPickerStage() { allowed = inventoryScanCommand(choice.command); };
+        when stage == inventoryBinaryPickerStage() { allowed = inventoryBinaryCommand(choice.command); };
         when eligible && allowed && (searchMatches(choice.id, queryText) || inventoryChoiceMatches(choice, queryText)) {
             choices <- PickerRow {
                 id: choice.id,

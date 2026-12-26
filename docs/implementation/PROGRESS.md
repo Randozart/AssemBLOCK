@@ -1833,3 +1833,12 @@ The Inventory search exercise traces actual probes and compares growth on sorted
 ## DATA-004 · active · 2026-12-26T20:26:00+01:00 · codex
 
 The Inventory track adds an authored linear scan with checked shelf reads, immediate run feedback and a separate session draft. The grader checks first-match semantics and actual read counts across five shelves. The guided binary trace remains available. Authored binary search needs a way for learners to retain the target, bounds and midpoint together. See [the implementation plan](../plans/2026-12-26-202030-data-004-authored-scan.md).
+
+## DATA-004 · done · 2026-12-26T21:37:31+01:00 · codex
+
+The authored binary search uses the shared Inventory editor. The repair starter
+gets stuck when a right move leaves the midpoint in the interval. Scratch
+cells show the final interval and preserve values across register reuse.
+Runs compare measured SKU reads on the same input and enforce the first-match
+result and a logarithmic read ceiling across five fixtures. Linear and binary
+drafts save independently on the device.

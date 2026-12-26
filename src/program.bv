@@ -59,6 +59,21 @@ defn inventoryScanInstruction(kind: Int, id: String) -> Instruction {
     };
 };
 
+defn isInventoryScratchInstruction(kind: Int) -> Bool {
+    term kind == 36 || kind == 37;
+};
+
+defn inventoryScratchName(cell: Int) -> String {
+    term match cell { 0 => "low", 1 => "high", 2 => "mid", _ => "invalid" };
+};
+
+defn inventoryScratchInstruction(kind: Int, cell: Int, id: String) -> Instruction {
+    term Instruction {
+        id: id, kind: kind, dst: 2, lhs: 0, rhs: 0, literal: cell,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
 struct Body {
     id: String;
     kind: String;
