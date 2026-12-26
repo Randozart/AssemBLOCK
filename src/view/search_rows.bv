@@ -1,0 +1,50 @@
+import { to_string } from "std/string";
+import { InventorySearch, SearchProbe, inventoryScan, inventoryHalve, inventorySearchKeys } from "../inventory_search.bv";
+
+obj SearchGrowthRow {
+    id: String;
+    size: Int;
+    scan: Int;
+    halve: Int;
+    scanBar: String;
+    halveBar: String;
+};
+
+defn inventorySearchGrowth() -> List<SearchGrowthRow> {
+    let rows: List<SearchGrowthRow> = [];
+    foreach size in [4, 8, 16, 32, 64] {
+        let keys: List<Int> = inventorySearchKeys(size);
+        let scan: InventorySearch = inventoryScan(keys, 999);
+        let halve: InventorySearch = inventoryHalve(keys, 999);
+        let scanCount: Int = scan.probes::Length;
+        let halveCount: Int = halve.probes::Length;
+        rows <- SearchGrowthRow {
+            id: "search-size-" + to_string(size), size: size, scan: scanCount, halve: halveCount,
+            scanBar: to_string(scanCount * 100 / 64) + "%",
+            halveBar: to_string(halveCount * 100 / 64) + "%",
+        };
+    };
+    term rows;
+};
+
+defn inventoryKeyText(keys: List<Int>) -> String {
+    let text: String = "";
+    foreach key in keys {
+        when text != "" { text = text + " · "; };
+        text = text + to_string(key);
+    };
+    term text;
+};
+
+defn inventorySearchStep(result: InventorySearch, cursor: Int, target: Int) -> String {
+    when !result.ordered { term "Binary search needs sorted keys. Sort the shelf, then try again."; };
+    when cursor >= result.probes::Length {
+        let verdict: String = "Key absent";
+        when result.index >= 0 { verdict = "First match at index " + to_string(result.index); };
+        term verdict + " · " + to_string(result.probes::Length) + " comparisons.";
+    };
+    let probe: SearchProbe = result.probes[cursor];
+    term "Comparison " + to_string(cursor + 1) + " · index " + to_string(probe.index)
+        + " holds " + to_string(probe.key) + " · target " + to_string(target)
+        + " · range [" + to_string(probe.low) + ", " + to_string(probe.high) + ").";
+};

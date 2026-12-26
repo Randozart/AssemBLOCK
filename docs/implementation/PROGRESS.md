@@ -1825,3 +1825,7 @@ The typed Inventory runner executes submitted loads, arithmetic and watched stor
 ## DATA-003 · done · 2026-12-26T18:36:23+01:00 · codex
 
 Inventory opens on the shared block track from the chapter map and on reload. Authored saves are rescored on both fixtures, with guided watchpoint and history steps. The original form remains accessible and its attempt list is separate. See [the cutover plan](../plans/2026-12-26-183549-data-003-default-inventory.md).
+
+## DATA-004 · active · 2026-12-26T19:07:51+01:00 · codex
+
+The Inventory search exercise traces actual probes and compares growth on sorted shelves. See [the plan](../plans/2026-12-26-190626-data-004-inventory-search.md). The package remains active while evaluating incorporation into block-authored assignments.

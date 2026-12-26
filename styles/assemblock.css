@@ -1672,3 +1672,8 @@ main.theme-blueprint #drop :is(.guideEdit,.piece,.graphBlock) code{overflow-wrap
  .memoryCell{flex-basis:56px;min-width:56px;min-height:54px}
  #memoryReset{margin-left:0}
 }
+
+.inventorySearchGrowthRow{display:grid;grid-template-columns:65px minmax(0,1fr) minmax(0,1fr);gap:7px;margin:6px 0}
+.inventorySearchBar{height:5px;background:var(--wash);overflow:hidden}
+.inventorySearchBar i{height:100%;display:block;background:var(--signal)}
+.inventorySearchBar.binary i{background:var(--mark)}

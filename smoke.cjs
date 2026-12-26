@@ -6656,6 +6656,25 @@ async function authoredInventory(page) {
     await page.waitForFunction(() => document.getElementById('inventoryTrackReceipt').textContent
         .includes('65 → 67 · watched writes 1. Both restock fixtures passed.'));
 
+    await page.locator('#inventorySearchExercise summary').click();
+    await page.click('#inventorySearchBinary');
+    const search = page.locator('#inventorySearchFeedback');
+    assert.match(await search.textContent(), /needs sorted keys/);
+    await page.click('#inventorySearchSort');
+    await page.click('#inventorySearchInsert');
+    await page.click('#inventorySearchBinary');
+    for (let i = 0; i < 10 && await page.isVisible('#inventorySearchStep'); i += 1) {
+        await page.click('#inventorySearchStep');
+    }
+    assert.match(await search.textContent(), /First match at index 3/);
+    await page.click('#inventorySearchMissing');
+    for (let i = 0; i < 10 && await page.isVisible('#inventorySearchStep'); i += 1) {
+        await page.click('#inventorySearchStep');
+    }
+    assert.match(await search.textContent(), /Key absent/);
+    assert.equal(await page.locator('.inventorySearchGrowthRow').count(), 5);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+
     console.log('Passed authored Inventory blocks on two records and watched history');
 }
 

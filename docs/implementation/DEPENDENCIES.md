@@ -89,7 +89,7 @@ Allowed states are queued, active, review, blocked and done. Transition from que
 | DATA-001 | III | ISAED-002 MEM-007 | done | [First memory sidecar](packages/academy-systems.md#data-001) |
 | DATA-002 | III | DATA-001 MEM-006 | done | [Bytes to structured records](packages/academy-systems.md#data-002) |
 | DATA-003 | III | DATA-002 ACA-003 | done | [Inventory in the editor](packages/academy-systems.md#data-003) |
-| DATA-004 | III | DATA-003 | queued | [Search and complexity](packages/academy-systems.md#data-004) |
+| DATA-004 | III | DATA-003 | active | [Search and complexity](packages/academy-systems.md#data-004) |
 | FUNC-001 | IV | DATA-003 DEF-001 ABI-001 | queued | [Definitions and calls](packages/academy-systems.md#func-001) |
 | FUNC-002 | IV | FUNC-001 MEM-008 | queued | [Frames and calling conventions](packages/academy-systems.md#func-002) |
 | FUNC-003 | IV | FUNC-002 PROJ-001 LIB-001 ACA-004 | queued | [Modules, linking and reuse](packages/academy-systems.md#func-003) |

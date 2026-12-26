@@ -1,0 +1,81 @@
+struct SearchProbe {
+    index: Int;
+    key: Int;
+    low: Int;
+    high: Int;
+};
+
+struct InventorySearch {
+    ordered: Bool;
+    index: Int;
+    probes: List<SearchProbe>;
+};
+
+defn inventorySearchOrdered(keys: List<Int>) -> Bool {
+    foreach i in 1..keys::Length {
+        when keys[i - 1] > keys[i] { term false; };
+    };
+    term true;
+};
+
+defn inventoryScan(keys: List<Int>, target: Int) -> InventorySearch {
+    let probes: List<SearchProbe> = [];
+    foreach i in 0..keys::Length {
+        let key: Int = keys[i];
+        probes <- SearchProbe { index: i, key: key, low: i, high: keys::Length };
+        when key == target {
+            term InventorySearch { ordered: true, index: i, probes: probes };
+        };
+    };
+    term InventorySearch { ordered: true, index: 0 - 1, probes: probes };
+};
+
+// Keep the first equal index and continue left. Each iteration records the
+// actual key read. The candidate avoids an uncounted read after the loop.
+defn inventoryHalve(keys: List<Int>, target: Int) -> InventorySearch {
+    let probes: List<SearchProbe> = [];
+    when !inventorySearchOrdered(keys) {
+        term InventorySearch { ordered: false, index: 0 - 1, probes: probes };
+    };
+    term inventoryHalveInterval(keys, target, 0, keys::Length, 0 - 1, probes);
+};
+
+defn inventoryHalveInterval(
+    keys: List<Int>, target: Int, low: Int, high: Int, found: Int, probes: List<SearchProbe>
+) -> InventorySearch {
+    when low >= high { term InventorySearch { ordered: true, index: found, probes: probes }; };
+    let middle: Int = low + (high - low) / 2;
+    let key: Int = keys[middle];
+    let trace: List<SearchProbe> = probes;
+    trace <- SearchProbe { index: middle, key: key, low: low, high: high };
+    when key < target { term inventoryHalveInterval(keys, target, middle + 1, high, found, trace); };
+    let candidate: Int = found;
+    when key == target { candidate = middle; };
+    term inventoryHalveInterval(keys, target, low, middle, candidate, trace);
+};
+
+defn inventoryInsertOrdered(keys: List<Int>, key: Int) -> List<Int> {
+    let result: List<Int> = [];
+    let inserted: Bool = false;
+    foreach value in keys {
+        when !inserted && key < value {
+            result <- key;
+            inserted = true;
+        };
+        result <- value;
+    };
+    when !inserted { result <- key; };
+    term result;
+};
+
+defn inventorySearchSort(keys: List<Int>) -> List<Int> {
+    let ordered: List<Int> = [];
+    foreach key in keys { ordered = inventoryInsertOrdered(ordered, key); };
+    term ordered;
+};
+
+defn inventorySearchKeys(size: Int) -> List<Int> {
+    let keys: List<Int> = [];
+    foreach i in 0..size { keys <- 10 + i * 2; };
+    term keys;
+};

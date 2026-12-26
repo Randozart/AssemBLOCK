@@ -3,6 +3,10 @@
 </head>
 import "styles/assemblock.css";
 import {
+    InventorySearch, inventoryScan, inventoryHalve, inventorySearchSort, inventoryInsertOrdered
+} from "./src/inventory_search.bv";
+import { SearchGrowthRow, inventorySearchGrowth, inventoryKeyText, inventorySearchStep } from "./src/view/search_rows.bv";
+import {
     InventoryBlock, InventoryProgramRun, inventoryBlocksFromDocument, inventoryProgramFixture,
     inventoryProgramMastered, inventoryProgramRun, inventoryRunSummary, inventoryRewindSummary, inventoryReplaySummary,
     inventoryWatchMatches, inventoryRestored, inventoryReplayMatches
@@ -1129,6 +1133,15 @@ let inventoryCompareText: String = "";
 let inventoryMessage: String = "Choose record 7, inspect it, apply a watched update, then rewind.";
 let inventoryFault: String = "";
 let inventoryHasFault: Bool = false;
+let inventoryShelfKeys: List<Int> = [24, 10, 18, 14, 18, 30, 12, 26];
+let inventory_search_growth: List<SearchGrowthRow> = [];
+let inventorySearchShelf: String = "24 · 10 · 18 · 14 · 18 · 30 · 12 · 26";
+let inventorySearchResults: List<InventorySearch> = [];
+let inventorySearchCursor: Int = 0;
+let inventorySearchTarget: Int = 18;
+let inventorySearchFeedback: String = "Start with a scan, then sort the shelf and try binary search.";
+let inventorySearchActive: Bool = false;
+let inventorySearchMeasured: Bool = false;
 let inventoryTrackOpen: Bool = false;
 let inventoryTrackReceipt: String = "";
 let inventoryTrackRuns: List<InventoryProgramRun> = [];
@@ -4761,6 +4774,43 @@ txn inventory_set_amount(text: String) [true][inventoryAmountInput == text] {
 
 txn inventory_set_op(n: Int) [true][inventoryOpIndex >= 0] {
     when n >= 0 && n <= 2 { inventoryOpIndex = n; };
+    term;
+};
+
+txn inventory_search_prepare(method: Int, target: Int) [inventoryTrackOpen][count >= 0] {
+    inventorySearchTarget = target;
+    let result: InventorySearch = inventoryScan(inventoryShelfKeys, target);
+    when method == 1 { result = inventoryHalve(inventoryShelfKeys, target); };
+    inventorySearchResults = [result];
+    inventorySearchCursor = 0;
+    inventorySearchActive = result.ordered && result.probes::Length > 0;
+    inventorySearchFeedback = inventorySearchStep(result, 0, target);
+    inventory_search_growth = inventorySearchGrowth();
+    inventorySearchMeasured = true;
+    term;
+};
+
+txn inventory_search_step [inventorySearchActive][count >= 0] {
+    when inventorySearchResults::Length > 0 {
+        inventorySearchCursor += 1;
+        let result: InventorySearch = inventorySearchResults[0];
+        inventorySearchFeedback = inventorySearchStep(result, inventorySearchCursor, inventorySearchTarget);
+        inventorySearchActive = inventorySearchCursor < result.probes::Length;
+    };
+    term;
+};
+
+txn inventory_search_shelf(change: Int) [inventoryTrackOpen][count >= 0] {
+    when change == 0 { inventoryShelfKeys = [24, 10, 18, 14, 18, 30, 12, 26]; };
+    when change == 1 { inventoryShelfKeys = inventorySearchSort(inventoryShelfKeys); };
+    when change == 2 && inventoryShelfKeys::Length < 16 {
+        let ordered: List<Int> = inventorySearchSort(inventoryShelfKeys);
+        inventoryShelfKeys = inventoryInsertOrdered(ordered, 18);
+    };
+    inventorySearchShelf = inventoryKeyText(inventoryShelfKeys);
+    inventorySearchResults = [];
+    inventorySearchActive = false;
+    inventorySearchFeedback = "Shelf updated. Start a new search.";
     term;
 };
 
@@ -8822,6 +8872,33 @@ hold true { reside; };
 </div>
 <button id="inventoryTrackSave" b-show="inventoryTrackReady" type="button" b-on:click="inventory_track_save">Save mastered attempt</button>
 <p id="inventoryTrackReceipt" role="status" b-text="inventoryTrackReceipt"></p>
+<details id="inventorySearchExercise" class="memoryWordExercise">
+<summary>Search the inventory</summary>
+<p>Find SKU 18 and then try an absent key. Both methods return the first matching index, starting at zero.</p>
+<p><strong>SKU shelf</strong> <code id="inventorySearchShelf" b-text="inventorySearchShelf"></code></p>
+<div class="inventoryActions">
+<button id="inventorySearchScan" type="button" b-on:click="inventory_search_prepare(0, 18)">Scan for 18</button>
+<button id="inventorySearchBinary" type="button" b-on:click="inventory_search_prepare(1, 18)">Binary search for 18</button>
+<button id="inventorySearchMissing" type="button" b-on:click="inventory_search_prepare(1, 99)">Binary search for 99</button>
+<button id="inventorySearchStep" b-show="inventorySearchActive" type="button" b-on:click="inventory_search_step">Next comparison</button>
+</div>
+<div class="inventoryActions">
+<button id="inventorySearchSort" type="button" b-on:click="inventory_search_shelf(1)">Sort the shelf</button>
+<button id="inventorySearchInsert" type="button" b-on:click="inventory_search_shelf(2)">Insert 18 in order</button>
+<button type="button" b-on:click="inventory_search_shelf(0)">Reset shelf</button>
+</div>
+<p id="inventorySearchFeedback" role="status" b-text="inventorySearchFeedback"></p>
+<p>The upper bound in [low, high) is excluded. Compare how each method probes the shelf.</p>
+<div id="inventorySearchGrowth" b-show="inventorySearchMeasured">
+<p>Missing SKU, sorted shelves. Each bar counts key reads during the search. Sorting and order validation are separate, and this is not a timing benchmark.</p>
+<div b-each:sample="inventory_search_growth" b-key="sample.id" class="inventorySearchGrowthRow">
+<strong><span b-text="sample.size"></span> keys</strong>
+<div>Scan <span b-text="sample.scan"></span><div class="inventorySearchBar"><i b-style="width: sample.scanBar"></i></div></div>
+<div>Binary <span b-text="sample.halve"></span><div class="inventorySearchBar binary"><i b-style="width: sample.halveBar"></i></div></div>
+</div>
+</div>
+</details>
+
 </div>
 </div>
 <div class="inventoryLab" id="inventoryLab" b-show="academyIndex == 4 && !inventoryTrackOpen">
