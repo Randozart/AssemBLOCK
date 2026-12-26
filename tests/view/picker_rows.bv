@@ -9,11 +9,11 @@ import {
 
 test searchable_blocks_keep_catalogue_order_and_operand_tips {
     let catalogue: List<BlockChoice> = searchableBlocks();
-    expect catalogue::Length == 30;
+    expect catalogue::Length == 32;
     expect catalogue[0].id == "mov.imm";
     expect catalogue[0].command == 11;
-    expect catalogue[29].id == "djnz";
-    expect catalogue[29].command == 72;
+    expect catalogue[31].id == "djnz";
+    expect catalogue[31].command == 72;
     expect operandTip(11)::Length > 0;
     expect operandTip(62) == "";
     expect operandTip(72)::Length > 0;
@@ -64,4 +64,17 @@ test picker_rows_match_query_and_tried_commands {
     expect after::Length >= 2;
     expect after[0].unfamiliar == false;
     expect after[1].unfamiliar;
+};
+
+test inventory_memory_commands_are_scoped_to_the_inventory_picker {
+    let choices: List<PickerRow> = buildPickerRows("", false, false, 4, 0, true, []);
+    expect choices::Length == 3;
+    expect choices[0].command == 12;
+    expect choices[1].command == 73;
+    expect choices[2].command == 74;
+    let filtered: List<PickerRow> = buildPickerRows("stb", false, false, 4, 0, false, []);
+    expect filtered::Length == 1;
+    expect filtered[0].command == 74;
+    let elsewhere: List<PickerRow> = buildPickerRows("stb", false, false, 0 - 1, 0, false, []);
+    expect elsewhere::Length == 0;
 };
