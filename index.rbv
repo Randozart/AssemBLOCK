@@ -216,6 +216,10 @@ import {
     updateAcademyStageBest
 } from "./src/view/academy_rows.bv";
 import {
+    bestAttemptText,
+    nextRequirementText
+} from "./src/controllers/academy_attempt_rows.bv";
+import {
     MemorySidecarCellRow,
     StackViewRow,
     TargetCompareRow,
@@ -5795,17 +5799,6 @@ defn nextAttemptSlot(assignmentId: String, version: Int) -> Int {
         when saved::Length == 0 { term candidate; };
     };
     term 0;
-};
-
-defn bestAttemptText(stars: Int) -> String {
-    when stars <= 0 { term "Best: not yet"; };
-    term "Best: " + starText(stars);
-};
-
-defn nextRequirementText(index: Int, bestStars: Int) -> String {
-    when index >= assignmentCount() - 1 { term "Final chapter in this campaign."; };
-    when bestStars >= unlockStars() { term "Mastery shown · continue or revisit freely."; };
-    term "Earn " + to_string(unlockStars()) + " stars to show mastery. Any chapter stays open.";
 };
 
 // Only a checked solution may advance to the next exercise. Keep the track

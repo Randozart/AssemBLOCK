@@ -1,0 +1,17 @@
+// R5: pure Academy attempt/status projection. Best-attempt text and the
+// next-requirement text are pure text projections; root stays the single
+// writer of the flat bindings and the source of fixture/mode inputs.
+import { to_string } from "std/string";
+import { unlockStars, assignmentCount } from "../academy.bv";
+import { starText } from "../view/academy_rows.bv";
+
+defn bestAttemptText(stars: Int) -> String {
+    when stars <= 0 { term "Best: not yet"; };
+    term "Best: " + starText(stars);
+};
+
+defn nextRequirementText(index: Int, bestStars: Int) -> String {
+    when index >= assignmentCount() - 1 { term "Final chapter in this campaign."; };
+    when bestStars >= unlockStars() { term "Mastery shown · continue or revisit freely."; };
+    term "Earn " + to_string(unlockStars()) + " stars to show mastery. Any chapter stays open.";
+};

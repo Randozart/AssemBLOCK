@@ -1,0 +1,22 @@
+// R5: pure Academy attempt/status projection regressions.
+import { bestAttemptText, nextRequirementText } from "../../src/controllers/academy_attempt_rows.bv";
+import { to_string } from "std/string";
+import { assignmentCount, unlockStars } from "../../src/academy.bv";
+import { starText } from "../../src/view/academy_rows.bv";
+
+test best_attempt_text_renders_empty_and_starred {
+    expect bestAttemptText(0) == "Best: not yet";
+    expect bestAttemptText(1) == "Best: " + starText(1);
+    expect bestAttemptText(3) == "Best: " + starText(3);
+};
+
+test next_requirement_text_honours_final_chapter {
+    let last: Int = assignmentCount() - 1;
+    expect nextRequirementText(last, 0) == "Final chapter in this campaign.";
+};
+
+test next_requirement_text_mastery_and_earn_path {
+    let index: Int = 0;
+    expect nextRequirementText(index, unlockStars()) == "Mastery shown · continue or revisit freely.";
+    expect nextRequirementText(index, 0) == "Earn " + to_string(unlockStars()) + " stars to show mastery. Any chapter stays open.";
+};

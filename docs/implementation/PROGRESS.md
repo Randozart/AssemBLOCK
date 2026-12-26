@@ -1789,3 +1789,11 @@ Scope — move the module-tree presentation lookups and `ModuleTreeRow` out of i
 Behavior — module IDs/names/paths/import summaries/rows unchanged; DOM IDs and single-writer bindings unchanged.
 Checks — `tests/view/module_rows.bv` 4/4; `brievc check index.rbv` OK; `make format-check` passed (176 files); full `make test` including build, tests and Chromium smoke passed.
 Next — remaining composition-root lookups and R5 documentation cleanup.
+
+## R5 first slice · academy attempt-rows controller · done · 2026-12-26T10:59:51+01:00 · codex
+
+Baseline and plan — `501dd71` after module-tree slice; plan [academy-attempt-rows-controller](../plans/2026-12-26-105900-academy-attempt-rows-controller.md).
+Scope — move `bestAttemptText` and `nextRequirementText` into `src/controllers/academy_attempt_rows.bv`; `index.rbv` keeps only thin callers (imports, thin `txn open_practice` context).
+Behavior — best-attempt text and next-requirement text are pure text projections; DOM IDs, flat bindings, transaction entrypoints and single-writer rules unchanged.
+Checks — `tests/controllers/academy_attempt_rows.bv` 3/3; `brievc check index.rbv` OK; `make format-check` passed (178 files); full `make test` including Chromium smoke passed.
+Next — remaining composition-root lookups and R5 documentation cleanup; deeper Academy storage-backed slices deferred.
