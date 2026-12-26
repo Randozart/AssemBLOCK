@@ -261,7 +261,8 @@ import {
     memorySidecarSelectState,
     memorySidecarSellState
 } from "./src/controllers/memory_sidecar.bv";
-import { predictMemoryWord } from "./src/controllers/memory_word.bv";
+import { predictMemoryWord, predictWordAlignment } from "./src/controllers/memory_word.bv";
+import { recordAddressPrompt, recordAddressFeedback } from "./src/controllers/memory_record.bv";
 import {
     TargetCompareState,
     TargetCompareView,
@@ -1030,6 +1031,11 @@ let memorySidecar: MemorySidecarState = emptyMemorySidecarState();
 let memorySidecarView: MemorySidecarView = emptyMemorySidecarView();
 // Display projections for RBV bindings, which cannot target nested root fields.
 let memoryWordFeedback: String = "";
+let memoryAlignmentFeedback: String = "";
+let memoryRecordExample: Int = 0;
+let memoryRecordPrompt: String = recordAddressPrompt(0);
+let memoryRecordAnswer: String = "";
+let memoryRecordFeedback: String = "";
 let memorySidecarSelectedAddress: String = "0x1000";
 let memorySidecarSelectedData: String = "42";
 let memorySidecarDeltaText: String = "No memory change yet.";
@@ -4475,6 +4481,8 @@ txn memory_sidecar_set_request(text: String) [true][memorySidecarRequest == text
 
 txn memory_sidecar_init_job [true][count >= 0] {
     memoryWordFeedback = "";
+    memoryAlignmentFeedback = "";
+    memory_record_example(0);
     let current: AcademyAssignment = assignmentAt(academyIndex);
     when academyMemorySidecarJob(current.id) {
         let savedText: String = local_get(memorySidecarSelectionKey(current.id), "");
@@ -4493,6 +4501,7 @@ txn memory_sidecar_init_job [true][count >= 0] {
 
 txn memory_sidecar_select(n: Int) [true][count >= 0] {
     memoryWordFeedback = "";
+    memoryAlignmentFeedback = "";
     let current: AcademyAssignment = assignmentAt(academyIndex);
     when academyMemorySidecarJob(current.id) && memorySidecar.visible
         && n >= 0 && n < memorySidecarCellCount() {
@@ -4530,6 +4539,30 @@ txn memory_word_predict(choice: Int) [choice >= 0 && choice <= 2][count >= 0] {
     term;
 };
 
+txn memory_alignment_predict(allowsRead: Bool) [true][count >= 0] {
+    when mode == 0 && academyIndex == 42 && memorySidecar.visible {
+        memoryAlignmentFeedback = predictWordAlignment(
+            memorySidecar.session.space, memorySidecarCellAddress(memorySidecar.selected), allowsRead
+        );
+    };
+    term;
+};
+
+txn memory_record_example(example: Int) [example >= 0 && example <= 4][memoryRecordExample == example] {
+    memoryRecordExample = example;
+    memoryRecordPrompt = recordAddressPrompt(example);
+    memoryRecordAnswer = "";
+    memoryRecordFeedback = "";
+    term;
+};
+
+txn memory_record_check(refused: Bool) [true][count >= 0] {
+    when mode == 0 && academyIndex == 42 && memorySidecar.visible {
+        memoryRecordFeedback = recordAddressFeedback(memoryRecordExample, memoryRecordAnswer, refused);
+    };
+    term;
+};
+
 txn memory_sidecar_load [true][memorySidecar.visible] {
     memory_sidecar_action("load", 0);
     term;
@@ -4563,6 +4596,7 @@ txn memory_sidecar_sell [true][memorySidecar.visible] {
 
 txn memory_sidecar_reset [true][memorySidecar.visible] {
     memoryWordFeedback = "";
+    memoryAlignmentFeedback = "";
     let current: AcademyAssignment = assignmentAt(academyIndex);
     memorySidecar = memorySidecarResetState(memorySidecar, current.id);
     memory_sidecar_set_request("2");
@@ -8449,6 +8483,34 @@ hold true { reside; };
 <button id="memoryWordEqual" type="button" b-on:click="memory_word_predict(2)">Same value</button>
 </div>
 <p id="memoryWordFeedback" role="status" b-text="memoryWordFeedback"></p>
+</details>
+<details id="memoryAlignmentExercise" b-show="academyIndex == 42" class="memoryWordExercise">
+<summary>Predict an aligned read</summary>
+<p>Select a starting cell. The permissive policy can read two available bytes. Will the strict policy accept the same little-endian read?</p>
+<div class="memorySidecarActions" role="group" aria-label="Predict strict alignment">
+<button id="memoryAlignmentAllow" type="button" b-on:click="memory_alignment_predict(true)">Accept</button>
+<button id="memoryAlignmentRefuse" type="button" b-on:click="memory_alignment_predict(false)">Refuse</button>
+</div>
+<p id="memoryAlignmentFeedback" role="status" b-text="memoryAlignmentFeedback"></p>
+</details>
+<details id="memoryRecordExercise" b-show="academyIndex == 42" class="memoryWordExercise">
+<summary>Find a field in a record</summary>
+<p>Each inventory record is 8 bytes. SKU uses bytes 0–1, quantity uses byte 2, byte 3 is padding, and price uses bytes 4–7.</p>
+<p>Start at the base, move one stride per record index, then add the field’s offset. These examples use a signed 32-bit address limit of 2147483647.</p>
+<div class="memorySidecarActions" role="group" aria-label="Choose a record address example">
+<button id="memoryRecordFirst" type="button" b-on:click="memory_record_example(0)">First</button>
+<button id="memoryRecordLast" type="button" b-on:click="memory_record_example(1)">Last</button>
+<button id="memoryRecordNegative" type="button" b-on:click="memory_record_example(2)">Before first</button>
+<button id="memoryRecordPast" type="button" b-on:click="memory_record_example(3)">Past last</button>
+<button id="memoryRecordOverflow" type="button" b-on:click="memory_record_example(4)">Near limit</button>
+</div>
+<p id="memoryRecordPrompt" b-text="memoryRecordPrompt"></p>
+<div class="memorySidecarActions">
+<label>Decimal address <input id="memoryRecordAnswer" type="text" inputmode="numeric" maxlength="10" b-bind:value="memoryRecordAnswer" /></label>
+<button id="memoryRecordCheck" type="button" b-on:click="memory_record_check(false)">Check address</button>
+<button id="memoryRecordRefuse" type="button" b-on:click="memory_record_check(true)">Address should be refused</button>
+</div>
+<p id="memoryRecordFeedback" role="status" b-text="memoryRecordFeedback"></p>
 </details>
 <p id="memorySidecarMessage" class="memorySidecarMessage" role="status" b-class="{ 'fault': memorySidecarFault }" b-text="memorySidecarNotice"></p>
 </div>

@@ -1,6 +1,7 @@
+import { contains } from "std/string";
 import { unwrap } from "std/result";
 import { AddressSpace, mapByteRegion } from "../../src/memory.bv";
-import { predictMemoryWord } from "../../src/controllers/memory_word.bv";
+import { predictMemoryWord, predictWordAlignment } from "../../src/controllers/memory_word.bv";
 
 defn testMemoryWordSpace() -> AddressSpace {
     term unwrap(mapByteRegion("test", "bytes", "Bytes", 4096, [18, 52, 52]));
@@ -19,4 +20,12 @@ test equal_bytes_and_incomplete_word_have_distinct_feedback {
     expect predictMemoryWord(space, 4097, 2)
         == "Correct. Little-endian reads 0x3434. Big-endian reads 0x3434. Both read the same two bytes.";
     expect predictMemoryWord(space, 4098, 2) == "Choose an address with two readable bytes.";
+};
+
+test alignment_distinguishes_even_odd_and_incomplete_words {
+    let space: AddressSpace = testMemoryWordSpace();
+    expect contains(predictWordAlignment(space, 4096, true), "Correct. The permissive policy reads 0x3412.");
+    expect contains(predictWordAlignment(space, 4097, false), "The strict policy refuses");
+    expect contains(predictWordAlignment(space, 4097, true), "Check the address.");
+    expect predictWordAlignment(space, 4098, true) == "Choose an address with two readable bytes.";
 };

@@ -1813,3 +1813,7 @@ See [the closing R5 plan](../plans/2026-12-26-142813-r5-composition-root.md) and
 ## DATA-002 · active · 2026-12-26T14:31:22+01:00 · codex
 
 The shared Load strip now has a two-byte prediction exercise. See [the slice plan](../plans/2026-12-26-143013-data-002-read-two-bytes.md). Alignment, address calculation and padded records are pending.
+
+## DATA-002 · done · 2026-12-26T15:43:11+01:00 · codex
+
+The shared Load strip teaches byte order, strict alignment and checked field addressing. Inventory examples cover padding, stride, first and last records, bounds and overflow. See [the implementation plan](../plans/2026-12-26-154120-data-002-alignment-and-record-addresses.md). The package gate covers both controllers and the browser exercise.

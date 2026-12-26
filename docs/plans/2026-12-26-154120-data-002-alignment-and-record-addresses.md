@@ -1,0 +1,12 @@
+# DATA-002 alignment and padded record addresses
+
+Created: 2026-12-26T15:41:20+01:00 (Europe/Amsterdam)
+Baseline: c3167db on main. Related: DATA-002 package and 2026-12-26-143013-data-002-read-two-bytes.md.
+
+Complete the read-only DATA-002 teaching sequence in the existing Load memory sidecar. Ask for a prediction about strict two-byte alignment on the selected cell. Present two inventory records and let the learner predict their price field addresses or predict a refusal. Use existing memory access policy and layout fieldAddress for verdicts, including checked overflow.
+
+Keep alignment and record addressing in separate disclosures so they can be attempted independently. Reuse the canonical inventory layout so the next chapter inherits the same field widths and padding. A second memory engine or separate lab would introduce a new model. A mismatch between feedback and the engine, any changed strip bytes or registers, or a successful invalid address falsifies the behavior claims.
+
+Verify odd/even and incomplete word reads, first and last padded records, negative and one-past-end indices, address overflow, browser feedback and preserved registers. Run compiler check/freshness, Praetor, queue self-tests, format and full make test. Keep evidence under ~/.local/state/assemblock-verification/data-002-addresses. Publish the exact tested bundle.
+
+Implementation uses the existing Load strip for alignment and the Inventory schema for read-only address predictions. The two exercises leave the current one-byte assignment and durable progress intact.

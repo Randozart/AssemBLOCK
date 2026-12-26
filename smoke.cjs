@@ -6496,6 +6496,26 @@ async function memorySidecar(page) {
     await waitText('#memoryWordFeedback', '');
     await page.click('#memoryWordEqual');
     await waitText('#memoryWordFeedback', 'Choose an address with two readable bytes.');
+    await openDisclosure('memoryAlignmentExercise');
+    await cell(3).click();
+    await page.click('#memoryAlignmentRefuse');
+    await waitText('#memoryAlignmentFeedback',
+        'Correct. The permissive policy reads 0x0325. The strict policy refuses because a two-byte read needs an even address.');
+    await cell(4).click();
+    await page.click('#memoryAlignmentAllow');
+    await waitText('#memoryAlignmentFeedback',
+        'Correct. The permissive policy reads 0x0903. The strict policy also reads it because the address is even.');
+    await openDisclosure('memoryRecordExercise');
+    await page.click('#memoryRecordLast');
+    await page.fill('#memoryRecordAnswer', '4108');
+    await page.click('#memoryRecordCheck');
+    await waitText('#memoryRecordFeedback', 'Correct. 4096 + 1 × 8 + 4 = 4108.');
+    await page.click('#memoryRecordOverflow');
+    await page.click('#memoryRecordRefuse');
+    await waitText('#memoryRecordFeedback',
+        'Correct. The computed field address overflows the supported integer range. No bytes changed.');
+    assert.equal(await text('#academyR0'), '37');
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await cell(3).click();
     await page.click('#memoryLoad');
     await waitStars('★★★');

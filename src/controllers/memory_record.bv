@@ -1,0 +1,48 @@
+// The inventory layout is shared with the next Academy job. The exercise only
+// resolves addresses and cannot publish a memory write.
+import { to_string, trim_str } from "std/string";
+import { inventoryLayout } from "../academy.bv";
+import { Diagnostic } from "../program.bv";
+import { FieldAddress, Layout, fieldAddress } from "../layout.bv";
+
+struct RecordAddressQuestion {
+    base: Int;
+    index: Int;
+};
+
+defn recordAddressQuestion(example: Int) -> RecordAddressQuestion {
+    term match example {
+        1 => RecordAddressQuestion { base: 4096, index: 1 },
+        2 => RecordAddressQuestion { base: 4096, index: 0 - 1 },
+        3 => RecordAddressQuestion { base: 4096, index: 2 },
+        4 => RecordAddressQuestion { base: 2147483640, index: 1 },
+        _ => RecordAddressQuestion { base: 4096, index: 0 },
+    };
+};
+
+defn recordAddressPrompt(example: Int) -> String {
+    let question: RecordAddressQuestion = recordAddressQuestion(example);
+    term "Base " + to_string(question.base) + " · index " + to_string(question.index)
+        + " · 2 records. What is the byte address of price?";
+};
+
+defn recordAddressFeedback(example: Int, answer: String, refused: Bool) -> String {
+    let question: RecordAddressQuestion = recordAddressQuestion(example);
+    let shape: Layout = inventoryLayout();
+    let result: Result<FieldAddress, List<Diagnostic>> = fieldAddress(shape, question.base, question.index, 2, "price");
+    match result {
+        Ok(resolved) => {
+            let prefix: String = "That address is off. ";
+            when refused { prefix = "This address is valid. "; };
+            when !refused && trim_str(answer) == to_string(resolved.address) { prefix = "Correct. "; };
+            term prefix + to_string(resolved.base) + " + " + to_string(resolved.index) + " × "
+                + to_string(shape.stride) + " + " + to_string(resolved.fieldOffset)
+                + " = " + to_string(resolved.address) + ".";
+        },
+        Err(errors) => {
+            let prefix: String = "No valid address. ";
+            when refused { prefix = "Correct. "; };
+            term prefix + errors[0].message + " No bytes changed.";
+        },
+    };
+};

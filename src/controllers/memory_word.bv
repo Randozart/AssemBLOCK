@@ -31,3 +31,22 @@ defn predictMemoryWord(space: AddressSpace, address: Int, choice: Int) -> String
         + ". Big-endian reads 0x" + hexString(high, 16)
         + ". Both read the same two bytes.";
 };
+
+defn predictWordAlignment(space: AddressSpace, address: Int, predictsStrictRead: Bool) -> String {
+    let permissive: Result<LoadedValue, List<Diagnostic>> = loadWithPolicy(space, address, 2, 0, accessProfile(0));
+    let bits: Int = match permissive {
+        Ok(value) => value.bits,
+        Err(_) => { term "Choose an address with two readable bytes."; },
+    };
+    let strict: Result<LoadedValue, List<Diagnostic>> = loadWithPolicy(space, address, 2, 0, accessProfile(1));
+    let allowsRead: Bool = match strict { Ok(_) => true, Err(_) => false };
+    let permission: String = match allowsRead {
+        true => "The strict policy also reads it because the address is even.",
+        false => "The strict policy refuses because a two-byte read needs an even address.",
+    };
+    let feedback: String = match predictsStrictRead == allowsRead {
+        true => "Correct. ",
+        false => "Check the address. ",
+    };
+    term feedback + "The permissive policy reads 0x" + hexString(bits, 16) + ". " + permission;
+};

@@ -87,7 +87,7 @@ Allowed states are queued, active, review, blocked and done. Transition from que
 | ISAED-001 | II | PATH-004 SYS-002 | done | [From blocks to instruction bytes](packages/academy-machine.md#isaed-001) |
 | ISAED-002 | II | ISAED-001 | done | [Port the booth with .bad](packages/academy-machine.md#isaed-002) |
 | DATA-001 | III | ISAED-002 MEM-007 | done | [First memory sidecar](packages/academy-systems.md#data-001) |
-| DATA-002 | III | DATA-001 MEM-006 | active | [Bytes to structured records](packages/academy-systems.md#data-002) |
+| DATA-002 | III | DATA-001 MEM-006 | done | [Bytes to structured records](packages/academy-systems.md#data-002) |
 | DATA-003 | III | DATA-002 ACA-003 | queued | [Inventory in the editor](packages/academy-systems.md#data-003) |
 | DATA-004 | III | DATA-003 | queued | [Search and complexity](packages/academy-systems.md#data-004) |
 | FUNC-001 | IV | DATA-003 DEF-001 ABI-001 | queued | [Definitions and calls](packages/academy-systems.md#func-001) |

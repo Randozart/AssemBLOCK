@@ -1,0 +1,19 @@
+import { contains } from "std/string";
+import { recordAddressPrompt, recordAddressFeedback } from "../../src/controllers/memory_record.bv";
+
+test price_uses_padding_and_stride {
+    expect recordAddressPrompt(1) == "Base 4096 · index 1 · 2 records. What is the byte address of price?";
+    expect recordAddressFeedback(0, "4100", false) == "Correct. 4096 + 0 × 8 + 4 = 4100.";
+    expect recordAddressFeedback(1, "4108", false) == "Correct. 4096 + 1 × 8 + 4 = 4108.";
+    expect recordAddressFeedback(1, "4106", false) == "That address is off. 4096 + 1 × 8 + 4 = 4108.";
+};
+
+test record_address_faults_distinguish_bounds_and_overflow {
+    let negative: String = recordAddressFeedback(2, "", true);
+    let past: String = recordAddressFeedback(3, "", true);
+    let overflow: String = recordAddressFeedback(4, "", true);
+    expect contains(negative, "Correct. Array index -1");
+    expect contains(past, "Correct. Array index 2");
+    expect contains(overflow, "Correct. The computed field address overflows");
+    expect contains(overflow, "No bytes changed.");
+};
