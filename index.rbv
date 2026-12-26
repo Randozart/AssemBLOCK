@@ -85,6 +85,26 @@ import {
     DerivedView
 } from "./src/view/editor_view.bv";
 import {
+    ModuleTreeRow,
+    projectModuleIndex,
+    moduleIdAtIndex,
+    moduleNameAtIndex,
+    moduleEntryBodyAtIndex,
+    modulePathForId,
+    moduleNameById,
+    moduleEntryBodyId,
+    modulePathDisplay,
+    moduleLiveBodyCount,
+    moduleImportSummary,
+    buildModuleRows,
+    moduleBuildSummaryText,
+    moduleActiveSummary,
+    moduleNameTaken,
+    validProjectModuleName,
+    moduleIdForProject,
+    moduleNameForProject
+} from "./src/view/module_rows.bv";
+import {
     BitLabFrameProjection,
     BitLabFrameResult,
     BitLabProjection,
@@ -519,14 +539,6 @@ import {
 // REG-001: generated register inspector rows. Only logical r0/r1 carry live
 // values; target aliases and ABI/reserved metadata come from src/profiles.bv.
 
-obj ModuleTreeRow {
-    id: String;
-    ordinal: Int;
-    name: String;
-    path: String;
-    summary: String;
-    selected: Bool;
-};
 // MEM-008: local view objects keep imported StackRow structs out of b-each.
 // ACA-001: campaign rows. Attempts are rendered as separate saved copies;
 // fixture rows choose the input used by Academy's live simulator.
@@ -1199,152 +1211,35 @@ defn documentWithEntryBody(document: Document, bodyId: String) -> Document {
     };
 };
 
-defn projectModuleIndex(modules: List<ProjectModule>, moduleId: String) -> Int {
-    foreach i in 0..modules::Length {
-        when modules[i].id == moduleId { term i; };
-    };
-    term 0 - 1;
-};
+;
 
-defn moduleIdAtIndex(modules: List<ProjectModule>, index: Int) -> String {
-    when index < 0 || index >= modules::Length { term ""; };
-    term modules[index].id;
-};
+;
 
-defn moduleNameAtIndex(modules: List<ProjectModule>, index: Int) -> String {
-    when index < 0 || index >= modules::Length { term ""; };
-    term modules[index].name;
-};
+;
 
-defn moduleEntryBodyAtIndex(
-    modules: List<ProjectModule>,
-    index: Int,
-    document: Document
-) -> String {
-    when index < 0 || index >= modules::Length { term ""; };
-    term moduleEntryBodyId(modules[index], document);
-};
+;
 
-defn modulePathForId(modules: List<ProjectModule>, moduleId: String) -> String {
-    foreach module in modules {
-        when module.id == moduleId { term modulePathDisplay(module); };
-    };
-    term "";
-};
+;
 
-defn moduleNameById(modules: List<ProjectModule>, moduleId: String, fallback: String) -> String {
-    foreach module in modules {
-        when module.id == moduleId { term module.name; };
-    };
-    term fallback;
-};
+;
 
-defn modulePathDisplay(module: ProjectModule) -> String {
-    when module.path::Length > 0 { term module.path; };
-    term "inline · no relative path";
-};
+;
 
-defn moduleEntryBodyId(module: ProjectModule, document: Document) -> String {
-    let knownBodies: List<Body> = module.bodies;
-    foreach known in knownBodies {
-        when known.kind == "entry" && findBodyIndex(document.bodies, known.id) >= 0 {
-            term known.id;
-        };
-    };
-    foreach known in knownBodies {
-        when findBodyIndex(document.bodies, known.id) >= 0 { term known.id; };
-    };
-    term "";
-};
+;
 
-defn moduleLiveBodyCount(module: ProjectModule, document: Document) -> Int {
-    let live: Int = 0;
-    let knownBodies: List<Body> = module.bodies;
-    foreach known in knownBodies {
-        when findBodyIndex(document.bodies, known.id) >= 0 { live += 1; };
-    };
-    term live;
-};
+;
 
-defn moduleImportSummary(modules: List<ProjectModule>, module: ProjectModule) -> String {
-    when module.imports::Length == 0 { term "no imports"; };
-    let text: String = "";
-    foreach imported in module.imports {
-        when text::Length > 0 { text = text + ", "; };
-        let targetName: String = moduleNameById(modules, imported.moduleId, imported.alias);
-        text = text + imported.alias + " → " + targetName;
-    };
-    term "imports " + text;
-};
+;
 
-defn buildModuleRows(
-    modules: List<ProjectModule>,
-    activeId: String,
-    document: Document
-) -> List<ModuleTreeRow> {
-    let rows: List<ModuleTreeRow> = [];
-    foreach i in 0..modules::Length {
-        let module: ProjectModule = modules[i];
-        let selected: Bool = module.id == activeId;
-        let summary: String = to_string(moduleLiveBodyCount(module, document)) + " bodies · "
-            + moduleImportSummary(modules, module);
-        when selected {
-            summary = "Active · " + summary;
-        };
-        rows <- ModuleTreeRow {
-            id: module.id,
-            ordinal: i + 1,
-            name: module.name,
-            path: modulePathDisplay(module),
-            summary: summary,
-            selected: selected,
-        };
-    };
-    term rows;
-};
+;
 
-defn moduleBuildSummaryText(
-    modules: List<ProjectModule>,
-    profiles: List<String>,
-    assets: List<ProjectAsset>
-) -> String {
-    term to_string(modules::Length) + " module files · "
-        + to_string(profiles::Length) + " targets · "
-        + to_string(assets::Length) + " assets";
-};
+;
 
-defn moduleActiveSummary(
-    modules: List<ProjectModule>,
-    activeId: String,
-    document: Document
-) -> String {
-    foreach module in modules {
-        when module.id == activeId {
-            term to_string(moduleLiveBodyCount(module, document)) + " bodies · "
-                + moduleImportSummary(modules, module);
-        };
-    };
-    term "No active module";
-};
+;
 
-defn moduleNameTaken(modules: List<ProjectModule>, candidate: String, exceptId: String) -> Bool {
-    foreach module in modules {
-        when module.id != exceptId && module.name == candidate { term true; };
-    };
-    term false;
-};
+;
 
-defn validProjectModuleName(text: String) -> Bool {
-    when text::Length < 1 || text::Length > 64 { term false; };
-    when byte_at(text, 0) == 32 || byte_at(text, text::Length - 1) == 32 { term false; };
-    foreach i in 0..text::Length {
-        let c: Int = byte_at(text, i);
-        let letter: Bool = (c >= 65 && c <= 90) || (c >= 97 && c <= 122);
-        let digit: Bool = c >= 48 && c <= 57;
-        when !(letter || digit || c == 32 || c == 45 || c == 95) { term false; };
-    };
-    term true;
-};
+;
 
 // Claim newly created bodies for the active module while preserving known
 // ownership records, including bodies temporarily absent after undo. Live
@@ -4186,20 +4081,9 @@ struct ImportAttempt {
     layoutUses: List<LayoutUse>;
 };
 
-defn moduleIdForProject(project: Project) -> String {
-    let owner: String = moduleContainingBody(project.modules, project.entry);
-    when owner::Length > 0 { term owner; };
-    when project.modules::Length > 0 { term project.modules[0].id; };
-    term defaultModuleId();
-};
+;
 
-defn moduleNameForProject(project: Project) -> String {
-    let rootId: String = moduleIdForProject(project);
-    foreach module in project.modules {
-        when module.id == rootId { term module.name; };
-    };
-    term "main";
-};
+;
 
 // Perform the staged browser write and return the typed result. The
 // generation payload is written and read back through the recovery decoder

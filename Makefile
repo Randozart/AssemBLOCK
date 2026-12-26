@@ -38,6 +38,7 @@ test: build format-check
 	$(BRIEVC) test $(CURDIR)/tests/view/editor_rows.bv
 	$(BRIEVC) test $(CURDIR)/tests/view/layout_rows.bv
 	$(BRIEVC) test $(CURDIR)/tests/view/machine_rows.bv
+	$(BRIEVC) test $(CURDIR)/tests/view/module_rows.bv
 	$(BRIEVC) test $(CURDIR)/tests/view/editor_view.bv
 	$(BRIEVC) test $(CURDIR)/tests/view/picker_rows.bv
 	$(BRIEVC) test $(CURDIR)/tests/view/graph_rows.bv

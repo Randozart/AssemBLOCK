@@ -1780,3 +1780,12 @@ Scope — move the editor/source-pane presentation out of index.rbv into `src/vi
 Behavior — portable-source emission, heap-budget note, validation and definition metadata unchanged; conditional full/source display, DOM IDs and single-writer bindings unchanged.
 Checks — `tests/view/editor_view.bv` 5/5; `brievc check index.rbv` OK; `make format-check` passed (174 files); full `make test` including build, tests and Chromium smoke passed.
 Next — remaining editor/module-tree presentation lookups and R5 composition-root/documentation cleanup.
+
+
+## R4 seventh slice · module tree presentation · done · 2026-12-25T23:40:00+01:00 · codex
+
+Baseline and plan — `90ce901` after editor window projection; plan [module-rows-projection](../plans/2026-12-26-001500-module-rows-projection.md).
+Scope — move the module-tree presentation lookups and `ModuleTreeRow` out of index.rbv into `src/view/module_rows.bv` (lookup functions plus `buildModuleRows`/`moduleBuildSummaryText`/`moduleActiveSummary`/`validProjectModuleName`/`moduleNameTaken`). Model mutations stay in root.
+Behavior — module IDs/names/paths/import summaries/rows unchanged; DOM IDs and single-writer bindings unchanged.
+Checks — `tests/view/module_rows.bv` 4/4; `brievc check index.rbv` OK; `make format-check` passed (176 files); full `make test` including build, tests and Chromium smoke passed.
+Next — remaining composition-root lookups and R5 documentation cleanup.

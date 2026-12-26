@@ -1,0 +1,133 @@
+// R4: module-tree presentation rows are pure functions of modules and Document.
+import { ProjectModule, ModuleImport } from "../../src/modules.bv";
+import { Project, ProjectFixture } from "../../src/project.bv";
+import { Body, Definition, Document, Instruction } from "../../src/program.bv";
+import {
+    ModuleTreeRow,
+    projectModuleIndex,
+    moduleIdAtIndex,
+    moduleNameAtIndex,
+    moduleEntryBodyAtIndex,
+    modulePathForId,
+    moduleNameById,
+    moduleEntryBodyId,
+    modulePathDisplay,
+    moduleLiveBodyCount,
+    moduleImportSummary,
+    buildModuleRows,
+    moduleBuildSummaryText,
+    moduleActiveSummary,
+    moduleNameTaken,
+    validProjectModuleName,
+    moduleIdForProject,
+    moduleNameForProject
+} from "../../src/view/module_rows.bv";
+
+defn entryBody(id: String, instructions: List<Instruction>) -> Body {
+    term Body { id: id, kind: "entry", name: "shipment", instructions: instructions };
+};
+
+defn documentFor(bodyIds: List<String>) -> Document {
+    let bodies: List<Body> = [];
+    foreach i in 0..bodyIds::Length {
+        let instructions: List<Instruction> = [];
+        bodies <- entryBody(bodyIds[i], instructions);
+    };
+    term Document {
+        revision: 7,
+        nextId: 100,
+        entryBodyId: bodyIds[0],
+        bodies: bodies,
+        definitions: [],
+    };
+};
+
+defn testModule() -> ProjectModule {
+    let imports: List<ModuleImport> = [];
+    let imported: ModuleImport = ModuleImport { moduleId: "main", alias: "lib" };
+    imports <- imported;
+    let bodies: List<Body> = [];
+    bodies <- entryBody("entry-main", []);
+    term ProjectModule {
+        id: "main", name: "main", path: "src/main.rbv",
+        imports: imports, bodies: bodies,
+    };
+};
+
+test module_lookups_keep_stable_ids_and_names {
+    let document: Document = documentFor(["entry-main"]);
+    let module: ProjectModule = testModule();
+    let modules: List<ProjectModule> = [];
+    modules <- module;
+    expect projectModuleIndex(modules, "main") == 0;
+    expect projectModuleIndex(modules, "ghost") == 0 - 1;
+    expect moduleIdAtIndex(modules, 0) == "main";
+    expect moduleNameAtIndex(modules, 0) == "main";
+    expect moduleNameById(modules, "main", "fallback") == "main";
+    expect moduleNameById(modules, "ghost", "fallback") == "fallback";
+    expect moduleEntryBodyId(module, document) == "entry-main";
+    expect moduleLiveBodyCount(module, document) == 1;
+};
+
+test module_rows_mark_active_and_paths {
+    let document: Document = documentFor(["entry-main"]);
+    let other: ProjectModule = ProjectModule {
+        id: "other", name: "other", path: "", imports: [],
+        bodies: [],
+    };
+    let module: ProjectModule = testModule();
+    let modules: List<ProjectModule> = [];
+    modules <- module;
+    modules <- other;
+    let rows: List<ModuleTreeRow> = buildModuleRows(modules, "main", document);
+    expect rows::Length == 2;
+    expect rows[0].selected;
+    expect rows[0].ordinal == 1;
+    expect rows[0].path == "src/main.rbv";
+    expect rows[1].path == "inline · no relative path";
+    expect rows[0].summary == "Active · 1 bodies · imports lib → main";
+    expect rows[1].summary == "0 bodies · no imports";
+    expect modulePathForId(modules, "main") == "src/main.rbv";
+    expect moduleActiveSummary(modules, "main", document) == "1 bodies · imports lib → main";
+    expect moduleActiveSummary(modules, "ghost", document) == "No active module";
+    expect moduleBuildSummaryText(modules, ["arm", "rv64"], []) == "2 module files · 2 targets · 0 assets";
+};
+
+test module_name_validation_and_uniqueness {
+    let module: ProjectModule = testModule();
+    let modules: List<ProjectModule> = [];
+    modules <- module;
+    expect validProjectModuleName("main");
+    expect !validProjectModuleName("");
+    expect !validProjectModuleName(" leading");
+    expect !validProjectModuleName("trailing ");
+    expect !validProjectModuleName("bad<name>");
+    expect moduleNameTaken(modules, "main", "other");
+    expect !moduleNameTaken(modules, "main", "main");
+};
+
+test module_project_owner_fallbacks {
+    let module: ProjectModule = testModule();
+    let empty: Project = Project {
+        schema: 1, nextId: "1", entry: "entry-main", modules: [],
+        definitions: [], profiles: [], fixtures: [], assets: [],
+        layouts: [], layoutUses: [],
+    };
+    expect moduleIdForProject(empty) == "1000000000";
+
+    let withModules: Project = Project {
+        schema: 1, nextId: "1", entry: "entry-main", modules: [],
+        definitions: [], profiles: [], fixtures: [], assets: [],
+        layouts: [], layoutUses: [],
+    };
+    // project without an owned module falls back to the first module name
+    let modules: List<ProjectModule> = [];
+    modules <- module;
+    let withModule: Project = Project {
+        schema: 1, nextId: "1", entry: "entry-main", modules: modules,
+        definitions: [], profiles: [], fixtures: [], assets: [],
+        layouts: [], layoutUses: [],
+    };
+    expect moduleIdForProject(withModule) == "main";
+    expect moduleNameForProject(withModule) == "main";
+};
