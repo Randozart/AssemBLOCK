@@ -1821,3 +1821,7 @@ The shared Load strip teaches byte order, strict alignment and checked field add
 ## DATA-003 · active · 2026-12-26T16:50:33+01:00 · codex
 
 The typed Inventory runner executes submitted loads, arithmetic and watched stores against two fixture indices, retaining the actual block snapshots and byte deltas. The legacy form remains live while the shared editor and save format are wired. See [the implementation plan](../plans/2026-12-26-164822-data-003-authored-inventory.md).
+
+## DATA-003 · done · 2026-12-26T18:36:23+01:00 · codex
+
+Inventory opens on the shared block track from the chapter map and on reload. Authored saves are rescored on both fixtures, with guided watchpoint and history steps. The original form remains accessible and its attempt list is separate. See [the cutover plan](../plans/2026-12-26-183549-data-003-default-inventory.md).

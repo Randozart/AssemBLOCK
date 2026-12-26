@@ -187,6 +187,7 @@ import {
     InventoryFixture,
     InventoryOperation,
     assignmentAt,
+    assignmentByKey,
     assignmentCount,
     assignmentIndexBySelection,
     assignmentSelectionToken,
@@ -4778,8 +4779,15 @@ txn inventory_track_open [mode == 0 && academyIndex == 4][count >= 0] {
     inventory_track_clear_run();
     sync_academy_stage();
     sync_view(0);
-    academyPrompt = "Restock the selected record using blocks. Quantity goes into r0 and the restock amount starts in r2.";
-    academyHint = "Load quantity, add the amount, then store the result. A selected record operand follows the fixture.";
+    term;
+};
+
+txn inventory_open_legacy [mode == 0 && academyIndex == 4][count >= 0] {
+    inventoryTrackOpen = false;
+    inventory_track_clear_run();
+    inventory_reset_lab();
+    sync_academy_stage();
+    sync_view(0);
     term;
 };
 
@@ -6133,8 +6141,10 @@ txn sync_academy_stage [true][count >= 0] {
     practicePassed = false;
     practicePrompt = "";
     practiceMessage = "";
-    academyPrompt = current.prompt;
-    academyHint = current.hint;
+    let brief: AcademyAssignment = current;
+    when inventoryTrackOpen { brief = assignmentByKey(current.id, inventoryTrackVersion()); };
+    academyPrompt = brief.prompt;
+    academyHint = brief.hint;
     academySaveNeedsRetry = false;
     academySavePendingText = "";
     academySaveError = "";
@@ -6286,6 +6296,7 @@ txn sync_academy_progress [true][count >= 0] {
     when chosen < 0 { chosen = 0; };
     academy_stage_rows = buildAcademyStageRows(best, chosen);
     academyIndex = chosen;
+    inventoryTrackOpen = chosen == 4;
     academyFixtureIndex = 0;
     when chosen == 10 { recovery_restore_cabinet(); };
     sync_academy_stage();
@@ -6335,7 +6346,7 @@ txn choose_assignment(n: Int) [true][count >= 0] {
         tutorialPickerOpen = false;
         tutorialChoiceTarget = "";
         when n == 4 {
-            inventoryTrackOpen = false;
+            inventoryTrackOpen = true;
             inventory_track_clear_run();
             inventory_reset_lab();
         };
@@ -8791,9 +8802,10 @@ hold true { reside; };
 <div class="academyJob" b-show="mode == 0 && practiceStep == 0">
 <div class="inventoryLab" id="inventoryTrack" b-show="academyIndex == 4">
 <div b-hide="inventoryTrackOpen">
-<button id="inventoryOpenTrack" type="button" b-on:click="inventory_track_open">Build the update with blocks</button>
+<button id="inventoryOpenTrack" type="button" b-on:click="inventory_track_open">Return to the block lesson</button>
 </div>
 <div b-show="inventoryTrackOpen">
+<button id="inventoryOpenLegacy" type="button" b-on:click="inventory_open_legacy">Open original Inventory lab</button>
 <p>Add blocks on the program track. Run the same program for two different records.</p>
 <div class="inventoryActions">
 <button id="inventoryRunSeven" type="button" b-on:click="inventory_track_run(7)">Run record 7 · +2</button>

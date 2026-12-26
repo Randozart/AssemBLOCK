@@ -4280,6 +4280,9 @@ async function academyCampaign(page) {
     // changing the saved best or attempt list.
     await click('stage4');
     await waitTitle('Inventory project: record 7');
+    assert(await page.isVisible('#inventoryRunSeven'));
+    assert(!(await page.isVisible('#inventoryLab')));
+    await click('inventoryOpenLegacy');
     await page.waitForFunction(
         () => {
             const lab = document.querySelector('#inventoryLab');
@@ -6608,7 +6611,8 @@ async function authoredInventory(page) {
     const chapters = page.locator('#academyJobsDisclosure');
     if (!(await chapters.evaluate(el => el.open))) await chapters.locator('summary').click();
     await page.click('#stage4');
-    await page.click('#inventoryOpenTrack');
+    await page.locator('#inventoryRunSeven').waitFor();
+    assert(!(await page.isVisible('#inventoryLab')));
     await page.click('#clear');
     await compose(page, 'LDUB quantity');
     await compose(page, 'ADD', { Dst: 0, A: 0, B: 2 });
@@ -6632,8 +6636,16 @@ async function authoredInventory(page) {
     assert.match(await receipt.textContent(), /Record 2 quantity is 95/);
     await page.click('#inventoryTrackSave');
     await page.waitForFunction(() => document.getElementById('inventoryTrackReceipt').textContent.includes('★★★'));
-    await reloadPage(page);
+    await page.click('#inventoryOpenLegacy');
+    await page.locator('#inventoryInspect').waitFor();
+    assert.equal(await page.locator('.attemptBtn').count(), 0);
     await page.click('#inventoryOpenTrack');
+    await page.locator('#inventoryRunSeven').waitFor();
+    assert.equal(await page.locator('.attemptBtn').count(), 1);
+
+    await reloadPage(page);
+    await page.locator('#inventoryRunSeven').waitFor();
+    assert(!(await page.isVisible('#inventoryLab')));
     await page.click('#clear');
     const map = page.locator('#academyJobsDisclosure');
     if (!(await map.evaluate(el => el.open))) await map.locator('summary').click();
