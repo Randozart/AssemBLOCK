@@ -10,3 +10,5 @@ Use real probe events as the count source. Validate ordering separately and disc
 Verify empty, singleton, duplicates, misses, insertion, comparison counts and bounds. Browser smoke covers sorting, trace stepping and the growth plot. Run the full repository gate before publishing.
 
 The Inventory disclosure supports scan, binary search, absence, sort and ordered insertion. The comparison bars are derived from real search traces for 4 through 64 keys.
+
+2026-12-26T19:08:46+01:00 (Europe/Amsterdam) — The browser probe required an explicitly typed list for growth sizes. Place the row class on the repeated child so the rendering and smoke test see all five rows.

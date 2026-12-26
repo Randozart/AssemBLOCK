@@ -8891,11 +8891,11 @@ hold true { reside; };
 <p>The upper bound in [low, high) is excluded. Compare how each method probes the shelf.</p>
 <div id="inventorySearchGrowth" b-show="inventorySearchMeasured">
 <p>Missing SKU, sorted shelves. Each bar counts key reads during the search. Sorting and order validation are separate, and this is not a timing benchmark.</p>
-<div b-each:sample="inventory_search_growth" b-key="sample.id" class="inventorySearchGrowthRow">
+<div b-each:sample="inventory_search_growth" b-key="sample.id"><div class="inventorySearchGrowthRow">
 <strong><span b-text="sample.size"></span> keys</strong>
 <div>Scan <span b-text="sample.scan"></span><div class="inventorySearchBar"><i b-style="width: sample.scanBar"></i></div></div>
 <div>Binary <span b-text="sample.halve"></span><div class="inventorySearchBar binary"><i b-style="width: sample.halveBar"></i></div></div>
-</div>
+</div></div>
 </div>
 </details>
 

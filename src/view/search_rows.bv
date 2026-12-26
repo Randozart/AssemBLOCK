@@ -12,7 +12,8 @@ obj SearchGrowthRow {
 
 defn inventorySearchGrowth() -> List<SearchGrowthRow> {
     let rows: List<SearchGrowthRow> = [];
-    foreach size in [4, 8, 16, 32, 64] {
+    let sizes: List<Int> = [4, 8, 16, 32, 64];
+    foreach size in sizes {
         let keys: List<Int> = inventorySearchKeys(size);
         let scan: InventorySearch = inventoryScan(keys, 999);
         let halve: InventorySearch = inventoryHalve(keys, 999);
