@@ -3,6 +3,7 @@
 // decimal strings for machine-sized values. decode validates shape, IDs,
 // references, limits and paths before returning a candidate; it never mutates
 // caller state. The existing Document remains an in-memory adapter target.
+import { isInventoryQuantityInstruction, inventoryQuantityInstruction } from "./program.bv";
 import { to_int, to_string } from "std/string";
 import { json_parse, json_stringify, JsonValue } from "std/json.bv";
 import {
@@ -978,6 +979,26 @@ defn decodeInstructionFields(fields: List<(String, JsonValue)>, path: String, li
         };
     };
 
+    when op == "inventory.load-quantity" || op == "inventory.store-quantity" {
+        match requireArity(args, 1, op, path) {
+            Ok(_) => {},
+            Err(errors) => { term Err(errors); },
+        };
+        let record: Int = match argAsImmediateOperand(args[0], path + ".args[0]") {
+            Ok(inner) => inner,
+            Err(errors) => { term Err(errors); },
+        };
+        when record > 10 || authored::Length > 0 {
+            term Err(oneError("invalid-inventory-block", "Use a fixed record 0–9 or selected record 10.", path));
+        };
+        match decodeOverrides(overridesValue, path + ".overrides", false, 0, 0, 0, limits) {
+            Ok(_) => {},
+            Err(errors) => { term Err(errors); },
+        };
+        let kind: Int = match op { "inventory.load-quantity" => 32, _ => 33 };
+        term Ok(inventoryQuantityInstruction(kind, record, id));
+    };
+
     when op == "mov" {
         let arity: Bool = match requireArity(args, 2, op, path) {
             Ok(inner) => inner,
@@ -1946,6 +1967,14 @@ defn checkInstructionShape(instruction: Instruction, path: String, limits: Proje
     when instruction.authored::Length > limits.maxStringLength {
         term projectDiagnostic("string-too-long", "Authored text exceeds the configured string limit.", path + ".authored");
     };
+    when isInventoryQuantityInstruction(instruction.kind) {
+        when instruction.literal < 0 || instruction.literal > 10
+            || instruction.dst != 0 || instruction.lhs != 0 || instruction.rhs != 0
+            || instruction.overrideMask != 0 || instruction.symbol != "" || instruction.authored != "" {
+            term projectDiagnostic("invalid-inventory-block", "Invalid Inventory quantity operand or unused fields.", path);
+        };
+        term emptyProblem();
+    };
     when instruction.kind == 1 {
         when !validRegisterField(instruction.dst) {
             term projectDiagnostic("invalid-register", "MOV destination must be r0, r1, r2 or a reg parameter placeholder.", path + ".args[0]");
@@ -2646,6 +2675,14 @@ defn callArgsText(instruction: Instruction) -> String {
 defn instructionCompact(instruction: Instruction, definitions: List<Definition>) -> String {
     let op: String = "unknown";
     let args: String = "";
+    when instruction.kind == 32 {
+        op = "inventory.load-quantity";
+        args = literalArgText(instruction.literal);
+    };
+    when instruction.kind == 33 {
+        op = "inventory.store-quantity";
+        args = literalArgText(instruction.literal);
+    };
     when instruction.kind == 1 {
         op = "mov";
         args = regArgText(instruction.dst) + "," + literalArgText(instruction.literal);

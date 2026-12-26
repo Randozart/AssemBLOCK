@@ -34,6 +34,19 @@ struct Instruction {
     authored: String;
 };
 
+// Inventory quantity instructions use literal 10 for the fixture-selected
+// record and literals 0 through 9 for explicit fixed indices.
+defn isInventoryQuantityInstruction(kind: Int) -> Bool {
+    term kind == 32 || kind == 33;
+};
+
+defn inventoryQuantityInstruction(kind: Int, record: Int, id: String) -> Instruction {
+    term Instruction {
+        id: id, kind: kind, dst: 0, lhs: 0, rhs: 0, literal: record,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
 struct Body {
     id: String;
     kind: String;

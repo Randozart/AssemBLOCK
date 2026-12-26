@@ -9,7 +9,8 @@ import {
     Diagnostic,
     Document,
     Instruction,
-    Parameter
+    Parameter,
+    inventoryQuantityInstruction
 } from "../src/program.bv";
 import {
     FieldSpec,
@@ -45,6 +46,7 @@ import {
     emptyModuleImports,
     makeModuleImport
 } from "../src/modules.bv";
+import { inventoryBlocksFromDocument, inventoryProgramMastered } from "../src/inventory_program.bv";
 import { EmitResult, emit } from "../src/emit.bv";
 import {
     Fixture,
@@ -1187,4 +1189,39 @@ test djnz_project_exchange_round_trips {
     expect is_ok(encoded);
     expect contains(unwrap(encoded), "\"op\":\"djnz\"");
     expect contains(unwrap(encoded), "{\"reg\":\"r0\"},{\"label\":\"3\"}");
+};
+
+test inventory_project_round_trip_keeps_selected_and_fixed_record_operands {
+    let source: String = replace(
+        shipmentJson(),
+        "{\"id\":\"3\",\"op\":\"mov\",\"args\":[{\"reg\":\"r0\"},{\"imm\":\"6\"}],\"overrides\":{}}",
+        "{\"id\":\"3\",\"op\":\"inventory.load-quantity\",\"args\":[{\"imm\":\"10\"}],\"overrides\":{}}"
+    );
+    source = replace(
+        source,
+        "{\"id\":\"4\",\"op\":\"add\",\"args\":[{\"reg\":\"r0\"},{\"reg\":\"r0\"},{\"reg\":\"r0\"}],\"overrides\":{}}",
+        "{\"id\":\"4\",\"op\":\"inventory.store-quantity\",\"args\":[{\"imm\":\"7\"}],\"overrides\":{}}"
+    );
+    let project: Project = unwrap(decode(source, defaultProjectLimits()));
+    let encoded: String = unwrap(encode(project));
+    let document: Document = unwrap(projectToDocument(unwrap(decode(encoded, defaultProjectLimits()))));
+    expect document.bodies[0].instructions[0].kind == 32;
+    expect document.bodies[0].instructions[0].literal == 10;
+    expect document.bodies[0].instructions[1].kind == 33;
+    expect document.bodies[0].instructions[1].literal == 7;
+    let invalid: String = replace(source, "{\"imm\":\"10\"}", "{\"imm\":\"11\"}");
+    expect errorCodeProject(decode(invalid, defaultProjectLimits())) == "invalid-inventory-block";
+};
+
+test typed_inventory_document_runs_through_the_fixture_grader {
+    let instructions: List<Instruction> = [];
+    instructions <- inventoryQuantityInstruction(32, 10, "2");
+    instructions <- Instruction {
+        id: "3", kind: 2, dst: 0, lhs: 0, rhs: 2, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+    instructions <- inventoryQuantityInstruction(33, 10, "4");
+    let bodies: List<Body> = [Body { id: "1", kind: "entry", name: "shipment", instructions: instructions }];
+    let document: Document = Document { revision: 1, nextId: 5, entryBodyId: "1", bodies: bodies, definitions: [] };
+    expect inventoryProgramMastered(inventoryBlocksFromDocument(document));
 };

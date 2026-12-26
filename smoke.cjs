@@ -6602,6 +6602,31 @@ async function memorySidecar(page) {
     console.log('Passed memory sidecar: load, store, read-modify-write, guarded sale, selection reopen and Developer isolation');
 }
 
+async function authoredInventory(page) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await freshPage(page);
+    const chapters = page.locator('#academyJobsDisclosure');
+    if (!(await chapters.evaluate(el => el.open))) await chapters.locator('summary').click();
+    await page.click('#stage4');
+    await page.click('#inventoryOpenTrack');
+    await page.click('#clear');
+    await compose(page, 'LDUB quantity');
+    await compose(page, 'ADD', { Dst: 0, A: 0, B: 2 });
+    await compose(page, 'STB quantity');
+    const receipt = page.locator('#inventoryTrackReceipt');
+    await page.click('#inventoryRunSeven');
+    await page.waitForFunction(() => document.getElementById('inventoryTrackReceipt').textContent
+        .includes('65 → 67 · watched writes 1. Both restock fixtures passed.'));
+    await page.click('#inventoryRunTwo');
+    await page.waitForFunction(() => document.getElementById('inventoryTrackReceipt').textContent
+        .includes('90 → 95 · watched writes 1. Both restock fixtures passed.'));
+    await page.click('#inventoryTrackRewind');
+    assert.match(await receipt.textContent(), /Rewound.*80 record bytes/);
+    await page.click('#inventoryTrackReplay');
+    assert.match(await receipt.textContent(), /Record 2 quantity is 95/);
+    console.log('Passed authored Inventory blocks on two records and watched history');
+}
+
 async function main() {
     const browser = await chromium.launch();
     try {
@@ -6654,6 +6679,7 @@ async function main() {
         await pathIndependent(page);
         await pathLoops(page);
         await memorySidecar(page);
+        await authoredInventory(page);
         await machineLens(page);
         await pixelWorkbench(page);
         for (const width of [320, 390, 768, 801, 1024, 1152, 1366]) {

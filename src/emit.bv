@@ -5,6 +5,7 @@
 // spans. Unresolved calls reject the emission instead of silently falling back.
 import { contains } from "std/string";
 import {
+    isInventoryQuantityInstruction,
     Body,
     Definition,
     Diagnostic,
@@ -354,6 +355,12 @@ defn labelNameAnywhere(document: Document, labelId: String) -> String {
 // legacy integer encoding. Controlled branches resolve their stable label ID
 // to text only after validation.
 defn listingInstruction(document: Document, instruction: Instruction, target: Int) -> String {
+    when isInventoryQuantityInstruction(instruction.kind) {
+        let index: String = to_string(instruction.literal);
+        when instruction.literal == 10 { index = "selected"; };
+        let op: String = match instruction.kind { 32 => "LDUB", _ => "STB" };
+        term op + " r0, inventory[" + index + "].quantity";
+    };
     when instruction.kind == 11 { term instruction.symbol + ":"; };
     let targetName: String = labelNameAnywhere(document, instruction.symbol);
     when instruction.kind == 12 {
@@ -1099,6 +1106,13 @@ defn buildAbiProfileSource(
 
 defn emit(document: Document, profiles: List<String>) -> EmitResult {
     let errors: List<Diagnostic> = unresolvedCallDiagnostics(document);
+    foreach body in document.bodies {
+        foreach instruction in body.instructions {
+            when isInventoryQuantityInstruction(instruction.kind) {
+                errors <- emitError("inventory-fixture-only", "Run Inventory blocks in the Academy fixture.", instruction.id);
+            };
+        };
+    };
     let noSource: String = "";
     let noSpans: List<SourceSpan> = [];
     let noProfiles: List<ProfileSource> = [];

@@ -1,6 +1,6 @@
 // R3: pure instruction-picker catalogue and row projection. The root adapter
 // supplies the active stage, practice step, beginner mode, and tried commands.
-import { to_lower_str, to_string, trim_str } from "std/string.bv";
+import { contains, to_lower_str, to_string, trim_str } from "std/string.bv";
 import { searchMatches } from "../instructions.bv";
 import { academyGuideAllows } from "../academy-guide.bv";
 
@@ -39,6 +39,8 @@ defn searchableBlocks() -> List<BlockChoice> {
         BlockChoice { id: "sexth", command: 17, label: "SEXTH", help: "Sign-extend the low 16 bits" },
         BlockChoice { id: "add.double.aarch64", command: 28, label: "LSL", help: "Double with an AArch64 shift" },
         BlockChoice { id: "add.double.riscv64", command: 18, label: "SLLI", help: "Double with an RV64 shift" },
+        BlockChoice { id: "inventory.load-quantity", command: 73, label: "LDUB quantity", help: "Read a quantity byte into r0" },
+        BlockChoice { id: "inventory.store-quantity", command: 74, label: "STB quantity", help: "Write r0 into a quantity byte" },
         BlockChoice { id: "label", command: 60, label: "LABEL", help: "Name a position" },
         BlockChoice { id: "jmp", command: 61, label: "JMP", help: "Jump to a label" },
         BlockChoice { id: "jz", command: 62, label: "JZ", help: "Jump if equal" },
@@ -85,6 +87,11 @@ defn triedCommand(tried: List<String>, command: Int) -> Bool {
     term false;
 };
 
+defn inventoryChoiceMatches(choice: BlockChoice, query: String) -> Bool {
+    when choice.command < 73 || choice.command > 74 { term false; };
+    term contains(to_lower_str(choice.label + " " + choice.help), query);
+};
+
 defn buildPickerRows(
     text: String,
     showArmChoice: Bool,
@@ -102,11 +109,12 @@ defn buildPickerRows(
             18 => showRvChoice,
             _ => true,
         };
+        when choice.command == 73 || choice.command == 74 { eligible = stage == 4; };
         let allowed: Bool = true;
         when stage >= 0 {
             allowed = academyGuideAllows(choice.command, stage, practiceStep);
         };
-        when eligible && allowed && searchMatches(choice.id, queryText) {
+        when eligible && allowed && (searchMatches(choice.id, queryText) || inventoryChoiceMatches(choice, queryText)) {
             choices <- PickerRow {
                 id: choice.id,
                 command: choice.command,

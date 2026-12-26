@@ -2,6 +2,10 @@
 <title>AssemBLOCK</title>
 </head>
 import "styles/assemblock.css";
+import {
+    InventoryBlock, InventoryProgramRun, inventoryBlocksFromDocument, inventoryProgramFixture,
+    inventoryProgramMastered, inventoryProgramRun, inventoryRunSummary, inventoryRewindSummary, inventoryReplaySummary
+} from "./src/inventory_program.bv";
 import { to_int, to_lower_str, to_string, trim_str } from "std/string.bv";
 import { char_at } from "std/char.bv";
 import { is_ok } from "std/result";
@@ -15,6 +19,7 @@ import {
     Diagnostic,
     Document,
     Instruction,
+    inventoryQuantityInstruction,
     LegacySlot,
     Parameter,
     decodeSlot,
@@ -1121,6 +1126,13 @@ let inventoryCompareText: String = "";
 let inventoryMessage: String = "Choose record 7, inspect it, apply a watched update, then rewind.";
 let inventoryFault: String = "";
 let inventoryHasFault: Bool = false;
+let inventoryTrackOpen: Bool = false;
+let inventoryTrackReceipt: String = "";
+let inventoryTrackRuns: List<InventoryProgramRun> = [];
+let inventoryTrackRevision: Int = 0;
+let inventoryTrackPassed: Bool = false;
+let inventoryTrackRecord: Int = 7;
+let composeInventoryTarget: Int = 10;
 let inventoryStep: Int = 0;
 let inventoryChecked: Bool = false;
 let inventoryScore: Int = 0;
@@ -1844,7 +1856,7 @@ txn sync_view(fullDocument: Int) [true][count >= 0] {
     showAcademyHint = !academyProgramJob || memorySidecar.visible;
     showAcademyCheck = !academyProgramJob || memorySidecar.visible;
     showExecutionControls = mode == 1
-        || (academyProgramJob && !memorySidecar.visible);
+        || (academyProgramJob && !memorySidecar.visible && !inventoryTrackOpen);
     showRegisterExtras = mode == 1 && (armVisible || rvVisible);
     showAppend = count > 0 && !graphVisible;
     showListingExit = mode == 1 && !graphVisible;
@@ -1874,7 +1886,7 @@ txn sync_view(fullDocument: Int) [true][count >= 0] {
     rvReg1 = registerCanonical(2, 1);
     armReg2 = registerCanonical(1, 2);
     rvReg2 = registerCanonical(2, 2);
-    r2Visible = mode == 1 || academyIndex >= 20;
+    r2Visible = mode == 1 || academyIndex >= 20 || inventoryTrackOpen;
     showSubManual = academyIndex < 11 || academyIndex >= 19;
     when armReservedText == "" { armReservedText = reservedSummary(1); };
     when rvReservedText == "" { rvReservedText = reservedSummary(2); };
@@ -3382,6 +3394,10 @@ defn composeAllowed(cmd: Int) -> Bool {
 };
 
 defn draftInstruction() -> Instruction {
+    when composeCmd == 73 || composeCmd == 74 {
+        let kind: Int = match composeCmd { 73 => 32, _ => 33 };
+        term inventoryQuantityInstruction(kind, composeInventoryTarget, "");
+    };
     when composeCmd >= 60 {
         term flowBlock(documents[0], composeCmd, composeName, composeA, composeB);
     };
@@ -3397,9 +3413,10 @@ defn draftProblem() -> String {
     };
     when composeReplace {
         let old: Instruction = instructionById(documents[0], composeId);
-        when old.overrideMask != 0 || old.authored != ""
-            || (old.kind > 7 && (old.kind < 11
-                || (old.kind > 22 && (old.kind < 24 || (old.kind > 29 && old.kind != 31))))) {
+        let editableMemory: Bool = old.kind == 32 || old.kind == 33;
+        let oldSpecial: Bool = old.kind > 7 && (old.kind < 11
+            || (old.kind > 22 && (old.kind < 24 || (old.kind > 29 && old.kind != 31))));
+        when old.overrideMask != 0 || old.authored != "" || (oldSpecial && !editableMemory) {
             term "Use Developer to edit this custom block.";
         };
     };
@@ -3411,7 +3428,7 @@ defn draftProblem() -> String {
         let existing: String = labelIdForName(entryBodyOf(documents[0]), composeName);
         when existing != "" && (!composeReplace || existing != composeId) { term "That label already exists."; };
     };
-    when composeCmd > 60 && labelIdForName(entryBodyOf(documents[0]), composeName) == "" {
+    when composeCmd > 60 && composeCmd < 73 && labelIdForName(entryBodyOf(documents[0]), composeName) == "" {
         term "Choose a target below or place a LABEL first.";
     };
     term "";
@@ -3457,6 +3474,12 @@ txn preview_block [true][composeCmd >= 0] {
         composeEffect = draftEffect();
     };
     refresh_tutorial_guide();
+    term;
+};
+
+txn compose_inventory_target(n: Int) [n >= 0 && n <= 10][composeInventoryTarget == n] {
+    composeInventoryTarget = n;
+    preview_block();
     term;
 };
 
@@ -3523,6 +3546,7 @@ txn begin_block(n: Int, replace: Bool) [true][composeCmd >= 0] {
     select_value("composeDst", to_string(composeDst));
     select_value("composeA", to_string(composeA));
     select_value("composeB", to_string(composeB));
+    compose_inventory_target(10);
     let cmd: Int = 0;
     when replace {
         let kind: Int = instructionKindAt(documents[0], n);
@@ -3539,11 +3563,15 @@ txn begin_block(n: Int, replace: Bool) [true][composeCmd >= 0] {
             cmd = kind + 49;
             compose_name(flowOperandAt(documents[0], n));
         };
+        when kind == 32 && composeAllowed(73) { cmd = 73; };
+        when kind == 33 && composeAllowed(74) { cmd = 74; };
+        when cmd == 73 || cmd == 74 { compose_inventory_target(instructionLiteralAt(documents[0], n)); };
         when kind == 31 && composeAllowed(72) {
             cmd = 72;
             compose_name(flowOperandAt(documents[0], n));
         };
     };
+    select_value("composeInventoryTarget", to_string(composeInventoryTarget));
     choose_block(cmd);
     term;
 };
@@ -4730,6 +4758,51 @@ txn inventory_set_op(n: Int) [true][inventoryOpIndex >= 0] {
     term;
 };
 
+txn inventory_track_clear_run [true][count >= 0] {
+    inventoryTrackRuns = [];
+    inventoryTrackReceipt = "";
+    inventoryTrackPassed = false;
+    term;
+};
+
+txn inventory_track_open [mode == 0 && academyIndex == 4][count >= 0] {
+    inventoryTrackOpen = true;
+    inventory_track_clear_run();
+    sync_academy_stage();
+    sync_view(0);
+    academyPrompt = "Restock the selected record using blocks. Quantity goes into r0 and the restock amount starts in r2.";
+    academyHint = "Load quantity, add the amount, then store the result. A selected record operand follows the fixture.";
+    term;
+};
+
+txn inventory_track_run(record: Int) [inventoryTrackOpen][count >= 0] {
+    let blocks: List<InventoryBlock> = inventoryBlocksFromDocument(documents[0]);
+    let amount: Int = match record { 7 => 2, _ => 5 };
+    let run: InventoryProgramRun = inventoryProgramRun(blocks, inventoryProgramFixture(record, amount));
+    inventoryTrackRuns = [run];
+    inventoryTrackRevision = documentRevision();
+    inventoryTrackRecord = record;
+    inventoryTrackPassed = inventoryProgramMastered(blocks);
+    inventoryTrackReceipt = inventoryRunSummary(run, record);
+    when inventoryTrackPassed { inventoryTrackReceipt = inventoryTrackReceipt + " Both restock fixtures passed."; };
+    refresh_academy_result();
+    term;
+};
+
+txn inventory_track_rewind [inventoryTrackOpen][count >= 0] {
+    when inventoryTrackRuns::Length > 0 && inventoryTrackRevision == documentRevision() {
+        inventoryTrackReceipt = inventoryRewindSummary(inventoryTrackRuns[0]);
+    };
+    term;
+};
+
+txn inventory_track_replay [inventoryTrackOpen][count >= 0] {
+    when inventoryTrackRuns::Length > 0 && inventoryTrackRevision == documentRevision() {
+        inventoryTrackReceipt = inventoryReplaySummary(inventoryTrackRuns[0], inventoryTrackRecord);
+    };
+    term;
+};
+
 txn inventory_reset_lab [true][count >= 0] {
     inventory_set_record("7");
     inventory_set_amount("2");
@@ -5892,6 +5965,12 @@ txn refresh_academy_result [true][count >= 0] {
     when current.id == "crowds" { crowd_refresh(); };
     when current.id == "saves" { recovery_refresh(); };
     when academyMemorySidecarJob(current.id) { memory_sidecar_refresh_result(); };
+    when current.id == "inventory" && inventoryTrackOpen {
+        academyCriterion0Met = inventoryTrackPassed && inventoryTrackRevision == documentRevision();
+        academyCriterion1Met = false;
+        academyCriterion2Met = false;
+        academyFailure = "";
+    };
     when practiceStep == 0 && !labAssignment(current.id)
         && !academyMemorySidecarJob(current.id) {
         let key: AcademyJobKey = academyJobKey(current.id, current.version);
@@ -5950,7 +6029,8 @@ txn sync_attempt_view [true][count >= 0] {
 
 txn sync_academy_stage [true][count >= 0] {
     let current: AcademyAssignment = assignmentAt(academyIndex);
-    academyProgramJob = !labAssignment(current.id);
+    when current.id != "inventory" { inventoryTrackOpen = false; };
+    academyProgramJob = !labAssignment(current.id) || inventoryTrackOpen;
     academyCalculatorStage = current.id == "calculator"
         || current.id == "width.wrap" || current.id == "width.sar";
     let starter: List<Instruction> = assignmentStarterInstructionsFor(current.id, current.version);
@@ -6178,7 +6258,11 @@ txn choose_assignment(n: Int) [true][count >= 0] {
         academyChallengeMode = false;
         tutorialPickerOpen = false;
         tutorialChoiceTarget = "";
-        when n == 4 { inventory_reset_lab(); };
+        when n == 4 {
+            inventoryTrackOpen = false;
+            inventory_track_clear_run();
+            inventory_reset_lab();
+        };
         when n == 5 {
             ticketLab = newTicketLab();
             ticket_price("42");
@@ -6996,6 +7080,7 @@ txn commit_change(command: EditCommand, commitNotice: String, focusMode: Int) [t
         Ok(result) => {
             when result.changed {
                 documents = [result.document];
+                when inventoryTrackOpen { inventory_track_clear_run(); };
                 projectModules = reconcileProjectModules(
                     projectModules, documents[0], projectModuleId
                 );
@@ -8627,7 +8712,22 @@ hold true { reside; };
 
 </article>
 <div class="academyJob" b-show="mode == 0 && practiceStep == 0">
-<div class="inventoryLab" id="inventoryLab" b-show="academyIndex == 4">
+<div class="inventoryLab" id="inventoryTrack" b-show="academyIndex == 4">
+<div b-hide="inventoryTrackOpen">
+<button id="inventoryOpenTrack" type="button" b-on:click="inventory_track_open">Build the update with blocks</button>
+</div>
+<div b-show="inventoryTrackOpen">
+<p>Add blocks on the program track. Run the same program for two different records.</p>
+<div class="inventoryActions">
+<button id="inventoryRunSeven" type="button" b-on:click="inventory_track_run(7)">Run record 7 · +2</button>
+<button id="inventoryRunTwo" type="button" b-on:click="inventory_track_run(2)">Run record 2 · +5</button>
+<button id="inventoryTrackRewind" type="button" b-on:click="inventory_track_rewind">Rewind run</button>
+<button id="inventoryTrackReplay" type="button" b-on:click="inventory_track_replay">Replay result</button>
+</div>
+<p id="inventoryTrackReceipt" role="status" b-text="inventoryTrackReceipt"></p>
+</div>
+</div>
+<div class="inventoryLab" id="inventoryLab" b-show="academyIndex == 4 && !inventoryTrackOpen">
 <div class="jobHead"><b>Inventory lab</b><small>10 records · stride 8 B · base 0x1000</small></div>
 <div class="inventoryLayout" aria-label="Inventory layout">
 <span><b>sku</b> u16 @0</span><span><b>quantity</b> u8 @2</span><span><b>padding</b> 1 B</span><span><b>price</b> u32 @4</span>
@@ -9340,12 +9440,13 @@ hold true { reside; };
 <label b-show="composeCmd < 60">Write to<select id="composeDst" b-class="{ 'tutorialTarget': tutorialTargetCode == 10 }" b-bind:value="composeDst"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option><option value="2" b-show="r2Visible" b-text="operandLabel2"></option></select></label>
 <label b-show="composeReadA"><span b-show="composeCmd == 29">From</span><span b-hide="composeCmd == 29">Read A</span><select id="composeA" b-bind:value="composeA"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option><option value="2" b-show="r2Visible" b-text="operandLabel2"></option></select></label>
 <label b-show="composeReadB">Read B<select id="composeB" b-bind:value="composeB"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option><option value="2" b-show="r2Visible" b-text="operandLabel2"></option></select></label>
+<label b-show="composeCmd == 73 || composeCmd == 74">Record<select id="composeInventoryTarget" b-bind:value="composeInventoryTarget"><option value="10">Selected record</option><option value="0">Record 0</option><option value="1">Record 1</option><option value="2">Record 2</option><option value="3">Record 3</option><option value="4">Record 4</option><option value="5">Record 5</option><option value="6">Record 6</option><option value="7">Record 7</option><option value="8">Record 8</option><option value="9">Record 9</option></select></label>
 <form id="draftFields">
 <label b-show="composeCmd == 11">Number<input id="composeNumber" b-class="{ 'tutorialTarget': tutorialTargetCode == 11 }" type="text" inputmode="numeric" b-attr="value: composeNumber" b-bind:value="composeNumber" /></label>
-<label b-show="composeCmd >= 60"><span b-show="composeCmd == 60">Label name</span><span b-show="composeCmd > 60">Target label</span><input id="composeName" b-class="{ 'tutorialTarget': tutorialTargetCode == 12 }" type="text" spellcheck="false" autocapitalize="none" maxlength="32" b-attr="value: composeName" b-bind:value="composeName" /></label>
+<label b-show="composeCmd >= 60 && composeCmd < 73"><span b-show="composeCmd == 60">Label name</span><span b-show="composeCmd > 60">Target label</span><input id="composeName" b-class="{ 'tutorialTarget': tutorialTargetCode == 12 }" type="text" spellcheck="false" autocapitalize="none" maxlength="32" b-attr="value: composeName" b-bind:value="composeName" /></label>
 </form>
 </div>
-<div b-show="composeCmd > 60" class="labelTargets" aria-label="Available labels">
+<div b-show="composeCmd > 60 && composeCmd < 73" class="labelTargets" aria-label="Available labels">
 <div b-each:target="compose_labels" b-key="target.name"><button type="button" b-text="target.name" b-on:click="compose_name(target.name)"></button></div>
 </div>
 <div class="composeOutput" aria-live="polite">

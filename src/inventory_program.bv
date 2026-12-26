@@ -1,15 +1,21 @@
+import { to_string } from "std/string";
 // DATA-003 uses the Inventory layout but executes the submitted blocks.
 import {
     inventoryEmptyPointer, inventoryFindField, inventoryLayout, inventoryReadValue,
-    inventorySeedSpace, inventoryUnrelatedIntact
+    inventorySeedSpace, inventoryUnrelatedIntact, inventoryRecordsEqual
 } from "./academy.bv";
 import { MemoryWatchResult, executeMemoryWatched } from "./debug.bv";
 import { MemorySession, makeMemorySessionWithR2, memorySnapshotForHistory, memorySessionFromHistory } from "./execution.bv";
-import { HistoryRecord, ReversibleSession, historyCurrent, historyNew, historyRecord } from "./history.bv";
+import {
+    HistoryRecord, ReversibleSession, HistoryRewind, HistoryReplay, historyCurrent, historyReplay, rewind,
+    inventoryHistoryNew: historyNew, inventoryHistoryRecord: historyRecord
+} from "./history.bv";
 import { AddressExpression, MemoryInstruction, EvalInputs, EvalResult, evaluate } from "./instructions.bv";
 import { FieldLayout, Layout } from "./layout.bv";
 import { AddressSpace, MemoryDelta, WatchpointSubscription } from "./memory.bv";
 import { accessProfile } from "./profiles.bv";
+import { Document, Instruction } from "./program.bv";
+import { entryBodyOf } from "./program_queries.bv";
 import { StackMachine, newStackMachine } from "./stack.bv";
 
 struct InventoryBlock {
@@ -62,7 +68,7 @@ defn inventoryProgramAccess(block: InventoryBlock, input: InventoryProgramInput)
 defn inventoryProgramRun(blocks: List<InventoryBlock>, input: InventoryProgramInput) -> InventoryProgramRun {
     let session: MemorySession = inventoryProgramInitial(input.amount);
     let stack: StackMachine = newStackMachine(0);
-    let trail: ReversibleSession = historyNew(memorySnapshotForHistory(session, stack, 0, 1), 12);
+    let trail: ReversibleSession = inventoryHistoryNew(memorySnapshotForHistory(session, stack, 0, 1), 12);
     when blocks::Length > 12 {
         term InventoryProgramRun { history: trail, fault: "instruction-limit", hitCount: 0, writes: 0 };
     };
@@ -105,7 +111,7 @@ defn inventoryProgramRun(blocks: List<InventoryBlock>, input: InventoryProgramIn
         when fault != "" {
             term InventoryProgramRun { history: trail, fault: fault, hitCount: hits, writes: writes };
         };
-        trail = historyRecord(trail, HistoryRecord {
+        trail = inventoryHistoryRecord(trail, HistoryRecord {
             snapshot: memorySnapshotForHistory(session, stack, i + 1, 1),
             memoryDeltas: deltas, instructionId: block.id, blockId: block.id, kind: block.op, external: false,
         });
@@ -129,4 +135,49 @@ defn inventoryProgramPasses(blocks: List<InventoryBlock>, input: InventoryProgra
 defn inventoryProgramMastered(blocks: List<InventoryBlock>) -> Bool {
     when !inventoryProgramPasses(blocks, inventoryProgramFixture(7, 2)) { term false; };
     term inventoryProgramPasses(blocks, inventoryProgramFixture(2, 5));
+};
+
+defn inventoryBlocksFromDocument(document: Document) -> List<InventoryBlock> {
+    let instructions: List<Instruction> = entryBodyOf(document).instructions;
+    let blocks: List<InventoryBlock> = [];
+    foreach instruction in instructions {
+        let op: String = "";
+        when instruction.kind == 32 { op = "load.u8"; };
+        when instruction.kind == 33 { op = "store.u8"; };
+        when instruction.kind == 2 && instruction.dst == 0 && instruction.lhs == 0
+            && instruction.rhs == 2 && instruction.overrideMask == 0 { op = "add"; };
+        blocks <- InventoryBlock {
+            id: instruction.id, op: op,
+            selectedRecord: instruction.literal == 10, fixedRecord: instruction.literal,
+        };
+    };
+    term blocks;
+};
+
+defn inventoryRunSummary(outcome: InventoryProgramRun, record: Int) -> String {
+    when outcome.fault != "" { term "Execution stopped: " + outcome.fault + "."; };
+    let address: Int = inventoryQuantityAddress(record);
+    let before: Int = inventoryReadValue(outcome.history.base.space, address, 1, 0);
+    let snapshot = historyCurrent(outcome.history);
+    let after: Int = inventoryReadValue(snapshot.space, address, 1, 0);
+    term "Record " + to_string(record) + " quantity " + to_string(before)
+        + " → " + to_string(after) + " · watched writes " + to_string(outcome.hitCount) + ".";
+};
+
+defn inventoryRewindSummary(outcome: InventoryProgramRun) -> String {
+    when outcome.writes == 0 { term "Run a store before rewinding."; };
+    let restored: HistoryRewind = rewind(outcome.history, 0);
+    when !restored.ok { term restored.message; };
+    when !inventoryRecordsEqual(restored.state.space, outcome.history.base.space, inventoryLayout()) {
+        term "Rewind did not restore the seeded inventory.";
+    };
+    term "Rewound the run to its initial registers and all 80 record bytes.";
+};
+
+defn inventoryReplaySummary(outcome: InventoryProgramRun, record: Int) -> String {
+    when outcome.writes == 0 { term "Run a store before replaying."; };
+    let replayed: HistoryReplay = historyReplay(outcome.history, outcome.history.nextIndex);
+    when !replayed.ok { term replayed.message; };
+    let quantity: Int = inventoryReadValue(replayed.state.space, inventoryQuantityAddress(record), 1, 0);
+    term "Replayed the retained write. Record " + to_string(record) + " quantity is " + to_string(quantity) + ".";
 };
