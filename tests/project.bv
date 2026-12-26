@@ -1225,3 +1225,26 @@ test typed_inventory_document_runs_through_the_fixture_grader {
     let document: Document = Document { revision: 1, nextId: 5, entryBodyId: "1", bodies: bodies, definitions: [] };
     expect inventoryProgramMastered(inventoryBlocksFromDocument(document));
 };
+
+test inventory_scan_blocks_round_trip_as_zero_argument_fixture_reads {
+    let source: String = replace(
+        shipmentJson(),
+        "{\"id\":\"3\",\"op\":\"mov\",\"args\":[{\"reg\":\"r0\"},{\"imm\":\"6\"}],\"overrides\":{}}",
+        "{\"id\":\"3\",\"op\":\"inventory.shelf-length\",\"args\":[],\"overrides\":{}}"
+    );
+    source = replace(
+        source,
+        "{\"id\":\"4\",\"op\":\"add\",\"args\":[{\"reg\":\"r0\"},{\"reg\":\"r0\"},{\"reg\":\"r0\"}],\"overrides\":{}}",
+        "{\"id\":\"4\",\"op\":\"inventory.load-sku\",\"args\":[],\"overrides\":{}}"
+    );
+    let encoded: String = unwrap(encode(unwrap(decode(source, defaultProjectLimits()))));
+    let document: Document = unwrap(projectToDocument(unwrap(decode(encoded, defaultProjectLimits()))));
+    expect document.bodies[0].instructions[0].kind == 34;
+    expect document.bodies[0].instructions[1].kind == 35;
+    expect document.bodies[0].instructions[1].dst == 2;
+    let native: EmitResult = emit(document, ["aarch64", "riscv64"]);
+    expect native.source == "";
+    expect native.diagnostics[0].code == "inventory-fixture-only";
+    let invalid: String = replace(source, "\"inventory.load-sku\",\"args\":[]", "\"inventory.load-sku\",\"args\":[{\"reg\":\"r0\"}]");
+    expect is_err(decode(invalid, defaultProjectLimits()));
+};

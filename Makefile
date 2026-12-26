@@ -67,6 +67,7 @@ test: build format-check
 	$(BRIEVC) test $(CURDIR)/tests/memory/sidecar.bv
 	$(BRIEVC) test $(CURDIR)/tests/memory/inventory-program.bv
 	$(BRIEVC) test $(CURDIR)/tests/memory/inventory-search.bv
+	$(BRIEVC) test $(CURDIR)/tests/memory/inventory-scan-program.bv
 	$(BRIEVC) test $(CURDIR)/tests/machine.bv
 	$(BRIEVC) test $(CURDIR)/tests/framebuffer.bv
 	$(BRIEVC) test $(CURDIR)/tests/input.bv

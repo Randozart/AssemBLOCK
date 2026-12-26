@@ -159,6 +159,13 @@ so the reviewed shipment and long fixtures continue to round-trip
 byte-for-byte. The 2 MiB native project limit and the browser's full
 512-instruction autosave/import coverage remain in force.
 
+Inventory scan fixtures represent their checked reads as
+`{"op":"inventory.shelf-length","args":[],"overrides":{}}` and
+`{"op":"inventory.load-sku","args":[],"overrides":{}}`.
+Both write to `r2`. The SKU read takes its index from `r0`. These operations
+require the Inventory Academy fixture. Standalone emission rejects them with
+`inventory-fixture-only`.
+
 ## Parameterized definition extension (DEF-001, 2026-12-19)
 
 The additive definition and call shapes are:

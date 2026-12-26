@@ -5,6 +5,7 @@ import "styles/assemblock.css";
 import {
     InventorySearch, inventoryScan, inventoryHalve, inventorySearchSort, inventoryInsertOrdered
 } from "./src/inventory_search.bv";
+import { ScanInput, ScanRun, runInventoryScan, scanFixtureProblem, checkInventoryScan } from "./src/inventory_scan_program.bv";
 import { SearchGrowthRow, inventorySearchGrowth, inventoryKeyText, inventorySearchStep } from "./src/view/search_rows.bv";
 import {
     InventoryBlock, InventoryProgramRun, inventoryBlocksFromDocument, inventoryProgramFixture,
@@ -25,6 +26,8 @@ import {
     Document,
     Instruction,
     inventoryQuantityInstruction,
+    inventoryScanInstruction,
+    isInventoryScanInstruction,
     LegacySlot,
     Parameter,
     decodeSlot,
@@ -343,6 +346,8 @@ import {
     BlockChoice,
     PickerRow,
     buildPickerRows,
+    inventoryScanCommand,
+    inventoryScanPickerStage,
     operandTip,
     searchableBlocks
 } from "./src/view/picker_rows.bv";
@@ -1143,6 +1148,11 @@ let inventorySearchFeedback: String = "Start with a scan, then sort the shelf an
 let inventorySearchActive: Bool = false;
 let inventorySearchMeasured: Bool = false;
 let inventoryTrackOpen: Bool = false;
+let inventoryScanOpen: Bool = false;
+let inventoryScanSpare: List<Document> = [emptyDocument()];
+let inventoryScanSpareHistory: History = historyNew();
+let inventoryScanReceipt: String = "";
+let inventoryScanPassed: Bool = false;
 let inventoryTrackReceipt: String = "";
 let inventoryTrackRuns: List<InventoryProgramRun> = [];
 let inventoryTrackRevision: Int = 0;
@@ -1545,6 +1555,9 @@ defn executionFixture() -> Fixture {
     when mode == 0 && practiceStep == 3 {
         term Fixture { r0: 4, r1: 7, r2: 0, width: 32, signedness: 1 };
     };
+    when inventoryScanOpen {
+        term Fixture { r0: 0, r1: 18, r2: 0, width: 32, signedness: 1 };
+    };
     when mode == 0 {
         let current: AcademyAssignment = assignmentAt(academyIndex);
         let active: AcademyFixture = fixtureAt(
@@ -1872,7 +1885,7 @@ txn sync_view(fullDocument: Int) [true][count >= 0] {
     showListingActions = (mode == 1
         || (academyProgramJob && !memorySidecar.visible)) && !graphVisible;
     showRegisterTiles = mode == 1 || academyProgramJob;
-    showAcademyHint = !academyProgramJob || memorySidecar.visible;
+    showAcademyHint = !academyProgramJob || memorySidecar.visible || inventoryScanOpen;
     showAcademyCheck = !academyProgramJob || memorySidecar.visible;
     showExecutionControls = mode == 1
         || (academyProgramJob && !memorySidecar.visible && !inventoryTrackOpen);
@@ -3180,6 +3193,7 @@ txn reset_execution [true][pc >= 0] {
     executed = 0;
     value = 0;
     other = 0;
+    when inventoryScanOpen { other = 18; };
     third = 0;
     bitLabValue = 0;
     bitFrameVisible = false;
@@ -3395,6 +3409,7 @@ defn matchingBlocks(text: String, showArmChoice: Bool, showRvChoice: Bool, stage
 txn filter_blocks(text: String) [true][blockQuery == text] {
     blockQuery = text;
     let stage: Int = match mode == 0 && academyProgramJob { true => academyIndex, _ => -1 };
+    when inventoryScanOpen { stage = inventoryScanPickerStage(); };
     let choices: List<PickerRow> = matchingBlocks(text, mode == 1 && armVisible, mode == 1 && rvVisible, stage);
     block_choices = choices;
     blockQueryEmpty = choices::Length == 0;
@@ -3403,6 +3418,7 @@ txn filter_blocks(text: String) [true][blockQuery == text] {
 };
 
 defn composeAllowed(cmd: Int) -> Bool {
+    when inventoryScanOpen { term inventoryScanCommand(cmd); };
     when mode == 0 && academyProgramJob { term academyBlockAvailable(cmd, academyIndex); };
     when cmd == 28 { term mode == 1 && armVisible; };
     when cmd == 18 { term mode == 1 && rvVisible; };
@@ -3413,6 +3429,9 @@ defn composeAllowed(cmd: Int) -> Bool {
 };
 
 defn draftInstruction() -> Instruction {
+    when composeCmd == 75 || composeCmd == 76 {
+        term inventoryScanInstruction(composeCmd - 41, "");
+    };
     when composeCmd == 73 || composeCmd == 74 {
         let kind: Int = match composeCmd { 73 => 32, _ => 33 };
         term inventoryQuantityInstruction(kind, composeInventoryTarget, "");
@@ -3432,7 +3451,7 @@ defn draftProblem() -> String {
     };
     when composeReplace {
         let old: Instruction = instructionById(documents[0], composeId);
-        let editableMemory: Bool = old.kind == 32 || old.kind == 33;
+        let editableMemory: Bool = old.kind == 32 || old.kind == 33 || isInventoryScanInstruction(old.kind);
         let oldSpecial: Bool = old.kind > 7 && (old.kind < 11
             || (old.kind > 22 && (old.kind < 24 || (old.kind > 29 && old.kind != 31))));
         when old.overrideMask != 0 || old.authored != "" || (oldSpecial && !editableMemory) {
@@ -3584,6 +3603,7 @@ txn begin_block(n: Int, replace: Bool) [true][composeCmd >= 0] {
         };
         when kind == 32 && composeAllowed(73) { cmd = 73; };
         when kind == 33 && composeAllowed(74) { cmd = 74; };
+        when isInventoryScanInstruction(kind) && composeAllowed(kind + 41) { cmd = kind + 41; };
         when cmd == 73 || cmd == 74 { compose_inventory_target(instructionLiteralAt(documents[0], n)); };
         when kind == 31 && composeAllowed(72) {
             cmd = 72;
@@ -3835,6 +3855,7 @@ defn digit(n: Int) -> String {
     };
 }
 txn open_lab(n: Int) [true][mode == n] {
+    when inventoryScanOpen { inventory_scan_switch(false); };
     when debug_timer != 0 {
         event_cancel(debug_timer);
         debug_timer = 0;
@@ -4811,6 +4832,68 @@ txn inventory_search_shelf(change: Int) [inventoryTrackOpen][count >= 0] {
     inventorySearchResults = [];
     inventorySearchActive = false;
     inventorySearchFeedback = "Shelf updated. Start a new search.";
+    inventory_scan_clear_run();
+    term;
+};
+
+// The scan uses the same editor with its own session draft and undo stack.
+// Flush queued project changes before the fixture document occupies the editor.
+txn inventory_scan_switch(open: Bool) [inventoryTrackOpen && open != inventoryScanOpen][inventoryScanOpen == open] {
+    when open && autosaveTimer != 0 {
+        event_cancel(autosaveTimer);
+        autosaveTimer = 0;
+        autosave_now();
+    };
+    let prior: List<Document> = documents;
+    let priorHistory: History = history;
+    documents = inventoryScanSpare;
+    history = inventoryScanSpareHistory;
+    inventoryScanSpare = prior;
+    inventoryScanSpareHistory = priorHistory;
+    inventoryScanOpen = open;
+    tutorialPickerOpen = false;
+    composeCmd = 0;
+    selectedId = "";
+    slot = 0;
+    editing = false;
+    inserting = false;
+    dragId = "";
+    dragRow = 0;
+    hand = 0;
+    dragOp = 0;
+    inventory_scan_clear_run();
+    sync_academy_stage();
+    reset_execution();
+    sync_view(1);
+    term;
+};
+
+txn inventory_scan_clear_run [true][!inventoryScanPassed] {
+    inventoryScanReceipt = "";
+    inventoryScanPassed = false;
+    term;
+};
+
+txn inventory_scan_run [inventoryScanOpen][count >= 0] {
+    let input: ScanInput = ScanInput { keys: inventoryShelfKeys, target: 18 };
+    let run: ScanRun = runInventoryScan(documents[0], input);
+    let problem: String = scanFixtureProblem(run, input);
+    when problem == "" { problem = checkInventoryScan(documents[0]); };
+    inventoryScanPassed = problem == "";
+    when run.fault != "" { inventoryScanReceipt = "Shelf on screen · " + run.fault; };
+    when run.fault == "" {
+        inventoryScanReceipt = "SKU 18 · r0 = " + to_string(run.registers[0])
+            + " · " + to_string(run.reads) + " SKU reads.";
+        when problem != "" { inventoryScanReceipt = inventoryScanReceipt + " Try again. " + problem; };
+        when inventoryScanPassed {
+            inventoryScanReceipt = inventoryScanReceipt + " Passed all five test shelves.";
+        };
+    };
+    value = run.registers[0];
+    other = run.registers[1];
+    third = run.registers[2];
+    refresh_calculator();
+    sync_view(0);
     term;
 };
 
@@ -4833,6 +4916,7 @@ txn inventory_track_open [mode == 0 && academyIndex == 4][count >= 0] {
 };
 
 txn inventory_open_legacy [mode == 0 && academyIndex == 4][count >= 0] {
+    when inventoryScanOpen { inventory_scan_switch(false); };
     inventoryTrackOpen = false;
     inventory_track_clear_run();
     inventory_reset_lab();
@@ -4841,7 +4925,7 @@ txn inventory_open_legacy [mode == 0 && academyIndex == 4][count >= 0] {
     term;
 };
 
-txn inventory_track_run(record: Int) [inventoryTrackOpen][count >= 0] {
+txn inventory_track_run(record: Int) [inventoryTrackOpen && !inventoryScanOpen][count >= 0] {
     inventory_track_clear_run();
     let blocks: List<InventoryBlock> = inventoryBlocksFromDocument(documents[0]);
     let amount: Int = match record { 7 => 2, _ => 5 };
@@ -4856,7 +4940,7 @@ txn inventory_track_run(record: Int) [inventoryTrackOpen][count >= 0] {
     term;
 };
 
-txn inventory_track_watch(quantity: Bool) [inventoryTrackOpen][count >= 0] {
+txn inventory_track_watch(quantity: Bool) [inventoryTrackOpen && !inventoryScanOpen][count >= 0] {
     when inventoryTrackPassed && inventoryTrackRevision == documentRevision() {
         let blocks: List<InventoryBlock> = inventoryBlocksFromDocument(documents[0]);
         let amount: Int = match inventoryTrackRecord { 7 => 2, _ => 5 };
@@ -4873,7 +4957,7 @@ txn inventory_track_watch(quantity: Bool) [inventoryTrackOpen][count >= 0] {
     term;
 };
 
-txn inventory_track_rewind [inventoryTrackOpen][count >= 0] {
+txn inventory_track_rewind [inventoryTrackOpen && !inventoryScanOpen][count >= 0] {
     when inventoryTrackWatched && inventoryTrackRuns::Length > 0 && inventoryTrackRevision == documentRevision() {
         inventoryTrackReceipt = inventoryRewindSummary(inventoryTrackRuns[0]);
         inventoryTrackRestored = inventoryRestored(inventoryTrackRuns[0]);
@@ -4883,7 +4967,7 @@ txn inventory_track_rewind [inventoryTrackOpen][count >= 0] {
     term;
 };
 
-txn inventory_track_replay [inventoryTrackOpen][count >= 0] {
+txn inventory_track_replay [inventoryTrackOpen && !inventoryScanOpen][count >= 0] {
     when inventoryTrackRestored && inventoryTrackRuns::Length > 0 && inventoryTrackRevision == documentRevision() {
         inventoryTrackReceipt = inventoryReplaySummary(inventoryTrackRuns[0], inventoryTrackRecord);
         inventoryTrackReady = inventoryReplayMatches(inventoryTrackRuns[0]);
@@ -4892,7 +4976,7 @@ txn inventory_track_replay [inventoryTrackOpen][count >= 0] {
     term;
 };
 
-txn inventory_track_save [inventoryTrackOpen][count >= 0] {
+txn inventory_track_save [inventoryTrackOpen && !inventoryScanOpen][count >= 0] {
     when inventoryTrackReady && inventoryTrackRevision == documentRevision() {
         let projectText: String = currentProjectText();
         let key: AcademyJobKey = academyJobKey("inventory", inventoryTrackVersion());
@@ -4904,7 +4988,7 @@ txn inventory_track_save [inventoryTrackOpen][count >= 0] {
     term;
 };
 
-txn inventory_track_reopen(seat: Int) [inventoryTrackOpen][count >= 0] {
+txn inventory_track_reopen(seat: Int) [inventoryTrackOpen && !inventoryScanOpen][count >= 0] {
     let key: AcademyJobKey = academyJobKey("inventory", inventoryTrackVersion());
     let saved: AcademyAttemptRead = academyReadAttempt(academyLocalState(key), key, seat);
     when saved.ok {
@@ -6195,6 +6279,11 @@ txn sync_academy_stage [true][count >= 0] {
     when inventoryTrackOpen { brief = assignmentByKey(current.id, inventoryTrackVersion()); };
     academyPrompt = brief.prompt;
     academyHint = brief.hint;
+    when inventoryScanOpen {
+        academyTitle = "Find a SKU";
+        academyPrompt = "Write a linear scan. Start at index 0 in r0. Return the first index whose SKU equals r1, or leave the shelf length in r0 if there is no match.";
+        academyHint = "Check r0 against the shelf length before reading. Both shelf blocks write to r2. Place your exit label first, then insert the loop above it so jumps have a target.";
+    };
     academySaveNeedsRetry = false;
     academySavePendingText = "";
     academySaveError = "";
@@ -6390,6 +6479,7 @@ txn load_assignment_starter [true][count >= 0] {
 
 txn choose_assignment(n: Int) [true][count >= 0] {
     when n >= 0 && n < assignmentCount() {
+        when inventoryScanOpen { inventory_scan_switch(false); };
         academyIndex = n;
         academyFixtureIndex = 0;
         academyChallengeMode = false;
@@ -6532,6 +6622,7 @@ txn retry_academy_save [true][count >= 0] {
 };
 
 txn load_attempt(seat: Int) [true][count >= 0] {
+    when inventoryScanOpen { inventory_scan_switch(false); };
     let current: AcademyAssignment = assignmentAt(academyIndex);
     when current.id == "inventory" && inventoryTrackOpen { inventory_track_reopen(seat); };
     when current.id == "inventory" && !inventoryTrackOpen {
@@ -7218,10 +7309,11 @@ txn commit_change(command: EditCommand, commitNotice: String, focusMode: Int) [t
         Ok(result) => {
             when result.changed {
                 documents = [result.document];
-                when inventoryTrackOpen { inventory_track_clear_run(); };
-                projectModules = reconcileProjectModules(
-                    projectModules, documents[0], projectModuleId
-                );
+                when inventoryScanOpen { inventory_scan_clear_run(); };
+                when !inventoryScanOpen {
+                    when inventoryTrackOpen { inventory_track_clear_run(); };
+                    projectModules = reconcileProjectModules(projectModules, documents[0], projectModuleId);
+                };
                 history = historyRecord(history, result.inverse);
                 when commitNotice::Length > 0 { notice = commitNotice; };
                 editing = false;
@@ -7244,7 +7336,7 @@ txn commit_change(command: EditCommand, commitNotice: String, focusMode: Int) [t
                 };
                 reset_execution();
                 sync_view(1);
-                queue_autosave();
+                when !inventoryScanOpen { queue_autosave(); };
                 when mode == 0 && practiceStep == 0 {
                     refresh_academy_result();
                     academyNotice = "Program changed. Run to test it.";
@@ -7684,9 +7776,10 @@ txn edit(command: Int) [true][count >= 0] {
             match outcome {
                 Ok(undoResult) => {
                     documents = [undoResult.result.document];
-                    projectModules = reconcileProjectModules(
-                        projectModules, documents[0], projectModuleId
-                    );
+                    when inventoryScanOpen { inventory_scan_clear_run(); };
+                    when !inventoryScanOpen {
+                        projectModules = reconcileProjectModules(projectModules, documents[0], projectModuleId);
+                    };
                     history = undoResult.history;
                     when slotOfId(documents[0], selectedId) == 0
                         && undoResult.result.focusId::Length > 0 {
@@ -7698,7 +7791,7 @@ txn edit(command: Int) [true][count >= 0] {
                     inserting = false;
                     reset_execution();
                     sync_view(1);
-                    queue_autosave();
+                    when !inventoryScanOpen { queue_autosave(); };
                     when mode == 0 && practiceStep == 0 {
                         refresh_academy_result();
                         academyNotice = "Program changed. Run to test it.";
@@ -7718,9 +7811,10 @@ txn edit(command: Int) [true][count >= 0] {
             match outcome {
                 Ok(redoResult) => {
                     documents = [redoResult.result.document];
-                    projectModules = reconcileProjectModules(
-                        projectModules, documents[0], projectModuleId
-                    );
+                    when inventoryScanOpen { inventory_scan_clear_run(); };
+                    when !inventoryScanOpen {
+                        projectModules = reconcileProjectModules(projectModules, documents[0], projectModuleId);
+                    };
                     history = redoResult.history;
                     when slotOfId(documents[0], selectedId) == 0
                         && redoResult.result.focusId::Length > 0 {
@@ -7732,7 +7826,7 @@ txn edit(command: Int) [true][count >= 0] {
                     inserting = false;
                     reset_execution();
                     sync_view(1);
-                    queue_autosave();
+                    when !inventoryScanOpen { queue_autosave(); };
                     when mode == 0 && practiceStep == 0 {
                         refresh_academy_result();
                         academyNotice = "Program changed. Run to test it.";
@@ -8419,6 +8513,7 @@ hold true { reside; };
 <h1 id="assignmentTitle" class="academyAssignment" b-text="academyTitle"></h1>
 <p class="academyPrompt" b-show="practiceStep == 0 && academyIndex == 0">A register holds a number. Use MOV to change r0. Leave r1 alone.</p>
 <p class="academyPrompt" b-show="academyIndex > 0" b-text="academyPrompt"></p>
+<p b-show="inventoryScanOpen"><strong>SKU shelf</strong> <code b-text="inventorySearchShelf"></code></p>
 <p id="practicePrompt" class="academyPrompt" b-show="practiceStep > 0" b-text="practicePrompt"></p>
 <div id="tutorialCue" class="tutorialCue" b-show="mode == 0 && tutorialCueText != ''" role="status" aria-live="polite">
 <span class="tutorialCueLabel">Next</span>
@@ -8855,6 +8950,14 @@ hold true { reside; };
 <button id="inventoryOpenTrack" type="button" b-on:click="inventory_track_open">Return to the block lesson</button>
 </div>
 <div b-show="inventoryTrackOpen">
+<div b-show="inventoryScanOpen">
+<div class="inventoryActions">
+<button id="inventoryRunScan" type="button" b-on:click="inventory_scan_run">Run scan</button>
+<button id="inventoryReturnRestock" type="button" b-on:click="inventory_scan_switch(false)">Return to restock</button>
+</div>
+<p class="feedback" id="inventoryScanReceipt" role="status" b-class="{ 'verdict': inventoryScanPassed }" b-text="inventoryScanReceipt"></p>
+</div>
+<div b-hide="inventoryScanOpen">
 <button id="inventoryOpenLegacy" type="button" b-on:click="inventory_open_legacy">Open original Inventory lab</button>
 <p>Add blocks on the program track. Run the same program for two different records.</p>
 <div class="inventoryActions">
@@ -8872,10 +8975,12 @@ hold true { reside; };
 </div>
 <button id="inventoryTrackSave" b-show="inventoryTrackReady" type="button" b-on:click="inventory_track_save">Save mastered attempt</button>
 <p id="inventoryTrackReceipt" role="status" b-text="inventoryTrackReceipt"></p>
+</div>
 <details id="inventorySearchExercise" class="memoryWordExercise">
 <summary>Search the inventory</summary>
 <p>Find SKU 18 and then try an absent key. Both methods return the first matching index, starting at zero.</p>
 <p><strong>SKU shelf</strong> <code id="inventorySearchShelf" b-text="inventorySearchShelf"></code></p>
+<button id="inventoryAuthorScan" b-hide="inventoryScanOpen" type="button" b-on:click="inventory_scan_switch(true)">Write a scan with blocks</button>
 <div class="inventoryActions">
 <button id="inventorySearchScan" type="button" b-on:click="inventory_search_prepare(0, 18)">Scan for 18</button>
 <button id="inventorySearchBinary" type="button" b-on:click="inventory_search_prepare(1, 18)">Binary search for 18</button>
@@ -9074,7 +9179,7 @@ hold true { reside; };
 <div><small>Output log</small><b id="academyStreamOutputs" b-text="academyStreamOutputs"></b></div>
 <div><small>Stop</small><b id="academyStreamStop" b-text="academyStreamStop"></b></div>
 </div>
-<div class="jobResult" role="status">
+<div class="jobResult" role="status" b-hide="inventoryScanOpen">
 <div class="resultHead"><strong id="academyStars" b-text="academyStarsText"></strong><small id="academyBest" b-text="academyBestText"></small></div>
 <p id="academyFailure" b-show="academyFailure != ''" b-text="academyFailure"></p>
 <p id="academyNotice" b-text="academyNotice"></p>
@@ -9099,7 +9204,7 @@ hold true { reside; };
 <a href="#assignmentTitle" id="nextSwap" b-class="{ 'tutorialTarget': tutorialNextTarget == 20 }" b-show="academyIndex == 20 && academyCurrentMastered" b-on:click="choose_assignment(21)">Next · Swap registers</a>
 <button id="openDeveloper" type="button" b-on:click="open_lab(1)">Open in Developer</button>
 </div>
-<details id="academyAttemptsDisclosure" class="academyDisclosure attempts" b-show="academyHasAttempts">
+<details id="academyAttemptsDisclosure" class="academyDisclosure attempts" b-show="academyHasAttempts && !inventoryScanOpen">
 <summary>Saved attempts</summary>
 <div class="attemptList">
 <div b-each:attempt="academy_attempts" b-key="attempt.id"><button type="button" class="attemptBtn" b-class="{ 'best': attempt.best }" b-on:click="load_attempt(attempt.slot)"><b b-text="attempt.label"></b><span b-text="attempt.stars"></span><small b-text="attempt.summary"></small></button></div>
@@ -9614,7 +9719,7 @@ hold true { reside; };
 <label b-show="composeCmd < 60">Write to<select id="composeDst" b-class="{ 'tutorialTarget': tutorialTargetCode == 10 }" b-bind:value="composeDst"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option><option value="2" b-show="r2Visible" b-text="operandLabel2"></option></select></label>
 <label b-show="composeReadA"><span b-show="composeCmd == 29">From</span><span b-hide="composeCmd == 29">Read A</span><select id="composeA" b-bind:value="composeA"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option><option value="2" b-show="r2Visible" b-text="operandLabel2"></option></select></label>
 <label b-show="composeReadB">Read B<select id="composeB" b-bind:value="composeB"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option><option value="2" b-show="r2Visible" b-text="operandLabel2"></option></select></label>
-<label b-show="composeCmd >= 73">Record<select id="composeInventoryTarget" b-bind:value="composeInventoryTarget"><option value="10">Selected record</option><option value="0">Record 0</option><option value="1">Record 1</option><option value="2">Record 2</option><option value="3">Record 3</option><option value="4">Record 4</option><option value="5">Record 5</option><option value="6">Record 6</option><option value="7">Record 7</option><option value="8">Record 8</option><option value="9">Record 9</option></select></label>
+<label b-show="composeCmd >= 73 && composeCmd <= 74">Record<select id="composeInventoryTarget" b-bind:value="composeInventoryTarget"><option value="10">Selected record</option><option value="0">Record 0</option><option value="1">Record 1</option><option value="2">Record 2</option><option value="3">Record 3</option><option value="4">Record 4</option><option value="5">Record 5</option><option value="6">Record 6</option><option value="7">Record 7</option><option value="8">Record 8</option><option value="9">Record 9</option></select></label>
 <form id="draftFields">
 <label b-show="composeCmd == 11">Number<input id="composeNumber" b-class="{ 'tutorialTarget': tutorialTargetCode == 11 }" type="text" inputmode="numeric" b-attr="value: composeNumber" b-bind:value="composeNumber" /></label>
 <label b-show="composeCmd >= 60 && composeCmd < 73"><span b-show="composeCmd == 60">Label name</span><span b-show="composeCmd > 60">Target label</span><input id="composeName" b-class="{ 'tutorialTarget': tutorialTargetCode == 12 }" type="text" spellcheck="false" autocapitalize="none" maxlength="32" b-attr="value: composeName" b-bind:value="composeName" /></label>

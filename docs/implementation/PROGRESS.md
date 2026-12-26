@@ -1456,7 +1456,7 @@ Next — complete final validation and record the completed handoff.
 ## LEARN-001 · done · 2026-12-21T20:56:58+01:00 · codex
 
 Baseline and plan — `6534d75a7f9e9d57bb41ee7ca28a125c9f736005`; plan: [learn-001-academy-catalogue](../plans/2026-12-21-203756-learn-001-academy-catalogue.md).
-Scope — `src/academy.bv` now exposes versioned job keys, chapter/skill/capability catalogues, order-independent lookups and validated diagnostics. Legacy assignment order, evaluator, saved selection and attempts remain unchanged.
+Scope — `src/academy.bv` now exposes chapter, skill and capability catalogues alongside versioned job keys, order-independent lookups and validated diagnostics. Legacy assignment order, evaluator, saved selection and attempts remain unchanged.
 Checks — `brievc check tests/academy.bv`, `make format-check`, focused `tests/academy.bv` (16/16) and queue self-tests pass. Full `make test` and final static checks are the freeze gate.
 Evidence — portable label `learn-001-academy-catalogue`; logs remain outside the checkout.
 Blockers — none.
@@ -1829,3 +1829,7 @@ Inventory opens on the shared block track from the chapter map and on reload. Au
 ## DATA-004 · active · 2026-12-26T19:07:51+01:00 · codex
 
 The Inventory search exercise traces actual probes and compares growth on sorted shelves. See [the plan](../plans/2026-12-26-190626-data-004-inventory-search.md). The package remains active while evaluating incorporation into block-authored assignments.
+
+## DATA-004 · active · 2026-12-26T20:26:00+01:00 · codex
+
+The Inventory track adds an authored linear scan with checked shelf reads, immediate run feedback and a separate session draft. The grader checks first-match semantics and actual read counts across five shelves. The guided binary trace remains available. Authored binary search needs a way for learners to retain the target, bounds and midpoint together. See [the implementation plan](../plans/2026-12-26-202030-data-004-authored-scan.md).

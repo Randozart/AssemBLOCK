@@ -47,6 +47,18 @@ defn inventoryQuantityInstruction(kind: Int, record: Int, id: String) -> Instruc
     };
 };
 
+defn isInventoryScanInstruction(kind: Int) -> Bool {
+    term kind == 34 || kind == 35;
+};
+
+// Scan fixture reads have fixed registers and no encoded operands.
+defn inventoryScanInstruction(kind: Int, id: String) -> Instruction {
+    term Instruction {
+        id: id, kind: kind, dst: 2, lhs: 0, rhs: 0, literal: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
 struct Body {
     id: String;
     kind: String;

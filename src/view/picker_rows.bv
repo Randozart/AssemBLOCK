@@ -4,6 +4,14 @@ import { contains, to_lower_str, to_string, trim_str } from "std/string.bv";
 import { searchMatches } from "../instructions.bv";
 import { academyGuideAllows } from "../academy-guide.bv";
 
+// This picker context is separate from the numbered Academy assignments.
+defn inventoryScanPickerStage() -> Int { term 1000; };
+
+defn inventoryScanCommand(command: Int) -> Bool {
+    term command == 11 || command == 12 || command == 60 || command == 61
+        || command == 62 || command == 67 || command == 75 || command == 76;
+};
+
 obj BlockChoice {
     id: String;
     command: Int;
@@ -41,6 +49,8 @@ defn searchableBlocks() -> List<BlockChoice> {
         BlockChoice { id: "add.double.riscv64", command: 18, label: "SLLI", help: "Double with an RV64 shift" },
         BlockChoice { id: "inventory.load-quantity", command: 73, label: "LDUB quantity", help: "Read a quantity byte into r0" },
         BlockChoice { id: "inventory.store-quantity", command: 74, label: "STB quantity", help: "Write r0 into a quantity byte" },
+        BlockChoice { id: "inventory.shelf-length", command: 75, label: "SHELF LENGTH", help: "Write the number of SKUs to r2" },
+        BlockChoice { id: "inventory.load-sku", command: 76, label: "LOAD SKU", help: "Read shelf[r0] into r2" },
         BlockChoice { id: "label", command: 60, label: "LABEL", help: "Name a position" },
         BlockChoice { id: "jmp", command: 61, label: "JMP", help: "Jump to a label" },
         BlockChoice { id: "jz", command: 62, label: "JZ", help: "Jump if equal" },
@@ -73,6 +83,10 @@ defn operandTip(cmd: Int) -> String {
         60 => "Name a spot in your program. Place the label before the block you want to jump to. A label changes no registers.",
         61 => "Type an existing label name. JMP skips straight to that spot, even if the next block would have changed a register.",
         64 => "Choose A and B, then name a label. JLT jumps if A is less than B. With 2 and 5 it jumps. Otherwise execution continues below.",
+        62 => "Jump if A and B hold the same value. Otherwise continue to the next block.",
+        67 => "Jump if A is greater than or equal to B. The last valid shelf index is one less than the shelf length.",
+        75 => "Put the shelf length into r2. For five SKUs, the valid indices are 0 through 4.",
+        76 => "Use r0 as the index and replace r2 with the SKU at that index. Reading past the end stops the run.",
         66 => "Choose A and B, then name a label. JGT jumps if A is greater than B. With 5 and 2 it jumps. Equal values continue below.",
         72 => "Choose a register and a label. DJNZ decrements the register and jumps back while the result is not zero. Guard zero trips first.",
         _ => "",
@@ -88,7 +102,7 @@ defn triedCommand(tried: List<String>, command: Int) -> Bool {
 };
 
 defn inventoryChoiceMatches(choice: BlockChoice, query: String) -> Bool {
-    when choice.command < 73 || choice.command > 74 { term false; };
+    when choice.command < 73 || choice.command > 76 { term false; };
     term contains(to_lower_str(choice.label + " " + choice.help), query);
 };
 
@@ -110,10 +124,12 @@ defn buildPickerRows(
             _ => true,
         };
         when choice.command == 73 || choice.command == 74 { eligible = stage == 4; };
+        when choice.command >= 75 { eligible = stage == inventoryScanPickerStage(); };
         let allowed: Bool = true;
         when stage >= 0 {
             allowed = academyGuideAllows(choice.command, stage, practiceStep);
         };
+        when stage == inventoryScanPickerStage() { allowed = inventoryScanCommand(choice.command); };
         when eligible && allowed && (searchMatches(choice.id, queryText) || inventoryChoiceMatches(choice, queryText)) {
             choices <- PickerRow {
                 id: choice.id,

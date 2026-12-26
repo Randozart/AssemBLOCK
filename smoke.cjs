@@ -6673,6 +6673,33 @@ async function authoredInventory(page) {
     }
     assert.match(await search.textContent(), /Key absent/);
     assert.equal(await page.locator('.inventorySearchGrowthRow').count(), 5);
+    await page.click('#inventoryAuthorScan');
+    await page.getByRole('heading', { name: 'Find a SKU' }).waitFor();
+    assert(!(await page.isVisible('#inventoryRunSeven')));
+    await page.click('#inventoryRunScan');
+    const scan = page.locator('#inventoryScanReceipt');
+    assert.match(await scan.textContent(), /Try again.*Expected r0/);
+    assert.equal(await page.locator('#academyR1').textContent(), '18');
+    await compose(page, 'LOAD SKU');
+    await page.click('#clear');
+    await compose(page, 'LABEL', { Name: 'loop' });
+    await compose(page, 'LABEL', { Name: 'done' });
+    await compose(page, 'SHELF LENGTH', {}, 2);
+    await compose(page, 'JGE', { A: 0, B: 2, Target: 'done' }, 3);
+    await compose(page, 'LOAD SKU', {}, 4);
+    await compose(page, 'JZ', { A: 2, B: 1, Target: 'done' }, 5);
+    await compose(page, 'MOV', { Dst: 2, Number: 1 }, 6);
+    await compose(page, 'ADD', { Dst: 0, A: 0, B: 2 }, 7);
+    await compose(page, 'JMP', { Target: 'loop' }, 8);
+    await page.click('#inventoryRunScan');
+    assert.match(await scan.textContent(), /r0 = 3 · 4 SKU reads.*Passed all five test shelves/);
+    await page.click('#inventoryReturnRestock');
+    await page.click('#inventoryRunSeven');
+    assert.match(await receipt.textContent(), /Both restock fixtures passed/);
+    await page.click('#inventoryAuthorScan');
+    await page.click('#inventoryRunScan');
+    assert.match(await scan.textContent(), /Passed all five test shelves/);
+    await page.click('#inventoryReturnRestock');
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
 
     console.log('Passed authored Inventory blocks on two records and watched history');

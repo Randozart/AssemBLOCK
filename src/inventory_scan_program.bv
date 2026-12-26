@@ -1,0 +1,116 @@
+import { to_string } from "std/string";
+import { Body, Document, Instruction, encodeInstruction, findInstructionIndex, isInventoryScanInstruction } from "./program.bv";
+import { entryBodyOf } from "./program_queries.bv";
+import { EvalResult, evaluateEncodedRegs } from "./instructions.bv";
+import { FlowCursor, FlowResult, isBranchKind, nextPCResolved } from "./flow.bv";
+import { InventorySearch, inventoryScan } from "./inventory_search.bv";
+
+struct ScanInput {
+    keys: List<Int>;
+    target: Int;
+};
+
+struct ScanRun {
+    registers: List<Int>;
+    reads: Int;
+    fault: String;
+};
+
+defn scanShelfRead(input: ScanInput, registers: List<Int>, kind: Int) -> Result<Int, String> {
+    when kind == 34 { term Ok(input.keys::Length); };
+    let index: Int = registers[0];
+    when index < 0 || index >= input.keys::Length { term Err("SKU index is outside the shelf."); };
+    term Ok(input.keys[index]);
+};
+
+defn scanBranch(body: Body, instruction: Instruction, cursor: FlowCursor) -> FlowResult {
+    let target: Int = findInstructionIndex(body.instructions, instruction.symbol);
+    let validTarget: Int = 0 - 1;
+    when target >= 0 {
+        when body.instructions[target].kind == 11 { validTarget = target; };
+    };
+    when isBranchKind(instruction.kind) && validTarget < 0 {
+        term FlowResult { ok: false, halted: false, nextPC: cursor.pc, fault: "missing-label-target" };
+    };
+    term nextPCResolved(cursor, instruction.kind, instruction.lhs, instruction.rhs, validTarget);
+};
+
+// The instruction budget bounds malformed loops. Only SKU reads count as data
+// probes. Reading the array length and branching do not read a SKU.
+defn runInventoryScan(document: Document, input: ScanInput) -> ScanRun {
+    let body: Body = entryBodyOf(document);
+    let registers: List<Int> = [0, input.target, 0];
+    let pc: Int = 0;
+    let reads: Int = 0;
+    foreach iteration in 0..1024 {
+        when pc == body.instructions::Length {
+            term ScanRun { registers: registers, reads: reads, fault: "" };
+        };
+        let instruction: Instruction = body.instructions[pc];
+        let kind: Int = instruction.kind;
+        when isInventoryScanInstruction(kind) {
+            let data: Result<Int, String> = scanShelfRead(input, registers, kind);
+            match data {
+                Ok(value) => { registers = [registers[0], registers[1], value]; },
+                Err(fault) => { term ScanRun { registers: registers, reads: reads, fault: fault }; },
+            };
+            when kind == 35 { reads += 1; };
+            pc += 1;
+        };
+        when kind == 1 || kind == 2 {
+            let evaluated: EvalResult = evaluateEncodedRegs(
+                encodeInstruction(instruction), registers[0], registers[1], registers[2], 32, 1
+            );
+            when !evaluated.ok || instruction.dst < 0 || instruction.dst > 2 {
+                term ScanRun { registers: registers, reads: reads, fault: "Invalid arithmetic operands." };
+            };
+            registers[instruction.dst] = evaluated.bits;
+            pc += 1;
+        };
+        when kind >= 11 && kind <= 22 {
+            let cursor: FlowCursor = FlowCursor {
+                pc: pc, instructionCount: body.instructions::Length,
+                r0: registers[0], r1: registers[1], r2: registers[2], width: 32,
+            };
+            let next: FlowResult = scanBranch(body, instruction, cursor);
+            when !next.ok {
+                term ScanRun { registers: registers, reads: reads, fault: "A branch needs a valid label." };
+            };
+            pc = next.nextPC;
+        };
+        when kind != 1 && kind != 2 && !(kind >= 11 && kind <= 22) && !isInventoryScanInstruction(kind) {
+            term ScanRun { registers: registers, reads: reads, fault: "This block is unavailable in the scan runner." };
+        };
+    };
+    term ScanRun { registers: registers, reads: reads, fault: "Instruction limit reached. Check the loop exit." };
+};
+
+defn scanFixtureProblem(run: ScanRun, input: ScanInput) -> String {
+    when run.fault != "" { term run.fault; };
+    let reference: InventorySearch = inventoryScan(input.keys, input.target);
+    let expected: Int = reference.index;
+    when expected < 0 { expected = input.keys::Length; };
+    when run.registers[0] != expected {
+        term "Expected r0 = " + to_string(expected) + ", got " + to_string(run.registers[0]) + ".";
+    };
+    when run.reads != reference.probes::Length {
+        term "Expected " + to_string(reference.probes::Length) + " SKU reads, got " + to_string(run.reads) + ".";
+    };
+    term "";
+};
+
+defn checkInventoryScan(document: Document) -> String {
+    let fixtures: List<ScanInput> = [
+        ScanInput { keys: [24, 10, 18, 14, 18], target: 18 },
+        ScanInput { keys: [3, 5, 9], target: 7 },
+        ScanInput { keys: [], target: 0 },
+        ScanInput { keys: [42], target: 42 },
+        ScanInput { keys: [3, 9, 4], target: 4 }
+    ];
+    foreach fixture in fixtures {
+        let run: ScanRun = runInventoryScan(document, fixture);
+        let problem: String = scanFixtureProblem(run, fixture);
+        when problem != "" { term "Target " + to_string(fixture.target) + " · " + problem; };
+    };
+    term "";
+};

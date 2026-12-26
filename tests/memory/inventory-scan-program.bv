@@ -1,0 +1,45 @@
+import { Body, Document, Instruction } from "../../src/program.bv";
+import { ScanInput, ScanRun, runInventoryScan, checkInventoryScan } from "../../src/inventory_scan_program.bv";
+
+defn scanBlock(kind: Int, id: String, symbol: String, lhs: Int, rhs: Int, literal: Int) -> Instruction {
+    let dst: Int = match kind { 1 => 2, _ => 0 };
+    term Instruction {
+        id: id, kind: kind, dst: dst, lhs: lhs, rhs: rhs, literal: literal,
+        overrideMask: 0, symbol: symbol, authored: "",
+    };
+};
+
+defn scanDocument(instructions: List<Instruction>) -> Document {
+    let body: Body = Body { id: "1", kind: "entry", name: "shipment", instructions: instructions };
+    term Document { revision: 1, nextId: 20, entryBodyId: "1", bodies: [body], definitions: [] };
+};
+
+test authored_scan_checks_bounds_and_returns_the_first_match {
+    let blocks: List<Instruction> = [
+        scanBlock(11, "2", "loop", 0, 0, 0),
+        scanBlock(34, "3", "", 0, 0, 0),
+        scanBlock(18, "4", "10", 0, 2, 0),
+        scanBlock(35, "5", "", 0, 0, 0),
+        scanBlock(13, "6", "10", 2, 1, 0),
+        scanBlock(1, "7", "", 0, 0, 1),
+        scanBlock(2, "8", "", 0, 2, 0),
+        scanBlock(12, "9", "2", 0, 0, 0),
+        scanBlock(11, "10", "done", 0, 0, 0)
+    ];
+    expect checkInventoryScan(scanDocument(blocks)) == "";
+};
+
+test scan_reports_bounds_bad_labels_and_infinite_loops {
+    let input: ScanInput = ScanInput { keys: [], target: 18 };
+    let load: List<Instruction> = [scanBlock(35, "2", "", 0, 0, 0)];
+    let badJump: List<Instruction> = [scanBlock(12, "2", "9", 0, 0, 0)];
+    let loop: List<Instruction> = [scanBlock(11, "2", "loop", 0, 0, 0), scanBlock(12, "3", "2", 0, 0, 0)];
+    let bounds: ScanRun = runInventoryScan(scanDocument(load), input);
+    let branch: ScanRun = runInventoryScan(scanDocument(badJump), input);
+    let endless: ScanRun = runInventoryScan(scanDocument(loop), input);
+    expect bounds.fault == "SKU index is outside the shelf.";
+    expect branch.fault == "A branch needs a valid label.";
+    expect endless.fault == "Instruction limit reached. Check the loop exit.";
+    let empty: List<Instruction> = [];
+    expect checkInventoryScan(scanDocument(empty)) == "Target 18 · Expected r0 = 2, got 0.";
+};
