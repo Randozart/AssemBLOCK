@@ -44,9 +44,9 @@ defn predictWordAlignment(space: AddressSpace, address: Int, predictsStrictRead:
         true => "The strict policy also reads it because the address is even.",
         false => "The strict policy refuses because a two-byte read needs an even address.",
     };
-    let feedback: String = match predictsStrictRead == allowsRead {
-        true => "Correct. ",
-        false => "Check the address. ",
-    };
+    let feedback: String = "Check the address. ";
+    // Keep Boolean tests separate for the browser backend's argument lowering.
+    when predictsStrictRead && allowsRead { feedback = "Correct. "; };
+    when !predictsStrictRead && !allowsRead { feedback = "Correct. "; };
     term feedback + "The permissive policy reads 0x" + hexString(bits, 16) + ". " + permission;
 };

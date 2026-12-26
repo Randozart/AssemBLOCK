@@ -10,3 +10,5 @@ Keep alignment and record addressing in separate disclosures so they can be atte
 Verify odd/even and incomplete word reads, first and last padded records, negative and one-past-end indices, address overflow, browser feedback and preserved registers. Run compiler check/freshness, Praetor, queue self-tests, format and full make test. Keep evidence under ~/.local/state/assemblock-verification/data-002-addresses. Publish the exact tested bundle.
 
 Implementation uses the existing Load strip for alignment and the Inventory schema for read-only address predictions. The two exercises leave the current one-byte assignment and durable progress intact.
+
+2026-12-26T15:54:13+01:00 (Europe/Amsterdam) — Browser lowering rejected a Boolean argument compared with a local Boolean in predictWordAlignment. Use explicit Boolean branches and rerun the gates; the first build log records the invalid IR diagnostic.
