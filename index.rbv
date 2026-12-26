@@ -4557,8 +4557,7 @@ txn memory_record_set_answer(text: String) [true][memoryRecordAnswer == text] {
 txn memory_record_example(example: Int) [example >= 0 && example <= 4][memoryRecordExample == example] {
     memoryRecordExample = example;
     memoryRecordPrompt = recordAddressPrompt(example);
-    memory_record_set_answer("");
-    select_value("memoryRecordAnswer", "");
+    memoryRecordFeedback = "";
     term;
 };
 
