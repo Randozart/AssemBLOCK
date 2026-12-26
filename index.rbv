@@ -7694,8 +7694,8 @@ txn select_tutorial_motion(n: Int) [n >= 0 && n <= 2][tutorialMotion == n] {
     term;
 };
 
-txn boot_project(protocol: String, fragment: String) [true][count >= 0] {
-    let legacyTest: Bool = protocol == "file:" && fragment == "#legacy-test";
+txn boot_project(protocol: String, query: String) [true][count >= 0] {
+    let legacyTest: Bool = protocol == "file:" && query == "?legacy-test";
     legacyAcademyTest = legacyTest;
     workspaceVisible = legacyTest;
     match local_get(preferencesKey("tutorial-motion"), "") {
@@ -9157,7 +9157,7 @@ txn bit_apply(op: Int) [true][calculatorWidth >= 0] {
 };
 hold true { reside; };
 <view>
-<main b-show="workspaceVisible" b-class="{ 'pulse-on': tutorialMotion == 1, 'pulse-off': tutorialMotion == 2, 'suggest-edit': tutorialAction == 7, 'suggest-next': tutorialAction == 6, 'studio': mode == 1, 'workbench': mode == 0, 'mov-job': academyIndex == 0, 'practice': practiceStep > 0, 'arithmetic': practiceStep >= 2, 'academy-programming': academyProgramJob, 'calculator-job': academyCalculatorStage, 'guess-job': academyIndex == 3, 'theme-blueprint': workbenchTheme == 1, 'theme-digital': workbenchTheme == 2, 'hide-program': workspaceProgramVisible == false, 'hide-blocks': workspaceBlocksVisible == false, 'hide-inspect': workspaceInspectVisible == false, 'memory-sidecar': memorySidecarShown }" b-window:load="boot_project(window.location.protocol, window.location.hash)" b-window:assemblock_autosave="autosave_from_timer" b-window:assemblock_debug_tick="debug_tick" b-window:pointerup="cancel_drag" b-window:pointercancel="cancel_drag" b-window:blur="cancel_drag">
+<main b-show="workspaceVisible" b-class="{ 'pulse-on': tutorialMotion == 1, 'pulse-off': tutorialMotion == 2, 'suggest-edit': tutorialAction == 7, 'suggest-next': tutorialAction == 6, 'studio': mode == 1, 'workbench': mode == 0, 'mov-job': academyIndex == 0, 'practice': practiceStep > 0, 'arithmetic': practiceStep >= 2, 'academy-programming': academyProgramJob, 'calculator-job': academyCalculatorStage, 'guess-job': academyIndex == 3, 'theme-blueprint': workbenchTheme == 1, 'theme-digital': workbenchTheme == 2, 'hide-program': workspaceProgramVisible == false, 'hide-blocks': workspaceBlocksVisible == false, 'hide-inspect': workspaceInspectVisible == false, 'memory-sidecar': memorySidecarShown }" b-window:load="boot_project(window.location.protocol, window.location.search)" b-window:assemblock_autosave="autosave_from_timer" b-window:assemblock_debug_tick="debug_tick" b-window:pointerup="cancel_drag" b-window:pointercancel="cancel_drag" b-window:blur="cancel_drag">
 
 <div class="workspaceChrome">
 <header><div class="brand"><svg width="35" height="36" viewBox="0 0 32 32" fill="#ff8546" aria-hidden="true"><path d="M1 9L16 1L31 9L16 17Z M1 13L16 21L31 13V18L16 26L1 18Z M1 22L16 30L31 22V26L16 34L1 26Z"/></svg>Assem<b>BLOCK</b></div>
