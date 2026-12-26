@@ -1187,16 +1187,16 @@ txn mov_save_draft [true][movPuzzleIndex >= 0] {
 txn mov_open_editor(row: Int) [row >= 0 - 1 && row < movRows::Length][movComposer] {
     movComposer = true;
     movSelected = row;
-    let destination: Int = 0;
+    let destinationRegister: Int = 0;
     let sourceRegister: Int = 0 - 1;
     let number: String = "0";
     when row >= 0 {
         let instruction: Instruction = movDocuments[0].bodies[0].instructions[row];
-        destination = instruction.dst;
+        destinationRegister = instruction.dst;
         when instruction.kind == 9 { sourceRegister = instruction.lhs; };
         number = to_string(instruction.literal);
     };
-    set_mov_dst(destination);
+    set_mov_dst(destinationRegister);
     set_mov_src(sourceRegister);
     set_mov_number(number);
     movError = "";
@@ -1227,15 +1227,15 @@ txn mov_edit(command: EditCommand) [true][movCursor >= 0] {
 };
 
 txn mov_place [movComposer][movCursor >= 0] {
-    let literal: Int = to_int(movNumber);
+    let numberValue: Int = to_int(movNumber);
     let valid: Bool = movDst >= 0 && movDst < movSize && movSrc >= 0 - 1 && movSrc < movSize;
-    when movSrc < 0 && (literal < 0 || literal > 9999 || to_string(literal) != movNumber) {
+    when movSrc < 0 && (numberValue < 0 || numberValue > 9999 || to_string(numberValue) != movNumber) {
         valid = false;
     };
     when !valid { movError = "Choose an available register or enter a whole number from 0 to 9999."; };
     when valid {
-        let value: Int = match movSrc < 0 { true => literal, _ => 0 };
-        let instruction: Instruction = movInstruction("", movDst, movSrc, value);
+        let operandValue: Int = match movSrc < 0 { true => numberValue, _ => 0 };
+        let instruction: Instruction = movInstruction("", movDst, movSrc, operandValue);
         when movSelected < 0 && movCanAdd {
             mov_edit(Insert(InsertCommand {
                 bodyId: "1", beforeId: "", instruction: instruction, preferredId: "",
@@ -1365,9 +1365,9 @@ txn set_mov_src(n: Int) [n >= 0 - 1 && n < 5][movSrc == n] {
 };
 
 txn mov_try_demo [true][movDemoValue >= 0] {
-    let value: Int = to_int(movDemoInput);
-    when value >= 0 && value <= 9999 && to_string(value) == movDemoInput {
-        movDemoValue = movWord(movInstruction("", 0, 0 - 1, value), [0]);
+    let operandValue: Int = to_int(movDemoInput);
+    when operandValue >= 0 && operandValue <= 9999 && to_string(operandValue) == movDemoInput {
+        movDemoValue = movWord(movInstruction("", 0, 0 - 1, operandValue), [0]);
     };
     term;
 };
