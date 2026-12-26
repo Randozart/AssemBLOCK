@@ -261,6 +261,7 @@ import {
     memorySidecarSelectState,
     memorySidecarSellState
 } from "./src/controllers/memory_sidecar.bv";
+import { predictMemoryWord } from "./src/controllers/memory_word.bv";
 import {
     TargetCompareState,
     TargetCompareView,
@@ -1028,6 +1029,7 @@ let academyCalculatorStage: Bool = false;
 let memorySidecar: MemorySidecarState = emptyMemorySidecarState();
 let memorySidecarView: MemorySidecarView = emptyMemorySidecarView();
 // Display projections for RBV bindings, which cannot target nested root fields.
+let memoryWordFeedback: String = "";
 let memorySidecarSelectedAddress: String = "0x1000";
 let memorySidecarSelectedData: String = "42";
 let memorySidecarDeltaText: String = "No memory change yet.";
@@ -4472,6 +4474,7 @@ txn memory_sidecar_set_request(text: String) [true][memorySidecarRequest == text
 };
 
 txn memory_sidecar_init_job [true][count >= 0] {
+    memoryWordFeedback = "";
     let current: AcademyAssignment = assignmentAt(academyIndex);
     when academyMemorySidecarJob(current.id) {
         let savedText: String = local_get(memorySidecarSelectionKey(current.id), "");
@@ -4489,6 +4492,7 @@ txn memory_sidecar_init_job [true][count >= 0] {
 };
 
 txn memory_sidecar_select(n: Int) [true][count >= 0] {
+    memoryWordFeedback = "";
     let current: AcademyAssignment = assignmentAt(academyIndex);
     when academyMemorySidecarJob(current.id) && memorySidecar.visible
         && n >= 0 && n < memorySidecarCellCount() {
@@ -4514,6 +4518,15 @@ txn memory_sidecar_action(actionKind: String, amount: Int) [true][memorySidecar.
         _ => memorySidecar.notice,
     };
     refresh_tutorial_guide();
+    term;
+};
+
+txn memory_word_predict(choice: Int) [choice >= 0 && choice <= 2][count >= 0] {
+    when mode == 0 && academyIndex == 42 && memorySidecar.visible {
+        memoryWordFeedback = predictMemoryWord(
+            memorySidecar.session.space, memorySidecarCellAddress(memorySidecar.selected), choice
+        );
+    };
     term;
 };
 
@@ -4549,6 +4562,7 @@ txn memory_sidecar_sell [true][memorySidecar.visible] {
 };
 
 txn memory_sidecar_reset [true][memorySidecar.visible] {
+    memoryWordFeedback = "";
     let current: AcademyAssignment = assignmentAt(academyIndex);
     memorySidecar = memorySidecarResetState(memorySidecar, current.id);
     memory_sidecar_set_request("2");
@@ -8425,6 +8439,17 @@ hold true { reside; };
 <button id="memorySell" type="button" b-show="academyIndex == 45" b-class="{ 'tutorialTarget': tutorialAction == 19 }" b-on:click="memory_sidecar_sell">Sell if stock allows</button>
 <button id="memoryReset" type="button" b-on:click="memory_sidecar_reset">Reset sidecar</button>
 </div>
+<details id="memoryWordExercise" b-show="academyIndex == 42" class="registerExtras">
+<summary>Try a two-byte read</summary>
+<p>Select a starting cell. Which byte order reads the larger unsigned value from this cell and the next?</p>
+<p>Little-endian treats the first byte as the low byte. Big-endian treats it as the high byte.</p>
+<div class="memorySidecarActions" role="group" aria-label="Predict the two-byte read">
+<button id="memoryWordLittle" type="button" b-on:click="memory_word_predict(0)">Little-endian</button>
+<button id="memoryWordBig" type="button" b-on:click="memory_word_predict(1)">Big-endian</button>
+<button id="memoryWordEqual" type="button" b-on:click="memory_word_predict(2)">Same value</button>
+</div>
+<p id="memoryWordFeedback" role="status" b-text="memoryWordFeedback"></p>
+</details>
 <p id="memorySidecarMessage" class="memorySidecarMessage" role="status" b-class="{ 'fault': memorySidecarFault }" b-text="memorySidecarNotice"></p>
 </div>
 <details class="registerExtras" b-show="showRegisterExtras">

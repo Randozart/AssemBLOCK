@@ -1,0 +1,33 @@
+// Both interpretations read the same initialized bytes. The exercise never
+// writes to the strip or replaces the active machine's profile.
+import { Diagnostic } from "../program.bv";
+import { hexString } from "../instructions.bv";
+import { AccessProfile, accessProfile, byteOrderedProfile } from "../profiles.bv";
+import { AddressSpace, LoadedValue, loadWithPolicy } from "../memory.bv";
+
+defn predictMemoryWord(space: AddressSpace, address: Int, choice: Int) -> String {
+    let little: AccessProfile = accessProfile(0);
+    let big: AccessProfile = byteOrderedProfile(little, "big");
+    let lowFirst: Result<LoadedValue, List<Diagnostic>> = loadWithPolicy(space, address, 2, 0, little);
+    let highFirst: Result<LoadedValue, List<Diagnostic>> = loadWithPolicy(space, address, 2, 0, big);
+    let low: Int = match lowFirst {
+        Ok(value) => value.bits,
+        Err(_) => { term "Choose an address with two readable bytes."; },
+    };
+    let high: Int = match highFirst {
+        Ok(value) => value.bits,
+        Err(_) => { term "Choose an address with two readable bytes."; },
+    };
+    let correct: Bool = match choice {
+        0 => low > high,
+        1 => high > low,
+        _ => low == high,
+    };
+    let feedback: String = match correct {
+        true => "Correct. ",
+        false => "Try the next pair. ",
+    };
+    term feedback + "Little-endian reads 0x" + hexString(low, 16)
+        + ". Big-endian reads 0x" + hexString(high, 16)
+        + ". Both read the same two bytes.";
+};

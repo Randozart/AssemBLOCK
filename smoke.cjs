@@ -6487,6 +6487,17 @@ async function memorySidecar(page) {
     await waitText('#academyR0', '37');
     assert.match(await text('#memorySidecarDelta'), /Read only/);
     assert.equal((await cell(3).locator('.memoryCellData').textContent() || '').trim(), '37');
+    await page.locator('#memoryWordExercise summary').click();
+    await page.click('#memoryWordBig');
+    await waitText('#memoryWordFeedback',
+        'Correct. Little-endian reads 0x0325. Big-endian reads 0x2503. Both read the same two bytes.');
+    assert.equal(await text('#academyR0'), '37');
+    await cell(7).click();
+    await waitText('#memoryWordFeedback', '');
+    await page.click('#memoryWordEqual');
+    await waitText('#memoryWordFeedback', 'Choose an address with two readable bytes.');
+    await cell(3).click();
+    await page.click('#memoryLoad');
     await waitStars('★★★');
     await page.click('#checkAcademy');
     await page.waitForFunction(

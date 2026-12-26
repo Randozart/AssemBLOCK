@@ -1,0 +1,22 @@
+import { unwrap } from "std/result";
+import { AddressSpace, mapByteRegion } from "../../src/memory.bv";
+import { predictMemoryWord } from "../../src/controllers/memory_word.bv";
+
+defn testMemoryWordSpace() -> AddressSpace {
+    term unwrap(mapByteRegion("test", "bytes", "Bytes", 4096, [18, 52, 52]));
+};
+
+test byte_order_compares_interpretations_of_one_pair {
+    let space: AddressSpace = testMemoryWordSpace();
+    expect predictMemoryWord(space, 4096, 0)
+        == "Correct. Little-endian reads 0x3412. Big-endian reads 0x1234. Both read the same two bytes.";
+    expect predictMemoryWord(space, 4096, 1)
+        == "Try the next pair. Little-endian reads 0x3412. Big-endian reads 0x1234. Both read the same two bytes.";
+};
+
+test equal_bytes_and_incomplete_word_have_distinct_feedback {
+    let space: AddressSpace = testMemoryWordSpace();
+    expect predictMemoryWord(space, 4097, 2)
+        == "Correct. Little-endian reads 0x3434. Big-endian reads 0x3434. Both read the same two bytes.";
+    expect predictMemoryWord(space, 4098, 2) == "Choose an address with two readable bytes.";
+};

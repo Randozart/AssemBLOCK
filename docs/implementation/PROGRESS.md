@@ -1809,3 +1809,7 @@ Next — R5 composition-root/documentation cleanup; remaining composition-root l
 ## R5 composition root and source checks
 
 See [the closing R5 plan](../plans/2026-12-26-142813-r5-composition-root.md) and [UI structure](../architecture/ui-structure.md). Step labels live in the editor view and the format gate checks the shared Academy map and Briev-only source.
+
+## DATA-002 · active · 2026-12-26T14:31:22+01:00 · codex
+
+The shared Load strip now has a two-byte prediction exercise. See [the slice plan](../plans/2026-12-26-143013-data-002-read-two-bytes.md). Alignment, address calculation and padded records are pending.
