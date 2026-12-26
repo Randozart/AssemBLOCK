@@ -30,6 +30,7 @@ test: build format-check
 	$(BRIEVC) test $(CURDIR)/tests/emit.bv
 	$(BRIEVC) test $(CURDIR)/tests/editor.bv
 	$(BRIEVC) test $(CURDIR)/tests/academy.bv
+	$(BRIEVC) test $(CURDIR)/tests/mov-academy.bv
 	$(BRIEVC) test $(CURDIR)/tests/ticket-routine.bv
 	$(BRIEVC) test $(CURDIR)/tests/academy-store.bv
 	$(BRIEVC) test $(CURDIR)/tests/academy-grade.bv
@@ -94,3 +95,4 @@ test: build format-check
 	$(BRIEVC) test $(CURDIR)/tests/isolation/runner.bv
 	BRIEVC=$(BRIEVC) node --test $(CURDIR)/tests/isolation/host.test.cjs $(CURDIR)/tests/isolation/native.test.cjs
 	NODE_PATH=$(abspath ../briev-lang)/node_modules BRIEVC=$(BRIEVC) node smoke.cjs
+	NODE_PATH=$(abspath ../briev-lang)/node_modules node tests/mov-academy-smoke.cjs

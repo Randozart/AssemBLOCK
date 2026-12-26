@@ -2,6 +2,13 @@
 <title>AssemBLOCK</title>
 </head>
 import "styles/assemblock.css";
+import "styles/mov-academy.css";
+import {
+    MovPuzzle, MovBlockRow, MovRegisterRow, MovStageRow, movPuzzle, movInputs, movTargets,
+    movStep, movRun, movFailure, movStars, movMismatch, movWord, movOperandText, movRegisterName,
+    movDraft, movEncode, movSource, emptyMovDocument, movBlockRows,
+    movRegisterRows, movStoredStars, movStageRow, movInstruction
+} from "./src/mov_academy.bv";
 import {
     InventorySearch, inventoryScan, inventoryHalve, inventorySearchSort, inventoryInsertOrdered, inventorySearchOrdered
 } from "./src/inventory_search.bv";
@@ -55,6 +62,8 @@ import {
     EditCommand,
     EditResult,
     Extract,
+    Insert, InsertCommand, Replace, ReplaceCommand, Move, MoveCommand, Delete, DeleteCommand,
+    historyCanUndo,
     ExtractCommand,
     History,
     HistoryResult,
@@ -1046,6 +1055,322 @@ let autosaveDetail: String = "No local save yet · project export is available";
 let autosaveDirty: Bool = false;
 let recoveryNotice: String = "";
 let autosaveTimer: Int = 0;
+
+let movPuzzleIndex: Int = 0;
+let movSize: Int = 1;
+let movMinimum: Int = 1;
+let movTwoStar: Int = 2;
+let movPage: Int = 1;
+let movHighlightAdd: Bool = false;
+let movTitle: String = "";
+let movGoal: String = "";
+let movHint: String = "";
+let movDocuments: List<Document> = [emptyMovDocument()];
+let movHistory: List<History> = [historyNew()];
+let movRegisters: List<Int> = [0, 0, 0, 0, 0];
+let movCursor: Int = 0;
+let movSample: Int = 0;
+let movLastSource: Int = 0 - 1;
+let movLastDestination: Int = 0 - 1;
+let movRows: List<MovBlockRow> = [];
+let movTiles: List<MovRegisterRow> = [];
+let movStages: List<MovStageRow> = [];
+let movSelected: Int = 0 - 1;
+let movComposer: Bool = false;
+let movDst: Int = 0;
+let movSrc: Int = 0 - 1;
+let movNumber: String = "0";
+let movError: String = "";
+let movStatus: String = "";
+let movPassed: Bool = false;
+let movUndoReady: Bool = false;
+let movCanStep: Bool = false;
+let movCanAdd: Bool = true;
+let movCompleted: Int = 0;
+let movHasNext: Bool = false;
+let movSaveNotice: String = "";
+let movDiscovered: Bool = false;
+let movDemoInput: String = "6";
+let movDemoValue: Int = 0;
+let movExport: String = "#";
+let movHasBlocks: Bool = false;
+let workspaceVisible: Bool = false;
+let legacyAcademyTest: Bool = false;
+
+defn movStorageKey(puzzle: Int, field: String) -> String {
+    term "assemblock:academy:mov:v1:" + to_string(puzzle) + ":" + field;
+};
+
+txn mov_refresh [true][movCursor >= 0] {
+    movRows = movBlockRows(movDocuments[0].bodies[0].instructions, movCursor);
+    movTiles = movRegisterRows(movRegisters, movSize, movLastSource, movLastDestination);
+    movExport = download_url(movSource(movDocuments[0].bodies[0].instructions));
+    movHasBlocks = movRows::Length > 0;
+    movCanStep = movCursor < movRows::Length;
+    movCanAdd = movRows::Length < 32;
+    movUndoReady = historyCanUndo(movHistory[0]);
+    movHighlightAdd = movPuzzleIndex == 0 && movRows::Length == 0;
+    term;
+};
+
+txn mov_read_progress [true][movCompleted >= 0 && movCompleted <= 3] {
+    movCompleted = movStoredStars(local_get(movStorageKey(movPuzzleIndex, "best"), ""), movPuzzleIndex);
+    movHasNext = movCompleted > 0 && movPuzzleIndex < 12;
+    let rows: List<MovStageRow> = [];
+    foreach i in 0..13 {
+        let best: Int = movStoredStars(local_get(movStorageKey(i, "best"), ""), i);
+        rows <- movStageRow(i, best, movPuzzleIndex);
+    };
+    movStages = rows;
+    term;
+};
+
+txn mov_reset_machine(sample: Int) [sample >= 0 && sample <= 2][movCursor == 0] {
+    movSample = sample;
+    movRegisters = movInputs(movPuzzleIndex, sample);
+    movCursor = 0;
+    movLastSource = 0 - 1;
+    movLastDestination = 0 - 1;
+    movPassed = false;
+    movStatus = "";
+    mov_refresh();
+    term;
+};
+
+txn mov_select(n: Int) [n >= 0 && n < 13][movPuzzleIndex == n] {
+    movPuzzleIndex = n;
+    let puzzle: MovPuzzle = movPuzzle(n);
+    movTitle = puzzle.title;
+    movGoal = puzzle.goal;
+    movHint = puzzle.hint;
+    movSize = puzzle.size;
+    movMinimum = puzzle.minimum;
+    movTwoStar = puzzle.minimum + 1;
+    movPage = n + 1;
+    movDocuments = [movDraft(local_get(movStorageKey(n, "draft"), ""), n)];
+    movHistory = [historyNew()];
+    movSelected = 0 - 1;
+    movComposer = false;
+    movError = "";
+    movSaveNotice = "";
+    when !local_set(movStorageKey(0, "current"), to_string(n)) {
+        movSaveNotice = "This browser could not save your place.";
+    };
+    mov_reset_machine(0);
+    mov_read_progress();
+    term;
+};
+
+txn mov_next [movHasNext][movPuzzleIndex >= 0 && movPuzzleIndex < 13] {
+    mov_select(movPuzzleIndex + 1);
+    term;
+};
+
+txn mov_enter [true][mode == 0] {
+    mode = 0;
+    workspaceVisible = false;
+    let current: Int = to_int(local_get(movStorageKey(0, "current"), "0"));
+    when current < 0 || current >= 13 { current = 0; };
+    movDiscovered = local_get(movStorageKey(0, "discovered"), "") == "1";
+    mov_select(current);
+    term;
+};
+
+txn mov_save_draft [true][movPuzzleIndex >= 0] {
+    movSaveNotice = "";
+    when !local_set(movStorageKey(movPuzzleIndex, "draft"), movEncode(movDocuments[0])) {
+        movSaveNotice = "Your changes are open here. This browser could not save the draft.";
+    };
+    term;
+};
+
+txn mov_open_editor(row: Int) [row >= 0 - 1 && row < movRows::Length][movComposer] {
+    movComposer = true;
+    movSelected = row;
+    let destination: Int = 0;
+    let sourceRegister: Int = 0 - 1;
+    let number: String = "0";
+    when row >= 0 {
+        let instruction: Instruction = movDocuments[0].bodies[0].instructions[row];
+        destination = instruction.dst;
+        when instruction.kind == 9 { sourceRegister = instruction.lhs; };
+        number = to_string(instruction.literal);
+    };
+    set_mov_dst(destination);
+    set_mov_src(sourceRegister);
+    set_mov_number(number);
+    movError = "";
+    select_value("movDestination", to_string(movDst));
+    select_value("movSource", to_string(movSrc));
+    term;
+};
+
+txn mov_cancel_editor [true][!movComposer] {
+    movComposer = false;
+    movSelected = 0 - 1;
+    term;
+};
+
+txn mov_edit(command: EditCommand) [true][movCursor >= 0] {
+    let result: Result<EditResult, List<Diagnostic>> = apply(movDocuments[0], movDocuments[0].revision, command);
+    match result {
+        Ok(edit) => {
+            when edit.changed { movHistory = [historyRecord(movHistory[0], edit.inverse)]; };
+            movDocuments = [edit.document];
+            mov_cancel_editor();
+            mov_save_draft();
+            mov_reset_machine(movSample);
+        },
+        Err(_) => { movError = "That edit could not be applied."; },
+    };
+    term;
+};
+
+txn mov_place [movComposer][movCursor >= 0] {
+    let literal: Int = to_int(movNumber);
+    let valid: Bool = movDst >= 0 && movDst < movSize && movSrc >= 0 - 1 && movSrc < movSize;
+    when movSrc < 0 && (literal < 0 || literal > 9999 || to_string(literal) != movNumber) {
+        valid = false;
+    };
+    when !valid { movError = "Choose an available register or enter a whole number from 0 to 9999."; };
+    when valid {
+        let value: Int = match movSrc < 0 { true => literal, _ => 0 };
+        let instruction: Instruction = movInstruction("", movDst, movSrc, value);
+        when movSelected < 0 && movCanAdd {
+            mov_edit(Insert(InsertCommand {
+                bodyId: "1", beforeId: "", instruction: instruction, preferredId: "",
+            }));
+        };
+        when movSelected >= 0 {
+            let id: String = movRows[movSelected].id;
+            mov_edit(Replace(ReplaceCommand { bodyId: "1", instructionId: id, instruction: instruction }));
+        };
+    };
+    term;
+};
+
+txn mov_remove(row: Int) [row >= 0 && row < movRows::Length][movCursor >= 0] {
+    mov_edit(Delete(DeleteCommand { bodyId: "1", instructionId: movRows[row].id }));
+    term;
+};
+
+txn mov_reorder(row: Int, target: Int)
+    [row >= 0 && row < movRows::Length && target >= 0 && target <= movRows::Length][movCursor >= 0] {
+    let before: String = "";
+    let moving: String = movRows[row].id;
+    when target < movRows::Length { before = movRows[target].id; };
+    when moving != before && target != row + 1 {
+        mov_edit(Move(MoveCommand { bodyId: "1", instructionId: moving, beforeId: before }));
+    };
+    term;
+};
+
+txn mov_undo [movUndoReady][movCursor >= 0] {
+    let result: Result<HistoryResult, List<Diagnostic>> =
+        historyUndo(movDocuments[0], movDocuments[0].revision, movHistory[0]);
+    match result {
+        Ok(edit) => {
+            movHistory = [edit.history];
+            movDocuments = [edit.result.document];
+            mov_cancel_editor();
+            mov_save_draft();
+            mov_reset_machine(movSample);
+        },
+        Err(_) => { movError = "There is no earlier edit to restore."; },
+    };
+    term;
+};
+
+txn mov_step [movCanStep][movCursor > 0] {
+    let instruction: Instruction = movDocuments[0].bodies[0].instructions[movCursor];
+    let word: Int = movWord(instruction, movRegisters);
+    movLastDestination = instruction.dst;
+    movLastSource = 0 - 1;
+    when instruction.kind == 9 { movLastSource = instruction.lhs; };
+    movRegisters = movStep(instruction, movRegisters);
+    movCursor += 1;
+    movPassed = false;
+    let read: String = movOperandText(instruction);
+    when instruction.kind == 9 { read = read + " (" + to_string(word) + ")"; };
+    movStatus = "Read " + read + ". Wrote " + to_string(word)
+        + " to " + movRegisterName(movLastDestination) + ".";
+    mov_refresh();
+    term;
+};
+
+txn mov_run [true][movCursor >= 0] {
+    let instructions: List<Instruction> = movDocuments[0].bodies[0].instructions;
+    let failure: Int = movFailure(instructions, movPuzzleIndex);
+    let initial: List<Int> = movInputs(movPuzzleIndex, movSample);
+    movLastSource = 0 - 1;
+    movLastDestination = 0 - 1;
+    movPassed = failure < 0;
+    when movPassed {
+        movRegisters = movRun(instructions, initial);
+        movCursor = instructions::Length;
+        movStatus = "Solved. Your program worked on every starting case.";
+        when movPuzzleIndex == 12 { movStatus = "Chapter complete. You solved the final register permutation."; };
+        let stars: Int = movStars(instructions, movPuzzleIndex);
+        when stars > movCompleted {
+            when local_set(movStorageKey(movPuzzleIndex, "best"), movEncode(movDocuments[0])) {
+                mov_read_progress();
+            };
+            when stars > movCompleted {
+                movCompleted = stars;
+                movHasNext = movPuzzleIndex < 12;
+                movSaveNotice = "This browser could not save your result.";
+            };
+        };
+    };
+    when !movPassed {
+        movSample = failure;
+        initial = movInputs(movPuzzleIndex, failure);
+        let expected: List<Int> = movTargets(movPuzzleIndex, initial);
+        let actual: List<Int> = movRun(instructions, initial);
+        let register: Int = movMismatch(expected, actual);
+        movStatus = movRegisterName(register) + " needed " + to_string(expected[register])
+            + ". Your program left " + to_string(actual[register])
+            + ". Step to replay this starting case.";
+        movRegisters = initial;
+        movCursor = 0;
+    };
+    mov_refresh();
+    term;
+};
+
+txn mov_discover [true][movDiscovered] {
+    movDiscovered = true;
+    local_set(movStorageKey(0, "discovered"), "1");
+    term;
+};
+
+txn set_mov_demo_input(text: String) [true][movDemoInput == text] {
+    movDemoInput = text;
+    term;
+};
+
+txn set_mov_number(text: String) [true][movNumber == text] {
+    movNumber = text;
+    term;
+};
+
+txn set_mov_dst(n: Int) [n >= 0 && n < 5][movDst == n] {
+    movDst = n;
+    term;
+};
+
+txn set_mov_src(n: Int) [n >= 0 - 1 && n < 5][movSrc == n] {
+    movSrc = n;
+    term;
+};
+
+txn mov_try_demo [true][movDemoValue >= 0] {
+    let value: Int = to_int(movDemoInput);
+    when value >= 0 && value <= 9999 && to_string(value) == movDemoInput {
+        movDemoValue = movWord(movInstruction("", 0, 0 - 1, value), [0]);
+    };
+    term;
+};
 
 // ACA-001: Academy campaign. Attempts and bests live in separate local keys
 // keyed by assignment version; portable project data never carries progress.
@@ -3922,6 +4247,7 @@ defn digit(n: Int) -> String {
     };
 }
 txn open_lab(n: Int) [true][mode == n] {
+    when n == 1 { mov_cancel_editor(); };
     when inventoryScanOpen { inventory_close_search(); };
     when ticketRoutineOpen { ticket_routine_switch(false); };
     when debug_timer != 0 {
@@ -3948,6 +4274,7 @@ txn open_lab(n: Int) [true][mode == n] {
         set_module_name_draft(projectModuleName);
     };
     mode = n;
+    workspaceVisible = n == 1 || legacyAcademyTest;
     // The Developer search field is hidden in Academy. Keep its query for the return trip.
     search(query);
     when !literalEdited {
@@ -7271,7 +7598,11 @@ txn return_to_bookmark [true][count >= 0] {
 };
 
 txn return_to_academy [true][count >= 0] {
-    when mode == 1 {
+    when !legacyAcademyTest {
+        mode = 0;
+        workspaceVisible = false;
+    };
+    when legacyAcademyTest && mode == 1 {
         open_lab(0);
         when practiceStep > 0 || executed == 0 { advance(0); };
         when practiceStep == 0 { check_academy(); };
@@ -7358,11 +7689,15 @@ txn select_tutorial_motion(n: Int) [n >= 0 && n <= 2][tutorialMotion == n] {
     tutorialMotion = n;
     let choice: String = to_string(n);
     select_value("tutorialMotionCue", choice);
+    select_value("movMotion", choice);
     local_set(preferencesKey("tutorial-motion"), choice);
     term;
 };
 
-txn boot_project [true][count >= 0] {
+txn boot_project(protocol: String, fragment: String) [true][count >= 0] {
+    let legacyTest: Bool = protocol == "file:" && fragment == "#legacy-test";
+    legacyAcademyTest = legacyTest;
+    workspaceVisible = legacyTest;
     match local_get(preferencesKey("tutorial-motion"), "") {
         "0" => { select_tutorial_motion(0); },
         "2" => { select_tutorial_motion(2); },
@@ -7392,6 +7727,12 @@ txn boot_project [true][count >= 0] {
         set_module_name_draft("main");
         sync_view(0);
     };
+    when !legacyTest { mov_enter(); };
+    when legacyTest { boot_legacy_academy(); };
+    term;
+};
+
+txn boot_legacy_academy [legacyAcademyTest][count >= 0] {
     let bookmarkJob: String = local_get(preferencesKey("academy-bookmark-job"), "");
     let bookmarkIndex: Int = assignmentIndexBySelection(bookmarkJob);
     let bookmarkProgram: String = local_get(preferencesKey("academy-bookmark-program"), "");
@@ -8816,7 +9157,7 @@ txn bit_apply(op: Int) [true][calculatorWidth >= 0] {
 };
 hold true { reside; };
 <view>
-<main b-class="{ 'pulse-on': tutorialMotion == 1, 'pulse-off': tutorialMotion == 2, 'suggest-edit': tutorialAction == 7, 'suggest-next': tutorialAction == 6, 'studio': mode == 1, 'workbench': mode == 0, 'mov-job': academyIndex == 0, 'practice': practiceStep > 0, 'arithmetic': practiceStep >= 2, 'academy-programming': academyProgramJob, 'calculator-job': academyCalculatorStage, 'guess-job': academyIndex == 3, 'theme-blueprint': workbenchTheme == 1, 'theme-digital': workbenchTheme == 2, 'hide-program': workspaceProgramVisible == false, 'hide-blocks': workspaceBlocksVisible == false, 'hide-inspect': workspaceInspectVisible == false, 'memory-sidecar': memorySidecarShown }" b-window:load="boot_project" b-window:assemblock_autosave="autosave_from_timer" b-window:assemblock_debug_tick="debug_tick" b-window:pointerup="cancel_drag" b-window:pointercancel="cancel_drag" b-window:blur="cancel_drag">
+<main b-show="workspaceVisible" b-class="{ 'pulse-on': tutorialMotion == 1, 'pulse-off': tutorialMotion == 2, 'suggest-edit': tutorialAction == 7, 'suggest-next': tutorialAction == 6, 'studio': mode == 1, 'workbench': mode == 0, 'mov-job': academyIndex == 0, 'practice': practiceStep > 0, 'arithmetic': practiceStep >= 2, 'academy-programming': academyProgramJob, 'calculator-job': academyCalculatorStage, 'guess-job': academyIndex == 3, 'theme-blueprint': workbenchTheme == 1, 'theme-digital': workbenchTheme == 2, 'hide-program': workspaceProgramVisible == false, 'hide-blocks': workspaceBlocksVisible == false, 'hide-inspect': workspaceInspectVisible == false, 'memory-sidecar': memorySidecarShown }" b-window:load="boot_project(window.location.protocol, window.location.hash)" b-window:assemblock_autosave="autosave_from_timer" b-window:assemblock_debug_tick="debug_tick" b-window:pointerup="cancel_drag" b-window:pointercancel="cancel_drag" b-window:blur="cancel_drag">
 
 <div class="workspaceChrome">
 <header><div class="brand"><svg width="35" height="36" viewBox="0 0 32 32" fill="#ff8546" aria-hidden="true"><path d="M1 9L16 1L31 9L16 17Z M1 13L16 21L31 13V18L16 26L1 18Z M1 22L16 30L31 22V26L16 34L1 26Z"/></svg>Assem<b>BLOCK</b></div>
@@ -10118,4 +10459,137 @@ hold true { reside; };
 </section>
 <button id="viewportResize" hidden b-window:resize="viewport_resize(document.getElementById('drop').clientHeight)"></button>
 </main>
+<section id="movAcademy" class="movAcademy" b-show="mode == 0 && !legacyAcademyTest"
+    b-class="{ 'movSteady': tutorialMotion == 2, 'movFollowMotion': tutorialMotion == 0 }"
+    aria-label="AssemBLOCK Academy">
+<div class="movTop">
+<a href="#movHeading" class="movBrand">AssemBLOCK <strong>Academy</strong></a>
+<button id="movWorkbench" type="button" b-on:click="open_lab(1)">Workbench ↗</button>
+</div>
+<div class="movHeading" id="movHeading">
+<div>
+<small class="movChapterName">The art of moving</small>
+<h1 b-text="movTitle"></h1>
+</div>
+<button id="movPuzzleMenu" type="button" popovertarget="movPuzzles">Puzzles <span b-text="movPage"></span>/13</button>
+</div>
+<p class="movGoal" b-text="movGoal"></p>
+<div class="movMachine" role="group" aria-label="Registers">
+<div b-each:tile="movTiles" b-key="tile.id">
+<div class="movRegister" b-class="{ 'movRead': tile.read, 'movWritten': tile.written }">
+<small b-text="tile.label"></small>
+<output b-attr="aria-label: tile.label" b-text="tile.value"></output>
+</div>
+</div>
+</div>
+<div class="movBoard" aria-label="Program blueprint">
+<div class="movBlocks">
+<div b-each:blockrow="movRows" b-key="blockrow.id">
+<div class="movBlock" b-class="{ 'movCurrent': blockrow.current }">
+<button class="movBlockName" type="button"
+    b-on:click="mov_open_editor(blockrow.ordinal)" b-text="blockrow.line"></button>
+<div class="movRowActions">
+<button type="button" title="Move block up" aria-label="Move block up"
+    b-show="blockrow.earlier" b-on:click="mov_reorder(blockrow.ordinal, blockrow.upTarget)">↑</button>
+<button type="button" title="Move block down" aria-label="Move block down"
+    b-show="blockrow.later" b-on:click="mov_reorder(blockrow.ordinal, blockrow.downTarget)">↓</button>
+<button type="button" title="Delete block" aria-label="Delete block"
+    b-on:click="mov_remove(blockrow.ordinal)">×</button>
+</div>
+</div>
+</div>
+<button id="movAdd" type="button" class="movAdd" b-show="movDiscovered && movCanAdd"
+    b-class="{ 'movPulse': movHighlightAdd }"
+    b-on:click="mov_open_editor(-1)">＋ Add block</button>
+<button id="movDiscover" type="button" class="movAdd movPulse" b-show="!movDiscovered"
+    popovertarget="movDemo">Discover MOV</button>
+<section id="movEditor" class="movPanel movEditor" b-show="movComposer && mode == 0" role="group" aria-label="Edit MOV block">
+<h2>MOV</h2>
+<p>Write the source value into the destination.</p>
+<div id="movForm">
+<div class="movOperands">
+<label>Destination<select id="movDestination" b-bind:value="movDst">
+<option value="0">R0</option><option value="1" b-show="movSize > 1">R1</option>
+<option value="2" b-show="movSize > 2">R2</option><option value="3" b-show="movSize > 3">R3</option>
+<option value="4" b-show="movSize > 4">R4</option>
+</select></label>
+<label b-show="movPuzzleIndex >= 3">Source<select id="movSource" b-bind:value="movSrc">
+<option value="-1">Number</option>
+<optgroup label="Register" b-show="movPuzzleIndex >= 3">
+<option value="0">R0</option><option value="1" b-show="movSize > 1">R1</option>
+<option value="2" b-show="movSize > 2">R2</option><option value="3" b-show="movSize > 3">R3</option>
+<option value="4" b-show="movSize > 4">R4</option>
+</optgroup>
+</select></label>
+<label b-show="movSrc < 0">Number<input id="movNumber" type="text" inputmode="numeric" maxlength="4"
+    b-attr="value: movNumber" b-bind:value="movNumber" /></label>
+</div>
+</div>
+<p role="alert" b-show="movError != ''" b-text="movError"></p>
+<div class="movPanelActions">
+<button type="button" b-on:click="mov_cancel_editor">Cancel</button>
+<button id="movPlace" type="button" class="movPrimary" b-on:click="mov_place"><span b-show="movSelected < 0">Place MOV</span><span b-show="movSelected >= 0">Apply edit</span></button>
+</div>
+</section>
+</div>
+</div>
+<div class="movControls" aria-label="Execution controls">
+<button id="movUndo" type="button" b-on:click="mov_undo" b-show="movUndoReady">Undo</button>
+<button type="button" disabled b-show="!movUndoReady">Undo</button>
+<button id="movReset" type="button" b-on:click="mov_reset_machine(0)">Reset</button>
+<button id="movStep" type="button" b-on:click="mov_step" b-show="movCanStep">Step</button>
+<button type="button" disabled b-show="!movCanStep">Step</button>
+<button id="movRun" type="button" class="movPrimary" b-on:click="mov_run">▶ Run</button>
+</div>
+<div id="movFeedback" class="movFeedback" role="status" b-show="movStatus != ''"
+    b-class="{ 'movSuccess': movPassed }">
+<span b-text="movStatus"></span>
+<button id="movNext" type="button" b-show="movPassed && movHasNext"
+    b-on:click="mov_next">Next puzzle →</button>
+</div>
+<p class="movSaveNotice" role="alert" b-show="movSaveNotice != ''" b-text="movSaveNotice"></p>
+<div class="movFoot">
+<button id="movManual" type="button" popovertarget="movDemo">Field manual</button>
+<a class="movExport" download="shipment.bad" b-attr="href: movExport" b-show="movHasBlocks">Download .bad</a>
+<label class="movMotion">Guide
+<select id="movMotion" aria-label="Guide motion" b-bind:value="tutorialMotion">
+<option value="1">Pulse</option><option value="2">Steady</option><option value="0">Follow device</option>
+</select>
+</label>
+<details class="movStars">
+<summary>Stars <span b-text="movCompleted"></span>/3</summary>
+<p>Earn one star for solving all cases, two for at most <b b-text="movTwoStar"></b> moves and three for at most <b b-text="movMinimum"></b> moves.</p>
+</details>
+</div>
+
+<section id="movPuzzles" class="movPanel" popover aria-label="Choose a puzzle">
+<h2>The art of moving</h2>
+<p>Play in order or select a puzzle to try it directly.</p>
+<div class="movMenu">
+<div b-each:stage="movStages" b-key="stage.id">
+<button type="button" popovertarget="movPuzzles" popovertargetaction="hide"
+    b-class="{ 'movHere': stage.active }" b-on:click="mov_select(stage.ordinal)">
+<span b-text="stage.label"></span><span class="movMarks" b-text="stage.stars"></span>
+</button>
+</div>
+</div>
+</section>
+<section id="movDemo" class="movPanel" popover aria-label="MOV field manual">
+<h2>MOV</h2>
+<p>Read a number or a register. Write that value into the destination.</p>
+<div class="movDemoMachine">
+<label>Number<input id="movDemoInput" type="text" inputmode="numeric" maxlength="4" b-bind:value="movDemoInput" /></label>
+<span aria-hidden="true">→</span>
+<div class="movRegister" b-class="{ 'movWritten': movDemoValue != 0 }"><small>R0</small><output b-text="movDemoValue"></output></div>
+</div>
+<code>MOV R0, <span b-text="movDemoInput"></span></code>
+<p b-text="movHint"></p>
+<div class="movPanelActions">
+<button id="movDemoStep" type="button" b-on:click="mov_try_demo">Try MOV</button>
+<button id="movDemoClose" type="button" class="movPrimary" popovertarget="movDemo"
+    popovertargetaction="hide" b-on:click="mov_discover">Back to puzzle</button>
+</div>
+</section>
+
+</section>
 </view>

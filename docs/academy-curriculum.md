@@ -2,7 +2,9 @@
 
 [Implementation roadmap and DeepSeek handoff](implementation/ACADEMY.md) · [Checked package queue](implementation/DEPENDENCIES.md)
 
-Proposed teaching sequence, 21 December 2026. [Design plan](plans/2026-12-21-201915-academy-curriculum.md) · [One editor](decisions/2026-12-20-academy-one-editor.md) · [Engineering milestones](implementation/ROADMAP.md)
+**26 December 2026 update.** The [seven-volume Academy design](academy-design.md) now governs player progression, interface and pilot scope. Keep the earlier sequences below as an exercise bank and detailed acceptance material. The thirteen MOV puzzles precede ADD. Guess graduates Volume III. The redesigned campaign starts fresh. The progress-preservation guidance below describes the previous campaign.
+
+Proposed teaching sequence, 21 December 2026. [Design plan](plans/2026-12-21-201915-academy-curriculum.md) · [Academy and Workbench](decisions/2026-12-26-academy-workbench.md) · [Engineering milestones](implementation/ROADMAP.md)
 
 **A graduate can predict what the machine will do next, write a program to change it, and explain why the same work can look different on another processor.** Both graduation projects start with the same small computer. A learner can pursue either or both.
 
@@ -156,7 +158,7 @@ Both build on the shared machine. Keep working snapshots of student routines. Pr
 
 ## Delivery and open evidence
 
-Start with assignments 1–8 and the counter repair. Test with first-time learners without coaching. Can they find Add Block with the manual closed, explain replacement versus addition and independently preserve a changing input? Repeat later with a different context. If they can follow highlights but cannot fix a new overwrite, revise the tasks before expanding. Test direct entry separately with experienced users. Next deliver arithmetic and bit visualization, then the booth, then architecture comparisons and the Inventory migration. Existing lab functionality alone does not demonstrate learning.
+Historical delivery proposal from 21 December, superseded by the [MOV pilot](academy-design.md). Start with assignments 1–8 and the counter repair. Test with first-time learners without coaching. Can they find Add Block with the manual closed, explain replacement versus addition and independently preserve a changing input? Repeat later with a different context. If they can follow highlights but cannot fix a new overwrite, revise the tasks before expanding. Test direct entry separately with experienced users. Next deliver arithmetic and bit visualization, then the booth, then architecture comparisons and the Inventory migration. Existing lab functionality alone does not demonstrate learning.
 
 Evidence reviewed 2026-12-21 at baseline 7b45e2d. [assignmentAt](../src/academy.bv) places width flags, Guess and indexed Inventory consecutively. [The view](../index.rbv) defaults unsaved guidance motion to Pulse while explicit Follow device respects reduced-motion preferences. The user's actual device setting is unknown. [Emitter](../src/emit.bv) contains distinct AArch64 and RISC-V branch paths. [Graduation contracts](implementation/packages/capstones.md) define park and handoff evidence.
 

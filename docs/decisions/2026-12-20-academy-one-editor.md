@@ -2,6 +2,8 @@
 
 **Design decision · 20 December 2026 · Implementation pending**
 
+> **26 December 2026 amendment** — [Academy and Workbench](2026-12-26-academy-workbench.md) supersedes the shared layout and required transition into Developer. The shared machine and block interactions remain in force.
+
 Academy is the Developer block editor with a small assignment panel and a toolbox that grows with the learner. The learner writes a program from the first minute. By the time they need a debugger, the program they are debugging is becoming their own game.
 
 ## Why change course

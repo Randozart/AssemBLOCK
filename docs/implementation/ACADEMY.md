@@ -2,6 +2,11 @@
 
 [Curriculum](../academy-curriculum.md) · [Queue](DEPENDENCIES.md) · [Agent workflow](../AGENT_GUIDE.md) · [Acceptance](ACCEPTANCE.md) · [Decision history](../plans/2026-12-21-202858-academy-delivery.md)
 
+**26 December 2026 · Teaching priority.** Use the [accepted Academy design](../academy-design.md) for the learner journey. Build and playtest the thirteen-puzzle MOV chapter before expanding the beginner route. Earlier package sequences below describe engineering dependencies and reusable work. Start the new campaign in a fresh save namespace and retain dedicated Workbench access.
+
+[Academy and Workbench](../decisions/2026-12-26-academy-workbench.md) share executable programs and block interactions. Design Academy for learning through play. References to the real editor below require those shared behaviours while leaving the Academy layout independent.
+
+
 The goal is independent programming. A learner should be able to predict the next instruction, change a program to produce a requested effect and explain a counterexample. Build small, usable steps in the real editor. Engine packages certify capabilities. The cards here certify the journey from an empty track to independently authored work.
 
 ## Start a DeepSeek session

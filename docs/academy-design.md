@@ -1,0 +1,400 @@
+# AssemBLOCK Academy · From your first instruction to your own machine
+
+**Accepted design direction · 26 December 2026 · Implementation and playtesting pending**
+
+[Product decision](decisions/2026-12-26-academy-workbench.md) · [Detailed exercises and graduation criteria](academy-curriculum.md) · [Delivery handbook](implementation/ACADEMY.md)
+
+The player identified the pleasure of Tabula precisely. Each new order challenged whether they really understood an operation or the order of operations. Academy should offer that same experience with real assembly. A player who can copy a value should soon meet a puzzle that makes them wonder where the old value went.
+
+**Every new instruction expands the player's vocabulary. Every subsequent puzzle challenges their understanding of it.**
+
+Academy teaches someone with no programming experience to think in assembly. Workbench is an unrestricted development environment. The two share real blocks, editing gestures, executable documents and machine behaviour. They have independent interfaces. A player can complete Academy entirely within the game or open their own programs in Workbench at any time.
+
+## Designing a discovery
+
+Use Kishōtenketsu (起承転結) at the scale of a mechanic, a chapter and a campaign. The four phases describe how understanding changes. A phase can take several puzzles.
+
+| Phase | Designer's job | Player's experience |
+|---|---|---|
+| 起 Ki · Introduction | Demonstrate one unfamiliar idea in a safe, editable example. | “I see what it does.” |
+| 承 Shō · Development | Vary the inputs, destinations or constraints. Let the player predict and test. | “I can use this.” |
+| 転 Ten · Twist | Find the smallest example where a plausible mental model fails. Keep the required tools familiar. | “Wait, why did that happen?” |
+| 結 Ketsu · Resolution | Offer a fresh problem that rewards the insight without spelling out the sequence. | “I know what to do.” |
+
+The most important design question for a twist is **what will the player believe just before pressing Run?** Write down the tempting solution, the counterexample and the observable event that explains it. If the surprise depends on hidden rules, unfamiliar controls or an unintroduced operation, redesign the puzzle.
+
+- State the goal, starting conditions, allowed tools and values to preserve. Leave the reasoning to the player. Accept every program satisfying the published contract.
+- Teach gestures at the actual control. Let hints progress from an observation to a rule to a worked *different* example. Never award stars for avoiding help.
+- Make experimentation quick and reversible. Revisit familiar operations in new combinations and invite players back to earlier puzzles with better tools.
+- Let players feel a need before rewarding them with a tool. Construct products through addition before MUL. Explore doubling before SHL. Run short of registers before introducing memory.
+- Use the park where it gives a quantity a purpose. A good register puzzle can stand on its own. The eventual park draws together the player's own work.
+
+## The play screen
+
+One stable layout from MOV through Inventory and beyond. Keep the assignment, relevant machine state, editable blueprint and execution controls within reach. Give the blueprint the remaining height and preserve its zoom and selection when an inspector opens.
+
+```text
+‹ Academy       01 · Moving values          10/13
+
+Exchange the values in R0 and R1.
+Your program must work for any two values.
+
+      ┌────────┐   ┌────────┐   ┌────────┐
+      │   R0   │   │   R1   │   │   R2   │
+      │   12   │   │    7   │   │    0   │
+      └────────┘   └────────┘   └────────┘
+┌─────────────────────────────────────────────┐
+│  01    MOV     [ R2 ▾ ]    [ R0 ▾ ]         │
+│                                             │
+│                ＋ Add block                 │
+│                                             │
+└─────────────────────────────────────────────┘
+  ↶ Undo        ↺ Reset       ▷ Step    ▶ Run
+```
+
+This shows a player's work in progress. Start the independent swap puzzle without a supplied first move. Tap an empty slot or Add Block, choose or search for an available instruction and fill in its operands. Edit, replace and reorder in place. Support keyboard, mouse and touch. On portrait screens let details temporarily cover part of the canvas and return in one tap.
+
+Start with named register squares and decimal values. Introduce bits and hex, the instruction pointer, memory, the stack, debugging and target comparisons only as the problems need them. Keep the first view free of architecture selectors, project management, extra panels and duplicate headers. No sudden switch of editor for a new subject.
+
+### Discovering an instruction
+
+```text
+              INSTRUCTION DISCOVERED
+                        ADD
+
+            R0          R1          R2
+           [ 6 ]   +   [ 4 ]   →   [10]
+
+                  ADD R2, R0, R1
+             Destination ← Left + Right
+
+              [ Experiment ] [ Continue ]
+```
+
+Use the real engine. Let the player change operands, reuse a source as the destination and step again. Highlight reads before writes, then the next instruction. Animate the transfer and provide a static equivalent. Default to Pulse, with Steady and Follow device available at the cue. Preserve explicit preferences and support reduced motion. Teach the control without choosing the answer. Keep every discovered demonstration in the interactive field manual.
+
+Run evaluates immediately. Celebrate success clearly. On failure replay the first counterexample with expected and actual state. For a failed swap, “R1 needed the original 12. It received 7. Step back to see when R0 changed.” Only attribute a cause supported by the trace. Reset restores inputs, Undo changes the program, and neither destroys a saved solution. Save drafts and resume where the player left off.
+
+### Replay, placement and stars
+
+| Award | Contract |
+|---|---|
+| ★ | Solve the published problem for its input domain. |
+| ★★ | Also meet a stated constraint, such as preserving a register or avoiding temporary memory. |
+| ★★★ | Meet a puzzle-specific mastery goal, such as fewer steps, lower register pressure or portability across named targets. |
+
+Vary the criteria. Other goals include fewer blocks, no branches or a stronger preservation contract. State the cost model and input set. A short listing may execute many times. A single block may emit several native instructions. Never imply that fewer blocks guarantee less execution time.
+
+An optional later star can invite a return with SHL for an old multiplication problem or SLT for an old branch puzzle. Mark future tools clearly. Keep the original solution and rules replayable alongside an open-tool attempt. Required progress must be possible with tools already taught.
+
+Allow direct entry and chapter mastery challenges. Show assumed skills and short practice links. A failed placement can return to the saved challenge after practice. Keep attempted, completed and demonstrated skills distinct. Never award stars for unseen work. Start the redesigned Academy with fresh progress, stars and drafts. Use a new save namespace and retire the original lesson navigation from the player interface.
+
+## Seven volumes
+
+| Volume | Subject | Estimated puzzles |
+|---|---|---:|
+| I | The Register Machine | 80–110 |
+| II | Inside the Processor | 70–100 |
+| III | The Flow of Execution | 80–110 |
+| IV | The Memory Machine | 90–130 |
+| V | The Programmable Machine | 90–130 |
+| VI | The Portable Machine | 80–120 |
+| VII | Beyond the Processor | 100–150 |
+| **Total** | **Planning estimate** | **590–850** |
+
+Adjust the counts after playtesting. Each chapter below sketches a family of playable problems. Give each new mechanic its own arc even when several share a chapter. The operation lists identify first formal introductions. Reuse earlier instructions throughout. Specialist campaigns branch once their prerequisites are familiar.
+
+## I · The Register Machine
+
+Begin with small, exact values. Introduce a register as a named storage location inside the processor. Its name stays put while its contents change. Leave widths, flags, stack and architecture selection for later.
+
+### 1 · The art of moving
+
+New operations — `MOV`
+
+| Puzzle | Phase | Assignment | What the player can discover |
+|---:|---|---|---|
+| 1 | Ki | Put 6 into R0. | An immediate is a literal value. |
+| 2 | Ki | Put 8 into R1 without losing the 6. | Registers hold independent values. |
+| 3 | Shō | Replace the contents of R0. | A write destroys the old value. |
+| 4 | Shō | Copy R0 into R1. | A register can supply an operand. |
+| 5 | Shō | Copy R0 into three other registers. | A source can be read repeatedly. |
+| 6 | Shō | Copy R0, then clear the original. | A copy is independent. |
+| 7 | Shō | Repair two incorrectly ordered instructions. | Later reads see earlier writes. |
+| 8 | Shō | Preserve a value before replacing it. | A later use creates a dependency. |
+| 9 | Shō | Duplicate an unknown input. | A literal that worked once fails on another input. |
+| 10 | Ten | Exchange two values. | Temporary storage prevents information loss. |
+| 11 | Ketsu | Rotate three values using a fourth register. | The same insight works for a longer cycle. |
+| 12 | Ketsu | Reverse four values with a spare register. | Combine independent exchanges. |
+| 13 | Ketsu | Perform a register permutation efficiently. | Find the cycles and reuse scratch space. |
+
+**The swap twist.** Start with R0 = 12 and R1 = 7. Two moves directly between them can leave both holding 7. Let the player inspect the first write. R2 is already familiar and available. Resist pointing at it. On success rerun with changed inputs including zero and equal values. For rotation show the exact destination of each original value.
+
+**Pilot requirements.** Explicitly supply enough real registers. Puzzle 5 needs four total, and puzzle 12 needs five for a MOV-only reversal. Check editor, runner, fixtures, grader and saved documents before promising these puzzles. The existing [Academy fixtures](../src/academy.bv) use R0–R2 in their opening checks. Make the extra registers observable and grade every required destination. Demonstrate that alternative valid programs pass and hard-coded examples fail.
+
+### 2 · Accumulation
+
+New operations — `ADD`
+
+Combine independent values, add a constant, accumulate in place, double an input, preserve the original while doubling, then construct three, five, seven and fifteen times the input. The twist is that an intermediate result can be worth keeping. Invite an efficient addition chain for fifteen.
+
+### 3 · Taking things away
+
+New operations — `SUB` `NEG`
+
+Calculate change, reverse the operands, discover negative values, negate through subtraction and recover an original from a total. End by exchanging two values through arithmetic without a spare register. Keep the introductory input range exact.
+
+### 4 · Repetition without loops
+
+New operations — `MUL`
+
+Revisit addition chains, discover multiplication, calculate areas and evaluate expressions while preserving intermediate products. Factor an expression to save work.
+
+### 5 · Sharing and leftovers
+
+New operations — `DIV` `MOD`
+
+Divide visitors into whole groups, reconstruct the leftover manually, discover remainder, test divisibility, convert seconds to minutes and seconds, then make change in denominations. Use positive divisors here.
+
+**Graduation · The ticket calculator.** From changing inputs compute groups, remaining visitors, admission costs and change. Publish the input and result registers. Leave the program blank.
+
+## II · Inside the Processor
+
+Expand the register strip to show decimal, hexadecimal and binary together. For example, 13 is 0x0D or 00001101, built from 8 + 4 + 1. A small teaching width must be clearly labelled. Distinguish the displayed window from the actual machine width.
+
+| Chapter | New operations | Puzzle progression |
+|---|---|---|
+| 6 · The binary machine | Earlier arithmetic | Build numbers from place values, predict truncation, distinguish carry and signed overflow. |
+| 7 · The switchboard | `AND` `OR` `NOT` | Read, set and clear a switch while preserving its neighbours. |
+| 8 · The reversible switch | `XOR` | Toggle twice, restore a state and identify changed bits. |
+| 9 · Sliding numbers | `SHL` `SHR` | Discover scaling by powers of two and watch discarded bits disappear. |
+| 10 · Negative space | `SAR` | Interpret two's complement and compare zero fill with sign fill. |
+| 11 · Smaller containers | `ZEXTB` `SEXTB` `ZEXTH` `SEXTH` | Widen a byte or halfword and interpret identical bits in two ways. |
+| 12 · Beyond the register | `MULHI` `MULHIU` | Recover the upper half of a product and compare signed and unsigned results. |
+
+**SHL arc.** Shift 00000101 left once and watch the bits move. Multiply an unknown input by eight in one instruction. Find a way to multiply by ten with shifts and addition, then try a value whose high bits disappear. Pack independent fields into a display word while preserving unrelated bits.
+
+**Graduation · The control panel.** Encode attraction power, mode, lights, speed and safety indicators into a control word. Let the player see each device respond to its field.
+
+## III · The Flow of Execution
+
+Reveal the instruction pointer. Let players predict the next block and step through a trace before asking them to create detours.
+
+| Chapter | New operations | Puzzle progression |
+|---|---|---|
+| 13 · The next instruction | `NOP` | Predict sequential execution even when the data does not change. |
+| 14 · Going elsewhere | `JMP` | Name a destination with a label and skip a destructive write. |
+| 15 · Equal or different | `JZ` `JNZ` | Compare two operands, take one path and repair an accidental fall-through. |
+| 16 · Greater and smaller | `JLT` `JLE` `JGT` `JGE` | Classify signed inputs and handle exact boundaries. |
+| 17 · Unsigned territory | `JLO` `JLS` `JHI` `JHS` | Change the interpretation of the same bits and predict the branch. |
+| 18 · Decisions as values | `SLT` `SLTU` | Compute a condition as a value and revisit a branch puzzle. |
+| 19 · Comparisons and flags | `CMP` | Inspect target flags where supported. Compare with direct branches. |
+| 20 · Going backwards | Earlier branches | Discover repetition and termination. |
+| 21 · Loops | Composition | Combine counters, nested loops and sequences. |
+
+In `.bad`, JZ compares its two values directly and branches on equality. It needs no preceding CMP. Teach explicit flag consumers on a supporting target. The current [Academy](../src/academy.bv) uses DJNZ. It has no row in the pinned registry. Teach SUB followed by JNZ and show the expansion of any later convenience block.
+
+**The loop arc.** Give each step its own playable problem.
+
+1. Increment a counter three times.
+2. Increment it ten times.
+3. Reuse an instruction by jumping backwards.
+4. Discover an infinite loop in a bounded simulation with a recoverable stop.
+5. Introduce a decreasing counter.
+6. Stop when it reaches zero.
+7. Process an unknown number of visitors.
+8. Try an empty queue and discover the zero-iteration problem.
+9. Repair the boundary condition.
+10. Multiply two unknown inputs through repeated addition.
+11. Sum an arbitrary sequence supplied through a visible input stream. Demonstrate the stream first and defer memory traversal to Volume IV.
+
+**Graduation · Number Guessing.** First classify a guess as low, exact or high. Then handle repeated guesses. Make the input and output mechanism familiar before assessing branches and loops. Guess belongs here, after the player understands fall-through.
+
+## IV · The Memory Machine
+
+Let the player run out of registers. Reveal an addressable strip of memory beside the same blueprint. Step should distinguish the address read from a register, the cell touched and the resulting value.
+
+| Chapter | New operations | Puzzle progression |
+|---|---|---|
+| 22 · Somewhere to put things | `LOAD` `STORE` | Preserve more values than the available registers can hold. |
+| 23 · Addresses | `ADDR` | Find a named cell, then distinguish a pointer from its contents. |
+| 24 · Small pieces | `LDB` `LDUB` `STB` | Change one byte and compare signed and unsigned reads. |
+| 25 · Larger pieces | `LDH` `LDUH` `STH` | Reassemble halfwords and discover byte order and alignment. |
+| 26 · Relative addressing | `LOADOFF` `STOREOFF` | Find fields relative to a record address. |
+| 27 · Walking through memory | Composition | Traverse arrays, stop at bounds and diagnose aliased pointers. |
+| 28 · Structured information | Data declarations | Lay out records and tables in initialised and zero-filled storage. |
+| 29 · Strings | Earlier operations | Locate a terminator, copy and compare strings. |
+| 30 · Searching | Earlier operations | Count actual probes in linear and binary searches. Test missing keys and boundaries. |
+| 31 · Organising information | Earlier operations | Sort and index data, compare memory traffic and measured growth. |
+
+Build small versions of memcpy, memset, strlen and strcmp before opening their implementations in `std/bad/string.bad`. Compare register costs, memory access counts and algorithmic complexity on growing inputs.
+
+**Graduation · Inventory.** Build a stock system with records, guarded updates and searches. Verify preserved fields after refused changes. Keep the same editing surface, including on phones.
+
+## V · The Programmable Machine
+
+### Routines and the stack
+
+| Chapter | New operations | Puzzle progression |
+|---|---|---|
+| 32 · Reusable behaviour | `CALL` `RET` | Price two groups with one routine. Trace the exact return destination for each caller. |
+| 33 · Saving your place | `PUSH` `POP` | Save a value, overwrite it, restore it and discover last-in-first-out order. |
+| 34 · Paired storage | `PUSH2` `POP2` | Save and restore several registers while inspecting the stack pointer. |
+| 35 · Nested routines | Composition | Diagnose a lost return address or a value overwritten by a callee. |
+| 36 · Calling conventions | `ARG` | Obtain arguments in registers and on the stack. Compare caller and callee responsibilities. |
+| 37 · The stack frame | Composition | Allocate locals, respect growth direction and alignment, then restore the stack exactly. |
+| 38 · Recursion | Composition | Track independent invocations and find the missing base case. |
+| 39 · Outside the machine | `SYSCALL` | Request a host service and inspect the target's argument and clobber rules. |
+
+Show how each target preserves return state. Include ABI contracts, external linkage and the difference between a routine convention chosen by the author and one required by a host.
+
+### Floating-point machinery
+
+| Chapter | New operations | Puzzle progression |
+|---|---|---|
+| 40 · Fractional values | `FMOV` `FLOAD` `FSTORE` | Move a fractional position between memory and floating registers. |
+| 41 · Fractional arithmetic | `FADD` `FSUB` `FMUL` `FDIV` | Integrate velocity, then observe accumulated rounding error. |
+| 42 · Sign and magnitude | `FNEG` `FABS` | Reverse direction and measure distance. |
+| 43 · Crossing representations | `ITOF` `FTOI` | Convert positions to pixels and examine lost precision and rounding. |
+| 44 · Comparing fractions | `FCMP` `FJZ` `FJNZ` `FJLT` `FJLE` `FJGT` `FJGE` | Test boundaries, exceptional values and target differences. |
+
+Compare a fixed-point version with a floating-point version. Show the limits of each representation and distinguish target-specific flag comparisons from direct floating branches.
+
+**Graduation · The arcade machine.** Use position, velocity, input, collision, reusable routines and fixed simulation ticks to build a small interactive game. Supply the display and input harness until players learn to implement those components. Replay identical inputs at different rendering rates.
+
+## VI · The Portable Machine
+
+The player has reasons to care about assembly now. Give them a working program and a second processor. Let the differences motivate the dialect.
+
+### 45 · One program, many machines
+
+Compile the same blueprint for several targets. Compare the chosen assembly with final disassembly. Start with `mov r0, 6`. The pinned registry gives these illustrative spellings.
+
+| Target | Assembly |
+|---|---|
+| x86-64 | `movq $6, %rax` |
+| AArch64 | `ldr x0, =6` |
+| RV64 | `li a0, 6` |
+
+Explain pseudo-instructions, literal pools and what the assembler can still choose. Show actual compiler output for the player's program.
+
+### 46 · Where did my registers go?
+
+Make the Portability Ledger an interactive instrument. Tap a portable register to reveal its mapping, role and availability. Keep target-specific extras labelled separately.
+
+| Portable | x86-64 | AArch64 | RV64 | Thumb | PTX |
+|---|---|---|---|---|---|
+| R0 | %rax | x0 | a0 | r0 | %rd0 |
+| R1 | %rcx | x1 | a1 | r1 | %rd1 |
+
+Explore absent and reserved registers, return values, scratch space, implicit clobbers and virtual GPU registers. Separate a fixed binding from the allocator's choice for a symbolic value. Inspect which additional registers the allocator actually uses.
+
+### 47 · The cost of an instruction
+
+Compare register and immediate forms, materialisation, two-address and three-address instructions, ordered operands, hidden temporaries and multi-instruction expansions. Increase register pressure until a spill appears on a supporting target. Compare code size with dynamic instruction counts.
+
+Optimise the same algorithm for two targets. Strict lowering at the pinned revision leaves multiplication by a power of two as multiplication. Let the player propose a shift and check word width, discarded high bits and all observable effects. Measure before rewarding a performance claim. Explore known differences such as PTX unsigned DIV versus signed CPU rows and the absent PTX MOD row.
+
+### 48–56 · Authoring the dialect
+
+Move freely between blocks and equivalent source for supported forms. Preserve source that cannot yet round-trip and explain the limitation before editing.
+
+| Chapter | Language tools | Reason to learn them |
+|---|---|---|
+| 48 · Giving things names | Register, mnemonic and label aliases, friendly prelude, constants, instruction separators and raw spelling | Read a larger program and rename a role consistently. |
+| 49 · Building an image | Sections, globals, directives, data labels, `data {}`, local and global labels | Place code, strings, numbers and zero-initialised storage. Inspect inferred and explicit sections. |
+| 50 · Building your own instructions | Sequence and branch definitions, raw and symbolic `defn`, parameters, hygienic local labels | Reuse a block twice without a label collision. |
+| 51 · Inline or call? | Inline expansion, `call defn`, explicit calls, typed arguments, `return` and void results | Compare expanded code with a real control transfer. Trace where each invocation resumes. |
+| 52 · Symbolic assembly | `let`, typed values, expressions, assignments, compound assignments, register handoff, `pin` and file-wide pins | Compare copying a value with binding a name directly to a register. Inspect allocation and spills. |
+| 53 · Structured execution | `when` guards, `loop`, `while`, `break`, `continue` | Recover familiar branches from structured source and predict the next instruction. |
+| 54 · Architectural variation | `targ … end targ`, `targ { … }`, implicit and explicit defaults, target rows and branch definitions | Supply a specialised implementation, test the fallback and diagnose an unmatched target with no default. |
+| 55 · Taking direct control | Named and anonymous target `raw` blocks, `raw clobbers`, `declarations`, stack reservation | Use target machinery, declare visible effects and identify what the compiler cannot infer. |
+| 56 · Crossing language boundaries | `extern fn`, `extern data`, `.export`, typed `.bv` calls, `bad` functions, C ABI and libc linkage | Link a real external routine, pass arguments and preserve promised state. |
+
+Teach the distinction between compile-time target selection and runtime branching. A selected portable default goes through normal checks. Target-owned assembly can leave preservation or stack effects unproven. Check symbolic instruction support per form before offering a puzzle.
+
+### 57 · Proving your program
+
+Begin with a function that returns the correct answer but destroys a register its caller needs. Let the player reproduce the failure, then express the missing promise.
+
+- Introduce positional preconditions and postconditions, inline assertions, validity and preservation. A mapped register alone proves no pointer safe to dereference.
+- Set a frame budget, track stack displacement, restore the stack and inspect alignment at calls. Highlight operand roles and implicit clobbers.
+- Distinguish a proved property, a counterexample, an unproven obligation, a predicted mistake and an unavailable hardware capability.
+- Inspect diagnostic traces and compare instruction, line and override acknowledgements (`^`, `^^`, `^^^`) with named acknowledgements. Acknowledging a prediction supplies no proof and cannot provide missing hardware.
+
+**Graduation · The portable library.** Author reusable routines, specify contracts, compile for supported targets and compare observable results for the declared input domain. Report capability gaps openly.
+
+## VII · Beyond the Processor
+
+Choose specialist campaigns independently once the relevant skills are familiar. Use disposable emulation for privileged CPU work. Identify the selected board, firmware, operating mode and features. Never imply that every target supports every row.
+
+### A · Systems programming
+
+| Subject | New operations | Problem to solve |
+|---|---|---|
+| Machine entry | `bootstrap`, `bootstrap bad`, entry symbols and stack reservation | Locate the first authored instruction and initialise a usable stack. |
+| Waiting and stopping | `HALT` `WFI` | Distinguish a waiting processor from a completed program. |
+| Hardware communication | `INB` `OUTB` | Contrast port I/O with memory-mapped UART status and data. |
+| Interrupts | `INT` `CLI` `STI` | Observe a software interrupt and changes to interrupt acceptance. |
+| Control registers | `READCR` `WRITECR` | Inspect a supported configuration change and its side effects. |
+| Memory ordering | `FENCE` | Identify which device-visible operations must be ordered. |
+| Address translation | `INVLPG` `TLBFLUSH` | Relate a changed mapping to cached translations. |
+| x86 processor modes | `LGDT` `LJMP` | Follow descriptor setup and a mode transition in a machine trace. |
+| RISC-V machine state | `CSRR` `CSRW` `CSRS` `CSRC` `MRET` | Read, write and selectively update a CSR, then trace a machine-mode return. |
+
+Open the underlying stdlib definitions for DisableInterrupts, EnableInterrupts, ReadControlReg, WriteControlReg, Park, WaitForInterrupt, MemoryBarrier, InvalidateTlb, LoadGdt and FarJump. Compare inline verbs with aliases and inspect unsupported targets. Use architecture, boot, disk and board-profile facilities where applicable.
+
+### B · Graphics and GPU programming
+
+| Subject | New operations or features | Problem to solve |
+|---|---|---|
+| Pixels | Framebuffers, pitch and colour formats | Place a pixel in a padded row. |
+| Geometry | Coordinates, clipping and transformations | Draw a shape crossing the display edge. |
+| Sprites | Transparency and compositing | Restore the previous image after movement. |
+| Parallel work | Independent work items | Split an image without overlapping writes. |
+| Thread identity | `RDTID` | Assign each thread a local element. |
+| Block identity | `RDCTAID` | Prevent different blocks from writing the same region. |
+| Synchronisation | `BARRIER` | Inspect when cooperating threads can consume shared results. |
+| GPU authoring | PTX rows, virtual registers and kernel parameters | Inspect the kernel interface and target-specific code. |
+| Launch geometry | `.blockthreads`, `.sharedbytes` | Choose a block layout and explicit shared storage. |
+| Optimisation | Access patterns, divergence and load balance | Compare measured alternatives on a named device. |
+
+Separate PTX emission, assembly by ptxas and actual execution. Mark unavailable hardware evidence explicitly. Reserve a portable SIMD campaign for supported dialect operations. Target-specific vector extensions can be explored separately. Reserve a WASM campaign for genuine `.bad` output support. AssemBLOCK running in a WebAssembly browser runtime establishes only the host environment.
+
+### C · Toolchain engineering
+
+Follow one program from source through lowering, assembly, object files, symbol resolution, relocations and linking. Inspect a raw binary and disassembly, cross-compile it, link an external library and run a supported image in QEMU. Diagnose one output discrepancy and profile one workload. Distinguish compiler choices from assembler encoding, linker relaxation and final device code.
+
+## The Magnum Opus
+
+Either graduation stands alone. Keep working snapshots of student routines. Supply labelled substitutes for skipped material and remove them from the subsystem being assessed before graduation. See the [graduation contracts](implementation/packages/capstones.md) for evidence requirements.
+
+### I · An original isometric park
+
+Draw a pixel, a sprite, a tile and an occluded scene. Pick tiles, validate ride placement and connect paths. Model guests in memory, route them around obstructions, seat them on rides and reconcile the economy. Combine packed tile data, arithmetic, branches, reusable simulation routines, graphics and pathfinding. Save, reload and replay a scenario. Profile thousands of visitors and improve a measured bottleneck without changing the outcome. Build an original playable park with its own art and rules.
+
+### II · A bootloader
+
+On a documented emulated board, trace reset to authored entry, place the image, initialise memory and stack, and communicate with a device. Load a separate payload, validate its layout and reject damaged or overlapping images. Transfer control under an explicit handoff contract. Show both a PC trace and output unique to stage two. Change stage two independently and repeat.
+
+### III · The optional reunion
+
+**Boot your own game.** On a supported emulator, initialise a display and timer and run a portable subset of the park without the hosted application. Identify which routines carried over and what still depends on the platform.
+
+## Keeping coverage honest
+
+The chapter tables assign all **94 registered operations** to introductions across x86-64, AArch64, RV64, Thumb and PTX at Briev revision `5c0087736`. The total is the union across families. The language topics also cover symbolic assembly, target selection, raw boundaries, verification, interoperability, the standard library and image construction. Registry coverage alone cannot establish that every language form, target combination or learner interaction works.
+
+Primary references at that revision are the [ISA registry](https://github.com/Randozart/briev-lang/blob/5c008773692ddf2fc330319ef7df3bb41ea49e0d/config/bad-isa.dbvl), [register bindings](https://github.com/Randozart/briev-lang/blob/5c008773692ddf2fc330319ef7df3bb41ea49e0d/config/bad-registers.dbvl), [dialect guide](https://github.com/Randozart/briev-lang/blob/5c008773692ddf2fc330319ef7df3bb41ea49e0d/docs/architecture/bad-dialect.md) and [Portability Ledger](https://github.com/Randozart/briev-lang/blob/5c008773692ddf2fc330319ef7df3bb41ea49e0d/docs/architecture/bad-portability-ledger.md).
+
+During implementation consume `brievc bad --portability --format json` at build time. Keep a versioned coverage manifest keyed by canonical operation, with separate records for syntax, aliases, library routines and tools. Each operation should point to its Ki demonstration, Shō practice, Ten counterexample, Ketsu transfer test, later applications, supported targets and executable verification. Track planned, authored, compiled, executed and playtested evidence separately. Report new, removed and unmapped rows, stale lesson references and changed target support. A newly registered instruction should immediately show up as missing curriculum content.
+
+For each playable job record prerequisites, goal, input domain, preserved state, new instrument, feedback, optional hints and scoring. Verify a reference solution, a different valid solution where possible, the tempting wrong solution and a changed-input transfer case. Distinguish simulator evidence from actual compiler, emulator or hardware runs.
+
+## First delivery · One chapter, thirteen puzzles, one instruction
+
+Build Chapter 1 as a complete experience before expanding. Include the redesigned screen, interactive discovery, animated register transfers, immediate feedback, persistent drafts, replay, mastery stars and equivalent keyboard, portrait and reduced-motion flows. Validate the Workbench handoff with the same inputs and trace.
+
+Observe a first-time player without coaching. Can they find MOV, predict a write, recover from losing a value, solve the swap and carry the insight into a rotation? Can an experienced player skip ahead and return without losing work? Ask which puzzle made them want another and where they wanted to stop.
+
+If players can follow a cue but cannot repair a fresh overwrite, or if they spend the twist hunting for the right control, revise the pilot before introducing ADD. Passing automated tests establishes behaviour. Enjoyment and understanding require playtesting.

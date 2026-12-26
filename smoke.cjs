@@ -8,7 +8,7 @@ const { pathToFileURL } = require('node:url');
 
 const LEGACY_ROOT = resolve('tests/legacy');
 const LEGACY_MANIFEST = JSON.parse(readFileSync(resolve(LEGACY_ROOT, 'manifest.json'), 'utf8'));
-const PAGE_URL = pathToFileURL(resolve('build/index.html')).href;
+const PAGE_URL = pathToFileURL(resolve('build/index.html')).href + '#legacy-test';
 
 async function reloadPage(page) {
     await page.reload({ waitUntil: 'domcontentloaded', timeout: 15000 });

@@ -1,0 +1,104 @@
+const assert = require('node:assert/strict');
+const { chromium } = require('playwright');
+const { resolve } = require('node:path');
+const { pathToFileURL } = require('node:url');
+
+const url = process.env.ASSEMBLOCK_ACADEMY_URL || pathToFileURL(resolve('build/index.html')).href;
+
+async function visible(locator) {
+    await locator.waitFor({ state: 'visible', timeout: 8000 });
+}
+
+async function add(page, destination, source, number) {
+    await page.locator('#movAdd').click();
+    await page.locator('#movDestination').selectOption(String(destination));
+    if (await page.locator('#movSource').isVisible()) {
+        await page.locator('#movSource').selectOption(String(source));
+    }
+    if (source < 0) await page.locator('#movNumber').fill(String(number));
+    await page.locator('#movPlace').click();
+    await page.locator('#movEditor').waitFor({ state: 'hidden' });
+}
+
+async function selectPuzzle(page, title) {
+    await page.locator('#movPuzzleMenu').click();
+    await page.locator('#movPuzzles').getByRole('button', { name: title }).click();
+}
+
+async function main() {
+    const browser = await chromium.launch();
+    try {
+        const page = await browser.newPage({ viewport: { width: 360, height: 760 }, hasTouch: true });
+        page.setDefaultTimeout(5000);
+        const errors = [];
+        page.on('pageerror', error => errors.push(error.message));
+        await page.goto(url);
+        await visible(page.getByRole('heading', { name: 'Write a value' }));
+        await page.evaluate(() => localStorage.setItem('assemblock:v1:preferences:academy-assignment', 'guess'));
+        await page.reload();
+        await visible(page.getByRole('heading', { name: 'Write a value' }));
+        await page.locator('#movDiscover').click();
+        await page.locator('#movDemoInput').fill('13');
+        await page.locator('#movDemoStep').click();
+        assert.equal(await page.locator('#movDemo output').textContent(), '13');
+        await page.locator('#movDemoClose').click();
+        await add(page, 0, -1, 6);
+        await page.locator('#movStep').click();
+        assert.equal(await page.locator('.movMachine output').textContent(), '6');
+        await page.locator('#movRun').click();
+        assert.match(await page.locator('#movFeedback').textContent(), /Solved/);
+        await page.locator('#movNext').click();
+        await visible(page.getByRole('heading', { name: 'Keep both values' }));
+        await add(page, 1, -1, 8);
+        await page.reload();
+        await visible(page.getByRole('heading', { name: 'Keep both values' }));
+        assert.equal(await page.locator('.movBlockName').textContent(), 'MOV R1, 8');
+        await page.locator('#movRun').click();
+        assert.match(await page.locator('#movFeedback').textContent(), /Solved/);
+        await selectPuzzle(page, '7. Repair the order');
+        await page.locator('#movRun').click();
+        assert.match(await page.locator('#movFeedback').textContent(), /R1 needed 12.+left 9/);
+        await page.getByRole('button', { name: 'Move block up' }).click();
+        await page.locator('#movRun').click();
+        assert.match(await page.locator('#movFeedback').textContent(), /Solved/);
+        await page.locator('#movUndo').click();
+        await page.locator('#movRun').click();
+        assert.match(await page.locator('#movFeedback').textContent(), /R1 needed 12.+left 9/);
+        await selectPuzzle(page, '10. Exchange two values');
+        await add(page, 0, 1);
+        await add(page, 1, 0);
+        await page.locator('#movRun').click();
+        assert.match(await page.locator('#movFeedback').textContent(), /R1 needed 12.+left 7/);
+        await page.locator('#movStep').click();
+        assert.match(await page.locator('#movFeedback').textContent(), /Read R1.+Wrote 7 to R0/);
+        await page.locator('.movBlockName').first().click();
+        await page.locator('#movSource').selectOption('-1');
+        await page.locator('#movNumber').fill('8');
+        await page.locator('#movPlace').click();
+        assert.equal(await page.locator('.movBlockName').first().textContent(), 'MOV R0, 8');
+        await selectPuzzle(page, '12. Reverse four values');
+        for (const [dst, src] of [[4, 0], [0, 3], [3, 4], [4, 1], [1, 2], [2, 4]]) {
+            await add(page, dst, src);
+        }
+        await page.locator('#movRun').click();
+        assert.match(await page.locator('#movFeedback').textContent(), /Solved/);
+        assert.deepEqual(await page.locator('.movMachine output').allTextContents(), ['18', '21', '7', '12', '7']);
+        for (const width of [320, 390, 1280]) {
+            await page.setViewportSize({ width, height: 800 });
+            assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        }
+        if (!process.env.ASSEMBLOCK_ACADEMY_PROBE) {
+            await page.locator('#movWorkbench').click();
+            await visible(page.locator('#dev'));
+            await page.locator('#academy').click();
+            await visible(page.getByRole('heading', { name: 'Reverse four values' }));
+            assert.equal(await page.locator('.movBlockName').count(), 6);
+        }
+        assert.deepEqual(errors, []);
+        console.log('Passed portrait MOV discovery, edits, replay, grading, drafts and five-register reversal.');
+    } finally {
+        await browser.close();
+    }
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });

@@ -1,0 +1,62 @@
+import { Document, Instruction } from "../src/program.bv";
+import { movDecode, movDraft, movEncode, movFailure, movInputs, movPuzzle, movRun, movStars } from "../src/mov_academy.bv";
+
+defn puzzleSolution(puzzle: Int) -> String {
+    term match puzzle {
+        0 => "mov1|601",
+        1 => "mov1|811",
+        2 => "mov1|901",
+        3 => "mov1|19",
+        4 => "mov1|19|29|39",
+        5 => "mov1|19|1",
+        6 => "mov1|19|901",
+        7 => "mov1|29|401",
+        8 => "mov1|109",
+        9 => "mov1|29|109|219",
+        10 => "mov1|239|129|19|309",
+        11 => "mov1|49|309|439|149|219|429",
+        _ => "mov1|49|309|239|429|149",
+    };
+};
+
+test opening_puzzles_have_independent_solutions {
+    foreach i in 0..13 {
+        let document: Document = movDecode(puzzleSolution(i), movPuzzle(i).size);
+        expect movStars(document.bodies[0].instructions, i) == 3;
+    };
+};
+
+test final_cycle_can_reuse_a_duplicate_destination {
+    let document: Document = movDecode("mov1|49|309|239|429|149", 5);
+    expect movStars(document.bodies[0].instructions, 12) == 3;
+    let alternate: Document = movDecode("mov1|249|29|309|439|149", 5);
+    expect movStars(alternate.bodies[0].instructions, 12) == 3;
+    let redundant: Document = movDecode("mov1|49|309|239|429|149|119", 5);
+    expect movStars(redundant.bodies[0].instructions, 12) == 2;
+};
+
+test destructive_swap_exposes_a_counterexample {
+    let broken: Document = movDecode("mov1|109|19", 3);
+    let list: List<Instruction> = broken.bodies[0].instructions;
+    let actual: List<Int> = movRun(list, movInputs(9, 0));
+    expect actual[0] == 7;
+    expect actual[1] == 7;
+    expect movFailure(list, 9) == 0;
+};
+
+test hard_coding_first_price_fails_second_case {
+    let document: Document = movDecode("mov1|1211", 2);
+    expect movFailure(document.bodies[0].instructions, 3) == 1;
+};
+
+test opening_order_and_drafts_round_trip {
+    let starter: Document = movDraft("", 6);
+    expect movFailure(starter.bodies[0].instructions, 6) == 0;
+    expect movEncode(starter) == "mov1|901|19";
+    let blank: Document = movDraft("mov1", 6);
+    expect blank.bodies[0].instructions::Length == 0;
+    let malformed: Document = movDecode("mov1|19|text", 2);
+    expect malformed.bodies[0].instructions::Length == 0;
+    let unavailable: Document = movDecode("mov1|49", 4);
+    expect unavailable.bodies[0].instructions::Length == 0;
+};

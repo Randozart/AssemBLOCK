@@ -1,0 +1,255 @@
+import { split, to_int, to_string } from "std/string";
+import {
+    Body, Definition, Diagnostic, Instruction, Document, emptyBody, decodeSlot, encodeInstruction, LegacySlot
+} from "./program.bv";
+import { EditCommand, EditResult, Insert, InsertCommand, apply } from "./edits.bv";
+import { canonicalBits, executeSpec, lookupByKind } from "./instructions.bv";
+
+struct MovPuzzle {
+    title: String;
+    goal: String;
+    hint: String;
+    size: Int;
+    minimum: Int;
+};
+
+defn movPuzzle(n: Int) -> MovPuzzle {
+    term match n {
+        0 => MovPuzzle { title: "Write a value", goal: "Put 6 in R0.", hint: "A register is a small storage location inside the processor. MOV writes a value into it.", size: 1, minimum: 1 },
+        1 => MovPuzzle { title: "Keep both values", goal: "Keep 6 in R0 and put 8 in R1.", hint: "A write changes only the register named as its destination.", size: 2, minimum: 1 },
+        2 => MovPuzzle { title: "Replace a value", goal: "R0 holds yesterday’s price. Replace it with 9. Keep R1 unchanged.", hint: "MOV replaces the old value in its destination.", size: 2, minimum: 1 },
+        3 => MovPuzzle { title: "Copy the ticket price", goal: "Copy the current R0 into R1. Leave R0 alone.", hint: "Choose Register as the source to read the value currently stored there.", size: 2, minimum: 1 },
+        4 => MovPuzzle { title: "Send three copies", goal: "Copy the current R0 into R1, R2 and R3. Keep the original in R0.", hint: "A register can supply its value more than once.", size: 4, minimum: 3 },
+        5 => MovPuzzle { title: "Keep an independent copy", goal: "Save the current R0 in R1, then leave 0 in R0.", hint: "After copying, the two registers hold separate values.", size: 2, minimum: 2 },
+        6 => MovPuzzle { title: "Repair the order", goal: "The receipt should show the old price from R0. Reorder the two blocks so R1 keeps that price and R0 ends at 9.", hint: "Step the first block and look at R0 before the second block reads it.", size: 2, minimum: 2 },
+        7 => MovPuzzle { title: "Save before you replace", goal: "Set R0 to 4. Keep its old value in R2 and leave R1 alone.", hint: "Which value will you need after R0 changes?", size: 3, minimum: 2 },
+        8 => MovPuzzle { title: "Copy changing inputs", goal: "Leave the current R1 in both R0 and R1. Keep R2 unchanged.", hint: "Run tries a second starting state. What should the same block read both times?", size: 3, minimum: 1 },
+        9 => MovPuzzle { title: "Exchange two values", goal: "Exchange the original values in R0 and R1. R2 is available for temporary storage.", hint: "Step your attempt. At what point does a value you still need disappear?", size: 3, minimum: 3 },
+        10 => MovPuzzle { title: "Rotate three values", goal: "Send the original R0 to R1, R1 to R2 and R2 to R0. Use R3 if you need it.", hint: "Which value will the first write overwrite? Where can you keep it?", size: 4, minimum: 4 },
+        11 => MovPuzzle { title: "Reverse four values", goal: "Reverse R0 through R3. Use R4 for temporary storage.", hint: "Which two pairs can you exchange independently?", size: 5, minimum: 6 },
+        _ => MovPuzzle { title: "Rewire the registers", goal: "Send the original R0 to R2, R2 to R3, R3 to R0 and R1 to R4. Keep R1 unchanged.", hint: "Trace the three places that form a cycle. The remaining copy can happen separately.", size: 5, minimum: 5 },
+    };
+};
+
+defn movInputs(puzzle: Int, sample: Int) -> List<Int> {
+    let a: Int = 12;
+    let b: Int = 7;
+    let c: Int = 21;
+    let d: Int = 18;
+    let e: Int = 3;
+    when sample == 1 { a = 0; b = 19; c = 8; d = 13; e = 24; };
+    when sample == 2 { a = 7; b = 7; c = 7; d = 7; e = 7; };
+    when puzzle == 0 { term [0, 0, 0, 0, 0]; };
+    when puzzle == 1 { term [6, 0, 0, 0, 0]; };
+    when puzzle == 9 { c = 0; };
+    term [a, b, c, d, e];
+};
+
+// An expected value of -1 marks a scratch register and leaves its final value free.
+defn movTargets(puzzle: Int, initial: List<Int>) -> List<Int> {
+    let a: Int = initial[0];
+    let b: Int = initial[1];
+    let c: Int = initial[2];
+    let d: Int = initial[3];
+    let free: Int = 0 - 1;
+    term match puzzle {
+        0 => [6], 1 => [6, 8], 2 => [9, b], 3 => [a, a],
+        4 => [a, a, a, a], 5 => [0, a], 6 => [9, a],
+        7 => [4, b, a], 8 => [b, b, c], 9 => [b, a, free],
+        10 => [c, a, b, free], 11 => [d, c, b, a, free],
+        _ => [d, b, a, c, b],
+    };
+};
+
+defn movRegisterName(register: Int) -> String {
+    term "R" + to_string(register);
+};
+
+defn movOperandText(instruction: Instruction) -> String {
+    when instruction.kind == 9 { term movRegisterName(instruction.lhs); };
+    term to_string(instruction.literal);
+};
+
+defn movWord(instruction: Instruction, registers: List<Int>) -> Int {
+    let source: Int = instruction.literal;
+    when instruction.kind == 9 { source = registers[instruction.lhs]; };
+    term canonicalBits(executeSpec(lookupByKind(instruction.kind, 0), 0, source, 0, source), 32);
+};
+
+defn movStep(instruction: Instruction, registers: List<Int>) -> List<Int> {
+    let next: List<Int> = [];
+    let value: Int = movWord(instruction, registers);
+    foreach i in 0..registers::Length {
+        let old: Int = registers[i];
+        when i == instruction.dst { old = value; };
+        next <- old;
+    };
+    term next;
+};
+
+defn movRun(instructions: List<Instruction>, initial: List<Int>) -> List<Int> {
+    let registers: List<Int> = initial;
+    foreach instruction in instructions { registers = movStep(instruction, registers); };
+    term registers;
+};
+
+defn movMismatch(expected: List<Int>, actual: List<Int>) -> Int {
+    foreach i in 0..expected::Length {
+        when expected[i] >= 0 && expected[i] != actual[i] { term i; };
+    };
+    term 0 - 1;
+};
+
+defn movFailure(instructions: List<Instruction>, puzzle: Int) -> Int {
+    let samples: Int = match puzzle { 9 => 3, _ => 2 };
+    foreach sample in 0..samples {
+        let initial: List<Int> = movInputs(puzzle, sample);
+        when movMismatch(movTargets(puzzle, initial), movRun(instructions, initial)) >= 0 { term sample; };
+    };
+    term 0 - 1;
+};
+
+defn movStars(instructions: List<Instruction>, puzzle: Int) -> Int {
+    when movFailure(instructions, puzzle) >= 0 { term 0; };
+    let minimum: Int = movPuzzle(puzzle).minimum;
+    let cost: Int = instructions::Length;
+    when cost <= minimum { term 3; };
+    when cost <= minimum + 1 { term 2; };
+    term 1;
+};
+
+defn movInstruction(id: String, dst: Int, source: Int, literal: Int) -> Instruction {
+    let kind: Int = 9;
+    let lhs: Int = source;
+    when source < 0 { kind = 1; lhs = 0; };
+    term Instruction {
+        id: id, kind: kind, dst: dst, lhs: lhs, rhs: 0,
+        literal: literal, overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
+defn movSource(instructions: List<Instruction>) -> String {
+    let source: String = "section .text\nglobal shipment\nshipment:\n";
+    foreach instruction in instructions {
+        let operand: String = to_string(instruction.literal);
+        when instruction.kind == 9 { operand = "r" + to_string(instruction.lhs); };
+        source = source + "    mov r" + to_string(instruction.dst) + ", " + operand + "\n";
+    };
+    term source + "    ret\n";
+};
+
+defn movEncode(document: Document) -> String {
+    let text: String = "mov1";
+    foreach instruction in document.bodies[0].instructions {
+        text = text + "|" + to_string(encodeInstruction(instruction));
+    };
+    term text;
+};
+
+defn emptyMovDocument() -> Document {
+    let bodies: List<Body> = [emptyBody("1", "academy-mov", "shipment")];
+    let definitions: List<Definition> = [];
+    term Document { revision: 0, nextId: 2, entryBodyId: "1", bodies: bodies, definitions: definitions };
+};
+
+defn movDecode(text: String, size: Int) -> Document {
+    let fields: List<String> = split(text, "|");
+    let program: Document = emptyMovDocument();
+    when fields::Length == 0 || fields::Length > 33 || fields[0] != "mov1" { term program; };
+    foreach i in 1..fields::Length {
+        let encoded: Int = to_int(fields[i]);
+        when encoded <= 0 || encoded >= 1000000 || to_string(encoded) != fields[i] { term emptyMovDocument(); };
+        let instruction: Instruction = decodeSlot(LegacySlot { encoded: encoded, authored: "" }, "", "");
+        when encodeInstruction(instruction) != encoded || !movValidInstruction(instruction, size) {
+            term emptyMovDocument();
+        };
+        let command: EditCommand = Insert(InsertCommand {
+            bodyId: "1", beforeId: "", instruction: instruction, preferredId: "",
+        });
+        let result: Result<EditResult, List<Diagnostic>> = apply(program, program.revision, command);
+        match result {
+            Ok(edit) => { program = edit.document; },
+            Err(_) => { term emptyMovDocument(); },
+        };
+    };
+    term program;
+};
+
+defn movValidInstruction(instruction: Instruction, size: Int) -> Bool {
+    when instruction.dst < 0 || instruction.dst >= size { term false; };
+    when instruction.kind == 1 { term instruction.literal >= 0 && instruction.literal <= 9999; };
+    term instruction.kind == 9 && instruction.lhs >= 0 && instruction.lhs < size;
+};
+
+defn movDraft(raw: String, puzzle: Int) -> Document {
+    when raw == "" && puzzle == 6 { term movDecode("mov1|901|19", 2); };
+    term movDecode(raw, movPuzzle(puzzle).size);
+};
+
+struct MovBlockRow {
+    id: String;
+    ordinal: Int;
+    line: String;
+    current: Bool;
+    earlier: Bool;
+    later: Bool;
+    upTarget: Int;
+    downTarget: Int;
+};
+
+struct MovRegisterRow {
+    id: String;
+    label: String;
+    value: String;
+    read: Bool;
+    written: Bool;
+};
+
+struct MovStageRow {
+    id: String;
+    ordinal: Int;
+    label: String;
+    stars: String;
+    active: Bool;
+};
+
+defn movBlockRows(instructions: List<Instruction>, cursor: Int) -> List<MovBlockRow> {
+    let rows: List<MovBlockRow> = [];
+    foreach i in 0..instructions::Length {
+        let instruction: Instruction = instructions[i];
+        rows <- MovBlockRow {
+            id: instruction.id, ordinal: i,
+            line: "MOV " + movRegisterName(instruction.dst) + ", " + movOperandText(instruction),
+            current: cursor == i, earlier: i > 0, later: i + 1 < instructions::Length,
+            upTarget: i - 1, downTarget: i + 2,
+        };
+    };
+    term rows;
+};
+
+defn movRegisterRows(registers: List<Int>, size: Int, source: Int, destination: Int) -> List<MovRegisterRow> {
+    let rows: List<MovRegisterRow> = [];
+    foreach i in 0..size {
+        let name: String = movRegisterName(i);
+        rows <- MovRegisterRow {
+            id: name, label: name, value: to_string(registers[i]), read: i == source, written: i == destination,
+        };
+    };
+    term rows;
+};
+
+defn movStoredStars(raw: String, puzzle: Int) -> Int {
+    when raw == "" { term 0; };
+    let document: Document = movDecode(raw, movPuzzle(puzzle).size);
+    when document.bodies[0].instructions::Length == 0 { term 0; };
+    term movStars(document.bodies[0].instructions, puzzle);
+};
+
+defn movStageRow(puzzle: Int, stars: Int, selected: Int) -> MovStageRow {
+    let id: String = to_string(puzzle + 1);
+    let marks: String = match stars { 1 => "★☆☆", 2 => "★★☆", 3 => "★★★", _ => "☆☆☆" };
+    term MovStageRow {
+        id: id, ordinal: puzzle, label: id + ". " + movPuzzle(puzzle).title, stars: marks,
+        active: puzzle == selected,
+    };
+};
