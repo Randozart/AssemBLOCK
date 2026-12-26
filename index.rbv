@@ -4548,11 +4548,17 @@ txn memory_alignment_predict(allowsRead: Bool) [true][count >= 0] {
     term;
 };
 
+txn memory_record_set_answer(text: String) [true][memoryRecordAnswer == text] {
+    memoryRecordAnswer = text;
+    memoryRecordFeedback = "";
+    term;
+};
+
 txn memory_record_example(example: Int) [example >= 0 && example <= 4][memoryRecordExample == example] {
     memoryRecordExample = example;
     memoryRecordPrompt = recordAddressPrompt(example);
-    memoryRecordAnswer = "";
-    memoryRecordFeedback = "";
+    memory_record_set_answer("");
+    select_value("memoryRecordAnswer", "");
     term;
 };
 

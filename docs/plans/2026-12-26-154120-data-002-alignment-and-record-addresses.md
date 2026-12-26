@@ -12,3 +12,5 @@ Verify odd/even and incomplete word reads, first and last padded records, negati
 Implementation uses the existing Load strip for alignment and the Inventory schema for read-only address predictions. The two exercises leave the current one-byte assignment and durable progress intact.
 
 2026-12-26T15:54:13+01:00 (Europe/Amsterdam) — Browser lowering rejected a Boolean argument compared with a local Boolean in predictWordAlignment. Use explicit Boolean branches and rerun the gates; the first build log records the invalid IR diagnostic.
+
+2026-12-26T16:06:59+01:00 (Europe/Amsterdam) — The first browser candidate routed decimal text input to the example selector because the selector was the only transaction assigning the input binding. Give the input a dedicated String transaction as its single writer and clear it through that transaction when changing examples.
