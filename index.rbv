@@ -8439,7 +8439,7 @@ hold true { reside; };
 <button id="memorySell" type="button" b-show="academyIndex == 45" b-class="{ 'tutorialTarget': tutorialAction == 19 }" b-on:click="memory_sidecar_sell">Sell if stock allows</button>
 <button id="memoryReset" type="button" b-on:click="memory_sidecar_reset">Reset sidecar</button>
 </div>
-<details id="memoryWordExercise" b-show="academyIndex == 42" class="registerExtras">
+<details id="memoryWordExercise" b-show="academyIndex == 42" class="memoryWordExercise">
 <summary>Try a two-byte read</summary>
 <p>Select a starting cell. Which byte order reads the larger unsigned value from this cell and the next?</p>
 <p>Little-endian treats the first byte as the low byte. Big-endian treats it as the high byte.</p>
