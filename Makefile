@@ -30,6 +30,7 @@ test: build format-check
 	$(BRIEVC) test $(CURDIR)/tests/emit.bv
 	$(BRIEVC) test $(CURDIR)/tests/editor.bv
 	$(BRIEVC) test $(CURDIR)/tests/academy.bv
+	$(BRIEVC) test $(CURDIR)/tests/ticket-routine.bv
 	$(BRIEVC) test $(CURDIR)/tests/academy-store.bv
 	$(BRIEVC) test $(CURDIR)/tests/academy-grade.bv
 	$(BRIEVC) test $(CURDIR)/tests/academy-guide.bv

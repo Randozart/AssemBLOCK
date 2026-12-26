@@ -1,0 +1,172 @@
+import { to_string } from "std/string";
+import { Body, Document, Instruction, findInstructionIndex } from "./program.bv";
+import { entryBodyOf, instructionById } from "./program_queries.bv";
+import { callInstructionFor, findBodyById } from "./definitions.bv";
+import { EditCommand, Extract, ExtractCommand, Patch, PatchCommand, Restore, RestoreCommand } from "./edits.bv";
+import { Fixture, Session, ExecStep, ExecBlock, StepResult, prepare, replayUnits, starterLimits, step } from "./execution.bv";
+import { instructionLine } from "./emit.bv";
+
+defn receiptBlock(id: String, kind: Int, dst: Int, lhs: Int, rhs: Int, literal: Int) -> Instruction {
+    term Instruction {
+        id: id, kind: kind, dst: dst, lhs: lhs, rhs: rhs, literal: literal,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
+defn ticketRoutineStarter() -> Document {
+    let instructions: List<Instruction> = [
+        receiptBlock("2", 1, 0, 0, 0, 2),
+        receiptBlock("3", 1, 1, 0, 0, 6),
+        receiptBlock("4", 24, 0, 0, 1, 0),
+        receiptBlock("5", 9, 2, 0, 0, 0),
+        receiptBlock("6", 1, 0, 0, 0, 5),
+        receiptBlock("7", 1, 1, 0, 0, 6),
+        receiptBlock("8", 24, 0, 0, 1, 0),
+        receiptBlock("9", 9, 0, 0, 0, 0)
+    ];
+    let body: Body = Body { id: "1", kind: "entry", name: "shipment", instructions: instructions };
+    term Document { revision: 0, nextId: 10, entryBodyId: "1", bodies: [body], definitions: [] };
+};
+
+defn extractTicketPrice(document: Document) -> EditCommand {
+    term Extract(ExtractCommand {
+        bodyId: document.entryBodyId, startId: "3", endId: "4", definitionName: "PriceGroup",
+        definitionId: "", inlineBodyId: "", callId: "",
+        parameters: [],
+        templateInstructions: [], callArguments: [], callable: true,
+    });
+};
+
+defn reuseTicketPrice(document: Document) -> EditCommand {
+    let source: Body = entryBodyOf(document);
+    let definitionId: String = document.definitions[0].id;
+    let instructions: List<Instruction> = [];
+    foreach instruction in source.instructions {
+        when instruction.id == "7" { instructions <- callInstructionFor("7", definitionId, []); };
+        when instruction.id != "7" && instruction.id != "8" { instructions <- instruction; };
+    };
+    term Restore(RestoreCommand { bodyId: source.id, instructions: instructions });
+};
+
+defn changeTicketPrice(document: Document, price: Int) -> EditCommand {
+    let body: Body = findBodyById(document.bodies, document.definitions[0].bodyId);
+    term Patch(PatchCommand {
+        bodyId: body.id, instructionId: "3", instruction: receiptBlock("3", 1, 1, 0, 0, price),
+    });
+};
+
+defn ticketRoutineSession(document: Document, units: Int) -> Session {
+    let fixture: Fixture = Fixture { r0: 0, r1: 0, r2: 0, width: 32, signedness: 1 };
+    term replayUnits(prepare(document, fixture, starterLimits()), 1, units);
+};
+
+struct BoothRun {
+    first: Int;
+    second: Int;
+    calls: Int;
+    returns: Int;
+    units: Int;
+    fault: String;
+};
+
+defn runTicketRoutine(document: Document) -> BoothRun {
+    let current: Session = ticketRoutineSession(document, 0);
+    let calls: Int = 0;
+    let returns: Int = 0;
+    foreach unit in 0..96 {
+        when current.halted {
+            term BoothRun {
+                first: current.r2, second: current.r0, calls: calls, returns: returns,
+                units: unit, fault: current.error,
+            };
+        };
+        let block: ExecBlock = current.blocks[current.blockIndex];
+        let operation: ExecStep = block.steps[current.microIndex];
+        let outcome: StepResult = step(current, 1);
+        when operation.isCall && outcome.error == "" { calls += 1; };
+        when operation.isReturn && outcome.error == "" { returns += 1; };
+        current = outcome.session;
+    };
+    term BoothRun {
+        first: current.r2, second: current.r0, calls: calls, returns: returns, units: 96, fault: "Step limit reached.",
+    };
+};
+
+defn ticketRoutineStepText(document: Document, current: Session, next: Session) -> String {
+    when next.error != "" { term next.error; };
+    let block: ExecBlock = current.blocks[current.blockIndex];
+    let operation: ExecStep = block.steps[current.microIndex];
+    when operation.isCall {
+        term "CALL PriceGroup · group size " + to_string(next.r0) + " is now in r0. Next: the routine body.";
+    };
+    when operation.isReturn {
+        when next.halted { term "RET · r0 = " + to_string(next.r0) + " · returned to the caller's exit."; };
+        let destination: String = next.blocks[next.blockIndex].blockId;
+        term "RET · r0 = " + to_string(next.r0) + " · next caller block: "
+            + instructionLine(document, instructionById(document, destination));
+    };
+    let body: Body = findBodyById(document.bodies, operation.bodyId);
+    let at: Int = findInstructionIndex(body.instructions, operation.instructionId);
+    let instruction: Instruction = instructionById(document, operation.instructionId);
+    when at >= 0 { instruction = body.instructions[at]; };
+    term instructionLine(document, instruction)
+        + " · r0 = " + to_string(next.r0) + " · r2 = " + to_string(next.r2);
+};
+
+defn ticketCanExtract(document: Document) -> Bool {
+    let source: Body = entryBodyOf(document);
+    let at: Int = findInstructionIndex(source.instructions, "3");
+    when document.definitions::Length > 0 || at < 0 || at + 1 >= source.instructions::Length { term false; };
+    let price: Instruction = source.instructions[at];
+    let multiply: Instruction = source.instructions[at + 1];
+    term price.kind == 1 && price.dst == 1 && multiply.id == "4"
+        && multiply.kind == 24 && multiply.dst == 0 && multiply.lhs == 0 && multiply.rhs == 1;
+};
+
+defn ticketCanReuse(document: Document) -> Bool {
+    let source: Body = entryBodyOf(document);
+    let at: Int = findInstructionIndex(source.instructions, "7");
+    when document.definitions::Length != 1 || at < 0 || at + 1 >= source.instructions::Length { term false; };
+    let price: Instruction = source.instructions[at];
+    let multiply: Instruction = source.instructions[at + 1];
+    term price.kind == 1 && price.dst == 1 && multiply.id == "8"
+        && multiply.kind == 24 && multiply.dst == 0 && multiply.lhs == 0 && multiply.rhs == 1;
+};
+
+defn ticketRoutinePrice(document: Document) -> Int {
+    when document.definitions::Length == 0 { term 0; };
+    let body: Body = findBodyById(document.bodies, document.definitions[0].bodyId);
+    let position: Int = findInstructionIndex(body.instructions, "3");
+    when position < 0 { term 0; };
+    term body.instructions[position].literal;
+};
+
+defn ticketRoutineAlternate(document: Document) -> Document {
+    let original: Body = entryBodyOf(document);
+    let instructions: List<Instruction> = [];
+    foreach instruction in original.instructions {
+        let revised: Instruction = instruction;
+        when instruction.id == "2" { revised = receiptBlock("2", 1, 0, 0, 0, 3); };
+        when instruction.id == "6" { revised = receiptBlock("6", 1, 0, 0, 0, 7); };
+        instructions <- revised;
+    };
+    let bodies: List<Body> = [];
+    foreach body in document.bodies {
+        when body.id == original.id {
+            bodies <- Body { id: body.id, kind: body.kind, name: body.name, instructions: instructions };
+        };
+        when body.id != original.id { bodies <- body; };
+    };
+    term Document {
+        revision: document.revision, nextId: document.nextId, entryBodyId: document.entryBodyId,
+        bodies: bodies, definitions: document.definitions,
+    };
+};
+
+defn ticketRoutineMastered(document: Document, run: BoothRun) -> Bool {
+    when ticketRoutinePrice(document) != 8 { term false; };
+    when run.fault != "" || run.calls != 2 || run.returns != 2 || run.first != 16 || run.second != 40 { term false; };
+    let alternate: BoothRun = runTicketRoutine(ticketRoutineAlternate(document));
+    term alternate.fault == "" && alternate.calls == 2 && alternate.returns == 2
+        && alternate.first == 24 && alternate.second == 56;
+};

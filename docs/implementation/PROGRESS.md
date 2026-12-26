@@ -1842,3 +1842,10 @@ cells show the final interval and preserve values across register reuse.
 Runs compare measured SKU reads on the same input and enforce the first-match
 result and a logarithmic read ceiling across five fixtures. Linear and binary
 drafts save independently on the device.
+
+## FUNC-001 · active · 2026-12-26T22:24:11+01:00 · codex
+
+The ticket-booth chapter adds an authored routine exercise. The learner runs
+duplicate pricing, extracts PriceGroup, reuses it with a second group size,
+steps through CALL and RET, then modifies the shared price. The draft saves
+locally. An inline comparison and nested return repair remain in the package.

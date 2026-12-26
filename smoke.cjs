@@ -6736,6 +6736,42 @@ async function authoredInventory(page) {
     console.log('Passed Inventory restock, authored scans, binary repair, and independent draft reloads');
 }
 
+async function authoredTicketRoutine(page) {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await freshPage(page);
+    const chapters = page.locator('#academyJobsDisclosure');
+    if (!(await chapters.evaluate(el => el.open))) await chapters.locator('summary').click();
+    await page.click('#stage5');
+    await page.click('#ticketRoutineOpen');
+    await page.getByRole('heading', { name: 'One price, two groups' }).waitFor();
+    const receipt = page.locator('#ticketRoutineReceipt');
+    await page.click('#ticketRoutineRun');
+    assert.match(await receipt.textContent(), /2 riders: 12 credits · 5 riders: 30 credits · 0 calls/);
+    await page.click('#ticketRoutineExtract');
+    await page.click('#ticketRoutineReuse');
+    await page.click('#ticketRoutineRun');
+    assert.match(await receipt.textContent(), /12 credits · 5 riders: 30 credits · 2 calls/);
+    await page.click('#ticketRoutineRewind');
+    const trace = page.locator('#ticketRoutineTrace');
+    await page.click('#ticketRoutineStep');
+    await page.click('#ticketRoutineStep');
+    assert.match(await trace.textContent(), /CALL PriceGroup · group size 2/);
+    for (let step = 0; step < 3; step++) await page.click('#ticketRoutineStep');
+    assert.match(await trace.textContent(), /RET · r0 = 12 · next caller block: mov r2, r0/i);
+    await page.fill('#ticketRoutinePrice', '8');
+    await page.click('#ticketRoutineApplyPrice');
+    await page.click('#ticketRoutineRun');
+    assert.match(await receipt.textContent(), /16 credits · 5 riders: 40 credits · 2 calls · Both input pairs passed/);
+    await reloadPage(page);
+    await page.click('#ticketRoutineOpen');
+    await page.click('#ticketRoutineRun');
+    assert.match(await receipt.textContent(), /Both input pairs passed/);
+    await page.click('#ticketRoutineExit');
+    assert(await page.isVisible('#ticketSell'));
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    console.log('Passed ticket pricing extraction, both call sites, RET, one shared edit, and draft reload');
+}
+
 async function main() {
     const browser = await chromium.launch();
     try {
@@ -6789,6 +6825,7 @@ async function main() {
         await pathLoops(page);
         await memorySidecar(page);
         await authoredInventory(page);
+        await authoredTicketRoutine(page);
         await machineLens(page);
         await pixelWorkbench(page);
         for (const width of [320, 390, 768, 801, 1024, 1152, 1366]) {

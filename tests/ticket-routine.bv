@@ -1,0 +1,46 @@
+import { unwrap, is_ok } from "std/result";
+import { Document } from "../src/program.bv";
+import { EditResult, apply, historyNew, historyRecord, historyUndo, HistoryResult, History } from "../src/edits.bv";
+import { Session, StepResult, step } from "../src/execution.bv";
+import {
+    BoothRun, ticketRoutineStarter, extractTicketPrice, reuseTicketPrice, changeTicketPrice,
+    runTicketRoutine, ticketRoutineMastered, ticketRoutineSession, ticketRoutineStepText
+} from "../src/ticket_routine.bv";
+import { contains } from "std/string";
+
+defn extractPrice() -> EditResult {
+    let starter: Document = ticketRoutineStarter();
+    term unwrap(apply(starter, starter.revision, extractTicketPrice(starter)));
+};
+
+test ticket_starter_and_two_real_calls_preserve_both_totals {
+    let starter: BoothRun = runTicketRoutine(ticketRoutineStarter());
+    expect starter.fault == "" && starter.first == 12 && starter.second == 30 && starter.calls == 0;
+    let extracted: Document = extractPrice().document;
+    let single: BoothRun = runTicketRoutine(extracted);
+    expect single.fault == "" && single.first == 12 && single.second == 30 && single.calls == 1;
+    let reused: Document = unwrap(apply(extracted, extracted.revision, reuseTicketPrice(extracted))).document;
+    let two: BoothRun = runTicketRoutine(reused);
+    expect two.fault == "" && two.first == 12 && two.second == 30 && two.calls == 2 && two.returns == 2;
+    expect !ticketRoutineMastered(reused, two);
+    let price: EditResult = unwrap(apply(reused, reused.revision, changeTicketPrice(reused, 8)));
+    expect ticketRoutineMastered(price.document, runTicketRoutine(price.document));
+    let history: History = historyRecord(historyNew(), price.inverse);
+    let undone: HistoryResult = unwrap(historyUndo(price.document, price.document.revision, history));
+    expect runTicketRoutine(undone.result.document).second == 30;
+};
+
+test stepping_reports_arguments_and_the_concrete_return_block {
+    let document: Document = extractPrice().document;
+    let beforeCall: Session = ticketRoutineSession(document, 1);
+    let entered: StepResult = step(beforeCall, 1);
+    expect contains(ticketRoutineStepText(document, beforeCall, entered.session), "group size 2");
+    let beforeRet: Session = ticketRoutineSession(document, 4);
+    let returned: StepResult = step(beforeRet, 1);
+    expect contains(ticketRoutineStepText(document, beforeRet, returned.session), "next caller block: mov r2, r0");
+};
+
+test starter_can_extract_price_block {
+    let starter: Document = ticketRoutineStarter();
+    expect is_ok(apply(starter, starter.revision, extractTicketPrice(starter)));
+};

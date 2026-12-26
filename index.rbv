@@ -13,6 +13,11 @@ import {
     inventoryProgramMastered, inventoryProgramRun, inventoryRunSummary, inventoryRewindSummary, inventoryReplaySummary,
     inventoryWatchMatches, inventoryRestored, inventoryReplayMatches
 } from "./src/inventory_program.bv";
+import {
+    BoothRun, ticketRoutineStarter, extractTicketPrice, reuseTicketPrice, changeTicketPrice,
+    runTicketRoutine, ticketRoutineMastered, ticketRoutineSession, ticketRoutineStepText,
+    ticketCanExtract, ticketCanReuse, ticketRoutinePrice
+} from "./src/ticket_routine.bv";
 import { to_int, to_lower_str, to_string, trim_str } from "std/string.bv";
 import { char_at } from "std/char.bv";
 import { is_ok } from "std/result";
@@ -154,6 +159,8 @@ import {
     ExecState,
     Fixture,
     Session,
+    StepResult,
+    step,
     execStateFromSession,
     replayPrefix,
     runtimeFixture,
@@ -1187,6 +1194,21 @@ let inventoryRewound: Bool = false;
 let inventoryUnrelatedIntact: Bool = false;
 let inventoryWatchCount: Int = 0;
 
+let ticketRoutineOpen: Bool = false;
+let ticketRoutineSwap: List<Document> = [ticketRoutineStarter()];
+let ticketRoutineHistory: History = historyNew();
+let ticketRoutineLoaded: Bool = false;
+let ticketExtractReady: Bool = false;
+let ticketReuseReady: Bool = false;
+let ticketRoutineHasPrice: Bool = false;
+let ticketRoutineCurrentPrice: String = "";
+let ticketRoutinePriceInput: String = "8";
+let ticketRoutineCursor: Int = 0;
+let ticketRoutineTrace: String = "";
+let ticketRoutineReceipt: String = "";
+let ticketRoutineSaveText: String = "";
+let ticketRoutinePassed: Bool = false;
+
 let ticketLab: TicketLab = newTicketLab();
 let ticketPrice: String = "42";
 let ticketGuest: Int = 42;
@@ -1872,6 +1894,13 @@ txn refresh_tutorial_guide() [true][academyIndex >= 0] {
 txn sync_view(fullDocument: Int) [true][count >= 0] {
     memorySidecarShown = memorySidecar.visible && mode == 0;
     inventoryRepairAvailable = inventoryBinaryOpen && slotOfId(documents[0], "20") > 0;
+    when ticketRoutineOpen {
+        ticketExtractReady = ticketCanExtract(documents[0]);
+        ticketReuseReady = ticketCanReuse(documents[0]);
+        let price: Int = ticketRoutinePrice(documents[0]);
+        ticketRoutineHasPrice = price > 0;
+        ticketRoutineCurrentPrice = to_string(price);
+    };
     when fullDocument == 1 {
         when checkOutcome > 0 { academyNotice = ""; };
         nativeExportUrl = "#";
@@ -1903,10 +1932,10 @@ txn sync_view(fullDocument: Int) [true][count >= 0] {
     showListingActions = (mode == 1
         || (academyProgramJob && !memorySidecar.visible)) && !graphVisible;
     showRegisterTiles = mode == 1 || academyProgramJob;
-    showAcademyHint = !academyProgramJob || memorySidecar.visible || inventoryScanOpen;
+    showAcademyHint = !academyProgramJob || memorySidecar.visible || inventoryScanOpen || ticketRoutineOpen;
     showAcademyCheck = !academyProgramJob || memorySidecar.visible;
     showExecutionControls = mode == 1
-        || (academyProgramJob && !memorySidecar.visible && !inventoryTrackOpen);
+        || (academyProgramJob && !memorySidecar.visible && !inventoryTrackOpen && !ticketRoutineOpen);
     showRegisterExtras = mode == 1 && (armVisible || rvVisible);
     showAppend = count > 0 && !graphVisible;
     showListingExit = mode == 1 && !graphVisible;
@@ -1936,7 +1965,7 @@ txn sync_view(fullDocument: Int) [true][count >= 0] {
     rvReg1 = registerCanonical(2, 1);
     armReg2 = registerCanonical(1, 2);
     rvReg2 = registerCanonical(2, 2);
-    r2Visible = mode == 1 || academyIndex >= 20 || inventoryTrackOpen;
+    r2Visible = mode == 1 || academyIndex >= 20 || inventoryTrackOpen || ticketRoutineOpen;
     showSubManual = academyIndex < 11 || academyIndex >= 19;
     when armReservedText == "" { armReservedText = reservedSummary(1); };
     when rvReservedText == "" { rvReservedText = reservedSummary(2); };
@@ -3429,6 +3458,7 @@ txn filter_blocks(text: String) [true][blockQuery == text] {
     let stage: Int = match mode == 0 && academyProgramJob { true => academyIndex, _ => -1 };
     when inventoryScanOpen { stage = inventoryScanPickerStage(); };
     when inventoryBinaryOpen { stage = inventoryBinaryPickerStage(); };
+    when ticketRoutineOpen { stage = 24; };
     let choices: List<PickerRow> = matchingBlocks(text, mode == 1 && armVisible, mode == 1 && rvVisible, stage);
     block_choices = choices;
     blockQueryEmpty = choices::Length == 0;
@@ -3437,6 +3467,7 @@ txn filter_blocks(text: String) [true][blockQuery == text] {
 };
 
 defn composeAllowed(cmd: Int) -> Bool {
+    when ticketRoutineOpen { term academyBlockAvailable(cmd, 24); };
     when inventoryBinaryOpen { term inventoryBinaryCommand(cmd); };
     when inventoryScanOpen { term inventoryScanCommand(cmd); };
     when mode == 0 && academyProgramJob { term academyBlockAvailable(cmd, academyIndex); };
@@ -3892,6 +3923,7 @@ defn digit(n: Int) -> String {
 }
 txn open_lab(n: Int) [true][mode == n] {
     when inventoryScanOpen { inventory_close_search(); };
+    when ticketRoutineOpen { ticket_routine_switch(false); };
     when debug_timer != 0 {
         event_cancel(debug_timer);
         debug_timer = 0;
@@ -4894,7 +4926,7 @@ defn inventoryDraftDocument(raw: String, binary: Bool) -> Document {
     term emptyDocument();
 };
 
-defn inventoryDraftText(document: Document) -> String {
+defn academyDraftText(document: Document) -> String {
     let candidate: Result<Project, List<Diagnostic>> = documentToProjectAuto(document, "inventory", [], [], []);
     match candidate {
         Ok(project) => {
@@ -4908,7 +4940,7 @@ defn inventoryDraftText(document: Document) -> String {
 };
 
 txn inventory_save_draft [inventoryScanOpen][count >= 0] {
-    let raw: String = inventoryDraftText(documents[0]);
+    let raw: String = academyDraftText(documents[0]);
     inventoryDraftNotice = "Draft could not be saved on this device.";
     when raw != "" {
         when local_set(inventoryDraftKey(inventoryBinaryOpen), raw) { inventoryDraftNotice = "Draft saved on this device."; };
@@ -6074,6 +6106,142 @@ txn ticket_refresh_result [true][academyCurrentStars >= 0 && academyCurrentStars
     term;
 };
 
+defn ticketRoutineDraftKey() -> String {
+    term preferencesKey("ticket-routine-v1");
+};
+
+defn ticketSavedDraft(raw: String) -> Document {
+    when raw == "" { term ticketRoutineStarter(); };
+    let document: Document = importDocument(raw);
+    when document.nextId == 2 { term ticketRoutineStarter(); };
+    term document;
+};
+
+txn ticket_routine_save [ticketRoutineOpen][count >= 0] {
+    let raw: String = academyDraftText(documents[0]);
+    ticketRoutineSaveText = "Draft could not be saved on this device.";
+    when raw != "" {
+        when local_set(ticketRoutineDraftKey(), raw) { ticketRoutineSaveText = "Draft saved on this device."; };
+    };
+    term;
+};
+
+txn ticket_routine_reset_run [true][ticketRoutineCursor == 0] {
+    ticketRoutineCursor = 0;
+    ticketRoutineReceipt = "";
+    ticketRoutineTrace = "";
+    ticketRoutinePassed = false;
+    term;
+};
+
+txn ticket_routine_rewind [ticketRoutineOpen][ticketRoutineCursor == 0] {
+    ticket_routine_reset_run();
+    let start: Session = ticketRoutineSession(documents[0], 0);
+    publish_exec_state(execStateFromSession(start));
+    term;
+};
+
+txn ticket_routine_switch(open: Bool)
+    [mode == 0 && academyIndex == 5 && open != ticketRoutineOpen][ticketRoutineOpen == open]
+{
+    when open && autosaveTimer != 0 {
+        event_cancel(autosaveTimer);
+        autosaveTimer = 0;
+        autosave_now();
+    };
+    when open && !ticketRoutineLoaded {
+        let raw: String = local_get(ticketRoutineDraftKey(), "");
+        ticketRoutineSwap = [ticketSavedDraft(raw)];
+        ticketRoutineLoaded = true;
+    };
+    let prior: List<Document> = documents;
+    let priorHistory: History = history;
+    documents = ticketRoutineSwap;
+    history = ticketRoutineHistory;
+    ticketRoutineSwap = prior;
+    ticketRoutineHistory = priorHistory;
+    ticketRoutineOpen = open;
+    tutorialPickerOpen = false;
+    composeCmd = 0;
+    selectedId = "";
+    slot = 0;
+    editing = false;
+    inserting = false;
+    hand = 0;
+    dragId = "";
+    dragRow = 0;
+    dragOp = 0;
+    ticket_routine_reset_run();
+    sync_academy_stage();
+    reset_execution();
+    sync_view(1);
+    term;
+};
+
+txn ticket_routine_edit(action: Int) [ticketRoutineOpen][count >= 0] {
+    when action == 0 && ticketCanExtract(documents[0]) {
+        commit_change(extractTicketPrice(documents[0]), "PriceGroup now prices the first group.", 0);
+    };
+    when action == 1 && ticketCanReuse(documents[0]) {
+        commit_change(reuseTicketPrice(documents[0]), "Both groups now call PriceGroup.", 0);
+    };
+    when action == 2 && ticketRoutinePrice(documents[0]) > 0 {
+        let price: Int = parse_literal(ticketRoutinePriceInput);
+        when price < 1 || price > 999 { notice = "Enter a ticket price from 1 to 999."; };
+        when price >= 1 && price <= 999 {
+            commit_change(changeTicketPrice(documents[0], price), "PriceGroup updated.", 0);
+        };
+    };
+    term;
+};
+
+txn ticket_routine_price(text: String) [true][ticketRoutinePriceInput == text] {
+    ticketRoutinePriceInput = text;
+    term;
+};
+
+txn ticket_routine_restart [ticketRoutineOpen][count >= 0] {
+    documents = [ticketRoutineStarter()];
+    history = historyNew();
+    selectedId = "";
+    slot = 0;
+    ticket_routine_reset_run();
+    reset_execution();
+    sync_view(1);
+    ticket_routine_save();
+    term;
+};
+
+txn ticket_routine_step [ticketRoutineOpen][ticketRoutineCursor >= 0] {
+    let current: Session = ticketRoutineSession(documents[0], ticketRoutineCursor);
+    when current.halted {
+        ticketRoutineTrace = "End of program. Rewind to step through it again.";
+        when current.error != "" { ticketRoutineTrace = current.error; };
+    };
+    when !current.halted {
+        let outcome: StepResult = step(current, 1);
+        ticketRoutineTrace = ticketRoutineStepText(documents[0], current, outcome.session);
+        ticketRoutineCursor = outcome.session.unitSteps;
+        publish_exec_state(execStateFromSession(outcome.session));
+    };
+    term;
+};
+
+txn ticket_routine_run [ticketRoutineOpen][count >= 0] {
+    let outcome: BoothRun = runTicketRoutine(documents[0]);
+    ticketRoutinePassed = ticketRoutineMastered(documents[0], outcome);
+    ticketRoutineReceipt = outcome.fault;
+    let terminal: Session = ticketRoutineSession(documents[0], outcome.units);
+    publish_exec_state(execStateFromSession(terminal));
+    ticketRoutineCursor = outcome.units;
+    when outcome.fault == "" {
+        ticketRoutineReceipt = "2 riders: " + to_string(outcome.first) + " credits · 5 riders: "
+            + to_string(outcome.second) + " credits · " + to_string(outcome.calls) + " calls";
+        when ticketRoutinePassed { ticketRoutineReceipt = ticketRoutineReceipt + " · Both input pairs passed."; };
+    };
+    term;
+};
+
 txn ticket_price(text: String) [true][ticketPrice == text] {
     ticketPrice = text;
     term;
@@ -6398,7 +6566,7 @@ txn sync_attempt_view [true][count >= 0] {
 txn sync_academy_stage [true][count >= 0] {
     let current: AcademyAssignment = assignmentAt(academyIndex);
     when current.id != "inventory" { inventoryTrackOpen = false; };
-    academyProgramJob = !labAssignment(current.id) || inventoryTrackOpen;
+    academyProgramJob = !labAssignment(current.id) || inventoryTrackOpen || ticketRoutineOpen;
     academyCalculatorStage = current.id == "calculator"
         || current.id == "width.wrap" || current.id == "width.sar";
     let starter: List<Instruction> = assignmentStarterInstructionsFor(current.id, current.version);
@@ -6441,6 +6609,11 @@ txn sync_academy_stage [true][count >= 0] {
         academyTitle = "Repair binary search";
         academyPrompt = "Run the starter. It gets stuck narrowing the shelf. Fix the right move so the program returns the first matching index in r0, or the shelf length if the SKU is absent.";
         academyHint = "low is included and high is excluded. If shelf[mid] is too small, mid has already been ruled out. Inspect the right move and decide what low should become.";
+    };
+    when ticketRoutineOpen {
+        academyTitle = "One price, two groups";
+        academyPrompt = "Run the booth for groups of 2 and 5. Extract the first calculation, reuse it for the second group, then set the shared ticket price to 8.";
+        academyHint = "Each caller puts its group size in r0. CALL runs PriceGroup. RET gives the total back in r0 and resumes at the caller's next block.";
     };
     academySaveNeedsRetry = false;
     academySavePendingText = "";
@@ -6638,6 +6811,7 @@ txn load_assignment_starter [true][count >= 0] {
 txn choose_assignment(n: Int) [true][count >= 0] {
     when n >= 0 && n < assignmentCount() {
         when inventoryScanOpen { inventory_close_search(); };
+        when ticketRoutineOpen { ticket_routine_switch(false); };
         academyIndex = n;
         academyFixtureIndex = 0;
         academyChallengeMode = false;
@@ -6781,6 +6955,7 @@ txn retry_academy_save [true][count >= 0] {
 
 txn load_attempt(seat: Int) [true][count >= 0] {
     when inventoryScanOpen { inventory_close_search(); };
+    when ticketRoutineOpen { ticket_routine_switch(false); };
     let current: AcademyAssignment = assignmentAt(academyIndex);
     when current.id == "inventory" && inventoryTrackOpen { inventory_track_reopen(seat); };
     when current.id == "inventory" && !inventoryTrackOpen {
@@ -7468,7 +7643,7 @@ txn commit_change(command: EditCommand, commitNotice: String, focusMode: Int) [t
             when result.changed {
                 documents = [result.document];
                 when inventoryScanOpen { inventory_scan_clear_run(); };
-                when !inventoryScanOpen {
+                when !inventoryScanOpen && !ticketRoutineOpen {
                     when inventoryTrackOpen { inventory_track_clear_run(); };
                     projectModules = reconcileProjectModules(projectModules, documents[0], projectModuleId);
                 };
@@ -7494,8 +7669,9 @@ txn commit_change(command: EditCommand, commitNotice: String, focusMode: Int) [t
                 };
                 reset_execution();
                 sync_view(1);
-                when !inventoryScanOpen { queue_autosave(); };
+                when !inventoryScanOpen && !ticketRoutineOpen { queue_autosave(); };
                 when inventoryScanOpen { inventory_save_draft(); };
+                when ticketRoutineOpen { ticket_routine_reset_run(); ticket_routine_save(); };
                 when mode == 0 && practiceStep == 0 {
                     refresh_academy_result();
                     academyNotice = "Program changed. Run to test it.";
@@ -7936,7 +8112,7 @@ txn edit(command: Int) [true][count >= 0] {
                 Ok(undoResult) => {
                     documents = [undoResult.result.document];
                     when inventoryScanOpen { inventory_scan_clear_run(); };
-                    when !inventoryScanOpen {
+                    when !inventoryScanOpen && !ticketRoutineOpen {
                         projectModules = reconcileProjectModules(projectModules, documents[0], projectModuleId);
                     };
                     history = undoResult.history;
@@ -7950,8 +8126,9 @@ txn edit(command: Int) [true][count >= 0] {
                     inserting = false;
                     reset_execution();
                     sync_view(1);
-                    when !inventoryScanOpen { queue_autosave(); };
+                    when !inventoryScanOpen && !ticketRoutineOpen { queue_autosave(); };
                     when inventoryScanOpen { inventory_save_draft(); };
+                    when ticketRoutineOpen { ticket_routine_reset_run(); ticket_routine_save(); };
                     when mode == 0 && practiceStep == 0 {
                         refresh_academy_result();
                         academyNotice = "Program changed. Run to test it.";
@@ -7972,7 +8149,7 @@ txn edit(command: Int) [true][count >= 0] {
                 Ok(redoResult) => {
                     documents = [redoResult.result.document];
                     when inventoryScanOpen { inventory_scan_clear_run(); };
-                    when !inventoryScanOpen {
+                    when !inventoryScanOpen && !ticketRoutineOpen {
                         projectModules = reconcileProjectModules(projectModules, documents[0], projectModuleId);
                     };
                     history = redoResult.history;
@@ -7986,8 +8163,9 @@ txn edit(command: Int) [true][count >= 0] {
                     inserting = false;
                     reset_execution();
                     sync_view(1);
-                    when !inventoryScanOpen { queue_autosave(); };
+                    when !inventoryScanOpen && !ticketRoutineOpen { queue_autosave(); };
                     when inventoryScanOpen { inventory_save_draft(); };
+                    when ticketRoutineOpen { ticket_routine_reset_run(); ticket_routine_save(); };
                     when mode == 0 && practiceStep == 0 {
                         refresh_academy_result();
                         academyNotice = "Program changed. Run to test it.";
@@ -9215,8 +9393,32 @@ hold true { reside; };
 <div class="inventoryRewindStatus" id="inventoryRewindStatus" b-show="inventoryStep >= 3" b-text="inventoryRewindText"></div>
 <div class="inventoryCompare" id="inventoryCompare" b-show="inventoryStep >= 3" b-text="inventoryCompareText"></div>
 </div>
-<div class="inventoryLab" id="ticketLab" b-show="academyIndex == 5">
+<div class="inventoryLab" id="ticketRoutine" b-show="academyIndex == 5 && ticketRoutineOpen">
+<div class="inventoryActions">
+<button id="ticketRoutineRun" type="button" b-on:click="ticket_routine_run">Run both groups</button>
+<button id="ticketRoutineStep" type="button" b-on:click="ticket_routine_step">Step one instruction</button>
+<button id="ticketRoutineRewind" type="button" b-on:click="ticket_routine_rewind">Rewind</button>
+<button id="ticketRoutineExit" type="button" b-on:click="ticket_routine_switch(false)">Return to ticket booth</button>
+</div>
+<p class="feedback" id="ticketRoutineReceipt" role="status" b-class="{ 'verdict': ticketRoutinePassed }" b-text="ticketRoutineReceipt"></p>
+<p id="ticketRoutineTrace" role="status" b-text="ticketRoutineTrace"></p>
+<div class="inventoryActions">
+<button id="ticketRoutineExtract" type="button" b-show="ticketExtractReady" b-on:click="ticket_routine_edit(0)">Extract PriceGroup</button>
+<button id="ticketRoutineReuse" type="button" b-show="ticketReuseReady" b-on:click="ticket_routine_edit(1)">Call PriceGroup for group 2</button>
+</div>
+<form b-show="ticketRoutineHasPrice">
+<p><code>defn PriceGroup</code> · Price per rider <b b-text="ticketRoutineCurrentPrice"></b></p>
+<div class="inventoryControls">
+<label>New price <input id="ticketRoutinePrice" type="text" inputmode="numeric" maxlength="3" b-bind:value="ticketRoutinePriceInput" /></label>
+<button id="ticketRoutineApplyPrice" type="button" b-on:click="ticket_routine_edit(2)">Update definition</button>
+</div>
+</form>
+<p id="ticketRoutineSave" role="status" b-text="ticketRoutineSaveText"></p>
+<details><summary>Restart lesson</summary><button id="ticketRoutineRestart" type="button" b-on:click="ticket_routine_restart">Replace draft with starter</button></details>
+</div>
+<div class="inventoryLab" id="ticketLab" b-show="academyIndex == 5 && !ticketRoutineOpen">
 <div class="jobHead"><b>Ticket booth</b><small>Guest 1</small></div>
+<button id="ticketRoutineOpen" type="button" b-on:click="ticket_routine_switch(true)">Price two groups with a routine</button>
 <div class="inventoryReadout">
 <div><small>Guest wallet</small><b id="ticketGuest" b-text="ticketGuest"></b></div>
 <div><small>Booth till</small><b id="ticketBooth" b-text="ticketBooth"></b></div>
@@ -9353,7 +9555,7 @@ hold true { reside; };
 <div><small>Output log</small><b id="academyStreamOutputs" b-text="academyStreamOutputs"></b></div>
 <div><small>Stop</small><b id="academyStreamStop" b-text="academyStreamStop"></b></div>
 </div>
-<div class="jobResult" role="status" b-hide="inventoryScanOpen">
+<div class="jobResult" role="status" b-show="!inventoryScanOpen && !ticketRoutineOpen">
 <div class="resultHead"><strong id="academyStars" b-text="academyStarsText"></strong><small id="academyBest" b-text="academyBestText"></small></div>
 <p id="academyFailure" b-show="academyFailure != ''" b-text="academyFailure"></p>
 <p id="academyNotice" b-text="academyNotice"></p>
@@ -9378,7 +9580,7 @@ hold true { reside; };
 <a href="#assignmentTitle" id="nextSwap" b-class="{ 'tutorialTarget': tutorialNextTarget == 20 }" b-show="academyIndex == 20 && academyCurrentMastered" b-on:click="choose_assignment(21)">Next · Swap registers</a>
 <button id="openDeveloper" type="button" b-on:click="open_lab(1)">Open in Developer</button>
 </div>
-<details id="academyAttemptsDisclosure" class="academyDisclosure attempts" b-show="academyHasAttempts && !inventoryScanOpen">
+<details id="academyAttemptsDisclosure" class="academyDisclosure attempts" b-show="academyHasAttempts && !inventoryScanOpen && !ticketRoutineOpen">
 <summary>Saved attempts</summary>
 <div class="attemptList">
 <div b-each:attempt="academy_attempts" b-key="attempt.id"><button type="button" class="attemptBtn" b-class="{ 'best': attempt.best }" b-on:click="load_attempt(attempt.slot)"><b b-text="attempt.label"></b><span b-text="attempt.stars"></span><small b-text="attempt.summary"></small></button></div>
