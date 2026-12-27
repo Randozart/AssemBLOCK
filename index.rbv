@@ -17,12 +17,12 @@ import {
     AcademyRun, academyRun, academyDivision, academyArithmeticFault, academyFaultText, academyMnemonic,
     academyBinary, academyRegisterInstruction, academyChapterStart, academyChapterLength,
     MovPuzzle, MovBlockRow, MovRegisterRow, MovStageRow, movPuzzle, movInputs, movTargets,
-    academyStepText,
+    academyStepText, academyShift, academyHighMultiply, academyHighProduct, academySignedWord,
     movStep, movFailure, movStars, movWord, movRegisterName,
     movDraft, movEncode, emptyMovDocument, movBlockRows,
     movRegisterRows, movStoredStars, movStageRow, movInstruction
 } from "./src/mov_academy.bv";
-import { AcademySwitch, academySwitches, academyBitSum } from "./src/view/academy_bits.bv";
+import { AcademyBitPair, academyBitPairs, AcademySwitch, academySwitches, academyBitSum } from "./src/view/academy_bits.bv";
 import {
     InventorySearch, inventoryScan, inventoryHalve, inventorySearchSort, inventoryInsertOrdered, inventorySearchOrdered
 } from "./src/inventory_search.bv";
@@ -94,7 +94,7 @@ import {
     OpArgs,
     OpSpec,
     lookupByKind,
-    mnemonicForKind,
+    bitString, hexString, unsignedText, mnemonicForKind,
     overrideMask,
     roleForKind,
     searchMatches,
@@ -1153,6 +1153,19 @@ let bitsStages: List<MovStageRow> = [];
 let showBits: Bool = false;
 let bitPractice: Bool = false;
 let bitRead: Bool = false;
+let inspectedRegister: Int = 0 - 1;
+let inspectedTitle: String = "";
+let inspectedBinary: String = "";
+let inspectedDecimal: String = "";
+let panelWarning: String = "";
+let productHigh: String = "";
+let productLow: String = "";
+let productUpper: Bool = false;
+let productLabel: String = "";
+let productWrite: String = "";
+let bitPairs: List<AcademyBitPair> = [];
+let traceVisible: Bool = false;
+let bitRoute: String = "";
 let byteExpanded: Bool = true;
 let bitValue: Int = 0;
 let bitSum: String = "";
@@ -1214,6 +1227,23 @@ defn movStorageKey(puzzle: Int, field: String) -> String {
     term "assemblock:academy:mov:v1:" + to_string(puzzle) + ":" + field;
 };
 
+txn academy_read_word [inspectedRegister >= 0 && inspectedRegister < movSize][inspectedRegister >= 0] {
+    let value: Int = movRegisters[inspectedRegister];
+    when bitPractice { value = bitValue; };
+    let word: Int = academySignedWord(value);
+    inspectedTitle = movRegisterName(inspectedRegister) + " · 0x" + hexString(word, 32);
+    inspectedBinary = bitString(word >> 24, 8) + " " + bitString(word >> 16, 8)
+        + " " + bitString(word >> 8, 8) + " " + bitString(word, 8);
+    inspectedDecimal = "Signed " + to_string(word) + " · Unsigned " + unsignedText(word, 32);
+    term;
+};
+
+txn academy_inspect_word(index: Int) [index >= 0 && index < movSize][inspectedRegister < movSize] {
+    inspectedRegister = match inspectedRegister == index { true => 0 - 1, _ => index };
+    when inspectedRegister >= 0 { academy_read_word(); };
+    term;
+};
+
 txn academy_toggle_byte [showBits && !bitPractice][showBits && !bitPractice] {
     byteExpanded = !byteExpanded;
     term;
@@ -1224,7 +1254,15 @@ txn academy_refresh_bits [showBits][bitValue == movRegisters[0] || bitPractice] 
     bitRead = movLastSource == 0 || academySecondRead == 0;
     let tape: List<Instruction> = movDocuments[0].bodies[0].instructions;
     when bitPractice && tape::Length > 0 { bitValue = tape[0].literal; };
-    let switches: List<AcademySwitch> = academySwitches(bitValue);
+    panelWarning = "";
+    let delta: Int = 0;
+    when academyIsControlPanel {
+        let start: List<Int> = movInputs(movPuzzleIndex, movSample);
+        // Only mode (bits 6–4) and power (bit 0) may differ.
+        delta = (bitValue ^ start[0]) & (0 - 114);
+        when delta != 0 { panelWarning = "Reserved bits changed · 0x" + hexString(delta, 32); };
+    };
+    let switches: List<AcademySwitch> = academySwitches(bitValue, delta);
     bitSum = academyBitSum(bitValue, switches);
     when movPuzzleIndex >= SIGNED_FIRST_PUZZLE { bitSum = academySignedReadout(bitValue, movPuzzleIndex); };
     when academyIsControlPanel { bitSum = academyPanelReadout(bitValue); };
@@ -1241,6 +1279,12 @@ txn mov_refresh [true][movCursor >= 0] {
         movRegisters, movPuzzleIndex, movSize, [movLastSource, academySecondRead], movLastDestination
     );
     when showBits { academy_refresh_bits(); };
+    when inspectedRegister >= 0 { academy_read_word(); };
+    when movLastDestination < 0 {
+        productWrite = "";
+        bitPairs = [];
+    };
+    traceVisible = bitPairs::Length > 0;
     movExport = download_url(academySource(movDocuments[0].bodies[0].instructions, movPuzzleIndex));
     movHasBlocks = movRows::Length > 0;
     movCanStep = movCursor < movRows::Length;
@@ -1497,6 +1541,7 @@ txn mov_reset_machine(sample: Int) [sample >= 0 && sample <= ACADEMY_LAST_SAMPLE
 };
 
 txn mov_select(n: Int) [n >= 0 && n < ACADEMY_OPENING_COUNT][movPuzzleIndex == n] {
+    inspectedRegister = 0 - 1;
     movPuzzleIndex = n;
     let puzzle: MovPuzzle = movPuzzle(n);
     movTitle = puzzle.title;
@@ -1794,6 +1839,37 @@ txn mov_undo [movUndoReady][movCursor >= 0] {
     term;
 };
 
+// Read both inputs before a destination can overwrite either one.
+txn academy_trace_word(instruction: Instruction, word: Int) [movCanStep][movCanStep] {
+    let kind: Int = instruction.kind;
+    productWrite = "";
+    bitPairs = [];
+    when academyHasMulhiu && (kind == 24 || academyHighMultiply(kind)) {
+        let left: Int = movRegisters[instruction.lhs];
+        let right: Int = movRegisters[instruction.rhs];
+        productUpper = kind != 24;
+        productLabel = match kind == 104 { true => "Signed", _ => "Unsigned" };
+        productLabel += " · " + movRegisterName(instruction.lhs) + " × " + movRegisterName(instruction.rhs);
+        let upper: Int = word;
+        when kind == 24 { upper = academyHighProduct(105, left, right); };
+        productHigh = hexString(upper, 32);
+        productLow = hexString(left * right, 32);
+        productWrite = academyMnemonic(kind) + " → " + movRegisterName(instruction.dst);
+    };
+    when academyShift(kind) || (kind >= 4 && kind <= 6) || kind == 29 {
+        let distance: Int = 0;
+        let route: String = movRegisterName(instruction.lhs) + " → " + movRegisterName(instruction.dst);
+        bitRoute = route + " · changed bits underlined";
+        when academyShift(kind) {
+            distance = movRegisters[instruction.rhs];
+            when kind != 27 { distance = 0 - distance; };
+            when distance != 0 { bitRoute = route + " · crossed out = discarded · blue = fill"; };
+        };
+        bitPairs = academyBitPairs(movRegisters[instruction.lhs], word, distance, movCursor);
+    };
+    term;
+};
+
 txn mov_step [movCanStep][movCursor >= 0] {
     let instruction: Instruction = movDocuments[0].bodies[0].instructions[movCursor];
     let fault: String = academyArithmeticFault(instruction, movRegisters);
@@ -1807,6 +1883,7 @@ txn mov_step [movCanStep][movCursor >= 0] {
     };
     when fault == "" {
         let word: Int = movWord(instruction, movRegisters);
+        academy_trace_word(instruction, word);
         movLastDestination = instruction.dst;
         movStatus = academyStepText(instruction, movRegisters, word);
         when academyHasMulhiu && instruction.kind == 24 {
@@ -11368,10 +11445,12 @@ hold true { reside; };
 <span b-show="bitPractice">R0 · MOV preview</span>
 <button type="button" b-show="!bitPractice" aria-controls="byteDetail" b-attr="aria-expanded: byteExpanded"
     b-on:click="academy_toggle_byte">R0 · low 8 bits <span b-show="byteExpanded">▴</span><span b-show="!byteExpanded">▾</span></button>
-<strong id="bitValue" b-text="bitValue"></strong>
+<button type="button" class="inspectR0" aria-controls="wordLens" aria-label="Inspect R0 as a 32-bit word"
+    b-on:click="academy_inspect_word(0)"><strong id="bitValue" b-text="bitValue"></strong> ⌕</button>
 </div>
 <div id="byteDetail" b-show="byteExpanded">
-<div class="bitStrip">
+<div class="panelLegend" b-show="academyIsControlPanel"><span>Mode</span><span>Power</span></div>
+<div class="bitStrip" b-class="{ 'panelBits': academyIsControlPanel }">
 <div b-each:cell="bitButtons" b-key="cell.weight">
 <button type="button" class="bitCell" b-on:click="academy_flip_bit(cell.weight)"
     b-attr="aria-pressed: cell.pressed" b-class="{ 'bitOn': cell.digit == 1 }">
@@ -11379,21 +11458,28 @@ hold true { reside; };
 </button>
 </div>
 <div b-each:lamp="bitLights" b-key="lamp.weight">
-<div class="bitCell" b-class="{ 'bitOn': lamp.digit == 1 }">
+<div class="bitCell" b-class="{ 'bitOn': lamp.digit == 1, 'modeBit': lamp.modeBit, 'powerBit': lamp.powerBit, 'damaged': lamp.damaged }">
 <span class="bitWeight" b-text="lamp.weight"></span><span class="bitDigit" b-text="lamp.digit"></span>
 </div>
 </div>
 </div>
+<div class="panelWarning" role="status" b-show="panelWarning != ''" b-text="panelWarning"></div>
 <div class="bitSum" id="academyBitCaption" b-show="bitSum != ''" b-text="bitSum"></div>
 </div>
 </div>
 <div b-each:tile="movTiles" b-key="tile.id">
-<div class="movRegister" b-class="{ 'movRead': tile.read, 'movWritten': tile.written }">
+<button type="button" class="movRegister" title="Inspect 32-bit word" aria-controls="wordLens" b-on:click="academy_inspect_word(tile.ordinal)"
+    b-class="{ 'movRead': tile.read, 'movWritten': tile.written }">
 <small b-text="tile.label"></small>
 <output b-attr="aria-label: tile.label" b-text="tile.value"></output>
 <code class="academyRegisterBits" b-show="tile.bits != ''" b-text="tile.bits"></code>
+</button>
 </div>
 </div>
+<div id="wordLens" b-show="inspectedRegister >= 0">
+<strong b-text="inspectedTitle"></strong>
+<code b-text="inspectedBinary"></code>
+<span b-text="inspectedDecimal"></span>
 </div>
 <div class="movBoard" aria-label="Program blueprint" b-class="{ 'bitPractice': bitPractice }">
 <p class="bitPrompt" b-show="bitPractice && !movHasBlocks">Tap a bit to build your MOV block.</p>
@@ -11544,7 +11630,24 @@ hold true { reside; };
 </div>
 <div id="movFeedback" class="movFeedback" role="status" b-show="movStatus != ''"
     b-class="{ 'movSuccess': movPassed }">
-<span b-text="movStatus"></span>
+<div class="stepReceipt">
+<small b-show="productWrite != ''" b-text="productLabel"></small>
+<div class="productPair" b-show="productWrite != ''">
+<div b-class="{ 'selectedHalf': productUpper }">High 32<code b-text="productHigh"></code><b b-show="productUpper" b-text="productWrite"></b></div>
+<div b-class="{ 'selectedHalf': productUpper == false }">Low 32<code b-text="productLow"></code><b b-show="!productUpper" b-text="productWrite"></b></div>
+</div>
+<div class="bitTrace" b-show="traceVisible">
+<small b-text="bitRoute"></small>
+<div class="pairStrip" aria-hidden="true">
+<div b-each:pair="bitPairs" b-key="pair.key">
+<span b-class="{ 'lostBit': pair.lost }" b-text="pair.before"></span>
+<span b-class="{ 'changedBit': pair.changed, 'fillBit': pair.filled }"
+    b-style="left: pair.offset" b-text="pair.after"></span>
+</div>
+</div>
+</div>
+<span b-class="{ 'productSummary': productWrite != '' }" b-text="movStatus"></span>
+</div>
 <button id="movNext" type="button" b-show="movPassed && movHasNext"
     b-on:click="mov_next" b-text="movNextText"></button>
 </div>

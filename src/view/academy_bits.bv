@@ -2,19 +2,24 @@ import { to_string } from "std/string";
 import { bitAt } from "../inspect.bv";
 
 struct AcademySwitch {
+    modeBit: Bool;
+    powerBit: Bool;
+    damaged: Bool;
     weight: Int;
     digit: Int;
     pressed: String;
     label: String;
 };
 
-defn academySwitches(value: Int) -> List<AcademySwitch> {
+defn academySwitches(value: Int, reservedDelta: Int) -> List<AcademySwitch> {
     let rows: List<AcademySwitch> = [];
     foreach column in 0..8 {
         let index: Int = 7 - column;
         let weight: Int = 1 << index;
         let digit: Int = bitAt(value, 8, index);
         rows <- AcademySwitch {
+            modeBit: index >= 4 && index <= 6, powerBit: index == 0,
+            damaged: (reservedDelta & weight) != 0,
             weight: weight, digit: digit,
             pressed: match digit { 1 => "true", _ => "false" },
             label: "Bit " + to_string(index) + ", weight " + to_string(weight),
@@ -36,4 +41,32 @@ defn academyBitSum(value: Int, rows: List<AcademySwitch>) -> String {
     when value < 0 || value > 255 { term "Low byte only · " + to_string(value & 255); };
     when sum == to_string(value) { term ""; };
     term sum + " = " + to_string(value);
+};
+
+struct AcademyBitPair {
+    key: String;
+    offset: String;
+    before: Int;
+    after: Int;
+    changed: Bool;
+    lost: Bool;
+    filled: Bool;
+};
+
+// Positive distances shift left. A bit leaving the visible byte may still survive in the word.
+defn academyBitPairs(before: Int, after: Int, distance: Int, step: Int) -> List<AcademyBitPair> {
+    let pairs: List<AcademyBitPair> = [];
+    let offset: String = to_string(distance * 100) + "%";
+    foreach column in 0..32 {
+        let index: Int = 31 - column;
+        let a: Int = bitAt(before, 32, index);
+        let b: Int = bitAt(after, 32, index);
+        pairs <- AcademyBitPair {
+            offset: offset, key: to_string(step) + "-" + to_string(index),
+            before: a, after: b, changed: a != b,
+            lost: index + distance > 31 || index + distance < 0,
+            filled: index - distance > 31 || index - distance < 0,
+        };
+    };
+    term pairs;
 };

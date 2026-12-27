@@ -1,3 +1,4 @@
+import { AcademyBitPair, academyBitPairs } from "../src/view/academy_bits.bv";
 import { Document, Instruction } from "../src/program.bv";
 import {
     AcademyRun, academyRun, academyHighProduct, academySource, academySampleMismatch,
@@ -456,4 +457,17 @@ test panel_checks_reserved_bits_and_accepts_add_for_disjoint_fields {
     expect academySampleMismatch(82, [0 - 2147483647 - 1], [0]) == 0;
     let destroysReserved: Document = movDraft("mov1|1350000102|131|3005", 85);
     expect movFailure(destroysReserved.bodies[0].instructions, 85) == 0;
+};
+
+test shift_trace_tracks_word_edges_and_zero_distance {
+    let high: Int = 0 - 2147483647 - 1;
+    let left: List<AcademyBitPair> = academyBitPairs(1, high, 31, 1);
+    expect left::Length == 32;
+    expect left[0].lost && left[0].after == 1 && !left[0].filled;
+    expect !left[31].lost && left[31].filled;
+    let right: List<AcademyBitPair> = academyBitPairs(high, 0 - 1, 0 - 31, 2);
+    expect right[0].filled && right[0].after == 1 && !right[0].changed;
+    expect right[31].lost && !right[31].filled && right[31].changed;
+    let same: List<AcademyBitPair> = academyBitPairs(1, 1, 0, 3);
+    expect !same[0].lost && !same[31].filled && !same[31].changed;
 };

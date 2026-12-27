@@ -198,3 +198,13 @@ a fixed x86-64 ADD/LEA ABI comparison, and a QEMU RV64 bootloader fixture
 with a verified second-stage handoff. Added the Academy save recovery lab,
 Developer’s recorded profiler sample, and a parity gate for comparing
 candidate state, ledger and pixels before timing.
+
+## 2026-12-27 22:16 CET
+
+Tap any Academy register to see the same 32 bits in binary, hexadecimal,
+signed and unsigned decimal. Tap again to close. Step through bitwise
+operations to compare the first input with the result. Shifts mark discarded
+and incoming bits. Steady mode and reduced motion keep both rows static.
+Beyond the Register shows which half of a product reaches the destination.
+The Control Panel flags reserved bits that differ from the starting case,
+including changes outside the low byte.

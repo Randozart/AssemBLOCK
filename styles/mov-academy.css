@@ -101,12 +101,12 @@
     overflow-wrap: anywhere;
 }
 
-.movRegister.movRead {
+.movMachine .movRegister.movRead {
     border-color: var(--blueprint-primary);
     background: #e8f3ff;
 }
 
-.movRegister.movWritten {
+.movMachine .movRegister.movWritten {
     border-color: #0e7955;
     background: #dcf8ea;
     animation: mov-write .48s ease-out;
@@ -534,7 +534,7 @@
 
 /* R0 expands in place. Keep neighbouring registers compact on narrow screens. */
 .movMachine.expandedByte {
-    grid-template-columns: minmax(0, 480px) minmax(0, 82px);
+    grid-template-columns: repeat(4, minmax(0, 1fr));
     align-items: start;
 }
 
@@ -629,28 +629,76 @@
     font: 650 1rem ui-monospace, monospace;
 }
 
-@media (max-width: 490px) {
-    .movMachine.expandedByte {
-        grid-template-columns: 1fr;
-    }
-
-    .expandedByte > div:not(#academyBits) {
-        display: flex;
-    }
-
-    .expandedByte > div:not(#academyBits) .movRegister {
-        display: flex;
-        align-items: baseline;
-        gap: 8px;
-    }
-}
-
 .academyRegisterBits {
     font-size: .75rem;
     color: #35567a;
 }
 
-.movFeedback [b-text="movStatus"] {
-    min-width: 0;
-    overflow-wrap: anywhere;
+.productSummary {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+}
+
+.movMachine button.movRegister {
+    display: block;
+    width: 100%;
+    padding: 5px;
+    border-width: 2px;
+    text-align: left;
+    font: 600 .85rem ui-monospace, monospace;
+}
+
+.movMachine button.movRegister small::after { content: " ⌕"; color: #155eb7; }
+.movMachine button.movRegister:hover { border-color: #155eb7; }
+#academyBits { grid-column: 1 / -1; }
+.movMachine.expandedByte .movRegister output { font-size: .95rem; }
+.movMachine.expandedByte .academyRegisterBits { overflow-wrap: anywhere; font-size: .68rem; }
+.movAcademy .bitHeader .inspectR0 { overflow-wrap: anywhere; min-width: 0; }
+#wordLens, .stepReceipt { min-width: 0; overflow-wrap: anywhere; }
+#wordLens {
+    display: grid;
+    gap: 4px;
+    padding: 7px;
+    background: #ebf4ff;
+    border-left: 3px solid #155eb7;
+    font-size: .86rem;
+}
+
+#wordLens code { font: 600 clamp(.74rem, 3.65vw, 1rem) ui-monospace, monospace; }
+.panelLegend { display: grid; grid-template-columns: repeat(8, 1fr); font-size: .72rem; font-weight: 700; text-align: center; }
+.panelLegend span:first-child { grid-column: 2 / 5; color: #895000; }
+.panelLegend span:last-child { grid-column: 7 / 9; text-align: right; color: #066245; }
+.panelBits .bitCell:not(.modeBit, .powerBit) { background-image: repeating-linear-gradient(135deg, #64789242 0 2px, transparent 2px 6px); }
+.panelBits .bitCell.modeBit { background: #ffe5a7; color: #693800; }
+.panelBits .bitCell.modeBit.bitOn { background: #925100; color: white; }
+.panelBits .bitCell.powerBit { background: #c6f4de; color: #085537; }
+.panelBits .bitCell.powerBit.bitOn { background: #086344; color: white; }
+.panelBits .bitCell.damaged { outline: 2px solid #c32131; outline-offset: -2px; }
+.panelWarning { color: #a01727; font-weight: 700; text-align: center; }
+.stepReceipt { flex: 1 1 auto; }
+.stepReceipt small { display: block; margin-bottom: 4px; color: #35567a; font: 600 .8rem system-ui, sans-serif; }
+.productPair { display: grid; grid-template-columns: 1fr 1fr; text-align: center; max-width: 420px; margin-bottom: 5px; }
+.productPair > div { background: white; border: 1px solid #9bb4cf; padding: 4px; font-size: .8rem; }
+.productPair code { display: block; font-size: 1rem; }
+.productPair .selectedHalf { background: #dcf8ea; color: #06513a; border: 2px solid #0e7955; }
+.pairStrip { display: grid; grid-template-columns: repeat(32, 1fr); overflow: hidden; max-width: 550px; margin: 4px 0; }
+.pairStrip span { display: block; font: 600 clamp(.75rem, 3.8vw, 1rem)/1.6 ui-monospace, monospace; text-align: center; }
+.pairStrip > div:nth-child(8n + 1) span { box-shadow: inset 1px 0 #afbdcc; }
+.pairStrip span:last-child { color: #153f72; background: #fff; position: relative; animation: bit-slide .48s ease-out forwards; }
+.pairStrip span.changedBit { text-decoration: underline 2px; background: #c1f3df; animation: bit-slide .48s ease-out forwards, bit-flash .85s ease-out; }
+@keyframes bit-flash { from { background: #ffcb63; } }
+.movAcademy.movSteady .pairStrip span:last-child { animation: none; left: 0 !important; }
+.pairStrip span.lostBit { color: #af1728; text-decoration: line-through 2px; }
+.pairStrip span:last-child.fillBit { background: #bedcff; left: 0 !important; animation: bit-flash .85s ease-out; }
+@keyframes bit-slide { to { left: 0; } }
+@media (prefers-reduced-motion: reduce) {
+    .movAcademy .pairStrip span:last-child { animation: none; left: 0 !important; }
+}
+@media (max-width: 490px) {
+    .expandedByte button.movRegister small { float: left; margin-right: 5px; }
+    .expandedByte button.movRegister output { text-align: right; }
+    .movMachine.expandedByte { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
