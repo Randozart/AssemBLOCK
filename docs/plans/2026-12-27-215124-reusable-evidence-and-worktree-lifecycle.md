@@ -79,3 +79,14 @@ In a disposable copy only, timing the newer compiler's isolated UI window
 with a 30-second diagnostic timeout showed a 13.878-second import click.
 The full window completed in 157.057 seconds with no page errors. This
 does not satisfy the five-second action limit. No smoke test changed.
+
+### Browser result at 22:39 CET
+
+The promoted build passed the 512-instruction boundary twice and the
+standalone Volume II test. The first full run timed out in QEMU on the
+empty AArch64 shipment. The same executable returned zero immediately
+on direct retry. Repeating the unchanged full suite with the pinned
+archive executable passed, including 20 legacy fixtures, 38 legacy QEMU
+runs and the final AArch64 and RV64 target and ABI checks. The 78-file
+test run above used the candidate. A full make test with the old pin
+was not repeated.
