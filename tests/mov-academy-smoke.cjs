@@ -20,8 +20,12 @@ async function add(page, destination, source, number) {
     await page.locator('#movEditor').waitFor({ state: 'hidden' });
 }
 
-async function addSum(page, dst, left, right) {
+async function addSum(page, dst, left, right, operation) {
     await page.locator('#movAdd').click();
+    if (operation) {
+        const choices = page.getByRole('group', {name:'Instruction'});
+        await choices.getByRole('button', {name:operation,exact:true}).click();
+    }
     await page.locator('#movDestination').selectOption(String(dst));
     await page.locator('#academyAddLeft').selectOption(String(left));
     await page.locator('#academyAddRight').selectOption(String(right));
@@ -126,6 +130,46 @@ async function takingThingsAway(page) {
     assert.match(await page.locator('#movFeedback').textContent(), /Solved/);
 }
 
+async function repetitionWithoutLoops(page) {
+    await page.locator('#movPuzzleMenu').click();
+    await page.locator('#subStages button').last().click();
+    await addSum(page, 0, 0, 1, 'ADD');
+    await addSum(page, 1, 0, 1, 'SUB');
+    await addSum(page, 0, 0, 1, 'SUB');
+    await page.locator('#movRun').click();
+    assert.match(await page.locator('#movNext').textContent(), /Repetition without loops/);
+    await page.locator('#movNext').click();
+    await page.locator('#movRun').click();
+    assert.match(await page.locator('#movFeedback').textContent(), /Solved in 3 blocks/);
+    await page.locator('#academyDiscoverMul').click();
+    await page.locator('#academyDemoLeft').fill('6');
+    await page.locator('#academyDemoRight').fill('0');
+    await page.locator('#academyTryAdd').click();
+    assert.equal(await page.locator('#academyAddDemo output').textContent(), '0');
+    await page.locator('#academyBackFromAdd').click();
+    for (let removed = 0; removed < 3; removed += 1) {
+        await page.getByRole('button', {name:'Delete block'}).first().click();
+    }
+    await addSum(page, 2, 0, 1);
+    await page.locator('#movRun').click();
+    assert.match(await page.locator('#movFeedback').textContent(), /Solved in 1 block/);
+    await page.locator('#movPuzzleMenu').click();
+    assert.equal(await page.locator('#mulStages .movMarks').first().textContent(), '★★★');
+    await page.locator('#mulStages button').last().click();
+    await addSum(page, 4, 0, 1);
+    await addSum(page, 4, 4, 2);
+    await addSum(page, 4, 4, 3, 'SUB');
+    await page.reload();
+    await visible(page.locator('#mulStages .movHere'));
+    await page.locator('#academyContinue').click();
+    assert.deepEqual(await page.locator('.movBlockName').allTextContents(), [
+        'MUL R4, R0, R1', 'MUL R4, R4, R2', 'SUB R4, R4, R3',
+    ]);
+    await page.locator('#movRun').click();
+    assert.match(await page.locator('#movFeedback').textContent(), /Chapter complete/);
+    assert.deepEqual(await page.locator('.movMachine output').allTextContents(), ['6', '5', '4', '3', '117']);
+}
+
 async function selectPuzzle(page, title) {
     await page.locator('#movPuzzleMenu').click();
     await page.locator('#movPuzzles').getByRole('button', { name: title }).click();
@@ -137,7 +181,8 @@ async function courseMap(page) {
     assert.equal(await page.locator('.mapVolume').count(), 7);
     assert.equal(await page.locator('#movStages button').count(), 13);
     assert.equal(await page.locator('#addStages button').count(), 9);
-    assert.equal(await page.locator("#subStages button").count(), 7);
+    assert.equal(await page.locator('#subStages button').count(), 7);
+    assert.equal(await page.locator('#mulStages button').count(), 7);
     assert.equal(await page.locator('.mapLater button').count(), 0);
     const volume = page.locator('[aria-controls="registerVolume"]');
     await volume.click();
@@ -188,7 +233,7 @@ async function main() {
         await visible(page.getByRole('heading', { name: 'Keep both values' }));
         await add(page, 1, -1, 8);
         await page.locator('#movPuzzleMenu').click();
-        assert.match(await page.locator('[aria-controls="registerVolume"]').textContent(), /1\/29 solved/);
+        assert.match(await page.locator('[aria-controls="registerVolume"]').textContent(), /1\/36 solved/);
         assert.equal(await page.locator('#movStages .movMarks').first().textContent(), '★★★');
         await page.locator('#academyContinue').click();
         assert.equal(await page.locator('.movBlockName').textContent(), 'MOV R1, 8');
@@ -239,8 +284,9 @@ async function main() {
         }
         await accumulation(page);
         await takingThingsAway(page);
+        await repetitionWithoutLoops(page);
         assert.deepEqual(errors, []);
-        console.log('Passed portrait MOV discovery, edits, replay, grading, drafts, five-register reversal, ADD progression and SUB/NEG discovery and grading.');
+        console.log('Passed portrait MOV discovery, edits, replay, grading, drafts, five-register reversal, ADD progression, and SUB/NEG and MUL discovery and replay.');
     } finally {
         await browser.close();
     }

@@ -162,6 +162,8 @@ Calculate change, reverse the operands, discover negative values, negate through
 
 New operations — `MUL`
 
+Seven playable assignments begin with a five-ticket starter. Three ADD blocks and one MUL both pass. Later puzzles vary both factors, preserve two independent totals, factor a combined price and apply a discount to an order. Run checks eight fixtures, including zero and jointly varying inputs.
+
 Revisit addition chains, discover multiplication, calculate areas and evaluate expressions while preserving intermediate products. Factor an expression to save work.
 
 ### 5 · Sharing and leftovers

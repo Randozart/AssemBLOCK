@@ -159,3 +159,50 @@ test subtraction_starter_reverses_sources_and_preserves_a_blank_draft {
     expect movSource(solution.bodies[0].instructions)
         == "section .text\nglobal shipment\nshipment:\n    sub r0, r0, r1\n    ret\n";
 };
+
+test five_tickets_rewards_the_same_total_in_fewer_blocks {
+    let starter: Document = movDraft("", 29);
+    expect movEncode(starter) == "mov1|22|2222|2022";
+    expect movStars(starter.bodies[0].instructions, 29) == 1;
+    let shorter: Document = movDraft("mov1|1200020001", 29);
+    expect movStars(shorter.bodies[0].instructions, 29) == 3;
+    let blank: Document = movDraft("mov1", 29);
+    expect blank.bodies[0].instructions::Length == 0;
+};
+
+test products_and_total_order_have_solutions_with_stable_drafts {
+    let answers: List<String> = [
+        "mov1|1200020001", "mov1|1200000001", "mov1|1200010000",
+        "mov1|1200030001|1200040002", "mov1|2132|1200030003",
+        "mov1|1200040001|1200040402|3443"
+    ];
+    foreach i in 0..answers::Length {
+        let puzzle: Int = i + 30;
+        let document: Document = movDraft(answers[i], puzzle);
+        expect movEncode(document) == answers[i];
+        expect movStars(document.bodies[0].instructions, puzzle) == 3;
+    };
+};
+
+test changing_tickets_rejects_repeated_addition_with_a_fixed_group_size {
+    let repeated: Document = movDraft("mov1|22|2222|2022", 30);
+    expect movFailure(repeated.bodies[0].instructions, 30) == 1;
+    let dropsZeroCase: Document = movDraft("mov1|3021", 30);
+    expect movFailure(dropsZeroCase.bodies[0].instructions, 30) == 1;
+    let blank: Document = movDraft("mov1", 30);
+    expect movFailure(blank.bodies[0].instructions, 30) == 0;
+};
+
+test multiplication_uses_two_sources_and_preserves_a_zero_product {
+    let solution: Document = movDraft("mov1|1200000001", 31);
+    let list: List<Instruction> = solution.bodies[0].instructions;
+    let input: List<Int> = movInputs(31, 2);
+    let actual: List<Int> = movRun(list, input);
+    expect actual[0] == 0 && actual[1] == 4;
+    expect academyStepText(list[0], input, actual[0]) == "Read R0 (0) and R1 (4). Wrote 0 to R0.";
+    expect movSource(list) == "section .text\nglobal shipment\nshipment:\n    mul r0, r0, r1\n    ret\n";
+    let early: Document = movDraft("mov1|1200000001", 28);
+    expect early.bodies[0].instructions::Length == 0;
+    let badRegister: Document = movDraft("mov1|1200020401", 30);
+    expect badRegister.bodies[0].instructions::Length == 0;
+};
