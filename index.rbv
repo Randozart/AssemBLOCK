@@ -6,7 +6,8 @@ import "styles/assemblock.css";
 import "styles/mov-academy.css";
 import {
     ADD_FIRST_PUZZLE, SUB_FIRST_PUZZLE, NEG_FIRST_PUZZLE, MUL_FIRST_PUZZLE,
-    DIV_FIRST_PUZZLE, MOD_FIRST_PUZZLE, ACADEMY_OPENING_COUNT, ACADEMY_LAST_SAMPLE,
+    DIV_FIRST_PUZZLE, MOD_FIRST_PUZZLE, BITS_FIRST_PUZZLE, academyBitPractice,
+    ACADEMY_OPENING_COUNT, ACADEMY_LAST_SAMPLE,
     AcademyRun, academyRun, academyDivision, academyArithmeticFault, academyFaultText, academyMnemonic,
     academyBinary, academyRegisterInstruction, academyChapterStart, academyChapterLength,
     MovPuzzle, MovBlockRow, MovRegisterRow, MovStageRow, movPuzzle, movInputs, movTargets,
@@ -15,6 +16,7 @@ import {
     movDraft, movEncode, movSource, emptyMovDocument, movBlockRows,
     movRegisterRows, movStoredStars, movStageRow, movInstruction
 } from "./src/mov_academy.bv";
+import { AcademySwitch, academySwitches, academyBitSum } from "./src/view/academy_bits.bv";
 import {
     InventorySearch, inventoryScan, inventoryHalve, inventorySearchSort, inventoryInsertOrdered, inventorySearchOrdered
 } from "./src/inventory_search.bv";
@@ -1103,6 +1105,18 @@ let academyMovOpen: Bool = true;
 let academyAddOpen: Bool = false;
 let academySubOpen: Bool = false;
 let academyMulOpen: Bool = false;
+let processorOpen: Bool = false;
+let academyBitsOpen: Bool = false;
+let academyBitsProgress: String = "";
+let bitsStages: List<MovStageRow> = [];
+let showBits: Bool = false;
+let bitPractice: Bool = false;
+let bitRead: Bool = false;
+let byteExpanded: Bool = true;
+let bitValue: Int = 0;
+let bitSum: String = "";
+let bitButtons: List<AcademySwitch> = [];
+let bitLights: List<AcademySwitch> = [];
 let academyDivOpen: Bool = false;
 let academyMovProgress: String = "";
 let academyAddProgress: String = "";
@@ -1158,14 +1172,34 @@ defn movStorageKey(puzzle: Int, field: String) -> String {
     term "assemblock:academy:mov:v1:" + to_string(puzzle) + ":" + field;
 };
 
+txn academy_toggle_byte [showBits && !bitPractice][showBits && !bitPractice] {
+    byteExpanded = !byteExpanded;
+    term;
+};
+
+txn academy_refresh_bits [showBits][bitValue == movRegisters[0] || bitPractice] {
+    bitValue = movRegisters[0];
+    bitRead = movLastSource == 0 || academySecondRead == 0;
+    let tape: List<Instruction> = movDocuments[0].bodies[0].instructions;
+    when bitPractice && tape::Length > 0 { bitValue = tape[0].literal; };
+    let switches: List<AcademySwitch> = academySwitches(bitValue);
+    bitSum = academyBitSum(bitValue, switches);
+    bitButtons = [];
+    bitLights = [];
+    when bitPractice { bitButtons = switches; };
+    when !bitPractice { bitLights = switches; };
+    term;
+};
+
 txn mov_refresh [true][movCursor >= 0] {
     movRows = movBlockRows(movDocuments[0].bodies[0].instructions, movCursor);
-    movTiles = movRegisterRows(movRegisters, movSize, [movLastSource, academySecondRead], movLastDestination);
+    movTiles = movRegisterRows(movRegisters, showBits, movSize, [movLastSource, academySecondRead], movLastDestination);
+    when showBits { academy_refresh_bits(); };
     movExport = download_url(movSource(movDocuments[0].bodies[0].instructions));
     movHasBlocks = movRows::Length > 0;
     movCanStep = movCursor < movRows::Length;
     movCanAdd = movRows::Length < 32;
-    academyShowBlockButton = movCanAdd && (movDiscovered || academyArithmetic) && !academyGuidedEntry;
+    academyShowBlockButton = movCanAdd && !bitPractice && (movDiscovered || academyArithmetic) && !academyGuidedEntry;
     movUndoReady = historyCanUndo(movHistory[0]);
     movHighlightAdd = movPuzzleIndex == 0 && movRows::Length == 0;
     term;
@@ -1179,6 +1213,8 @@ txn mov_read_progress [true][movCompleted >= 0 && movCompleted <= 3] {
     let subtracting: List<MovStageRow> = [];
     let multiplying: List<MovStageRow> = [];
     let dividing: List<MovStageRow> = [];
+    let binaryRows: List<MovStageRow> = [];
+    let solvedBits: Int = 0;
     let solvedMoves: Int = 0;
     let solvedSums: Int = 0;
     let solvedDifferences: Int = 0;
@@ -1203,9 +1239,13 @@ txn mov_read_progress [true][movCompleted >= 0 && movCompleted <= 3] {
                 multiplying <- movStageRow(i, best, movPuzzleIndex);
                 when best > 0 { solvedProducts += 1; };
             },
-            _ => {
+            i < BITS_FIRST_PUZZLE => {
                 dividing <- movStageRow(i, best, movPuzzleIndex);
                 when best > 0 { solvedQuotients += 1; };
+            },
+            _ => {
+                binaryRows <- movStageRow(i, best, movPuzzleIndex);
+                when best > 0 { solvedBits += 1; };
             },
         };
     };
@@ -1214,24 +1254,28 @@ txn mov_read_progress [true][movCompleted >= 0 && movCompleted <= 3] {
     subStages = subtracting;
     mulStages = multiplying;
     divStages = dividing;
+    bitsStages = binaryRows;
+    academyBitsProgress = to_string(solvedBits) + "/" + to_string(academyChapterLength(BITS_FIRST_PUZZLE)) + " solved";
     academyMovProgress = to_string(solvedMoves) + "/" + to_string(ADD_FIRST_PUZZLE);
     academyAddProgress = to_string(solvedSums) + "/" + to_string(academyChapterLength(ADD_FIRST_PUZZLE));
     academySubProgress = to_string(solvedDifferences) + "/" + to_string(academyChapterLength(SUB_FIRST_PUZZLE));
     academyMulProgress = to_string(solvedProducts) + "/" + to_string(academyChapterLength(MUL_FIRST_PUZZLE));
     academyDivProgress = to_string(solvedQuotients) + "/" + to_string(academyChapterLength(DIV_FIRST_PUZZLE));
     let totalSolved: Int = solvedMoves + solvedSums + solvedDifferences + solvedProducts + solvedQuotients;
-    academyProgress = to_string(totalSolved) + "/" + to_string(ACADEMY_OPENING_COUNT) + " solved";
+    academyProgress = to_string(totalSolved) + "/" + to_string(BITS_FIRST_PUZZLE) + " solved";
     term;
 };
 
-txn academy_map [true][academyMapOpen && academyVolumeOpen] {
+txn academy_map [true][academyMapOpen && (academyVolumeOpen || processorOpen)] {
     academyMapOpen = true;
-    academyVolumeOpen = true;
+    academyVolumeOpen = !showBits;
+    processorOpen = showBits;
+    academyBitsOpen = showBits;
     academyMovOpen = !academyArithmetic;
     academyAddOpen = academyArithmetic && !academyHasSub;
     academySubOpen = academyHasSub && !academyHasMul;
     academyMulOpen = academyHasMul && !academyHasDiv;
-    academyDivOpen = academyHasDiv;
+    academyDivOpen = academyHasDiv && !showBits;
     term;
 };
 
@@ -1243,6 +1287,16 @@ txn academy_resume [true][!academyMapOpen] {
 
 txn academy_volume [academyMapOpen][academyMapOpen] {
     academyVolumeOpen = !academyVolumeOpen;
+    term;
+};
+
+txn academy_processor [academyMapOpen][academyMapOpen] {
+    processorOpen = !processorOpen;
+    term;
+};
+
+txn academy_toggle_bits [academyMapOpen && processorOpen][processorOpen] {
+    academyBitsOpen = !academyBitsOpen;
     term;
 };
 
@@ -1277,7 +1331,7 @@ txn academy_update_discovery [true][academyDiscoverKind >= 0] {
     when academyHasNeg && !academyNegSeen && !academyHasMul { academyDiscoverKind = ACADEMY_NEG_KIND; };
     when academyHasMul && !academyMulSeen && !academyHasDiv { academyDiscoverKind = 24; };
     when academyHasDiv && !academyDivSeen && !academyHasMod { academyDiscoverKind = 25; };
-    when academyHasMod && !academyModSeen { academyDiscoverKind = 26; };
+    when academyHasMod && !showBits && !academyModSeen { academyDiscoverKind = 26; };
     when academyArithmetic && !academyHasSub && !academyAddSeen { academyDiscoverKind = 2; };
     academyGuidedEntry = academyDiscoverKind != 0;
     term;
@@ -1305,6 +1359,9 @@ txn mov_select(n: Int) [n >= 0 && n < ACADEMY_OPENING_COUNT][movPuzzleIndex == n
     movSize = puzzle.size;
     movMinimum = puzzle.minimum;
     movTwoStar = puzzle.minimum + 1;
+    showBits = n >= BITS_FIRST_PUZZLE;
+    byteExpanded = true;
+    bitPractice = academyBitPractice(n);
     academyArithmetic = n >= ADD_FIRST_PUZZLE;
     academyHasSub = n >= SUB_FIRST_PUZZLE;
     academyHasNeg = n >= NEG_FIRST_PUZZLE;
@@ -1318,6 +1375,7 @@ txn mov_select(n: Int) [n >= 0 && n < ACADEMY_OPENING_COUNT][movPuzzleIndex == n
     when academyHasSub { movChapterName = "Taking things away"; };
     when academyHasMul { movChapterName = "Repetition without loops"; };
     when academyHasDiv { movChapterName = "Sharing and leftovers"; };
+    when showBits { movChapterName = "The binary machine"; };
     movChapterTotal = academyChapterLength(n);
     movPage = n - academyChapterStart(n) + 1;
     movNextText = "Next puzzle →";
@@ -1325,6 +1383,7 @@ txn mov_select(n: Int) [n >= 0 && n < ACADEMY_OPENING_COUNT][movPuzzleIndex == n
     when n == SUB_FIRST_PUZZLE - 1 { movNextText = "Next chapter · Taking things away →"; };
     when n == MUL_FIRST_PUZZLE - 1 { movNextText = "Next chapter · Repetition without loops →"; };
     when n == DIV_FIRST_PUZZLE - 1 { movNextText = "Next chapter · Sharing and leftovers →"; };
+    when n == BITS_FIRST_PUZZLE - 1 { movNextText = "Volume II · The binary machine →"; };
     movDocuments = [movDraft(local_get(movStorageKey(n, "draft"), ""), n)];
     movHistory = [historyNew()];
     movSelected = 0 - 1;
@@ -1382,6 +1441,7 @@ txn mov_open_editor(row: Int) [row >= 0 - 1 && row < movRows::Length][movCompose
     when academyHasMul { academy_set_edit_kind(24); };
     when academyHasDiv { academy_set_edit_kind(25); };
     when academyHasMod && movPuzzleIndex == MOD_FIRST_PUZZLE { academy_set_edit_kind(26); };
+    when showBits { academy_set_edit_kind(2); };
     let academyLeftDefault: Int = 0;
     let academyRightDefault: Int = 0;
     let destinationRegister: Int = 0;
@@ -1499,6 +1559,25 @@ txn mov_place [movComposer][movCursor >= 0] {
     term;
 };
 
+// Switches edit one real MOV through the same history and draft path as the composer.
+txn academy_write_bits(value: Int) [bitPractice && value >= 0 && value <= 255][bitValue == value] {
+    let move: Instruction = movInstruction("", 0, 0 - 1, value);
+    when {
+        movHasBlocks => {
+            mov_edit(Replace(ReplaceCommand { bodyId: "1", instructionId: movRows[0].id, instruction: move }));
+        },
+        _ => {
+            mov_edit(Insert(InsertCommand { bodyId: "1", beforeId: "", instruction: move, preferredId: "" }));
+        },
+    };
+    term;
+};
+
+txn academy_flip_bit(weight: Int) [bitPractice && weight > 0 && weight <= 128][bitValue >= 0 && bitValue <= 255] {
+    academy_write_bits(bitValue ^ weight);
+    term;
+};
+
 txn mov_remove(row: Int) [row >= 0 && row < movRows::Length][movCursor >= 0] {
     mov_edit(Delete(DeleteCommand { bodyId: "1", instructionId: movRows[row].id }));
     term;
@@ -1583,8 +1662,15 @@ txn mov_run [true][movCursor >= 0] {
         when movPuzzleIndex + 1 == DIV_FIRST_PUZZLE {
             movStatus = "Chapter complete. Your program priced the whole order in every case.";
         };
-        when movPuzzleIndex + 1 == ACADEMY_OPENING_COUNT {
+        when movPuzzleIndex + 1 == BITS_FIRST_PUZZLE {
             movStatus = "Volume I complete. Your dispatch program found enough cars in every case.";
+        };
+        when bitPractice { movStatus = "Solved. MOV wrote " + to_string(bitValue) + " into R0."; };
+        when movPuzzleIndex == BITS_FIRST_PUZZLE + 3 {
+            movStatus = "Seven 1s turn off. Adding one carries all the way to the 128 bit.";
+        };
+        when movPuzzleIndex + 1 == ACADEMY_OPENING_COUNT {
+            movStatus = "Chapter complete. You changed two rides and kept every other switch intact.";
         };
         let stars: Int = movStars(instructions, movPuzzleIndex);
         when stars > movCompleted {
@@ -1609,6 +1695,9 @@ txn mov_run [true][movCursor >= 0] {
             movStatus = movRegisterName(mismatchRegister) + " needed " + to_string(expected[mismatchRegister])
                 + ". Your program left " + to_string(replay.registers[mismatchRegister])
                 + ". Step to replay this starting case.";
+        };
+        when bitPractice {
+            movStatus = "Your switches make " + to_string(bitValue) + ". " + movHint;
         };
         movRegisters = initial;
         movCursor = 0;
@@ -10897,9 +10986,23 @@ hold true { reside; };
 </div>
 </div>
 </div>
-<details class="mapVolume"><summary>II · Inside the Processor <small>Coming later</small></summary>
+<div class="mapVolume">
+<button type="button" class="mapToggle" aria-controls="processorVolume" b-attr="aria-expanded: processorOpen"
+    b-on:click="academy_processor"><span>II · Inside the Processor</span>
+<small b-text="academyBitsProgress"></small></button>
+<div id="processorVolume" b-show="processorOpen">
+<button type="button" class="mapToggle mapChapter" aria-controls="bitsStages" b-attr="aria-expanded: academyBitsOpen"
+    b-on:click="academy_toggle_bits"><span>6 · The binary machine</span>
+<small b-text="academyBitsProgress"></small></button>
+<div id="bitsStages" class="movMenu" b-show="academyBitsOpen">
+<div b-each:stage="bitsStages" b-key="stage.id">
+<button type="button" b-class="{ 'movHere': stage.active }" b-on:click="mov_select(stage.ordinal)">
+<span b-text="stage.label"></span><span class="movMarks" b-text="stage.stars"></span>
+</button>
+</div>
+</div>
 <div class="mapLater">
-<p>6 · The binary machine</p>
+<small>Coming later</small>
 <p>7 · The switchboard</p>
 <p>8 · The reversible switch</p>
 <p>9 · Sliding numbers</p>
@@ -10907,7 +11010,8 @@ hold true { reside; };
 <p>11 · Smaller containers</p>
 <p>12 · Beyond the register</p>
 </div>
-</details>
+</div>
+</div>
 <details class="mapVolume"><summary>III · The Flow of Execution <small>Coming later</small></summary>
 <div class="mapLater">
 <p>13 · The next instruction</p>
@@ -10986,7 +11090,32 @@ hold true { reside; };
 <button id="movPuzzleMenu" type="button" b-on:click="academy_map">Puzzles <span b-text="movPage"></span>/<span b-text="movChapterTotal"></span></button>
 </div>
 <p class="movGoal" b-text="movGoal"></p>
-<div class="movMachine" role="group" aria-label="Registers">
+<div class="movMachine" role="group" aria-label="Registers" b-class="{ 'expandedByte': showBits }">
+<div id="academyBits" class="movRegister" b-show="showBits"
+    b-class="{ 'movWritten': movLastDestination == 0, 'movRead': bitRead }">
+<div class="bitHeader">
+<span b-show="bitPractice">R0 · MOV preview</span>
+<button type="button" b-show="!bitPractice" aria-controls="byteDetail" b-attr="aria-expanded: byteExpanded"
+    b-on:click="academy_toggle_byte">R0 · low 8 bits <span b-show="byteExpanded">▴</span><span b-show="!byteExpanded">▾</span></button>
+<strong id="bitValue" b-text="bitValue"></strong>
+</div>
+<div id="byteDetail" b-show="byteExpanded">
+<div class="bitStrip">
+<div b-each:cell="bitButtons" b-key="cell.weight">
+<button type="button" class="bitCell" b-on:click="academy_flip_bit(cell.weight)"
+    b-attr="aria-pressed: cell.pressed" b-class="{ 'bitOn': cell.digit == 1 }">
+<span class="bitWeight" b-attr="aria-label: cell.label" b-text="cell.weight"></span><span class="bitDigit" b-text="cell.digit"></span>
+</button>
+</div>
+<div b-each:lamp="bitLights" b-key="lamp.weight">
+<div class="bitCell" b-class="{ 'bitOn': lamp.digit == 1 }">
+<span class="bitWeight" b-text="lamp.weight"></span><span class="bitDigit" b-text="lamp.digit"></span>
+</div>
+</div>
+</div>
+<div class="bitSum" b-show="bitSum != ''" b-text="bitSum"></div>
+</div>
+</div>
 <div b-each:tile="movTiles" b-key="tile.id">
 <div class="movRegister" b-class="{ 'movRead': tile.read, 'movWritten': tile.written }">
 <small b-text="tile.label"></small>
@@ -10994,8 +11123,11 @@ hold true { reside; };
 </div>
 </div>
 </div>
-<div class="movBoard" aria-label="Program blueprint">
+<div class="movBoard" aria-label="Program blueprint" b-class="{ 'bitPractice': bitPractice }">
+<p class="bitPrompt" b-show="bitPractice && !movHasBlocks">Tap a bit to build your MOV block.</p>
 <div class="movBlocks">
+<div class="movBlock bitPreview" b-show="bitPractice && movHasBlocks">MOV R0, <span b-text="bitValue"></span></div>
+<div b-show="!bitPractice">
 <div b-each:blockrow="movRows" b-key="blockrow.id">
 <div class="movBlock" b-class="{ 'movCurrent': blockrow.current }">
 <button class="movBlockName" type="button"
@@ -11007,6 +11139,7 @@ hold true { reside; };
     b-show="blockrow.later" b-on:click="mov_reorder(blockrow.ordinal, blockrow.downTarget)">↓</button>
 <button type="button" title="Delete block" aria-label="Delete block"
     b-on:click="mov_remove(blockrow.ordinal)">×</button>
+</div>
 </div>
 </div>
 </div>
@@ -11092,7 +11225,8 @@ hold true { reside; };
 <div class="movControls" aria-label="Execution controls">
 <button id="movUndo" type="button" b-on:click="mov_undo" b-show="movUndoReady">Undo</button>
 <button type="button" disabled b-show="!movUndoReady">Undo</button>
-<button id="movReset" type="button" b-on:click="mov_reset_machine(0)">Reset</button>
+<button type="button" b-show="bitPractice" b-on:click="academy_write_bits(0)">Clear</button>
+<button id="movReset" b-show="!bitPractice" type="button" b-on:click="mov_reset_machine(0)">Reset</button>
 <button id="movStep" type="button" b-on:click="mov_step" b-show="movCanStep">Step</button>
 <button type="button" disabled b-show="!movCanStep">Step</button>
 <button id="movRun" type="button" class="movPrimary" b-on:click="mov_run">▶ Run</button>
@@ -11104,7 +11238,7 @@ hold true { reside; };
     b-on:click="mov_next" b-text="movNextText"></button>
 </div>
 <p class="movSaveNotice" role="alert" b-show="movSaveNotice != ''" b-text="movSaveNotice"></p>
-<div class="movFoot">
+<div class="movFoot" b-class="{ 'switchFoot': bitPractice }">
 <button id="movManual" type="button" popovertarget="movDemo">Field manual · MOV</button>
 <button id="academyAddManual" type="button" b-show="academyArithmetic"
     b-on:click="academy_open_demo(2)" popovertarget="academyAddDemo">ADD</button>

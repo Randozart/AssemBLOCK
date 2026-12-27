@@ -254,3 +254,35 @@ test final_dispatch_accepts_an_independent_solution_and_rejects_always_rounding_
     let alwaysMore: Document = movDraft("mov1|1250020001|131|3222", 43);
     expect movFailure(alwaysMore.bodies[0].instructions, 43) == 2;
 };
+
+test binary_machine_accepts_all_eight_solutions_and_restores_each_draft {
+    let answers: List<String> = [
+        "mov1|801", "mov1|1301", "mov1|7001", "mov1|12801",
+        "mov1|1002", "mov1|2", "mov1|311", "mov1|5611|1002"
+    ];
+    foreach i in 0..answers::Length {
+        let puzzle: Int = i + 44;
+        let document: Document = movDraft(answers[i], puzzle);
+        expect movEncode(document) == answers[i];
+        expect movStars(document.bodies[0].instructions, puzzle) == 3;
+    };
+};
+
+test switch_drafts_only_accept_one_byte_literal {
+    let invalid: List<String> = ["mov1|25601", "mov1|801|1", "mov1|9", "mov1|2", "mov1|811"];
+    foreach raw in invalid {
+        let draft: Document = movDraft(raw, 44);
+        expect draft.bodies[0].instructions::Length == 0;
+    };
+    let valid: Document = movDraft("mov1|25501", 44);
+    expect movEncode(valid) == "mov1|25501";
+};
+
+test binary_programs_must_preserve_unknown_bits_and_inputs {
+    let constant: Document = movDraft("mov1|12801", 48);
+    expect movFailure(constant.bodies[0].instructions, 48) == 1;
+    let frozen: Document = movDraft("mov1|9701", 51);
+    expect movFailure(frozen.bodies[0].instructions, 51) == 1;
+    let separate: Document = movDraft("mov1|811|1003|6411|1002", 51);
+    expect movStars(separate.bodies[0].instructions, 51) == 1;
+};

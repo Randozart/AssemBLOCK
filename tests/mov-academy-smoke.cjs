@@ -229,6 +229,87 @@ async function sharingAndLeftovers(page) {
     assert.equal(await page.locator('#divStages .movMarks').last().textContent(), '★★★');
 }
 
+async function binaryMachine(page) {
+    await page.locator('#academyContinue').click();
+    await page.locator('#movRun').click();
+    await page.locator('#movNext').click();
+    const bits = page.locator('#academyBits');
+    const switches = bits.locator('button.bitCell');
+    const value = bits.locator('#bitValue');
+    const pattern = async () => (await bits.locator('.bitDigit').allTextContents()).join('');
+    assert.deepEqual(await bits.locator('.bitWeight').allTextContents(), ['128','64','32','16','8','4','2','1']);
+    assert.equal(await page.locator('.movMachine output').count(), 0);
+    assert(await page.locator('#movAdd').isHidden());
+    for (const width of [320, 360, 1280]) {
+        await page.setViewportSize({width, height: 760});
+        const boxes = await switches.evaluateAll(nodes => nodes.map(n => n.getBoundingClientRect()));
+        assert.equal(boxes.length, 8);
+        assert(boxes.every(box => box.width >= 28 && box.height >= 44 && box.y === boxes[0].y));
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    }
+    await page.setViewportSize({width: 320, height: 760});
+    await switches.nth(7).tap();
+    await page.locator('#movRun').click();
+    assert.match(await page.locator('#movFeedback').textContent(), /switches make 1/);
+    await page.locator('#movUndo').click();
+    assert.equal(await value.textContent(), '0');
+    await switches.nth(4).tap();
+    assert.equal(await switches.nth(4).getAttribute('aria-pressed'), 'true');
+    await page.reload();
+    await visible(page.locator('#bitsStages .movHere'));
+    await page.locator('#academyContinue').click();
+    assert.equal(await pattern(), '00001000');
+    for (const [columns, target] of [[[],8], [[4,5,7],13], [[1,5,6],70], [[0],128]]) {
+        for (const column of columns) await switches.nth(column).tap();
+        assert.equal(await value.textContent(), String(target));
+        if (target === 13) assert.equal(await bits.locator('.bitSum').textContent(), '8 + 4 + 1 = 13');
+        await page.locator('#movRun').click();
+        await page.locator('#movNext').click();
+    }
+    assert.equal(await switches.count(), 0);
+    assert.equal(await pattern(), '01111111');
+    const toggle = bits.locator('[aria-controls="byteDetail"]');
+    await toggle.tap();
+    assert(await bits.locator('.bitStrip').isHidden());
+    assert.equal(await value.textContent(), '127');
+    await toggle.tap();
+    await visible(bits.locator('.bitStrip'));
+    await addSum(page, 0, 0, 1, 'ADD');
+    await page.locator('#movStep').click();
+    assert.equal(await pattern(), '10000000');
+    await page.locator('#movReset').click();
+    assert.equal(await value.textContent(), '127');
+    await page.locator('#movRun').click();
+    await page.locator('#movNext').click();
+    await addSum(page, 0, 0, 0, 'ADD');
+    await page.locator('#movRun').click();
+    assert.equal(await pattern(), '00011010');
+    await page.locator('#movNext').click();
+    for (const literal of [3, 56]) {
+        await page.locator('#movAdd').click();
+        await page.getByRole('group', {name:'Instruction'}).getByRole('button', {name:'MOV',exact:true}).click();
+        await page.locator('#movDestination').selectOption('1');
+        await page.locator('#movNumber').fill(String(literal));
+        await page.locator('#movPlace').click();
+        if (literal === 56) await addSum(page, 0, 0, 1, 'ADD');
+        await page.locator('#movRun').click();
+        if (literal === 3) await page.locator('#movNext').click();
+    }
+    assert.equal(await pattern(), '01100001');
+    assert(await page.locator('#movNext').isHidden());
+    await page.locator('#movPuzzleMenu').click();
+    assert.match(await page.locator('[aria-controls="processorVolume"]').textContent(), /8\/8 solved/);
+    await page.locator('[aria-controls="bitsStages"]').click();
+    await page.locator('[aria-controls="bitsStages"]').click();
+    await visible(page.locator('#bitsStages .movHere'));
+    await page.locator('[aria-controls="processorVolume"]').click();
+    await page.locator('[aria-controls="registerVolume"]').click();
+    await page.locator('[aria-controls="movStages"]').click();
+    await page.locator('#movStages button').first().click();
+    assert(await bits.isHidden());
+    assert.equal(await page.locator('.movMachine output').count(), 1);
+}
+
 async function selectPuzzle(page, title) {
     await page.locator('#movPuzzleMenu').click();
     await page.locator('#movPuzzles').getByRole('button', { name: title }).click();
@@ -346,8 +427,9 @@ async function main() {
         await takingThingsAway(page);
         await repetitionWithoutLoops(page);
         await sharingAndLeftovers(page);
+        await binaryMachine(page);
         assert.deepEqual(errors, []);
-        console.log('Passed portrait Academy from MOV through DIV/MOD, including faults, replay and the dispatch finale.');
+        console.log('Passed portrait Academy from MOV through The binary machine, including faults, replay, switches and carry.');
     } finally {
         await browser.close();
     }

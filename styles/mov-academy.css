@@ -544,3 +544,116 @@ body:has(.movAcademy:not([style*="display: none"])) {
 .academyAddDemoMachine.academyUnaryDemo {
     grid-template-columns: minmax(0, 105px) auto minmax(0, 76px);
 }
+
+/* R0 expands in place. Keep neighbouring registers compact on narrow screens. */
+.movMachine.expandedByte {
+    grid-template-columns: minmax(0, 480px) minmax(0, 82px);
+    align-items: start;
+}
+
+.switchFoot button:not(#movManual) {
+    display: none;
+}
+
+#academyBits {
+    order: -1;
+    padding: 6px;
+}
+
+.bitHeader {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    padding: 0 4px 5px;
+}
+
+.movAcademy .bitHeader button {
+    min-height: 34px;
+    padding: 0 3px;
+    border: 0;
+    background: transparent;
+    color: var(--mov-blue);
+}
+
+#bitValue {
+    font-size: 1.25rem;
+}
+
+.bitStrip {
+    display: grid;
+    grid-template-columns: repeat(8, minmax(0, 1fr));
+    gap: 3px;
+}
+
+.bitStrip > div {
+    display: contents;
+}
+
+.bitStrip .bitCell {
+    display: grid;
+    width: 100%;
+    box-sizing: border-box;
+    justify-items: center;
+    gap: 3px;
+    padding: 5px 0;
+    border: 1px solid var(--mov-rule);
+    border-radius: 6px;
+    background: #edf4fe;
+    color: #35567a;
+    font: 600 .78rem ui-monospace, monospace;
+}
+
+.bitStrip button.bitCell {
+    min-height: 54px;
+    border-bottom-width: 3px;
+    touch-action: manipulation;
+}
+
+.bitStrip .bitCell.bitOn {
+    color: white;
+    background: var(--mov-blue);
+    border-color: #123b77;
+}
+
+.bitDigit {
+    font-size: 1.15rem;
+}
+
+.bitSum {
+    margin-top: 6px;
+    text-align: center;
+    font-size: .82rem;
+}
+
+.movBoard.bitPractice {
+    flex: none;
+    min-height: 60px;
+}
+
+.bitPrompt {
+    color: white;
+    margin: 8px;
+    text-align: center;
+}
+
+.movBlock.bitPreview {
+    justify-content: flex-start;
+    padding: 10px;
+    font: 650 1rem ui-monospace, monospace;
+}
+
+@media (max-width: 490px) {
+    .movMachine.expandedByte {
+        grid-template-columns: 1fr;
+    }
+
+    .expandedByte > div:not(#academyBits) {
+        display: flex;
+    }
+
+    .expandedByte > div:not(#academyBits) .movRegister {
+        display: flex;
+        align-items: baseline;
+        gap: 8px;
+    }
+}

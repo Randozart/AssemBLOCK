@@ -178,16 +178,22 @@ Divide visitors into whole groups, reconstruct the leftover manually, discover r
 
 ## II · Inside the Processor
 
-Expand the register strip to show decimal, hexadecimal and binary together. For example, 13 is 0x0D or 00001101, built from 8 + 4 + 1. A small teaching width must be clearly labelled. Distinguish the displayed window from the actual machine width.
+### 6 · The binary machine
+
+Eight playable assignments open Volume II. In the first four, tap the switches inside R0 to edit a single MOV literal. Build 8, 13 and 70, then predict the result of adding one to 01111111. The preview, Undo, saved draft and exported .bad all describe the same block.
+
+In the next four, only instructions change R0. Step through an increment and a doubling, count the open rides on a fixed panel, then change two named rides without disturbing the rest. The last puzzle checks eight lineups. Either change the two contributions separately or work out their net effect.
+
+R0 shows the low eight bits alongside the full decimal value. Tap the register heading to fold the bits away during programming. The machine retains its normal word width. Hexadecimal, truncation and signed overflow belong with later representation lessons.
 
 | Chapter | New operations | Puzzle progression |
 |---|---|---|
-| 6 · The binary machine | Earlier arithmetic | Build numbers from place values, predict truncation, distinguish carry and signed overflow. |
+| 6 · The binary machine | Earlier arithmetic | Build numbers from place values, predict a carry and change a ride lineup. |
 | 7 · The switchboard | `AND` `OR` `NOT` | Read, set and clear a switch while preserving its neighbours. |
 | 8 · The reversible switch | `XOR` | Toggle twice, restore a state and identify changed bits. |
 | 9 · Sliding numbers | `SHL` `SHR` | Discover scaling by powers of two and watch discarded bits disappear. |
-| 10 · Negative space | `SAR` | Interpret two's complement and compare zero fill with sign fill. |
-| 11 · Smaller containers | `ZEXTB` `SEXTB` `ZEXTH` `SEXTH` | Widen a byte or halfword and interpret identical bits in two ways. |
+| 10 · Negative space | `SAR` | Interpret two's complement, distinguish carry from signed overflow and compare zero fill with sign fill. |
+| 11 · Smaller containers | `ZEXTB` `SEXTB` `ZEXTH` `SEXTH` | Read hexadecimal, predict truncation, then widen a byte or halfword and interpret identical bits in two ways. |
 | 12 · Beyond the register | `MULHI` `MULHIU` | Recover the upper half of a product and compare signed and unsigned results. |
 
 **SHL arc.** Shift 00000101 left once and watch the bits move. Multiply an unknown input by eight in one instruction. Find a way to multiply by ten with shifts and addition, then try a value whose high bits disappear. Pack independent fields into a display word while preserving unrelated bits.
