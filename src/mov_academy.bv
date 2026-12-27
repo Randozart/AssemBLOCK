@@ -1254,6 +1254,7 @@ struct MovBlockRow {
 };
 
 struct MovRegisterRow {
+    ordinal: Int;
     id: String;
     label: String;
     value: String;
@@ -1300,7 +1301,7 @@ defn movRegisterRows(
         let bits: String = "";
         when puzzle >= SWITCH_FIRST_PUZZLE { bits = bitString(registers[i], 8); };
         rows <- MovRegisterRow {
-            id: name, label: name, value: to_string(registers[i]), bits: bits,
+            ordinal: i, id: name, label: name, value: to_string(registers[i]), bits: bits,
             read: i == sources[0] || i == sources[1], written: i == destination,
         };
     };
