@@ -298,7 +298,7 @@ async function binaryMachine(page) {
     assert.equal(await pattern(), '01100001');
     assert.match(await page.locator('#movNext').textContent(), /The switchboard/);
     await page.locator('#movPuzzleMenu').click();
-    assert.match(await page.locator('[aria-controls="processorVolume"]').textContent(), /8\/26 solved/);
+    assert.match(await page.locator('[aria-controls="processorVolume"]').textContent(), /8\/38 solved/);
     await page.locator('[aria-controls="bitsStages"]').click();
     await page.locator('[aria-controls="bitsStages"]').click();
     await visible(page.locator('#bitsStages .movHere'));
@@ -368,7 +368,7 @@ async function switchboard(page) {
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     }
     await page.locator('#movPuzzleMenu').click();
-    assert.match(await page.locator('[aria-controls="processorVolume"]').textContent(), /15\/26 solved/);
+    assert.match(await page.locator('[aria-controls="processorVolume"]').textContent(), /15\/38 solved/);
 }
 
 async function xorAndShifts(page) {
@@ -442,18 +442,101 @@ async function xorAndShifts(page) {
     await run.click();
     assert.match(await status.textContent(), /Both four-bit fields/);
     assert.equal(await value.textContent(), '165');
+    assert.match(await next.textContent(), /Negative space/);
+    for (const width of [320, 360, 1280]) {
+        await page.setViewportSize({width, height: 760});
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    }
+    await page.locator('#movPuzzleMenu').click();
+    assert.match(await page.locator('[aria-controls="processorVolume"]').textContent(), /26\/38 solved/);
+}
+
+async function signedAndContainers(page) {
+    await page.setViewportSize({width: 320, height: 760});
+    await page.locator('#academyContinue').click();
+    const next = page.locator('#movNext');
+    const status = page.locator('#movFeedback');
+    const run = page.locator('#movRun');
+    const step = page.locator('#movStep');
+    await run.click();
+    await next.click();
+    assert.match(await page.locator('#academyBitCaption').textContent(), /unsigned 255 · signed -1/);
+    await addAcademyLiteral(page, 2, 256);
+    await addSum(page, 1, 0, 2, 'SUB');
+    await run.click();
+    await next.click();
+    await step.click();
+    assert.match(await status.textContent(), /Carry: no. Signed overflow: yes/);
+    await run.click();
+    await next.click();
+    await step.click();
+    assert.match(await status.textContent(), /Carry: yes. Signed overflow: no/);
+    assert.equal(await page.locator('#bitValue').textContent(), '256');
+    await run.click();
+    await next.click();
+    await addSum(page, 2, 0, 1, 'SHR');
+    await addSum(page, 3, 0, 1, 'SAR');
+    await step.click();
+    await step.click();
+    assert.match(await status.textContent(), /Copies the sign bit/);
+    assert.equal(await page.locator('.movMachine output[aria-label="R3"]').textContent(), '-3');
+    await run.click();
+    await next.click();
+    await addAcademyLiteral(page, 2, 31);
+    await addSum(page, 3, 0, 2, 'SHR');
+    await addSum(page, 0, 0, 3, 'ADD');
+    await addSum(page, 0, 0, 1, 'SAR');
+    await run.click();
+    assert.match(await status.textContent(), /halved toward zero/);
+    await next.click();
+    for (const operations of [
+        [['ZEXTB', 1, 0]], [['SEXTB', 1, 0]], [['ZEXTB', 1, 0], ['SEXTB', 2, 0]],
+        [['ZEXTH', 1, 0]], [['SEXTH', 1, 0]],
+    ]) {
+        for (const [operation, destination, source] of operations) {
+            await addAcademyUnary(page, destination, source, operation);
+        }
+        await run.click();
+        await next.click();
+    }
+    await addSum(page, 1, 0, 2, 'SHR');
+    await addAcademyUnary(page, 1, 1, 'SEXTB');
+    await run.click();
+    await next.click();
+    await addAcademyUnary(page, 1, 0, 'ZEXTB');
+    await addSum(page, 4, 0, 3, 'SHR');
+    await addAcademyUnary(page, 2, 4, 'SEXTH');
+    await page.reload();
+    await visible(page.locator('#containerStages .movHere'));
+    await page.locator('#academyContinue').click();
+    assert.equal(await page.locator('.movBlockName').count(), 3);
+    await run.click();
+    assert.match(await status.textContent(), /Both controller fields/);
+    assert.equal(await page.locator('.movMachine output[aria-label="R1"]').textContent(), '255');
     assert(await next.isHidden());
     for (const width of [320, 360, 1280]) {
         await page.setViewportSize({width, height: 760});
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     }
     await page.locator('#movPuzzleMenu').click();
-    assert.match(await page.locator('[aria-controls="processorVolume"]').textContent(), /26\/26 solved/);
+    assert.match(await page.locator('[aria-controls="processorVolume"]').textContent(), /38\/38 solved/);
+}
+
+async function addAcademyLiteral(page, destination, literal) {
+    await page.locator('#movAdd').click();
+    await page.getByRole('group', {name:'Instruction'}).getByRole('button', {name:'MOV', exact:true}).click();
+    await page.locator('#movDestination').selectOption(String(destination));
+    await page.locator('#movNumber').fill(String(literal));
+    await page.locator('#movPlace').click();
 }
 
 async function addNot(page, destination, source) {
+    await addAcademyUnary(page, destination, source, 'NOT');
+}
+
+async function addAcademyUnary(page, destination, source, operation) {
     await page.locator('#movAdd').click();
-    await page.getByRole('group', {name:'Instruction'}).getByRole('button', {name:'NOT', exact:true}).click();
+    await page.getByRole('group', {name:'Instruction'}).getByRole('button', {name:operation, exact:true}).click();
     await page.locator('#movDestination').selectOption(String(destination));
     await page.locator('#academyAddLeft').selectOption(String(source));
     assert(await page.locator('#academyAddRight').isHidden());
@@ -649,8 +732,9 @@ async function main() {
         await binaryMachine(page);
         await switchboard(page);
         await xorAndShifts(page);
+        await signedAndContainers(page);
         assert.deepEqual(errors, []);
-        console.log('Passed portrait Academy from MOV through Sliding numbers, including XOR, shifts, and draft recovery.');
+        console.log('Passed portrait Academy from MOV through Smaller containers, including signed arithmetic, extensions, and draft recovery.');
     } finally {
         await browser.close();
     }

@@ -1,6 +1,7 @@
 import { Document, Instruction } from "../src/program.bv";
 import {
-    AcademyRun, academyRun, academyDecode, academyStepText, movDecode, movDraft, movEncode, movFailure,
+    AcademyRun, academyRun, academySignedReadout, academyByteAddText, academyDecode, academyStepText,
+    movDecode, movDraft, movEncode, movFailure,
     movInputs, movPuzzle, movRun, movSource, movStars, movWord
 } from "../src/mov_academy.bv";
 
@@ -377,4 +378,46 @@ test new_instructions_respect_the_chapters_and_the_scaling_challenge {
     expect earlyRight.bodies[0].instructions::Length == 0;
     let multiply: Document = movDraft("mov1|1200000001", 68);
     expect multiply.bodies[0].instructions::Length == 0;
+};
+
+test signed_and_container_solutions_round_trip {
+    let answers: List<String> = [
+        "mov1|25621|2013", "mov1|1002", "mov1|1002", "mov1|1400020001|1500030001",
+        "mov1|3121|1400030002|3002|1500000001",
+        "mov1|1000110", "mov1|1000210", "mov1|1000110|1000220",
+        "mov1|1000310", "mov1|17", "mov1|1400010002|1000211",
+        "mov1|1000110|1400040003|427"
+    ];
+    foreach i in 0..answers::Length {
+        let puzzle: Int = i + 70;
+        let document: Document = movDraft(answers[i], puzzle);
+        expect movEncode(document) == answers[i];
+        expect movStars(document.bodies[0].instructions, puzzle) == 3;
+    };
+};
+
+test byte_flags_distinguish_signed_overflow_from_carry {
+    expect academySignedReadout(255, 70) == "Low byte · unsigned 255 · signed -1";
+    expect academyByteAddText(127, 1)
+        == "8-bit preview · 01111111 + 00000001 → 10000000. Carry: no. Signed overflow: yes.";
+    expect academyByteAddText(255, 1)
+        == "8-bit preview · 11111111 + 00000001 → 00000000. Carry: yes. Signed overflow: no.";
+};
+
+test signed_rounding_rejects_plain_sar_and_conversions_keep_only_the_selected_field {
+    let roundsDown: Document = movDraft("mov1|1500000001", 74);
+    expect movFailure(roundsDown.bodies[0].instructions, 74) == 0;
+    let division: Document = movDraft("mov1|1250000001", 74);
+    expect division.bodies[0].instructions::Length == 0;
+    let earlySar: Document = movDraft("mov1|1500000001", 72);
+    expect earlySar.bodies[0].instructions::Length == 0;
+    let earlyExtend: Document = movDraft("mov1|1000210", 75);
+    expect earlyExtend.bodies[0].instructions::Length == 0;
+    let unsigned: Document = movDraft("mov1|1000110|1000120", 77);
+    expect movFailure(unsigned.bodies[0].instructions, 77) == 0;
+    let original: Document = movDraft("mov1|1000110|1400040003|427", 81);
+    let result: List<Int> = movRun(original.bodies[0].instructions, [310411519, 0, 8, 8, 0]);
+    expect result[1] == 255 && result[2] == 0 - 32640;
+    expect movSource(original.bodies[0].instructions)
+        == "section .text\nglobal shipment\nshipment:\n    zextb r1, r0\n    shr r4, r0, r3\n    sexth r2, r4\n    ret\n";
 };

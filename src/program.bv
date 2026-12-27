@@ -24,6 +24,9 @@ struct LegacyDefinition {
 
 // Academy NEG uses a dedicated kind and never enters the legacy slot codec.
 const ACADEMY_NEG_KIND: Int = 100;
+const ACADEMY_ZEXTB_KIND: Int = 101;
+const ACADEMY_SEXTB_KIND: Int = 102;
+const ACADEMY_ZEXTH_KIND: Int = 103;
 
 struct Instruction {
     id: String;

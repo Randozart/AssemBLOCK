@@ -202,6 +202,14 @@ Seven puzzles introduce SHL with a one-place shift and a variable count, then SH
 
 The final assignments ask for ten times an unknown input using MOV, ADD and SHL, then for a packed byte with two independent four-bit fields. The packed result can be assembled with OR or ADD.
 
+### 10 · Negative space
+
+Five puzzles connect two’s complement to signed arithmetic. The same low byte has signed and unsigned readings in the register card. Step the two starter ADD blocks to compare carry and signed overflow in an explicitly eight-bit preview. The full word remains visible. Compare SHR and SAR on the same input, then build a signed halving routine that rounds toward zero across odd, even and boundary inputs.
+
+### 11 · Smaller containers
+
+Seven puzzles introduce ZEXTB, SEXTB, ZEXTH and SEXTH one at a time. Read the packed word and low halfword in hexadecimal. Step shows the selected byte or halfword alongside the widened word. Finish by extracting an unsigned mode and a signed adjustment from different positions in the same word.
+
 | Chapter | New operations | Puzzle progression |
 |---|---|---|
 | 6 · The binary machine | Earlier arithmetic | Build numbers from place values, predict a carry and change a ride lineup. |
