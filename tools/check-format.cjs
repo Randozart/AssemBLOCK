@@ -127,6 +127,9 @@ function collectFiles(root) {
             .sort((left, right) => left.name.localeCompare(right.name));
         for (const entry of entries) {
             if (entry.isDirectory()) {
+                if (path.join(directory, entry.name) === path.join(root, "target", "briev")) {
+                    continue;
+                }
                 if (!SKIPPED_DIRECTORIES.has(entry.name)) {
                     visit(path.join(directory, entry.name));
                 }

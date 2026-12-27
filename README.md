@@ -4,7 +4,7 @@ Open **Academy** to learn assembly or **Workbench** to build a project. Academy 
 
 Academy and Workspace share the Blueprint look by default. The Workspace theme menu also offers Field Manual and Digital Field Manual and remembers your choice in this browser.
 
-Run `make build` with the release compiler in `../briev-lang-final-gate`, or override it with `make build BRIEV_ROOT=/path/to/briev-lang`. Open `build/index.html` locally. For hosting, serve that file and the six files copied from `identity/` together over HTTPS. The manifest supports standalone launch on compatible browsers. Opening the app requires a connection.
+Run `make build` with Git, Bash, GNU Make, flock, tar and Rust installed. The first run builds the commit in `briev.lock` from the local Git history of `../briev-lang` into `target/briev/<revision>`. Set `BRIEV_REPO` to use another clone. Run `make compiler` to prepare it separately or `make build BRIEV_ROOT=/path/to/briev-lang` to test an existing release build. Run `make test` before promoting a new pin. Browser tests also use Playwright from `../briev-lang/node_modules`. Open `build/index.html` locally. For hosting, serve that file and the six files copied from `identity/` together over HTTPS. The manifest supports standalone launch on compatible browsers. Opening the app requires a connection.
 
 ## Earlier prototype and regression fixtures
 

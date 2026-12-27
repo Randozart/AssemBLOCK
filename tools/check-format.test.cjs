@@ -87,3 +87,17 @@ test('rejects duplicated maps, inline code and legacy progress bindings in the c
     assert.ok(messages('index.rbv', 'import "./manual.mjs";\n').includes('keep application behavior in Briev source'));
     assert.ok(messages('index.rbv', '<view>\n</view>\n').includes('declare exactly one Academy stage map'));
 });
+
+test('ignore only the generated compiler tree under target', (t) => {
+    const fs = require('node:fs');
+    const path = require('node:path');
+    const os = require('node:os');
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'assemblock-format-'));
+    t.after(() => fs.rmSync(root, {recursive: true, force: true}));
+    for (const dir of ['target/briev', 'src/target/briev', 'target/other']) {
+        fs.mkdirSync(path.join(root, dir), {recursive: true});
+        fs.writeFileSync(path.join(root, dir, 'sample.bv'), 'x;  \n');
+    }
+    const result = require('./check-format.cjs').checkRepository(root);
+    assert.deepEqual(result.issues.map(issue => issue.file), ['src/target/briev/sample.bv', 'target/other/sample.bv']);
+});

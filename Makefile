@@ -1,8 +1,17 @@
-BRIEV_ROOT ?= ../briev-lang-final-gate
+.DEFAULT_GOAL := build
+.PHONY: compiler
+ifeq ($(origin BRIEV_ROOT),undefined)
+BRIEV_ROOT := target/briev/$(file <briev.lock)
+compiler:
+	bash tools/prepare-briev.sh
+else
+compiler:
+	test -x "$(abspath $(BRIEV_ROOT))/target/release/brievc"
+endif
 BRIEVC = $(abspath $(BRIEV_ROOT))/target/release/brievc
 
 .PHONY: build test format-check
-build:
+build: compiler
 	mkdir -p build
 	$(BRIEVC) build $(CURDIR)/index.rbv --out $(CURDIR)/build
 
