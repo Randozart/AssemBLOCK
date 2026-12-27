@@ -657,3 +657,13 @@ body:has(.movAcademy:not([style*="display: none"])) {
         gap: 8px;
     }
 }
+
+.academyRegisterBits {
+    font-size: .75rem;
+    color: #35567a;
+}
+
+.movFeedback [b-text="movStatus"] {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}

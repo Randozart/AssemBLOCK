@@ -286,3 +286,43 @@ test binary_programs_must_preserve_unknown_bits_and_inputs {
     let separate: Document = movDraft("mov1|811|1003|6411|1002", 51);
     expect movStars(separate.bodies[0].instructions, 51) == 1;
 };
+
+test switchboard_solutions_round_trip_and_finish_all_seven_assignments {
+    let answers: List<String> = [
+        "mov1|1004", "mov1|1024", "mov1|1005", "mov1|1005|2005",
+        "mov1|1450010000", "mov1|1450010100|1004", "mov1|1450010100|1004|2005"
+    ];
+    foreach i in 0..answers::Length {
+        let puzzle: Int = i + 52;
+        let document: Document = movDraft(answers[i], puzzle);
+        expect movEncode(document) == answers[i];
+        expect movStars(document.bodies[0].instructions, puzzle) == 3;
+    };
+};
+
+test switchboard_reveals_ops_in_order_and_rejects_malformed_not {
+    let earlyAnd: Document = movDraft("mov1|1004", 51);
+    expect earlyAnd.bodies[0].instructions::Length == 0;
+    let earlyOr: Document = movDraft("mov1|1005", 53);
+    expect earlyOr.bodies[0].instructions::Length == 0;
+    let earlyNot: Document = movDraft("mov1|1450010000", 55);
+    expect earlyNot.bodies[0].instructions::Length == 0;
+    let extraOperand: Document = movDraft("mov1|1450010001", 56);
+    expect extraOperand.bodies[0].instructions::Length == 0;
+};
+
+test word_complement_and_combined_masks_preserve_the_intended_sources {
+    let document: Document = movDraft("mov1|1450010000", 56);
+    let initial: List<Int> = movInputs(56, 0);
+    let result: List<Int> = movRun(document.bodies[0].instructions, initial);
+    expect result[0] == 45 && result[1] == 0 - 46;
+    expect academyStepText(document.bodies[0].instructions[0], initial, result[1])
+        == "Low bits · NOT 00101101 → 11010010 in R1.";
+    expect movSource(document.bodies[0].instructions)
+        == "section .text\nglobal shipment\nshipment:\n    not r1, r0\n    ret\n";
+    // Reopen any requested rides by removing them from the closure mask first.
+    let alternate: Document = movDraft("mov1|1450010100|2115|2005|1004", 58);
+    expect movStars(alternate.bodies[0].instructions, 58) == 2;
+    let wrongOrder: Document = movDraft("mov1|1450010100|2005|1004", 58);
+    expect movFailure(wrongOrder.bodies[0].instructions, 58) == 0;
+};

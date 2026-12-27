@@ -7,6 +7,7 @@ import "styles/mov-academy.css";
 import {
     ADD_FIRST_PUZZLE, SUB_FIRST_PUZZLE, NEG_FIRST_PUZZLE, MUL_FIRST_PUZZLE,
     DIV_FIRST_PUZZLE, MOD_FIRST_PUZZLE, BITS_FIRST_PUZZLE, academyBitPractice,
+    SWITCH_FIRST_PUZZLE, OR_FIRST_PUZZLE, NOT_FIRST_PUZZLE, academyUnary,
     ACADEMY_OPENING_COUNT, ACADEMY_LAST_SAMPLE,
     AcademyRun, academyRun, academyDivision, academyArithmeticFault, academyFaultText, academyMnemonic,
     academyBinary, academyRegisterInstruction, academyChapterStart, academyChapterLength,
@@ -1108,6 +1109,13 @@ let academyMulOpen: Bool = false;
 let processorOpen: Bool = false;
 let academyBitsOpen: Bool = false;
 let academyBitsProgress: String = "";
+let switchStages: List<MovStageRow> = [];
+let academySwitchOpen: Bool = false;
+let academySwitchProgress: String = "";
+let processorProgress: String = "";
+let academyHasAnd: Bool = false;
+let academyHasOr: Bool = false;
+let academyHasNot: Bool = false;
 let bitsStages: List<MovStageRow> = [];
 let showBits: Bool = false;
 let bitPractice: Bool = false;
@@ -1193,7 +1201,9 @@ txn academy_refresh_bits [showBits][bitValue == movRegisters[0] || bitPractice] 
 
 txn mov_refresh [true][movCursor >= 0] {
     movRows = movBlockRows(movDocuments[0].bodies[0].instructions, movCursor);
-    movTiles = movRegisterRows(movRegisters, showBits, movSize, [movLastSource, academySecondRead], movLastDestination);
+    movTiles = movRegisterRows(
+        movRegisters, movPuzzleIndex, movSize, [movLastSource, academySecondRead], movLastDestination
+    );
     when showBits { academy_refresh_bits(); };
     movExport = download_url(movSource(movDocuments[0].bodies[0].instructions));
     movHasBlocks = movRows::Length > 0;
@@ -1201,7 +1211,9 @@ txn mov_refresh [true][movCursor >= 0] {
     movCanAdd = movRows::Length < 32;
     academyShowBlockButton = movCanAdd && !bitPractice && (movDiscovered || academyArithmetic) && !academyGuidedEntry;
     movUndoReady = historyCanUndo(movHistory[0]);
-    movHighlightAdd = movPuzzleIndex == 0 && movRows::Length == 0;
+    let firstLogic: Bool = movPuzzleIndex == SWITCH_FIRST_PUZZLE
+        || movPuzzleIndex == OR_FIRST_PUZZLE || movPuzzleIndex == NOT_FIRST_PUZZLE;
+    movHighlightAdd = (movPuzzleIndex == 0 || firstLogic) && !movHasBlocks;
     term;
 };
 
@@ -1214,6 +1226,8 @@ txn mov_read_progress [true][movCompleted >= 0 && movCompleted <= 3] {
     let multiplying: List<MovStageRow> = [];
     let dividing: List<MovStageRow> = [];
     let binaryRows: List<MovStageRow> = [];
+    let switching: List<MovStageRow> = [];
+    let solvedSwitches: Int = 0;
     let solvedBits: Int = 0;
     let solvedMoves: Int = 0;
     let solvedSums: Int = 0;
@@ -1243,9 +1257,13 @@ txn mov_read_progress [true][movCompleted >= 0 && movCompleted <= 3] {
                 dividing <- movStageRow(i, best, movPuzzleIndex);
                 when best > 0 { solvedQuotients += 1; };
             },
-            _ => {
+            i < SWITCH_FIRST_PUZZLE => {
                 binaryRows <- movStageRow(i, best, movPuzzleIndex);
                 when best > 0 { solvedBits += 1; };
+            },
+            _ => {
+                switching <- movStageRow(i, best, movPuzzleIndex);
+                when best > 0 { solvedSwitches += 1; };
             },
         };
     };
@@ -1255,6 +1273,11 @@ txn mov_read_progress [true][movCompleted >= 0 && movCompleted <= 3] {
     mulStages = multiplying;
     divStages = dividing;
     bitsStages = binaryRows;
+    switchStages = switching;
+    academySwitchProgress = to_string(solvedSwitches) + "/" + to_string(academyChapterLength(SWITCH_FIRST_PUZZLE))
+        + " solved";
+    processorProgress = to_string(solvedBits + solvedSwitches) + "/"
+        + to_string(ACADEMY_OPENING_COUNT - BITS_FIRST_PUZZLE) + " solved";
     academyBitsProgress = to_string(solvedBits) + "/" + to_string(academyChapterLength(BITS_FIRST_PUZZLE)) + " solved";
     academyMovProgress = to_string(solvedMoves) + "/" + to_string(ADD_FIRST_PUZZLE);
     academyAddProgress = to_string(solvedSums) + "/" + to_string(academyChapterLength(ADD_FIRST_PUZZLE));
@@ -1270,7 +1293,8 @@ txn academy_map [true][academyMapOpen && (academyVolumeOpen || processorOpen)] {
     academyMapOpen = true;
     academyVolumeOpen = !showBits;
     processorOpen = showBits;
-    academyBitsOpen = showBits;
+    academyBitsOpen = showBits && !academyHasAnd;
+    academySwitchOpen = academyHasAnd;
     academyMovOpen = !academyArithmetic;
     academyAddOpen = academyArithmetic && !academyHasSub;
     academySubOpen = academyHasSub && !academyHasMul;
@@ -1297,6 +1321,11 @@ txn academy_processor [academyMapOpen][academyMapOpen] {
 
 txn academy_toggle_bits [academyMapOpen && processorOpen][processorOpen] {
     academyBitsOpen = !academyBitsOpen;
+    term;
+};
+
+txn academy_toggle_switch [academyMapOpen && processorOpen][processorOpen] {
+    academySwitchOpen = !academySwitchOpen;
     term;
 };
 
@@ -1362,6 +1391,9 @@ txn mov_select(n: Int) [n >= 0 && n < ACADEMY_OPENING_COUNT][movPuzzleIndex == n
     showBits = n >= BITS_FIRST_PUZZLE;
     byteExpanded = true;
     bitPractice = academyBitPractice(n);
+    academyHasAnd = n >= SWITCH_FIRST_PUZZLE;
+    academyHasOr = n >= OR_FIRST_PUZZLE;
+    academyHasNot = n >= NOT_FIRST_PUZZLE;
     academyArithmetic = n >= ADD_FIRST_PUZZLE;
     academyHasSub = n >= SUB_FIRST_PUZZLE;
     academyHasNeg = n >= NEG_FIRST_PUZZLE;
@@ -1376,6 +1408,7 @@ txn mov_select(n: Int) [n >= 0 && n < ACADEMY_OPENING_COUNT][movPuzzleIndex == n
     when academyHasMul { movChapterName = "Repetition without loops"; };
     when academyHasDiv { movChapterName = "Sharing and leftovers"; };
     when showBits { movChapterName = "The binary machine"; };
+    when academyHasAnd { movChapterName = "The switchboard"; };
     movChapterTotal = academyChapterLength(n);
     movPage = n - academyChapterStart(n) + 1;
     movNextText = "Next puzzle →";
@@ -1384,6 +1417,7 @@ txn mov_select(n: Int) [n >= 0 && n < ACADEMY_OPENING_COUNT][movPuzzleIndex == n
     when n == MUL_FIRST_PUZZLE - 1 { movNextText = "Next chapter · Repetition without loops →"; };
     when n == DIV_FIRST_PUZZLE - 1 { movNextText = "Next chapter · Sharing and leftovers →"; };
     when n == BITS_FIRST_PUZZLE - 1 { movNextText = "Volume II · The binary machine →"; };
+    when n == SWITCH_FIRST_PUZZLE - 1 { movNextText = "Next chapter · The switchboard →"; };
     movDocuments = [movDraft(local_get(movStorageKey(n, "draft"), ""), n)];
     movHistory = [historyNew()];
     movSelected = 0 - 1;
@@ -1442,6 +1476,9 @@ txn mov_open_editor(row: Int) [row >= 0 - 1 && row < movRows::Length][movCompose
     when academyHasDiv { academy_set_edit_kind(25); };
     when academyHasMod && movPuzzleIndex == MOD_FIRST_PUZZLE { academy_set_edit_kind(26); };
     when showBits { academy_set_edit_kind(2); };
+    when academyHasAnd { academy_set_edit_kind(4); };
+    when academyHasOr { academy_set_edit_kind(5); };
+    when academyHasNot { academy_set_edit_kind(29); };
     let academyLeftDefault: Int = 0;
     let academyRightDefault: Int = 0;
     let destinationRegister: Int = 0;
@@ -1496,14 +1533,15 @@ txn mov_edit(command: EditCommand) [true][movCursor >= 0] {
 txn academy_set_edit_kind(kind: Int) [true][academyEditKind == kind] {
     academyEditKind = kind;
     academyEditBinary = academyBinary(kind);
-    academyEditRegisters = academyEditBinary || kind == ACADEMY_NEG_KIND;
+    academyEditRegisters = academyEditBinary || academyUnary(kind);
     term;
 };
 
 txn academy_choose_operation(kind: Int)
     [movComposer && academyArithmetic && (kind == 1 || kind == 2
         || (kind == 3 && academyHasSub) || (kind == ACADEMY_NEG_KIND && academyHasNeg)
-        || (kind == 24 && academyHasMul) || (kind == 25 && academyHasDiv) || (kind == 26 && academyHasMod))]
+        || (kind == 24 && academyHasMul) || (kind == 25 && academyHasDiv) || (kind == 26 && academyHasMod)
+        || (kind == 4 && academyHasAnd) || (kind == 5 && academyHasOr) || (kind == 29 && academyHasNot))]
     [academyEditKind == kind]
 {
     academy_set_edit_kind(kind);
@@ -1531,6 +1569,9 @@ txn mov_place [movComposer][movCursor >= 0] {
         when academyEditKind == 25 { valid = valid && academyHasDiv; };
         when academyEditKind == 26 { valid = valid && academyHasMod; };
         when academyEditKind == ACADEMY_NEG_KIND { valid = valid && academyHasNeg; };
+        when academyEditKind == 4 { valid = valid && academyHasAnd; };
+        when academyEditKind == 5 { valid = valid && academyHasOr; };
+        when academyEditKind == 29 { valid = valid && academyHasNot; };
     };
     when !academyEditRegisters {
         valid = valid && movSrc >= 0 - 1 && movSrc < movSize;
@@ -1616,7 +1657,7 @@ txn mov_step [movCanStep][movCursor >= 0] {
     movLastDestination = 0 - 1;
     movLastSource = 0 - 1;
     academySecondRead = 0 - 1;
-    when instruction.kind == 9 || instruction.kind == ACADEMY_NEG_KIND { movLastSource = instruction.lhs; };
+    when instruction.kind == 9 || academyUnary(instruction.kind) { movLastSource = instruction.lhs; };
     when academyBinary(instruction.kind) {
         movLastSource = instruction.lhs;
         academySecondRead = instruction.rhs;
@@ -1669,8 +1710,11 @@ txn mov_run [true][movCursor >= 0] {
         when movPuzzleIndex == BITS_FIRST_PUZZLE + 3 {
             movStatus = "Seven 1s turn off. Adding one carries all the way to the 128 bit.";
         };
-        when movPuzzleIndex + 1 == ACADEMY_OPENING_COUNT {
+        when movPuzzleIndex + 1 == SWITCH_FIRST_PUZZLE {
             movStatus = "Chapter complete. You changed two rides and kept every other switch intact.";
+        };
+        when movPuzzleIndex + 1 == ACADEMY_OPENING_COUNT {
+            movStatus = "Chapter complete. Every ride follows the final crew list across all starting cases.";
         };
         let stars: Int = movStars(instructions, movPuzzleIndex);
         when stars > movCompleted {
@@ -10989,7 +11033,7 @@ hold true { reside; };
 <div class="mapVolume">
 <button type="button" class="mapToggle" aria-controls="processorVolume" b-attr="aria-expanded: processorOpen"
     b-on:click="academy_processor"><span>II · Inside the Processor</span>
-<small b-text="academyBitsProgress"></small></button>
+<small b-text="processorProgress"></small></button>
 <div id="processorVolume" b-show="processorOpen">
 <button type="button" class="mapToggle mapChapter" aria-controls="bitsStages" b-attr="aria-expanded: academyBitsOpen"
     b-on:click="academy_toggle_bits"><span>6 · The binary machine</span>
@@ -11001,9 +11045,18 @@ hold true { reside; };
 </button>
 </div>
 </div>
+<button type="button" class="mapToggle mapChapter" aria-controls="switchStages" b-attr="aria-expanded: academySwitchOpen"
+    b-on:click="academy_toggle_switch"><span>7 · The switchboard</span>
+<small b-text="academySwitchProgress"></small></button>
+<div id="switchStages" class="movMenu" b-show="academySwitchOpen">
+<div b-each:stage="switchStages" b-key="stage.id">
+<button type="button" b-class="{ 'movHere': stage.active }" b-on:click="mov_select(stage.ordinal)">
+<span b-text="stage.label"></span><span class="movMarks" b-text="stage.stars"></span>
+</button>
+</div>
+</div>
 <div class="mapLater">
 <small>Coming later</small>
-<p>7 · The switchboard</p>
 <p>8 · The reversible switch</p>
 <p>9 · Sliding numbers</p>
 <p>10 · Negative space</p>
@@ -11120,6 +11173,7 @@ hold true { reside; };
 <div class="movRegister" b-class="{ 'movRead': tile.read, 'movWritten': tile.written }">
 <small b-text="tile.label"></small>
 <output b-attr="aria-label: tile.label" b-text="tile.value"></output>
+<code class="academyRegisterBits" b-show="tile.bits != ''" b-text="tile.bits"></code>
 </div>
 </div>
 </div>
@@ -11174,9 +11228,18 @@ hold true { reside; };
     b-class="{ 'movHere': academyEditKind == 25 }" b-on:click="academy_choose_operation(25)">DIV</button>
 <button type="button" b-show="academyHasMod"
     b-class="{ 'movHere': academyEditKind == 26 }" b-on:click="academy_choose_operation(26)">MOD</button>
+<button type="button" b-show="academyHasAnd"
+    b-class="{ 'movHere': academyEditKind == 4 }" b-on:click="academy_choose_operation(4)">AND</button>
+<button type="button" b-show="academyHasOr"
+    b-class="{ 'movHere': academyEditKind == 5 }" b-on:click="academy_choose_operation(5)">OR</button>
+<button type="button" b-show="academyHasNot"
+    b-class="{ 'movHere': academyEditKind == 29 }" b-on:click="academy_choose_operation(29)">NOT</button>
 </div>
 <h2 b-show="!academyArithmetic">MOV</h2>
 <p b-show="!academyEditRegisters">Write the source value into the destination.</p>
+<p b-show="academyEditKind == 4">Keep a 1 where both source bits are 1.</p>
+<p b-show="academyEditKind == 5">Keep a 1 where either source bit is 1.</p>
+<p b-show="academyEditKind == 29">Flip all 32 bits of the source.</p>
 <p b-show="academyEditKind == 2">Read both source registers and write their sum.</p>
 <p b-show="academyEditKind == 3">Subtract the second source from the first source.</p>
 <p b-show="academyEditKind == 100">Write zero minus the source.</p>

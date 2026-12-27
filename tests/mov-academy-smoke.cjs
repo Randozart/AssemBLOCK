@@ -296,9 +296,9 @@ async function binaryMachine(page) {
         if (literal === 3) await page.locator('#movNext').click();
     }
     assert.equal(await pattern(), '01100001');
-    assert(await page.locator('#movNext').isHidden());
+    assert.match(await page.locator('#movNext').textContent(), /The switchboard/);
     await page.locator('#movPuzzleMenu').click();
-    assert.match(await page.locator('[aria-controls="processorVolume"]').textContent(), /8\/8 solved/);
+    assert.match(await page.locator('[aria-controls="processorVolume"]').textContent(), /8\/15 solved/);
     await page.locator('[aria-controls="bitsStages"]').click();
     await page.locator('[aria-controls="bitsStages"]').click();
     await visible(page.locator('#bitsStages .movHere'));
@@ -308,6 +308,77 @@ async function binaryMachine(page) {
     await page.locator('#movStages button').first().click();
     assert(await bits.isHidden());
     assert.equal(await page.locator('.movMachine output').count(), 1);
+}
+
+async function switchboard(page) {
+    await page.setViewportSize({width: 320, height: 760});
+    await page.locator('#movPuzzleMenu').click();
+    await page.locator('[aria-controls="processorVolume"]').click();
+    await page.locator('[aria-controls="switchStages"]').click();
+    await page.locator('#switchStages button').first().click();
+    const status = page.locator('#movFeedback');
+    const next = page.locator('#movNext');
+    const choices = page.getByRole('group', {name:'Instruction'});
+    await page.locator('#movAdd').click();
+    assert(await choices.getByRole('button', {name:'AND', exact:true}).isVisible());
+    assert(await choices.getByRole('button', {name:'OR', exact:true}).isHidden());
+    assert(await choices.getByRole('button', {name:'NOT', exact:true}).isHidden());
+    await page.getByRole('button', {name:'Cancel', exact:true}).click();
+    assert.equal(await page.locator('.academyRegisterBits').first().textContent(), '00011010');
+    await addSum(page, 0, 0, 1, 'AND');
+    await page.locator('#movStep').click();
+    assert.match(await status.textContent(), /00101101 AND 00011010 → 00001000 in R0/);
+    await page.locator('#movRun').click();
+    await next.click();
+    await addSum(page, 2, 0, 1, 'AND');
+    await page.locator('#movRun').click();
+    await next.click();
+    await addSum(page, 0, 0, 1, 'OR');
+    await page.locator('#movStep').click();
+    assert.match(await status.textContent(), /00101101 OR 00011010 → 00111111 in R0/);
+    await page.locator('#movRun').click();
+    await next.click();
+    await addSum(page, 0, 0, 1, 'OR');
+    await addSum(page, 0, 0, 2, 'OR');
+    await page.locator('#movRun').click();
+    await next.click();
+    await addNot(page, 1, 0);
+    await page.locator('#movStep').click();
+    assert.match(await status.textContent(), /NOT 00101101 → 11010010 in R1/);
+    assert.equal(await page.locator('.movMachine output[aria-label="R1"]').textContent(), '-46');
+    await page.locator('#movRun').click();
+    await next.click();
+    await addNot(page, 1, 1);
+    await addSum(page, 0, 0, 1, 'AND');
+    await page.locator('#movRun').click();
+    await next.click();
+    await addNot(page, 1, 1);
+    await addSum(page, 0, 0, 1, 'AND');
+    await addSum(page, 0, 0, 2, 'OR');
+    await page.reload();
+    await visible(page.locator('#switchStages .movHere'));
+    await page.locator('#academyContinue').click();
+    assert.equal(await page.locator('.movBlockName').count(), 3);
+    await page.locator('#movRun').click();
+    assert.match(await status.textContent(), /Chapter complete/);
+    assert.equal(await page.locator('#bitValue').textContent(), '109');
+    assert(await next.isHidden());
+    for (const width of [320, 360, 1280]) {
+        await page.setViewportSize({width, height: 760});
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    }
+    await page.locator('#movPuzzleMenu').click();
+    assert.match(await page.locator('[aria-controls="processorVolume"]').textContent(), /15\/15 solved/);
+}
+
+async function addNot(page, destination, source) {
+    await page.locator('#movAdd').click();
+    await page.getByRole('group', {name:'Instruction'}).getByRole('button', {name:'NOT', exact:true}).click();
+    await page.locator('#movDestination').selectOption(String(destination));
+    await page.locator('#academyAddLeft').selectOption(String(source));
+    assert(await page.locator('#academyAddRight').isHidden());
+    await page.locator('#movPlace').click();
+    await page.locator('#movEditor').waitFor({ state: 'hidden' });
 }
 
 async function selectPuzzle(page, title) {
@@ -428,8 +499,9 @@ async function main() {
         await repetitionWithoutLoops(page);
         await sharingAndLeftovers(page);
         await binaryMachine(page);
+        await switchboard(page);
         assert.deepEqual(errors, []);
-        console.log('Passed portrait Academy from MOV through The binary machine, including faults, replay, switches and carry.');
+        console.log('Passed portrait Academy from MOV through The switchboard, including carry, masks, and draft recovery.');
     } finally {
         await browser.close();
     }

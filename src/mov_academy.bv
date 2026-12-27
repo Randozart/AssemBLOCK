@@ -4,7 +4,7 @@ import {
     emptyBody, decodeSlot, encodeInstruction, LegacySlot
 } from "./program.bv";
 import { EditCommand, EditResult, Insert, InsertCommand, apply } from "./edits.bv";
-import { canonicalBits, executeSpec, lookupByKind } from "./instructions.bv";
+import { bitString, canonicalBits, executeSpec, lookupByKind } from "./instructions.bv";
 
 struct MovPuzzle {
     title: String;
@@ -21,7 +21,10 @@ const MUL_FIRST_PUZZLE: Int = 29;
 const DIV_FIRST_PUZZLE: Int = 36;
 const MOD_FIRST_PUZZLE: Int = 39;
 const BITS_FIRST_PUZZLE: Int = 44;
-const ACADEMY_OPENING_COUNT: Int = 52;
+const SWITCH_FIRST_PUZZLE: Int = 52;
+const OR_FIRST_PUZZLE: Int = 54;
+const NOT_FIRST_PUZZLE: Int = 56;
+const ACADEMY_OPENING_COUNT: Int = 59;
 // All exercises use small exact results. This out-of-domain word marks a scratch result.
 const ACADEMY_FREE_WORD: Int = 0 - 2147483647 - 1;
 const ACADEMY_LAST_SAMPLE: Int = 7;
@@ -179,7 +182,7 @@ defn movPuzzle(n: Int) -> MovPuzzle {
             goal: "R0 holds the riders and R1 holds seats per car. Put the number of cars needed to seat everyone in R2. Keep R0 and R1. R3 is scratch.",
             hint: "One last car might be partly full. Try an empty queue, an exact fit and a queue with one extra rider.", size: 4, minimum: 4,
         },
-        _ => academyBitPuzzle(n),
+        _ => match n < SWITCH_FIRST_PUZZLE { true => academyBitPuzzle(n), _ => academySwitchPuzzle(n) },
     };
 };
 
@@ -241,6 +244,76 @@ defn academyBitTargets(puzzle: Int, start: Int) -> List<Int> {
     };
 };
 
+defn academySwitchPuzzle(n: Int) -> MovPuzzle {
+    term match n {
+        52 => MovPuzzle {
+            title: "Keep the allowed rides",
+            goal: "R0 shows open rides. R1 marks which rides may stay open. Keep a ride open only if both bits are 1.",
+            hint: "AND keeps a 1 only where both sources have a 1. Write the result back to R0.",
+            size: 2, minimum: 1,
+        },
+        53 => MovPuzzle {
+            title: "Check without closing",
+            goal: "Put the rides that are both open in R0 and approved in R1 into R2. Keep the two original lists.",
+            hint: "AND reads two registers. The destination can be a third.",
+            size: 3, minimum: 1,
+        },
+        54 => MovPuzzle {
+            title: "Open the overflow rides",
+            goal: "Open the rides marked in R1. Leave every ride already open in R0 running, even if it is also marked in R1.",
+            hint: "OR keeps a 1 if either bit is 1, including when both are 1.",
+            size: 2, minimum: 1,
+        },
+        55 => MovPuzzle {
+            title: "Two opening crews",
+            goal: "Keep all open rides in R0 and open every ride requested by either crew, in R1 or R2. Preserve both crew lists.",
+            hint: "The result of the first OR can become the input of the second.",
+            size: 3, minimum: 2,
+        },
+        56 => MovPuzzle {
+            title: "Reverse the signals",
+            goal: "Flip every bit of R0 into R1. Keep R0. Step and compare the low eight bits. NOT flips all 32 bits of the word.",
+            hint: "The high bits flip too, so the full result can look negative in decimal.",
+            size: 2, minimum: 1,
+        },
+        57 => MovPuzzle {
+            title: "Close for repairs",
+            goal: "R1 marks rides that need repairs. Close those rides in R0 and leave the others as they are. R1 is spare.",
+            hint: "First turn the repair list into a list of rides that may stay open.",
+            size: 2, minimum: 2,
+        },
+        _ => MovPuzzle {
+            title: "Hand over the park",
+            goal: "R0 holds open rides, R1 lists closures and R2 lists reopenings. Apply closures first, then reopenings. R1 is spare. Keep R2.",
+            hint: "If both crews list a ride, it ends up open.",
+            size: 3, minimum: 3,
+        },
+    };
+};
+
+defn academySwitchInputs(sample: Int) -> List<Int> {
+    let open: List<Int> = [45, 0, 255, 170, 85, 8, 128, 3];
+    let mask: List<Int> = [26, 255, 0, 85, 255, 8, 128, 1];
+    let reopen: List<Int> = [76, 0, 128, 85, 3, 8, 0, 240];
+    term [open[sample], mask[sample], reopen[sample], 0, 0];
+};
+
+defn academySwitchTargets(puzzle: Int, initial: List<Int>) -> List<Int> {
+    let open: Int = initial[0];
+    let mask: Int = initial[1];
+    let crew: Int = initial[2];
+    let inverse: Int = mask ^ (0 - 1);
+    term match puzzle {
+        52 => [open & mask, mask],
+        53 => [open, mask, open & mask],
+        54 => [open | mask, mask],
+        55 => [open | mask | crew, mask, crew],
+        56 => [open, open ^ (0 - 1)],
+        57 => [open & inverse, ACADEMY_FREE_WORD],
+        _ => [(open & inverse) | crew, ACADEMY_FREE_WORD, crew],
+    };
+};
+
 defn academyProductInputs(puzzle: Int, sample: Int) -> List<Int> {
     when puzzle == MUL_FIRST_PUZZLE {
         let price: Int = match sample { 0 => 6, 1 => 9, 2 => 0, 3 => 1, 4 => 4, 5 => 12, 6 => 3, _ => 8 };
@@ -278,6 +351,7 @@ defn academyDivisionInputs(puzzle: Int, sample: Int) -> List<Int> {
 };
 
 defn movInputs(puzzle: Int, sample: Int) -> List<Int> {
+    when puzzle >= SWITCH_FIRST_PUZZLE { term academySwitchInputs(sample); };
     when puzzle >= BITS_FIRST_PUZZLE { term academyBitInputs(puzzle, sample); };
     when puzzle >= DIV_FIRST_PUZZLE { term academyDivisionInputs(puzzle, sample); };
     when puzzle >= MUL_FIRST_PUZZLE { term academyProductInputs(puzzle, sample); };
@@ -307,6 +381,7 @@ defn movInputs(puzzle: Int, sample: Int) -> List<Int> {
 
 // ACADEMY_FREE_WORD leaves a scratch register unconstrained.
 defn movTargets(puzzle: Int, initial: List<Int>) -> List<Int> {
+    when puzzle >= SWITCH_FIRST_PUZZLE { term academySwitchTargets(puzzle, initial); };
     when puzzle >= BITS_FIRST_PUZZLE { term academyBitTargets(puzzle, initial[0]); };
     let a: Int = initial[0];
     let b: Int = initial[1];
@@ -354,7 +429,7 @@ defn movRegisterName(register: Int) -> String {
 };
 
 defn movOperandText(instruction: Instruction) -> String {
-    when instruction.kind == 9 || instruction.kind == ACADEMY_NEG_KIND { term movRegisterName(instruction.lhs); };
+    when instruction.kind == 9 || academyUnary(instruction.kind) { term movRegisterName(instruction.lhs); };
     term to_string(instruction.literal);
 };
 
@@ -366,7 +441,7 @@ defn movWord(instruction: Instruction, registers: List<Int>) -> Int {
         ), 32);
     };
     let source: Int = instruction.literal;
-    when instruction.kind == 9 { source = registers[instruction.lhs]; };
+    when instruction.kind == 9 || instruction.kind == 29 { source = registers[instruction.lhs]; };
     term canonicalBits(executeSpec(lookupByKind(instruction.kind, 0), 0, source, 0, source), 32);
 };
 
@@ -463,7 +538,11 @@ defn movInstruction(id: String, dst: Int, source: Int, literal: Int) -> Instruct
 };
 
 defn academyBinary(kind: Int) -> Bool {
-    term kind == 2 || kind == 3 || kind == 24 || academyDivision(kind);
+    term kind == 2 || kind == 3 || kind == 4 || kind == 5 || kind == 24 || academyDivision(kind);
+};
+
+defn academyUnary(kind: Int) -> Bool {
+    term kind == ACADEMY_NEG_KIND || kind == 29;
 };
 
 defn academyRegisterInstruction(kind: Int, dst: Int, left: Int, right: Int) -> Instruction {
@@ -478,10 +557,21 @@ defn academyAddInstruction(dst: Int, left: Int, right: Int) -> Instruction {
 };
 
 defn academyMnemonic(kind: Int) -> String {
-    term match kind { 2 => "ADD", 3 => "SUB", 24 => "MUL", 25 => "DIV", 26 => "MOD", 100 => "NEG", _ => "MOV" };
+    term match kind {
+        2 => "ADD", 3 => "SUB", 4 => "AND", 5 => "OR", 24 => "MUL",
+        25 => "DIV", 26 => "MOD", 29 => "NOT", 100 => "NEG", _ => "MOV",
+    };
 };
 
 defn academyStepText(instruction: Instruction, registers: List<Int>, word: Int) -> String {
+    when instruction.kind == 4 || instruction.kind == 5 || instruction.kind == 29 {
+        let left: String = bitString(registers[instruction.lhs], 8);
+        let expression: String = "NOT " + left;
+        when academyBinary(instruction.kind) {
+            expression = left + " " + academyMnemonic(instruction.kind) + " " + bitString(registers[instruction.rhs], 8);
+        };
+        term "Low bits · " + expression + " → " + bitString(word, 8) + " in " + movRegisterName(instruction.dst) + ".";
+    };
     let source: String = movOperandText(instruction);
     when instruction.kind == 9 { source = source + " (" + to_string(word) + ")"; };
     when instruction.kind == ACADEMY_NEG_KIND {
@@ -510,14 +600,15 @@ defn movSource(instructions: List<Instruction>) -> String {
     let source: String = "section .text\nglobal shipment\nshipment:\n";
     foreach instruction in instructions {
         let operand: String = to_string(instruction.literal);
-        when instruction.kind == 9 || instruction.kind == ACADEMY_NEG_KIND {
+        when instruction.kind == 9 || academyUnary(instruction.kind) {
             operand = "r" + to_string(instruction.lhs);
         };
         when academyBinary(instruction.kind) {
             operand = "r" + to_string(instruction.lhs) + ", r" + to_string(instruction.rhs);
         };
         let mnemonic: String = match instruction.kind {
-            2 => "add", 3 => "sub", 24 => "mul", 25 => "div", 26 => "mod", 100 => "neg", _ => "mov",
+            2 => "add", 3 => "sub", 4 => "and", 5 => "or", 24 => "mul",
+            25 => "div", 26 => "mod", 29 => "not", 100 => "neg", _ => "mov",
         };
         source = source + "    " + mnemonic + " r" + to_string(instruction.dst) + ", " + operand + "\n";
     };
@@ -568,7 +659,10 @@ defn academyDecodeThrough(text: String, size: Int, puzzle: Int) -> Document {
         let encoded: Int = to_int(fields[i]);
         let shortEncoding: Bool = encoded > 0 && encoded <= 1000044;
         let wideEncoding: Bool = encoded >= 1200000000 && encoded <= 1300040404;
-        when !(shortEncoding || wideEncoding) || to_string(encoded) != fields[i] { term emptyMovDocument(); };
+        let notEncoding: Bool = encoded >= 1450000000 && encoded <= 1450040400;
+        when !(shortEncoding || wideEncoding || notEncoding) || to_string(encoded) != fields[i] {
+            term emptyMovDocument();
+        };
         let instruction: Instruction = academyDecoded(encoded);
         when academyEncoded(instruction) != encoded || !movValidInstruction(instruction, size, puzzle) {
             term emptyMovDocument();
@@ -595,11 +689,13 @@ defn movValidInstruction(instruction: Instruction, size: Int, puzzle: Int) -> Bo
     when academyBinary(instruction.kind) {
         let first: Int = match instruction.kind {
             2 => ADD_FIRST_PUZZLE, 3 => SUB_FIRST_PUZZLE, 24 => MUL_FIRST_PUZZLE,
-            25 => DIV_FIRST_PUZZLE, _ => MOD_FIRST_PUZZLE,
+            25 => DIV_FIRST_PUZZLE, 4 => SWITCH_FIRST_PUZZLE,
+            5 => OR_FIRST_PUZZLE, _ => MOD_FIRST_PUZZLE,
         };
         term puzzle >= first && instruction.rhs >= 0 && instruction.rhs < size;
     };
     when instruction.kind == ACADEMY_NEG_KIND { term puzzle >= NEG_FIRST_PUZZLE; };
+    when instruction.kind == 29 { term puzzle >= NOT_FIRST_PUZZLE && instruction.rhs == 0; };
     term instruction.kind == 9;
 };
 
@@ -627,6 +723,7 @@ struct MovRegisterRow {
     id: String;
     label: String;
     value: String;
+    bits: String;
     read: Bool;
     written: Bool;
 };
@@ -660,14 +757,16 @@ defn movBlockRows(instructions: List<Instruction>, cursor: Int) -> List<MovBlock
 };
 
 defn movRegisterRows(
-    registers: List<Int>, expanded: Bool, size: Int, sources: List<Int>, destination: Int
+    registers: List<Int>, puzzle: Int, size: Int, sources: List<Int>, destination: Int
 ) -> List<MovRegisterRow> {
     let rows: List<MovRegisterRow> = [];
-    let first: Int = match expanded { true => 1, _ => 0 };
+    let first: Int = match puzzle >= BITS_FIRST_PUZZLE { true => 1, _ => 0 };
     foreach i in first..size {
         let name: String = movRegisterName(i);
+        let bits: String = "";
+        when puzzle >= SWITCH_FIRST_PUZZLE { bits = bitString(registers[i], 8); };
         rows <- MovRegisterRow {
-            id: name, label: name, value: to_string(registers[i]),
+            id: name, label: name, value: to_string(registers[i]), bits: bits,
             read: i == sources[0] || i == sources[1], written: i == destination,
         };
     };
@@ -692,6 +791,7 @@ defn movStageRow(puzzle: Int, stars: Int, selected: Int) -> MovStageRow {
 };
 
 defn academyChapterStart(puzzle: Int) -> Int {
+    when puzzle >= SWITCH_FIRST_PUZZLE { term SWITCH_FIRST_PUZZLE; };
     when puzzle >= BITS_FIRST_PUZZLE { term BITS_FIRST_PUZZLE; };
     when puzzle >= DIV_FIRST_PUZZLE { term DIV_FIRST_PUZZLE; };
     when puzzle >= MUL_FIRST_PUZZLE { term MUL_FIRST_PUZZLE; };
@@ -701,7 +801,8 @@ defn academyChapterStart(puzzle: Int) -> Int {
 };
 
 defn academyChapterLength(puzzle: Int) -> Int {
-    when puzzle >= BITS_FIRST_PUZZLE { term ACADEMY_OPENING_COUNT - BITS_FIRST_PUZZLE; };
+    when puzzle >= SWITCH_FIRST_PUZZLE { term ACADEMY_OPENING_COUNT - SWITCH_FIRST_PUZZLE; };
+    when puzzle >= BITS_FIRST_PUZZLE { term SWITCH_FIRST_PUZZLE - BITS_FIRST_PUZZLE; };
     when puzzle >= DIV_FIRST_PUZZLE { term BITS_FIRST_PUZZLE - DIV_FIRST_PUZZLE; };
     when puzzle >= MUL_FIRST_PUZZLE { term DIV_FIRST_PUZZLE - MUL_FIRST_PUZZLE; };
     when puzzle >= SUB_FIRST_PUZZLE { term MUL_FIRST_PUZZLE - SUB_FIRST_PUZZLE; };

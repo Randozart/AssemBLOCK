@@ -186,6 +186,12 @@ In the next four, only instructions change R0. Step through an increment and a d
 
 R0 shows the low eight bits alongside the full decimal value. Tap the register heading to fold the bits away during programming. The machine retains its normal word width. Hexadecimal, truncation and signed overflow belong with later representation lessons.
 
+### 7 · The switchboard
+
+Seven assignments introduce AND, OR and NOT one at a time. First keep rides that appear in both lists, then open rides from either list, including overlaps. Step shows the low eight bits of both operands and the result. The existing compact register cards show the masks alongside their decimal values.
+
+NOT flips all 32 bits. The first exercise shows the difference between the visible byte and the signed decimal result. Use NOT with AND to remove entries from a changing list. In **Hand over the park**, apply closures and reopenings in order, preserving the reopening list. The grader checks eight starting lineups, including rides listed by both crews.
+
 | Chapter | New operations | Puzzle progression |
 |---|---|---|
 | 6 · The binary machine | Earlier arithmetic | Build numbers from place values, predict a carry and change a ride lineup. |
