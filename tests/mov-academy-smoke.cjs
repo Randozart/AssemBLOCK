@@ -20,6 +20,58 @@ async function add(page, destination, source, number) {
     await page.locator('#movEditor').waitFor({ state: 'hidden' });
 }
 
+async function addSum(page, dst, left, right) {
+    await page.locator('#movAdd').click();
+    await page.locator('#movDestination').selectOption(String(dst));
+    await page.locator('#academyAddLeft').selectOption(String(left));
+    await page.locator('#academyAddRight').selectOption(String(right));
+    await page.locator('#movPlace').click();
+    await page.locator('#movEditor').waitFor({ state: 'hidden' });
+}
+
+async function accumulation(page) {
+    await selectPuzzle(page, '13. Rewire the registers');
+    for (const [dst, src] of [[4, 0], [0, 3], [3, 2], [2, 4], [4, 1]]) {
+        await add(page, dst, src);
+    }
+    await page.locator('#movRun').click();
+    assert.match(await page.locator('#movNext').textContent(), /Accumulation/);
+    await page.locator('#movNext').click();
+    await visible(page.getByRole('heading', { name: 'Join two queues' }));
+    await page.locator('#academyDiscoverAdd').click();
+    await page.locator('#academyDemoLeft').fill('9');
+    await page.locator('#academyTryAdd').click();
+    assert.equal(await page.locator('#academyAddDemo output').textContent(), '13');
+    await page.locator('#academyBackFromAdd').click();
+    await addSum(page, 0, 0, 1);
+    await page.locator('#movRun').click();
+    assert.match(await page.locator('#movFeedback').textContent(), /R0 needed 12.+left 19/);
+    await page.locator('#movStep').click();
+    assert.match(await page.locator('#movFeedback').textContent(), /Read R0 \(12\) and R1 \(7\). Wrote 19 to R0/);
+    assert.equal(await page.locator('.movRegister.movRead').count(), 2);
+    await page.locator('.movBlockName').click();
+    await page.locator('#movDestination').selectOption('2');
+    await page.locator('#movPlace').click();
+    await page.locator('#movRun').click();
+    assert.match(await page.locator('#movFeedback').textContent(), /Solved/);
+    await page.locator('#movNext').click();
+    await page.locator('#movAdd').click();
+    await page.getByRole('group', {name:'Instruction'}).getByRole('button', {name:'MOV',exact:true}).click();
+    await page.locator('#movDestination').selectOption('1');
+    await page.locator('#movNumber').fill('3');
+    await page.locator('#movPlace').click();
+    await addSum(page, 0, 0, 1);
+    await page.reload();
+    await visible(page.getByRole('heading', { name: 'Add three to the count' }));
+    assert.deepEqual(await page.locator('.movBlockName').allTextContents(), ['MOV R1, 3', 'ADD R0, R0, R1']);
+    await page.locator('#movRun').click();
+    assert.match(await page.locator('#movFeedback').textContent(), /Solved/);
+    await page.locator('#movPuzzleMenu').click();
+    await page.getByRole('button', {name:'The art of moving',exact:true}).click();
+    await page.locator('#movPuzzles').getByRole('button', {name:'12. Reverse four values'}).click();
+    assert.equal(await page.locator('.movBlockName').count(), 6);
+}
+
 async function selectPuzzle(page, title) {
     await page.locator('#movPuzzleMenu').click();
     await page.locator('#movPuzzles').getByRole('button', { name: title }).click();
@@ -94,8 +146,9 @@ async function main() {
             await visible(page.getByRole('heading', { name: 'Reverse four values' }));
             assert.equal(await page.locator('.movBlockName').count(), 6);
         }
+        await accumulation(page);
         assert.deepEqual(errors, []);
-        console.log('Passed portrait MOV discovery, edits, replay, grading, drafts and five-register reversal.');
+        console.log('Passed portrait MOV discovery, edits, replay, grading, drafts, five-register reversal and ADD chapter progression.');
     } finally {
         await browser.close();
     }

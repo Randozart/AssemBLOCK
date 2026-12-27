@@ -1,5 +1,8 @@
 import { Document, Instruction } from "../src/program.bv";
-import { movDecode, movDraft, movEncode, movFailure, movInputs, movPuzzle, movRun, movStars } from "../src/mov_academy.bv";
+import {
+    academyDecode, academyStepText, movDecode, movDraft, movEncode, movFailure,
+    movInputs, movPuzzle, movRun, movSource, movStars, movWord
+} from "../src/mov_academy.bv";
 
 defn puzzleSolution(puzzle: Int) -> String {
     term match puzzle {
@@ -59,4 +62,52 @@ test opening_order_and_drafts_round_trip {
     expect malformed.bodies[0].instructions::Length == 0;
     let unavailable: Document = movDecode("mov1|49", 4);
     expect unavailable.bodies[0].instructions::Length == 0;
+};
+
+defn addSolution(puzzle: Int) -> String {
+    term match puzzle {
+        13 => "mov1|1022",
+        14 => "mov1|311|1002",
+        15 => "mov1|1002",
+        16 => "mov1|2",
+        17 => "mov1|12",
+        18 => "mov1|12|112",
+        19 => "mov1|12|1112|112",
+        20 => "mov1|12|112|1112|112",
+        _ => "mov1|12|122|2212|1112|2112",
+    };
+};
+
+test accumulation_has_a_solution_for_every_puzzle {
+    foreach i in 13..22 {
+        let document: Document = movDraft(addSolution(i), i);
+        expect movStars(document.bodies[0].instructions, i) == 3;
+        expect movEncode(document) == addSolution(i);
+    };
+};
+
+test inplace_add_reads_two_original_values {
+    let tape: Document = movDraft("mov1|1002", 15);
+    let initial: List<Int> = movInputs(15, 0);
+    let instruction: Instruction = tape.bodies[0].instructions[0];
+    let actual: List<Int> = movRun(tape.bodies[0].instructions, initial);
+    expect actual[0] == 19 && actual[1] == 7;
+    expect academyStepText(instruction, initial, movWord(instruction, initial)) == "Read R0 (12) and R1 (7). Wrote 19 to R0.";
+};
+
+test accumulation_grades_dependencies_and_respects_the_mov_boundary {
+    let answer: Document = movDraft("mov1|1911|1921", 13);
+    expect movFailure(answer.bodies[0].instructions, 13) == 0;
+    let hardCoded: Document = movDraft("mov1|1901", 15);
+    expect movFailure(hardCoded.bodies[0].instructions, 15) == 1;
+    let forbidden: Document = movDraft("mov1|12", 8);
+    expect forbidden.bodies[0].instructions::Length == 0;
+    let missing: Document = academyDecode("mov1|4012", 3, true);
+    expect missing.bodies[0].instructions::Length == 0;
+};
+
+test addition_exports_three_operands {
+    let document: Document = movDraft("mov1|1022", 13);
+    expect movSource(document.bodies[0].instructions)
+        == "section .text\nglobal shipment\nshipment:\n    add r2, r0, r1\n    ret\n";
 };

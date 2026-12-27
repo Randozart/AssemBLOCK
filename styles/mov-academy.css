@@ -360,3 +360,27 @@ body:has(.movAcademy:not([style*="display: none"])) {
     color: var(--mov-blue);
     padding: 8px 4px;
 }
+
+.academyOperationChoices {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 0 0 10px;
+}
+
+.academyOperationChoices .movHere {
+    background: #e2eeff;
+    border-color: #3266a7;
+}
+
+.academyAddDemoMachine {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+    gap: 6px;
+    align-items: end;
+    margin: 12px 0;
+}
+
+.academyAddDemoMachine > span {
+    align-self: center;
+}

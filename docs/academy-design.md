@@ -136,7 +136,19 @@ New operations — `MOV`
 
 New operations — `ADD`
 
-Combine independent values, add a constant, accumulate in place, double an input, preserve the original while doubling, then construct three, five, seven and fifteen times the input. The twist is that an intermediate result can be worth keeping. Invite an efficient addition chain for fifteen.
+| Puzzle | Phase | Assignment |
+|---:|---|---|
+| 1 | Ki | Join two queues in a third register without changing either queue. |
+| 2 | Shō | Use MOV to prepare a constant, then add three to a changing count. |
+| 3 | Shō | Update the running count in place and preserve the arrivals register. |
+| 4 | Shō | Double the count by reading the same register twice. |
+| 5 | Shō | Double into a second register and keep the original. |
+| 6 | Ten | Price three tickets while preserving the original price. Reuse an intermediate sum. |
+| 7 | Ketsu | Price five tickets. Double a subtotal to save instructions. |
+| 8 | Ketsu | Price seven tickets. Choose a subtotal to reuse. |
+| 9 | Ketsu | Price fifteen tickets. Use R2 to keep a useful subtotal and aim for five instructions. |
+
+The initial ADD form takes two register sources. Step reports both input values before the destination is written. The grader checks different visible examples plus zero and each register's unit input so it can distinguish a fixed answer from the intended relationship. The chapter retains MOV drafts and stars. Learners can follow the link after the final MOV puzzle or choose Accumulation directly.
 
 ### 3 · Taking things away
 

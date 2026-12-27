@@ -984,11 +984,11 @@ defn cycleFromDefinition(
     term false;
 };
 
-// The Academy's MOV track has a five-word register file. Other bodies
+// The Academy's opening track has a five-word register file. Other bodies
 // retain the existing target, parameter and three-register checks.
 defn academyMoveProblem(instruction: Instruction) -> Diagnostic {
     when instruction.dst < 0 || instruction.dst > 4 {
-        term definitionError("invalid-register", "Academy MOV uses registers r0 through r4.", instruction.id);
+        term definitionError("invalid-register", "Academy blocks use registers r0 through r4.", instruction.id);
     };
     when instruction.kind == 1 && instruction.literal >= 0 && instruction.literal <= 9999 {
         term definitionError("", "", "");
@@ -996,7 +996,11 @@ defn academyMoveProblem(instruction: Instruction) -> Diagnostic {
     when instruction.kind == 9 && instruction.lhs >= 0 && instruction.lhs <= 4 {
         term definitionError("", "", "");
     };
-    term definitionError("invalid-academy-mov", "Expected MOV with a number or an Academy register.", instruction.id);
+    when instruction.kind == 2 && instruction.lhs >= 0 && instruction.lhs <= 4
+        && instruction.rhs >= 0 && instruction.rhs <= 4 {
+        term definitionError("", "", "");
+    };
+    term definitionError("invalid-academy-operation", "Expected MOV or ADD with available operands.", instruction.id);
 };
 
 defn definitionModelErrors(
