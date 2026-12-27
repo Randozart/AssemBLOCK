@@ -471,3 +471,28 @@ test shift_trace_tracks_word_edges_and_zero_distance {
     let same: List<AcademyBitPair> = academyBitPairs(1, 1, 0, 3);
     expect !same[0].lost && !same[31].filled && !same[31].changed;
 };
+
+test flow_starters_and_nop_codec {
+    let first: Document = movDraft("", 86);
+    expect movEncode(first) == "mov1|1003000|601|19";
+    expect movStars(first.bodies[0].instructions, 86) == 3;
+    expect academySource(first.bodies[0].instructions, 86)
+        == "section .text\nglobal shipment\nshipment:\n    nop\n    mov r0, 6\n    mov r1, r0\n    ret\n";
+    let second: Document = movDraft("mov1|1", 87);
+    expect movStars(second.bodies[0].instructions, 87) == 3;
+    let early: Document = movDraft("mov1|1003000", 85);
+    expect movEncode(early) == "mov1";
+    let wrong: Document = movDraft("mov1|19|2|1003000", 88);
+    expect movStars(wrong.bodies[0].instructions, 88) == 0;
+    let correct: Document = movDraft("mov1|19|1003000|2", 88);
+    expect movStars(correct.bodies[0].instructions, 88) == 3;
+};
+
+test flow_grades_intermediate_states_on_changing_inputs {
+    let shortcut: Document = movDraft("mov1|1002|1013|1003|1003000", 89);
+    expect movStars(shortcut.bodies[0].instructions, 89) == 0;
+    let passing: Document = movDraft("mov1|1002|1003000|1013|1003", 89);
+    expect movStars(passing.bodies[0].instructions, 89) == 3;
+    let alternative: Document = movDraft("mov1|102|1013|1003000|1003|1003000", 89);
+    expect movStars(alternative.bodies[0].instructions, 89) == 2;
+};

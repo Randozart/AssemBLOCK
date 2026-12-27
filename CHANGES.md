@@ -208,3 +208,13 @@ and incoming bits. Steady mode and reduced motion keep both rows static.
 Beyond the Register shows which half of a product reaches the destination.
 The Control Panel flags reserved bits that differ from the starting case,
 including changes outside the low byte.
+
+## 2026-12-27 23:11 CET
+
+Volume III opens with Chapter 13, The next instruction. The PC counts
+Academy blocks from zero. END marks the end of the exercise. Neither
+represents a native byte address or cycle count. Two prediction traces
+introduce fall-through and NOP. The two editable programs check intermediate
+register values as well as final results across eight inputs. Use MOV, ADD,
+SUB and NOP here. NOP exports directly to .bad. Older drafts and scores
+retain their original puzzle IDs.

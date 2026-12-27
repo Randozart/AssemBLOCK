@@ -702,3 +702,37 @@
     .expandedByte button.movRegister output { text-align: right; }
     .movMachine.expandedByte { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
+
+/* The gutter numbers Academy blocks, independently of target instruction size. */
+.pcGutter, .flowFixed .movRowActions, .flowFixed .movControls button:disabled,
+.flowFixed .movFoot button, .flowFixed .movExport { display: none; }
+.flowActive .movMachine { grid-template-columns: repeat(2, minmax(0, 82px)) 68px; }
+#flowPC {
+    order: 1;
+    display: grid;
+    gap: 2px;
+    margin-left: 6px;
+    padding: 5px 8px;
+    border-radius: 9px;
+    background: #ffe4a3;
+    color: #623700;
+    font: 700 1rem ui-monospace, monospace;
+}
+#flowPC small { color: inherit; font: inherit; font-size: .75rem; }
+#flowPrompt { margin: 0 0 6px; color: white; font-weight: 600; }
+.flowActive .pcGutter {
+    display: block;
+    flex: 0 0 32px;
+    text-align: right;
+    padding-right: 4px;
+    color: #365679;
+    font: 700 .88rem ui-monospace, monospace;
+}
+.flowActive .movCurrent .pcGutter { background: #ffe4a3; color: #623700; border-radius: 4px; padding-block: 5px; }
+.flowActive .movCurrent .pcGutter::before { content: "▸"; }
+.flowActive .movBlock { margin-bottom: 5px; }
+.flowActive .movBlockName { min-width: 0; overflow-wrap: anywhere; padding-inline: 3px; }
+.flowFixed:not(.flowPredict) .movBlockName { cursor: default; }
+.flowPredict .movBlockName { background: white; border: 1px solid #678bbe; }
+.flowPredict .movBlockName:hover { background: #d3e6ff; }
+.flowFixed .movControls #movStep { color: white; background: var(--blueprint-primary); }

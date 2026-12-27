@@ -601,10 +601,88 @@ async function beyondTheRegister(page) {
     await run.click();
     assert.match(await status.textContent(), /Volume II complete/);
     assert.match(await caption.textContent(), /Power on · Mode 3 · Word 0x0000B63F/);
-    assert(await next.isHidden());
+    assert.match(await next.textContent(), /Volume III/);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.locator('#movPuzzleMenu').click();
     assert.match(await page.locator('[aria-controls="processorVolume"]').textContent(), /42\/42 solved/);
+}
+
+async function addNop(page) {
+    await page.locator('#movAdd').click();
+    const group = page.getByRole('group', {name:'Instruction'});
+    assert.deepEqual(await group.locator('button:visible').allTextContents(), ['NOP','MOV','ADD','SUB']);
+    await group.getByRole('button', {name:'NOP'}).click();
+    assert(await page.locator('#movDestination').isHidden());
+    await page.locator('#movPlace').click();
+}
+
+async function nextInstruction(page) {
+    const pc = page.locator('#flowPC strong');
+    const blocks = page.locator('.movBlockName');
+    const step = page.locator('#movStep');
+    const run = page.locator('#movRun');
+    const next = page.locator('#movNext');
+    const prompt = page.locator('#flowPrompt');
+    await page.locator('[aria-controls="flowVolume"]').click();
+    await page.locator('[aria-controls="flowStages"]').click();
+    await page.locator('#flowStages button').first().click();
+    assert.equal(await pc.textContent(), '0');
+    assert.equal(await blocks.first().textContent(), 'NOP');
+    assert(await run.isHidden());
+    assert(await page.locator('#movAdd').isHidden());
+    const values = page.locator('.movMachine output');
+    assert.deepEqual(await values.allTextContents(), ['4','1']);
+    await step.click();
+    assert.equal(await pc.textContent(), '1');
+    assert.equal(await page.locator('.movCurrent .pcGutter').textContent(), '1');
+    assert.deepEqual(await values.allTextContents(), ['4','1']);
+    assert.equal(await page.locator('.movMachine .movWritten').count(), 0);
+    assert(await step.isHidden());
+    await blocks.nth(1).click();
+    assert.match(await prompt.textContent(), /Try again/);
+    assert.equal(await pc.textContent(), '1');
+    await blocks.nth(2).click();
+    await step.click();
+    await step.click();
+    assert.equal(await pc.textContent(), 'END');
+    assert.deepEqual(await values.allTextContents(), ['6','6']);
+    await next.click();
+    assert(await step.isHidden());
+    await blocks.nth(3).click();
+    await step.click();
+    await page.locator('#movReset').click();
+    assert(await step.isHidden());
+    await blocks.nth(3).click();
+    for (let i=0; i<5; i++) await step.click();
+    assert.deepEqual(await values.allTextContents(), ['8','4']);
+    await next.click();
+    await run.click();
+    assert.match(await page.locator('#movFeedback').textContent(), /before step 3/);
+    await addNop(page);
+    await run.click();
+    assert.match(await page.locator('#movFeedback').textContent(), /Step 2 needs a NOP/);
+    await page.getByRole('button',{name:'Move block up'}).last().click();
+    await page.reload();
+    await visible(page.locator('#flowStages .movHere'));
+    await page.locator('#academyContinue').click();
+    assert.equal(await blocks.nth(1).textContent(), 'NOP');
+    for (const width of [320,390,1280]) {
+        await page.setViewportSize({width,height:780});
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    }
+    await page.setViewportSize({width:320,height:780});
+    await run.click();
+    await next.click();
+    await addSum(page,0,0,1,'ADD');
+    await addNop(page);
+    await addSum(page,1,0,1,'SUB');
+    await addSum(page,0,0,1,'SUB');
+    await run.click();
+    assert.match(await page.locator('#movFeedback').textContent(), /Chapter complete/);
+    assert.deepEqual(await values.allTextContents(), ['1','4']);
+    assert(await next.isHidden());
+    await page.locator('#movPuzzleMenu').click();
+    assert.match(await page.locator('[aria-controls="flowVolume"]').textContent(), /4\/4 solved/);
 }
 
 async function addAcademyLiteral(page, destination, literal) {
@@ -819,8 +897,9 @@ async function main() {
         await xorAndShifts(page);
         await signedAndContainers(page);
         await beyondTheRegister(page);
+        await nextInstruction(page);
         assert.deepEqual(errors, []);
-        console.log('Passed portrait Academy from MOV through the Volume II graduation, including upper products and packed fields.');
+        console.log('Passed portrait Academy from MOV through Chapter 13, including predictions, NOP and intermediate states.');
     } finally {
         await browser.close();
     }

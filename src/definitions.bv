@@ -6,7 +6,7 @@
 // definition-local label a distinct hygienic identity per call site.
 import { to_string } from "std/string";
 import {
-    ACADEMY_MULHI_KIND, ACADEMY_MULHIU_KIND,
+    ACADEMY_MULHI_KIND, ACADEMY_MULHIU_KIND, ACADEMY_NOP_KIND,
     ACADEMY_NEG_KIND, ACADEMY_ZEXTB_KIND, ACADEMY_SEXTB_KIND, ACADEMY_ZEXTH_KIND,
     Body,
     Definition,
@@ -989,6 +989,8 @@ defn cycleFromDefinition(
 // The Academy's opening track has a five-word register file. Other bodies
 // retain the existing target, parameter and three-register checks.
 defn academyMoveProblem(instruction: Instruction) -> Diagnostic {
+    when instruction.kind == ACADEMY_NOP_KIND && instruction.dst == 0 && instruction.lhs == 0
+        && instruction.rhs == 0 && instruction.literal == 0 { term definitionError("", "", ""); };
     when instruction.dst < 0 || instruction.dst > 4 {
         term definitionError("invalid-register", "Academy blocks use registers r0 through r4.", instruction.id);
     };

@@ -1,6 +1,6 @@
 import { split, to_int, to_string } from "std/string";
 import {
-    ACADEMY_MULHI_KIND, ACADEMY_MULHIU_KIND,
+    ACADEMY_MULHI_KIND, ACADEMY_MULHIU_KIND, ACADEMY_NOP_KIND,
     ACADEMY_NEG_KIND, ACADEMY_ZEXTB_KIND, ACADEMY_SEXTB_KIND, ACADEMY_ZEXTH_KIND,
     Body, Definition, Diagnostic, Instruction, Document,
     emptyBody, decodeSlot, encodeInstruction, LegacySlot
@@ -40,12 +40,15 @@ const SEXTH_FIRST_PUZZLE: Int = 79;
 const HIGH_PRODUCT_FIRST_PUZZLE: Int = 82;
 const SIGNED_PRODUCT_FIRST_PUZZLE: Int = 83;
 const CONTROL_PANEL_PUZZLE: Int = 85;
-const ACADEMY_OPENING_COUNT: Int = 86;
+const FLOW_FIRST_PUZZLE: Int = 86;
+const FLOW_EDIT_FIRST: Int = 88;
+const ACADEMY_OPENING_COUNT: Int = 90;
 // All exercises use small exact results. This out-of-domain word marks a scratch result.
 const ACADEMY_FREE_WORD: Int = 0 - 2147483647 - 1;
 const ACADEMY_LAST_SAMPLE: Int = 7;
 
 defn movPuzzle(n: Int) -> MovPuzzle {
+    when n >= FLOW_FIRST_PUZZLE { term academyFlowPuzzle(n); };
     when n >= HIGH_PRODUCT_FIRST_PUZZLE { term academyHighProductPuzzle(n); };
     when n >= CONTAINERS_FIRST_PUZZLE { term academyContainerPuzzle(n); };
     when n >= SIGNED_FIRST_PUZZLE { term academySignedPuzzle(n); };
@@ -681,6 +684,7 @@ defn academyDivisionInputs(puzzle: Int, sample: Int) -> List<Int> {
 };
 
 defn movInputs(puzzle: Int, sample: Int) -> List<Int> {
+    when puzzle >= FLOW_FIRST_PUZZLE { term academyFlowInputs(sample); };
     when puzzle >= HIGH_PRODUCT_FIRST_PUZZLE { term academyHighProductInputs(puzzle, sample); };
     when puzzle >= CONTAINERS_FIRST_PUZZLE { term academyContainerInputs(sample); };
     when puzzle >= SIGNED_FIRST_PUZZLE { term academySignedInputs(puzzle, sample); };
@@ -727,11 +731,13 @@ defn academySampleMismatch(puzzle: Int, expected: List<Int>, actual: List<Int>) 
 };
 
 defn academyTargetsForSample(puzzle: Int, initial: List<Int>, sample: Int) -> List<Int> {
+    when puzzle >= FLOW_FIRST_PUZZLE { term academyFlowTargets(puzzle, initial); };
     when puzzle >= HIGH_PRODUCT_FIRST_PUZZLE { term academyHighProductTargets(puzzle, sample, initial); };
     term movTargets(puzzle, initial);
 };
 
 defn movTargets(puzzle: Int, initial: List<Int>) -> List<Int> {
+    when puzzle >= FLOW_FIRST_PUZZLE { term academyFlowTargets(puzzle, initial); };
     when puzzle >= CONTAINERS_FIRST_PUZZLE { term academyContainerTargets(puzzle, initial); };
     when puzzle >= SIGNED_FIRST_PUZZLE { term academySignedTargets(puzzle, initial); };
     when puzzle >= SHIFT_FIRST_PUZZLE { term academyShiftTargets(puzzle, initial); };
@@ -846,6 +852,7 @@ defn movWord(instruction: Instruction, registers: List<Int>) -> Int {
 };
 
 defn movStep(instruction: Instruction, registers: List<Int>) -> List<Int> {
+    when instruction.kind == ACADEMY_NOP_KIND { term registers; };
     let next: List<Int> = [];
     let value: Int = movWord(instruction, registers);
     foreach i in 0..registers::Length {
@@ -931,6 +938,7 @@ defn movFailure(instructions: List<Instruction>, puzzle: Int) -> Int {
     when academyBitPractice(puzzle) || puzzle == 50 || (puzzle >= 70 && puzzle <= 72) { samples = 1; };
     foreach sample in 0..samples {
         let initial: List<Int> = movInputs(puzzle, sample);
+        when puzzle >= FLOW_EDIT_FIRST && academyFlowProblem(instructions, puzzle, initial) != "" { term sample; };
         when puzzle == 60 && !academyFlipVisited(instructions, initial) { term sample; };
         let outcome: AcademyRun = academyRun(instructions, initial);
         let wanted: List<Int> = academyTargetsForSample(puzzle, initial, sample);
@@ -1001,7 +1009,7 @@ defn academyMnemonic(kind: Int) -> String {
     term match kind {
         2 => "ADD", 3 => "SUB", 4 => "AND", 5 => "OR", 24 => "MUL",
         25 => "DIV", 26 => "MOD", 27 => "SHL", 28 => "SHR", 29 => "NOT", 100 => "NEG", 6 => "XOR", 30 => "SAR",
-        7 => "SEXTH", 101 => "ZEXTB", 102 => "SEXTB", 103 => "ZEXTH", 104 => "MULHI", 105 => "MULHIU", _ => "MOV",
+        7 => "SEXTH", 101 => "ZEXTB", 102 => "SEXTB", 103 => "ZEXTH", 104 => "MULHI", 105 => "MULHIU", 106 => "NOP", _ => "MOV",
     };
 };
 
@@ -1104,6 +1112,7 @@ defn academyHighProductSource(instruction: Instruction) -> String {
 };
 
 defn academyOrdinarySource(instruction: Instruction) -> String {
+    when instruction.kind == ACADEMY_NOP_KIND { term "    nop\n"; };
     let operand: String = to_string(instruction.literal);
     when instruction.kind == 9 || academyUnary(instruction.kind) {
         operand = "r" + to_string(instruction.lhs);
@@ -1121,6 +1130,7 @@ defn academyOrdinarySource(instruction: Instruction) -> String {
 };
 
 defn academyEncoded(instruction: Instruction) -> Int {
+    when instruction.kind == ACADEMY_NOP_KIND { term 1003000; };
     when instruction.kind == ACADEMY_NEG_KIND { term 1000000 + instruction.dst * 10 + instruction.lhs; };
     when instruction.kind >= ACADEMY_ZEXTB_KIND && instruction.kind <= ACADEMY_ZEXTH_KIND {
         term 1000100 + (instruction.kind - ACADEMY_ZEXTB_KIND) * 100 + instruction.dst * 10 + instruction.lhs;
@@ -1133,6 +1143,7 @@ defn academyEncoded(instruction: Instruction) -> Int {
 };
 
 defn academyDecoded(encoded: Int) -> Instruction {
+    when encoded == 1003000 { term academyRegisterInstruction(ACADEMY_NOP_KIND, 0, 0, 0); };
     when encoded >= 1000000 && encoded <= 1000044 {
         term academyRegisterInstruction(ACADEMY_NEG_KIND, (encoded - 1000000) / 10, encoded % 10, 0);
     };
@@ -1182,7 +1193,8 @@ defn academyDecodeThrough(text: String, size: Int, puzzle: Int) -> Document {
         let wideEncoding: Bool = encoded >= 1200000000 && encoded <= 1300040404;
         let bitEncoding: Bool = encoded >= 1350000000 && encoded <= 1500040404;
         let productEncoding: Bool = encoded >= 1001000 && encoded <= 1002444;
-        when !(shortEncoding || wideEncoding || bitEncoding || productEncoding) || to_string(encoded) != fields[i] {
+        when !(shortEncoding || wideEncoding || bitEncoding || productEncoding || encoded == 1003000)
+            || to_string(encoded) != fields[i] {
             term emptyMovDocument();
         };
         let instruction: Instruction = academyDecoded(encoded);
@@ -1202,6 +1214,9 @@ defn academyDecodeThrough(text: String, size: Int, puzzle: Int) -> Document {
 };
 
 defn academyOperationAvailable(kind: Int, puzzle: Int) -> Bool {
+    when puzzle >= FLOW_FIRST_PUZZLE {
+        term kind == 1 || kind == 9 || kind == 2 || kind == 3 || kind == ACADEMY_NOP_KIND;
+    };
     when academyBitPractice(puzzle) { term kind == 1; };
     when puzzle == 68 { term kind == 1 || kind == 9 || kind == 2 || kind == 27; };
     when puzzle == SIGNED_HALF_PUZZLE { term kind == 1 || kind == 9 || kind == 2 || kind == 28 || kind == 30; };
@@ -1229,6 +1244,9 @@ defn movValidInstruction(instruction: Instruction, size: Int, puzzle: Int) -> Bo
 };
 
 defn movDraft(raw: String, puzzle: Int) -> Document {
+    when puzzle >= FLOW_FIRST_PUZZLE && (puzzle < FLOW_EDIT_FIRST || raw == "") {
+        term academyDecodeThrough(academyFlowStarter(puzzle), 2, puzzle);
+    };
     when raw == "" && puzzle == HIGH_PRODUCT_FIRST_PUZZLE {
         term academyDecodeThrough("mov1|1200020001", 4, puzzle);
     };
@@ -1281,6 +1299,7 @@ defn movBlockRows(instructions: List<Instruction>, cursor: Int) -> List<MovBlock
             line = academyMnemonic(instruction.kind) + " " + movRegisterName(instruction.dst) + ", "
                 + movRegisterName(instruction.lhs) + ", " + movRegisterName(instruction.rhs);
         };
+        when instruction.kind == ACADEMY_NOP_KIND { line = "NOP"; };
         rows <- MovBlockRow {
             id: instruction.id, ordinal: i,
             line: line,
@@ -1295,11 +1314,12 @@ defn movRegisterRows(
     registers: List<Int>, puzzle: Int, size: Int, sources: List<Int>, destination: Int
 ) -> List<MovRegisterRow> {
     let rows: List<MovRegisterRow> = [];
-    let first: Int = match puzzle >= BITS_FIRST_PUZZLE { true => 1, _ => 0 };
+    let expanded: Bool = puzzle >= BITS_FIRST_PUZZLE && puzzle < FLOW_FIRST_PUZZLE;
+    let first: Int = match expanded { true => 1, _ => 0 };
     foreach i in first..size {
         let name: String = movRegisterName(i);
         let bits: String = "";
-        when puzzle >= SWITCH_FIRST_PUZZLE { bits = bitString(registers[i], 8); };
+        when expanded && puzzle >= SWITCH_FIRST_PUZZLE { bits = bitString(registers[i], 8); };
         rows <- MovRegisterRow {
             ordinal: i, id: name, label: name, value: to_string(registers[i]), bits: bits,
             read: i == sources[0] || i == sources[1], written: i == destination,
@@ -1309,6 +1329,7 @@ defn movRegisterRows(
 };
 
 defn movStoredStars(raw: String, puzzle: Int) -> Int {
+    when puzzle >= FLOW_FIRST_PUZZLE && puzzle < FLOW_EDIT_FIRST && raw != academyFlowStarter(puzzle) { term 0; };
     when raw == "" { term 0; };
     let document: Document = academyDecodeThrough(raw, movPuzzle(puzzle).size, puzzle);
     when document.bodies[0].instructions::Length == 0 { term 0; };
@@ -1326,6 +1347,7 @@ defn movStageRow(puzzle: Int, stars: Int, selected: Int) -> MovStageRow {
 };
 
 defn academyChapterStart(puzzle: Int) -> Int {
+    when puzzle >= FLOW_FIRST_PUZZLE { term FLOW_FIRST_PUZZLE; };
     when puzzle >= HIGH_PRODUCT_FIRST_PUZZLE { term HIGH_PRODUCT_FIRST_PUZZLE; };
     when puzzle >= CONTAINERS_FIRST_PUZZLE { term CONTAINERS_FIRST_PUZZLE; };
     when puzzle >= SIGNED_FIRST_PUZZLE { term SIGNED_FIRST_PUZZLE; };
@@ -1341,7 +1363,8 @@ defn academyChapterStart(puzzle: Int) -> Int {
 };
 
 defn academyChapterLength(puzzle: Int) -> Int {
-    when puzzle >= HIGH_PRODUCT_FIRST_PUZZLE { term ACADEMY_OPENING_COUNT - HIGH_PRODUCT_FIRST_PUZZLE; };
+    when puzzle >= FLOW_FIRST_PUZZLE { term ACADEMY_OPENING_COUNT - FLOW_FIRST_PUZZLE; };
+    when puzzle >= HIGH_PRODUCT_FIRST_PUZZLE { term FLOW_FIRST_PUZZLE - HIGH_PRODUCT_FIRST_PUZZLE; };
     when puzzle >= CONTAINERS_FIRST_PUZZLE { term HIGH_PRODUCT_FIRST_PUZZLE - CONTAINERS_FIRST_PUZZLE; };
     when puzzle >= SIGNED_FIRST_PUZZLE { term CONTAINERS_FIRST_PUZZLE - SIGNED_FIRST_PUZZLE; };
     when puzzle >= SHIFT_FIRST_PUZZLE { term SIGNED_FIRST_PUZZLE - SHIFT_FIRST_PUZZLE; };
@@ -1377,4 +1400,78 @@ defn academySignedReadout(value: Int, puzzle: Int) -> String {
 defn academyPanelReadout(word: Int) -> String {
     let power: String = match (word & 1) == 1 { true => "on", _ => "off" };
     term "Power " + power + " · Mode " + to_string((word >> 4) & 7) + " · Word 0x" + hexString(word, 32);
+};
+
+// PC denotes the next Academy block. A target instruction can have a different size.
+defn academyFlowPuzzle(n: Int) -> MovPuzzle {
+    term match n {
+        86 => MovPuzzle {
+            title: "Nothing happened?",
+            goal: "The program counter (PC) points to the next block, starting at 0. Step through NOP. Watch the PC and R0.",
+            hint: "NOP takes one step without writing a register. Moving to the following block is called fall-through.",
+            size: 2, minimum: 3,
+        },
+        87 => MovPuzzle {
+            title: "Count the quiet steps",
+            goal: "Starting at PC 0, which block runs next after three steps? Tap that block. Count every instruction, even if its value stays the same.",
+            hint: "The PC points to the block about to run, not the last block that ran.",
+            size: 2, minimum: 5,
+        },
+        88 => MovPuzzle {
+            title: "A beat between writes",
+            goal: "Copy R0 into R1 on step 1. Put a NOP on step 2. Double R0 on step 3. Keep the original in R1.",
+            hint: "Add a block, then move it up to put it between the two writes.",
+            size: 2, minimum: 3,
+        },
+        _ => MovPuzzle {
+            title: "The passing signal",
+            goal: "Show the sum of the two starting values in R0 after each of the first three steps. Finish with the starting values swapped. No spare register.",
+            hint: "While R0 holds the sum, what can you recover by subtracting R1?",
+            size: 2, minimum: 4,
+        },
+    };
+};
+
+defn academyFlowStarter(puzzle: Int) -> String {
+    term match puzzle {
+        86 => "mov1|1003000|601|19",
+        87 => "mov1|19|1003000|19|1002|1003000",
+        88 => "mov1|19|2",
+        _ => "mov1",
+    };
+};
+
+defn academyFlowInputs(sample: Int) -> List<Int> {
+    let a: List<Int> = [4, 7, 0, 3, 10, 0 - 4, 1, 21];
+    let b: List<Int> = [1, 2, 8, 3, 0, 7, 0 - 1, 13];
+    term [a[sample], b[sample]];
+};
+
+defn academyFlowTargets(puzzle: Int, initial: List<Int>) -> List<Int> {
+    let a: Int = initial[0];
+    term match puzzle {
+        86 => [6, 6], 87 => [a + a, a], 88 => [a + a, a], _ => [initial[1], a],
+    };
+};
+
+// Recheck the trace on every sample. Reaching the final values early is insufficient.
+defn academyFlowProblem(instructions: List<Instruction>, puzzle: Int, initial: List<Int>) -> String {
+    when instructions::Length < 3 { term "The program stopped before step 3. Add another block."; };
+    let state: List<Int> = initial;
+    foreach i in 0..3 {
+        let op: Instruction = instructions[i];
+        let fault: String = academyArithmeticFault(op, state);
+        when fault != "" { term academyFaultText(op, fault, i); };
+        state = movStep(op, state);
+        when puzzle == FLOW_EDIT_FIRST {
+            when i == 0 && state[1] != initial[0] { term "Step 1 must copy the starting R0 into R1."; };
+            when i == 1 && op.kind != ACADEMY_NOP_KIND { term "Step 2 needs a NOP at PC 1."; };
+            when i == 2 && state[0] != initial[0] * 2 { term "After step 3, R0 must be twice its starting value."; };
+        };
+        when puzzle == 89 && state[0] != initial[0] + initial[1] {
+            term "After step " + to_string(i + 1) + ", R0 needed the sum "
+                + to_string(initial[0] + initial[1]) + ". It held " + to_string(state[0]) + ".";
+        };
+    };
+    term "";
 };
