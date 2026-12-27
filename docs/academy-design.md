@@ -303,6 +303,8 @@ Explore absent and reserved registers, return values, scratch space, implicit cl
 
 ### 47 · The cost of an instruction
 
+Follow the [performance portability sequence](architecture/performance-portability.md#academy-progression) through instruction selection, register pressure, locality, SIMD, WASM stack ordering and GPU work distribution. Introduce the stack after Volume III and parallel memory access after Volume IV. Revisit these experiments here with the lowering inspector. After the GPU lessons, combine the portable library and the graphics track in **The Universal Renderer**.
+
 Compare register and immediate forms, materialisation, two-address and three-address instructions, ordered operands, hidden temporaries and multi-instruction expansions. Increase register pressure until a spill appears on a supporting target. Compare code size with dynamic instruction counts.
 
 Optimise the same algorithm for two targets. Strict lowering at the pinned revision leaves multiplication by a power of two as multiplication. Let the player propose a shift and check word width, discarded high bits and all observable effects. Measure before rewarding a performance claim. Explore known differences such as PTX unsigned DIV versus signed CPU rows and the absent PTX MOD row.
