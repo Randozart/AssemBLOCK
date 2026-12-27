@@ -1,6 +1,27 @@
 *{box-sizing:border-box}
 :root{--accent:#ff8a4c;--mint:#68e0bd;--muted:#a3a8b4;--line:#33363f;--mono:"Fira Code",monospace}
-body{margin:0;background:#101115;color:#f5f4f1;font:16px system-ui,sans-serif}
+/* The startup shell and both Blueprint surfaces use the same palette. */
+:root{
+    --blueprint-page:#eaf2fc;--blueprint-paper:#f9fbff;--blueprint-ink:#172f4a;
+    --blueprint-rule:#c9d9ed;--blueprint-primary:#1c53a8;
+    --blueprint-field:#15355f;--blueprint-field-edge:#325785;
+    --blueprint-add:#204778;--blueprint-add-hover:#2c5790;
+    --blueprint-add-edge:#8cb8f6;--blueprint-add-ink:#f4f8ff;
+    --blueprint-grid:
+        linear-gradient(#ffffff16 1px,transparent 1px) 0 0/80px 80px,
+        linear-gradient(90deg,#ffffff16 1px,transparent 1px) 0 0/80px 80px,
+        linear-gradient(#ffffff0b 1px,transparent 1px) 0 0/16px 16px,
+        linear-gradient(90deg,#ffffff0b 1px,transparent 1px) 0 0/16px 16px;
+}
+body{margin:0;background:var(--blueprint-page);color:var(--blueprint-ink);font:16px system-ui,sans-serif}
+#startup{
+    display:flex;gap:12px;width:min(940px,100%);min-height:100dvh;
+    margin:auto;padding:clamp(12px,2.5vw,26px);align-items:start;
+    background:var(--blueprint-paper);color:var(--blueprint-ink);
+}
+#startup img{border-radius:8px}
+#startup :is(strong,span){align-self:start;line-height:40px}
+#startup span{color:#35567a;font-size:.875rem}
 main{width:min(1090px,94%);margin:auto;padding-bottom:32px}
 header,.brand,nav,button,.label,h2,.tools,.controls,.read,.legend,.exit,.tray,.slot,.row{display:flex;align-items:center}
 header,.label,.legend{justify-content:space-between}
@@ -954,18 +975,15 @@ main{
     width:min(1180px,100%);max-width:1180px;min-height:100dvh;
     padding:0 clamp(14px,4vw,36px) 36px;background:var(--paper);color:var(--ink);
 }
-body:has(main){background:#e7d8c2}
-body:has(main.theme-blueprint){background:#edf1f5}
-body:has(main.theme-digital){background:#dad8d3}
+body:has(main:not([style*="display: none"],.theme-blueprint,.theme-digital)){background:#e7d8c2}
+body:has(main.theme-digital:not([style*="display: none"])){background:#dad8d3}
 main.theme-blueprint{
-    --paper:#f8fafc;--sheet:#ffffff;--ink:#172839;--soft-ink:#42566a;
-    --rule:#a8b8c8;--mark:#8c400e;--marked:#fffaf4;--wash:#eaf1f8;
+    --paper:var(--blueprint-paper);--sheet:#fff;--ink:var(--blueprint-ink);--soft-ink:#35567a;
+    --rule:var(--blueprint-rule);--mark:var(--blueprint-primary);--marked:#fff;--wash:#ecf5ff;
     --signal:#125066;--signal-wash:#dceffc;--grid-rule:#3674a829;
     --flow:#284979;--flow-wash:#e8eefb;--note:#41576b;--note-wash:#edf2f7;
     --fault:#932b25;--fault-wash:#ffe9e7;
     --editorial:system-ui,sans-serif;
-    --blueprint-field:#d5ebff;
-    --blueprint-major:#3674a858;
     color-scheme:light;
 }
 main.theme-digital{
@@ -1413,14 +1431,20 @@ main :is(button,input,select,textarea,summary,a):focus-visible{outline:2px solid
 }
 /* Keep the drafting grid on the editing surface. */
 main.theme-blueprint #drop{
-    background:
-        linear-gradient(to right,var(--blueprint-major) 1px,transparent 1px) 0 0/76px 76px,
-        linear-gradient(to bottom,var(--blueprint-major) 1px,transparent 1px) 0 0/76px 76px,
-        linear-gradient(to right,var(--grid-rule) 1px,transparent 1px) 0 0/19px 19px,
-        linear-gradient(to bottom,var(--grid-rule) 1px,transparent 1px) 0 0/19px 19px,
-        var(--blueprint-field);
-    border:1px solid #769fbe;border-radius:5px;
+    background:var(--blueprint-grid),var(--blueprint-field);
+    border:1px solid var(--blueprint-field-edge);border-radius:14px;
 }
+main.theme-blueprint #drop :is(.rowNo,.seam){color:#d9eaff}
+main.theme-blueprint #drop .next::after{color:#d9eaff;background:var(--blueprint-field)}
+main.theme-blueprint #drop .blockSlot:not(.tutorialTarget){
+    border:2px dashed var(--blueprint-add-edge);border-radius:9px;
+    color:var(--blueprint-add-ink);background:var(--blueprint-add);
+}
+main.theme-blueprint #drop .blockSlot:not(.tutorialTarget):is(:hover,:focus-visible){background:var(--blueprint-add-hover)}
+main.theme-blueprint #drop .blockSlot:focus-visible{outline-color:#d9eaff}
+.studio.theme-blueprint .workspaceChrome :is(button,select),
+.studio.theme-blueprint .editor>.controls button,
+.studio.theme-blueprint .registerTile{border-radius:9px}
 main.theme-blueprint :is(.workspaceTools,.bar,.programHead){background:var(--sheet)}
 main.theme-blueprint .workspaceTools button.chosen{color:var(--ink);background:var(--signal-wash);border-color:var(--rule)}
 .studio.theme-blueprint :is(#returnAcademy,.entry,.exit,.tracks:not(.has-target-tracks)){display:none}
@@ -1517,7 +1541,7 @@ main.theme-blueprint #drop :is(.guideEdit,.piece,.graphBlock) code{overflow-wrap
 .studio.theme-blueprint .editor>.canvasTools{grid-row:6;justify-content:space-between}
 .studio.theme-blueprint .canvasTools .viewSwitch{margin:0}
 .studio.theme-blueprint #drop{
-    grid-row:7;min-height:0;max-height:none;height:auto;border-radius:4px;
+    grid-row:7;min-height:0;max-height:none;height:auto;
     overscroll-behavior:contain;
 }
 .studio.theme-blueprint .canvasContents{min-inline-size:280px}

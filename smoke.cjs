@@ -3322,8 +3322,8 @@ async function componentThemes(page) {
         await page.locator(selector).waitFor();
         await checkContrast(['.academyAssignment', '#step', '#academyR0', '#pickAppendBlock', '#placeBlock', '.row .guideEdit.moveBlock', '#download']);
         if (value === '1') {
-            assert.equal(await page.locator('#drop').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(213, 235, 255)');
-            assert.equal(await academy.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(248, 250, 252)');
+            assert.equal(await page.locator('#drop').evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(21, 53, 95)');
+            assert.equal(await academy.evaluate(el => getComputedStyle(el).backgroundColor), 'rgb(249, 251, 255)');
             const register = await page.locator('#academyR0').boundingBox();
             const field = await page.locator('#drop').boundingBox();
             assert(register.y + register.height < field.y);

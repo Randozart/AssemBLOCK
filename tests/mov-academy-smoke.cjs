@@ -417,9 +417,77 @@ async function courseMap(page) {
     await page.locator('#movStages button').first().click();
 }
 
+async function coldStart(page) {
+    await page.addInitScript(() => {
+        const instantiate = WebAssembly.instantiate.bind(WebAssembly);
+        WebAssembly.instantiate = async (...args) => {
+            await new Promise(resolve => { window.resumeAssemblock = resolve; });
+            return instantiate(...args);
+        };
+    });
+    await page.goto(url, {waitUntil: 'domcontentloaded'});
+    await page.waitForFunction(() => typeof window.resumeAssemblock === 'function');
+    await visible(page.locator('#startup'));
+    assert(await page.locator('main').isHidden());
+    assert(await page.locator('#movAcademy').isHidden());
+    const background = await page.locator('body').evaluate(el => getComputedStyle(el).backgroundColor);
+    await page.evaluate(() => window.resumeAssemblock());
+    await visible(page.locator('#academyContinue'));
+    assert(await page.locator('#startup').isHidden());
+    assert(await page.locator('main').isHidden());
+    assert.equal(await page.locator('body').evaluate(el => getComputedStyle(el).backgroundColor), background);
+}
+
+async function sharedBlueprint(page) {
+    await page.locator('#academyContinue').click();
+    await visible(page.locator('.movBoard'));
+    const styles = async (target, properties) => page.locator(target).evaluate(
+        (el, names) => names.map(name => getComputedStyle(el)[name]), properties
+    );
+    const face = ['backgroundColor', 'color'];
+    const field = ['backgroundColor', 'backgroundImage', 'borderTopColor'];
+    const academySurface = await styles('#movAcademy', face);
+    const academyCanvas = await styles('.movBoard', field);
+    const academyRun = await styles('#movRun', face);
+    await page.locator('#movDiscover').click();
+    await page.locator('#movDemoClose').click();
+    await add(page, 0, -1, 6);
+    await page.mouse.move(0, 0);
+    await page.locator('#movAdd').evaluate(el => Promise.all(el.getAnimations().map(animation => animation.finished)));
+    const academyAdd = await styles('#movAdd', face);
+    await page.locator('#movWorkbench').click();
+    await visible(page.locator('main.studio.theme-blueprint'));
+    assert.equal(await page.locator('#workbenchTheme').inputValue(), '1');
+    assert.deepEqual(await styles('main.studio', face), academySurface);
+    assert.deepEqual(await styles('#drop', field), academyCanvas);
+    assert.deepEqual(await styles('#run', face), academyRun);
+    assert.deepEqual(await styles('#pickEmptyBlock', face), academyAdd);
+    for (const width of [320, 390, 1280]) {
+        await page.setViewportSize({width, height: 800});
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        assert(await page.locator('#run').isVisible());
+    }
+
+    // Honor an explicit selection of the former default after reload.
+    await page.locator('#workbenchTheme').selectOption('0');
+    await page.reload();
+    await page.locator('#movWorkbench').click();
+    await visible(page.locator('main.studio:not(.theme-blueprint, .theme-digital)'));
+    assert.equal(await page.locator('#workbenchTheme').inputValue(), '0');
+}
+
 async function main() {
     const browser = await chromium.launch();
     try {
+        if (!process.env.ASSEMBLOCK_ACADEMY_PROBE) {
+            const launch = await browser.newPage({viewport: {width: 360, height: 760}});
+            await coldStart(launch);
+            await launch.close();
+            const theme = await browser.newPage({viewport: {width: 360, height: 760}});
+            await theme.goto(url);
+            await sharedBlueprint(theme);
+            await theme.close();
+        }
         const page = await browser.newPage({ viewport: { width: 360, height: 760 }, hasTouch: true });
         page.setDefaultTimeout(5000);
         const errors = [];

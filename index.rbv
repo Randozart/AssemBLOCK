@@ -654,7 +654,7 @@ let stepNext: String = "";
 // Program and execution view state. `slot` is the active 1-based anchor in
 // the full ordered program, not a fixed visual slot.
 let mode: Int = 0;
-let workbenchTheme: Int = 0;
+let workbenchTheme: Int = 1;
 let tutorialMotion: Int = 1;
 let workspaceInspectVisible: Bool = true;
 let workspaceBlocksVisible: Bool = true;
@@ -1174,6 +1174,7 @@ let movDemoValue: Int = 0;
 let movExport: String = "#";
 let movHasBlocks: Bool = false;
 let workspaceVisible: Bool = false;
+let projectReady: Bool = false;
 let legacyAcademyTest: Bool = false;
 
 defn movStorageKey(puzzle: Int, field: String) -> String {
@@ -8202,11 +8203,11 @@ txn boot_project(localDocument: Bool, legacyQuery: Bool) [true][count >= 0] {
         "2" => { select_tutorial_motion(2); },
         _ => { select_tutorial_motion(1); },
     };
-    let savedTheme: String = local_get(preferencesKey("workbench-theme"), "");
-    match savedTheme {
+    match local_get(preferencesKey("workbench-theme"), "") {
+        "0" => { select_workbench_theme(0); },
         "1" => { select_workbench_theme(1); },
         "2" => { select_workbench_theme(2); },
-        _ => {},
+        _ => { when legacyTest { select_workbench_theme(0); }; },
     };
     let storedId: String = local_get(activeProjectKey(), "main");
     when storedId::Length > 0 { activeProjectId = storedId; };
@@ -8228,6 +8229,7 @@ txn boot_project(localDocument: Bool, legacyQuery: Bool) [true][count >= 0] {
     };
     when !legacyTest { mov_enter(); };
     when legacyTest { boot_legacy_academy(); };
+    projectReady = true;
     term;
 };
 
@@ -9656,7 +9658,12 @@ txn bit_apply(op: Int) [true][calculatorWidth >= 0] {
 };
 hold true { reside; };
 <view>
-<main b-show="workspaceVisible" b-class="{ 'pulse-on': tutorialMotion == 1, 'pulse-off': tutorialMotion == 2, 'suggest-edit': tutorialAction == 7, 'suggest-next': tutorialAction == 6, 'studio': mode == 1, 'workbench': mode == 0, 'mov-job': academyIndex == 0, 'practice': practiceStep > 0, 'arithmetic': practiceStep >= 2, 'academy-programming': academyProgramJob, 'calculator-job': academyCalculatorStage, 'guess-job': academyIndex == 3, 'theme-blueprint': workbenchTheme == 1, 'theme-digital': workbenchTheme == 2, 'hide-program': workspaceProgramVisible == false, 'hide-blocks': workspaceBlocksVisible == false, 'hide-inspect': workspaceInspectVisible == false, 'memory-sidecar': memorySidecarShown }" b-window:load="boot_project(window.location.protocol == 'file\x3a', window.location.search == '?legacy-test')" b-window:assemblock_autosave="autosave_from_timer" b-window:assemblock_debug_tick="debug_tick" b-window:pointerup="cancel_drag" b-window:pointercancel="cancel_drag" b-window:blur="cancel_drag">
+<div id="startup" role="status" b-hide="projectReady">
+<img src="icon.svg" width="40" height="40" alt="" />
+<strong>AssemBLOCK</strong>
+<span>Loading…</span>
+</div>
+<main style="display: none" b-show="projectReady && workspaceVisible" b-class="{ 'pulse-on': tutorialMotion == 1, 'pulse-off': tutorialMotion == 2, 'suggest-edit': tutorialAction == 7, 'suggest-next': tutorialAction == 6, 'studio': mode == 1, 'workbench': mode == 0, 'mov-job': academyIndex == 0, 'practice': practiceStep > 0, 'arithmetic': practiceStep >= 2, 'academy-programming': academyProgramJob, 'calculator-job': academyCalculatorStage, 'guess-job': academyIndex == 3, 'theme-blueprint': workbenchTheme == 1, 'theme-digital': workbenchTheme == 2, 'hide-program': workspaceProgramVisible == false, 'hide-blocks': workspaceBlocksVisible == false, 'hide-inspect': workspaceInspectVisible == false, 'memory-sidecar': memorySidecarShown }" b-window:load="boot_project(window.location.protocol == 'file\x3a', window.location.search == '?legacy-test')" b-window:assemblock_autosave="autosave_from_timer" b-window:assemblock_debug_tick="debug_tick" b-window:pointerup="cancel_drag" b-window:pointercancel="cancel_drag" b-window:blur="cancel_drag">
 
 <div class="workspaceChrome">
 <header><div class="brand"><img src="icon.svg" width="32" height="32" alt="" />Assem<b>BLOCK</b></div>
@@ -9666,8 +9673,8 @@ hold true { reside; };
 </nav>
 <label class="themePicker">Theme
 <select id="workbenchTheme" b-bind:value="workbenchTheme">
-<option value="0">Field Manual</option>
 <option value="1">Blueprint</option>
+<option value="0">Field Manual</option>
 <option value="2">Digital Field Manual</option>
 </select>
 </label>
@@ -10958,7 +10965,7 @@ hold true { reside; };
 </section>
 <button id="viewportResize" hidden b-window:resize="viewport_resize(document.getElementById('drop').clientHeight)"></button>
 </main>
-<section id="movAcademy" class="movAcademy" b-show="mode == 0 && !legacyAcademyTest"
+<section id="movAcademy" class="movAcademy" style="display: none" b-show="projectReady && mode == 0 && !legacyAcademyTest"
     b-class="{ 'movSteady': tutorialMotion == 2, 'movFollowMotion': tutorialMotion == 0 }"
     aria-label="AssemBLOCK Academy">
 <div class="movTop">

@@ -1,11 +1,4 @@
-body:has(.movAcademy:not([style*="display: none"])) {
-    background: #eaf2fc;
-}
-
 .movAcademy {
-    --mov-ink: #172f4a;
-    --mov-blue: #1c53a8;
-    --mov-rule: #c9d9ed;
     box-sizing: border-box;
     width: min(940px, 100%);
     min-height: 100dvh;
@@ -14,8 +7,8 @@ body:has(.movAcademy:not([style*="display: none"])) {
     display: flex;
     flex-direction: column;
     gap: 12px;
-    color: var(--mov-ink);
-    background: #f9fbff;
+    color: var(--blueprint-ink);
+    background: var(--blueprint-paper);
     font: 16px system-ui, sans-serif;
 }
 
@@ -26,10 +19,10 @@ body:has(.movAcademy:not([style*="display: none"])) {
 
 .movAcademy button, .movAcademy select, .movAcademy input {
     min-height: 42px;
-    border: 1px solid var(--mov-rule);
+    border: 1px solid var(--blueprint-rule);
     border-radius: 9px;
     padding: 6px 12px;
-    color: var(--mov-ink);
+    color: var(--blueprint-ink);
     background: white;
     font: inherit;
     box-shadow: none;
@@ -64,7 +57,7 @@ body:has(.movAcademy:not([style*="display: none"])) {
 }
 
 .movBrand strong, .movChapterName {
-    color: var(--mov-blue);
+    color: var(--blueprint-primary);
 }
 
 .movHeading h1 {
@@ -92,7 +85,7 @@ body:has(.movAcademy:not([style*="display: none"])) {
 .movRegister {
     min-width: 0;
     padding: 5px 8px;
-    border: 2px solid var(--mov-rule);
+    border: 2px solid var(--blueprint-rule);
     border-radius: 9px;
     background: #fff;
     font: 600 .85rem ui-monospace, monospace;
@@ -109,7 +102,7 @@ body:has(.movAcademy:not([style*="display: none"])) {
 }
 
 .movRegister.movRead {
-    border-color: #1c53a8;
+    border-color: var(--blueprint-primary);
     background: #e8f3ff;
 }
 
@@ -123,15 +116,9 @@ body:has(.movAcademy:not([style*="display: none"])) {
     flex: 1 0 auto;
     min-height: 180px;
     padding: clamp(10px, 2vw, 22px);
-    border: 1px solid #325785;
+    border: 1px solid var(--blueprint-field-edge);
     border-radius: 14px;
-    background-color: #15355f;
-    background-image:
-        linear-gradient(#ffffff16 1px, transparent 1px),
-        linear-gradient(90deg, #ffffff16 1px, transparent 1px),
-        linear-gradient(#ffffff0b 1px, transparent 1px),
-        linear-gradient(90deg, #ffffff0b 1px, transparent 1px);
-    background-size: 80px 80px, 80px 80px, 16px 16px, 16px 16px;
+    background: var(--blueprint-grid), var(--blueprint-field);
 }
 
 .movBlocks {
@@ -181,19 +168,19 @@ body:has(.movAcademy:not([style*="display: none"])) {
     justify-self: center;
     margin: 10px 0 2px;
     padding-inline: 18px;
-    border: 2px dashed #8cb8f6;
-    color: #f4f8ff;
-    background: #204778;
+    border: 2px dashed var(--blueprint-add-edge);
+    color: var(--blueprint-add-ink);
+    background: var(--blueprint-add);
 }
 
 .movAcademy .movAdd:hover {
-    background: #2c5790;
+    background: var(--blueprint-add-hover);
 }
 
 .movAcademy .movPrimary {
     color: #fff;
-    background: #1c53a8;
-    border-color: #1c53a8;
+    background: var(--blueprint-primary);
+    border-color: var(--blueprint-primary);
 }
 
 .movAcademy .movPrimary:hover {
@@ -357,7 +344,7 @@ body:has(.movAcademy:not([style*="display: none"])) {
 }
 
 .movExport {
-    color: var(--mov-blue);
+    color: var(--blueprint-primary);
     padding: 8px 4px;
 }
 
@@ -440,7 +427,7 @@ body:has(.movAcademy:not([style*="display: none"])) {
 }
 
 .mapVolume {
-    border: 1px solid var(--mov-rule);
+    border: 1px solid var(--blueprint-rule);
     border-radius: 12px;
     background: white;
 }
@@ -475,7 +462,7 @@ body:has(.movAcademy:not([style*="display: none"])) {
     flex: none;
     width: 7px;
     height: 7px;
-    border: solid var(--mov-blue);
+    border: solid var(--blueprint-primary);
     border-width: 0 2px 2px 0;
     transform: rotate(-45deg);
     margin-right: 4px;
@@ -487,7 +474,7 @@ body:has(.movAcademy:not([style*="display: none"])) {
 
 .mapVolume .mapChapter {
     background: #edf4fe;
-    color: var(--mov-blue);
+    color: var(--blueprint-primary);
     border-radius: 0;
     padding-left: 22px;
 }
@@ -509,7 +496,7 @@ body:has(.movAcademy:not([style*="display: none"])) {
 }
 
 .movMenu button.movHere {
-    box-shadow: inset 4px 0 var(--mov-blue);
+    box-shadow: inset 4px 0 var(--blueprint-primary);
     font-weight: 700;
 }
 
@@ -572,7 +559,7 @@ body:has(.movAcademy:not([style*="display: none"])) {
     padding: 0 3px;
     border: 0;
     background: transparent;
-    color: var(--mov-blue);
+    color: var(--blueprint-primary);
 }
 
 #bitValue {
@@ -596,7 +583,7 @@ body:has(.movAcademy:not([style*="display: none"])) {
     justify-items: center;
     gap: 3px;
     padding: 5px 0;
-    border: 1px solid var(--mov-rule);
+    border: 1px solid var(--blueprint-rule);
     border-radius: 6px;
     background: #edf4fe;
     color: #35567a;
@@ -611,7 +598,7 @@ body:has(.movAcademy:not([style*="display: none"])) {
 
 .bitStrip .bitCell.bitOn {
     color: white;
-    background: var(--mov-blue);
+    background: var(--blueprint-primary);
     border-color: #123b77;
 }
 
