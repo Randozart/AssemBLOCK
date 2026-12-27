@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="white"><title>AssemBLOCK • Upright</title>
+<rect width="512" height="512" fill="#10479d"/>
+<g transform="translate(72 72) scale(.72)">
+<defs><pattern id="hatch" width="23" height="23" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="12" height="23" fill="white"/></pattern></defs>
+<path d="M54 396 167 116H228L254 190V396L228 282H146L108 396Z M163 230H211L187 162Z" fill-rule="evenodd" fill="url(#hatch)" stroke="white" stroke-width="6" stroke-linejoin="round"/>
+<g transform="translate(254 116)">
+<path d="M0 0 52 50V114H103C145 114 145 50 103 50H67L15 0H107C190 0 217 85 169 135 234 180 201 280 114 280H15L67 230H111C159 230 159 166 111 166H52V230L0 280Z"/>
+</g>
+</g>
+</svg>

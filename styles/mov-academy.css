@@ -384,3 +384,159 @@ body:has(.movAcademy:not([style*="display: none"])) {
 .academyAddDemoMachine > span {
     align-self: center;
 }
+
+.academyPlay {
+    display: contents;
+}
+
+.movAcademy .movBrand {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    background: transparent;
+    border: 0;
+    padding: 0;
+    font-size: clamp(.8rem, 3.8vw, 1rem);
+}
+
+.movBrand img {
+    border-radius: 7px;
+    margin-right: 3px;
+}
+
+#movPuzzles {
+    display: grid;
+    gap: 10px;
+}
+
+#academyContinue {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    gap: clamp(8px, 2vw, 20px);
+    align-items: center;
+    padding: 0 16px 0 0;
+    text-align: left;
+    background: #10479d;
+    color: white;
+    overflow: hidden;
+    border: 0;
+    border-radius: 14px;
+}
+
+#academyContinue img {
+    width: clamp(84px, 23vw, 132px);
+    height: auto;
+}
+
+#academyContinue small {
+    display: block;
+    font: 500 .85rem system-ui, sans-serif;
+    color: #e0efff;
+}
+
+#academyContinue strong, #academyContinue > span:last-child {
+    font-size: clamp(1.05rem, 4vw, 1.65rem);
+    line-height: 1.15;
+}
+
+.mapVolume {
+    border: 1px solid var(--mov-rule);
+    border-radius: 12px;
+    background: white;
+}
+
+.mapVolume summary, .mapVolume .mapToggle {
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 12px;
+    text-align: left;
+    font: 700 1rem system-ui, sans-serif;
+    cursor: pointer;
+    min-height: 50px;
+    border: 0;
+}
+
+.mapVolume summary::-webkit-details-marker {
+    display: none;
+}
+
+.mapVolume small {
+    margin-left: auto;
+    flex-shrink: 0;
+    color: #506887;
+    font: 500 .8rem system-ui, sans-serif;
+}
+
+.mapVolume summary::before, .mapToggle::before {
+    content: "";
+    flex: none;
+    width: 7px;
+    height: 7px;
+    border: solid var(--mov-blue);
+    border-width: 0 2px 2px 0;
+    transform: rotate(-45deg);
+    margin-right: 4px;
+}
+
+.mapVolume[open] summary::before, .mapToggle[aria-expanded="true"]::before {
+    transform: rotate(45deg);
+}
+
+.mapVolume .mapChapter {
+    background: #edf4fe;
+    color: var(--mov-blue);
+    border-radius: 0;
+    padding-left: 22px;
+}
+
+.mapVolume .movMenu {
+    padding: 6px;
+    gap: 2px;
+}
+
+.movMenu button {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+    border: none;
+    padding-left: 22px;
+    font-size: .94rem;
+    font-weight: 500;
+    min-height: 44px;
+}
+
+.movMenu button.movHere {
+    box-shadow: inset 4px 0 var(--mov-blue);
+    font-weight: 700;
+}
+
+.mapLater {
+    padding: 12px 24px;
+    color: #506887;
+    font-size: .94rem;
+}
+
+.mapLater p {
+    margin: 6px 0;
+}
+
+@media (min-width: 720px) {
+    .mapVolume .movMenu, .mapLater {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+    }
+
+    .mapLater small {
+        margin: 0;
+        grid-column: 1 / -1;
+    }
+}
+
+@media (max-width: 420px) {
+    .movBrand img { width: 26px; height: 26px; }
+    #movWorkbench { padding: 6px; font-size: .85rem; white-space: nowrap; }
+    .mapVolume summary, .mapVolume .mapToggle { font-size: .9rem; }
+}

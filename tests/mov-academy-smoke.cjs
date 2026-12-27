@@ -62,12 +62,16 @@ async function accumulation(page) {
     await page.locator('#movPlace').click();
     await addSum(page, 0, 0, 1);
     await page.reload();
+    await visible(page.locator('#addStages .movHere'));
+    assert.match(await page.locator('#academyContinue').innerText(), /Continue/);
+    await page.locator('#academyContinue').click();
     await visible(page.getByRole('heading', { name: 'Add three to the count' }));
     assert.deepEqual(await page.locator('.movBlockName').allTextContents(), ['MOV R1, 3', 'ADD R0, R0, R1']);
     await page.locator('#movRun').click();
     assert.match(await page.locator('#movFeedback').textContent(), /Solved/);
     await page.locator('#movPuzzleMenu').click();
-    await page.getByRole('button', {name:'The art of moving',exact:true}).click();
+    assert.match(await page.locator('[aria-controls="addStages"]').textContent(), /2\/9/);
+    await page.locator('[aria-controls="movStages"]').click();
     await page.locator('#movPuzzles').getByRole('button', {name:'12. Reverse four values'}).click();
     assert.equal(await page.locator('.movBlockName').count(), 6);
 }
@@ -75,6 +79,34 @@ async function accumulation(page) {
 async function selectPuzzle(page, title) {
     await page.locator('#movPuzzleMenu').click();
     await page.locator('#movPuzzles').getByRole('button', { name: title }).click();
+}
+
+async function courseMap(page) {
+    await visible(page.locator('#academyContinue'));
+    assert.match(await page.locator('#academyContinue').textContent(), /Start/);
+    assert.equal(await page.locator('.mapVolume').count(), 7);
+    assert.equal(await page.locator('#movStages button').count(), 13);
+    assert.equal(await page.locator('#addStages button').count(), 9);
+    assert.equal(await page.locator('.mapLater button').count(), 0);
+    const volume = page.locator('[aria-controls="registerVolume"]');
+    await volume.click();
+    assert(await page.locator('#movStages').isHidden());
+    await page.locator('.mapVolume summary').last().click();
+    await visible(page.getByText('B · Graphics and GPU programming'));
+    await volume.click();
+    await page.locator('[aria-controls="movStages"]').click();
+    await page.locator('[aria-controls="addStages"]').click();
+    for (const width of [320, 390, 1280]) {
+        await page.setViewportSize({ width, height: 800 });
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    }
+    await page.setViewportSize({ width: 360, height: 760 });
+    await page.locator('#addStages button').first().click();
+    await visible(page.locator('#academyDiscoverAdd'));
+    await page.locator('#movPuzzleMenu').click();
+    await visible(page.locator('#addStages .movHere'));
+    await page.locator('[aria-controls="movStages"]').click();
+    await page.locator('#movStages button').first().click();
 }
 
 async function main() {
@@ -85,9 +117,11 @@ async function main() {
         const errors = [];
         page.on('pageerror', error => errors.push(error.message));
         await page.goto(url);
+        await courseMap(page);
         await visible(page.getByRole('heading', { name: 'Write a value' }));
         await page.evaluate(() => localStorage.setItem('assemblock:v1:preferences:academy-assignment', 'guess'));
         await page.reload();
+        await page.locator('#academyContinue').click();
         await visible(page.getByRole('heading', { name: 'Write a value' }));
         await page.locator('#movDiscover').click();
         await page.locator('#movDemoInput').fill('13');
@@ -102,7 +136,13 @@ async function main() {
         await page.locator('#movNext').click();
         await visible(page.getByRole('heading', { name: 'Keep both values' }));
         await add(page, 1, -1, 8);
+        await page.locator('#movPuzzleMenu').click();
+        assert.match(await page.locator('[aria-controls="registerVolume"]').textContent(), /1\/22 solved/);
+        assert.equal(await page.locator('#movStages .movMarks').first().textContent(), '★★★');
+        await page.locator('#academyContinue').click();
+        assert.equal(await page.locator('.movBlockName').textContent(), 'MOV R1, 8');
         await page.reload();
+        await page.locator('#academyContinue').click();
         await visible(page.getByRole('heading', { name: 'Keep both values' }));
         assert.equal(await page.locator('.movBlockName').textContent(), 'MOV R1, 8');
         await page.locator('#movRun').click();

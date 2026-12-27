@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="white"><title>AssemBLOCK • Upright</title>
+<rect width="512" height="512" fill="#10479d"/>
+<defs>
+<pattern id="grid" width="16" height="16" patternUnits="userSpaceOnUse"><path d="M16 0H0V16" fill="none" stroke="white" stroke-opacity=".13"/></pattern>
+<pattern id="major" width="64" height="64" patternUnits="userSpaceOnUse"><rect width="64" height="64" fill="url(#grid)"/><path d="M64 0H0V64" fill="none" stroke="white" stroke-opacity=".21"/></pattern>
+</defs>
+<rect width="512" height="512" fill="url(#major)"/>
+<g fill="none" stroke="white" stroke-opacity=".56">
+<path d="M26 116H480M26 396H483M254 54V438M190 60 41 428M60 282H470M54 230H462M306 68V438"/>
+<path stroke-dasharray="11 4 2 4" d="M34 256H482M361 78V293M368 248V430M210 65 344 446"/>
+<circle cx="361" cy="198" r="82"/><circle cx="368" cy="312" r="84"/>
+<path d="M54 410V460M457 410V460M54 444H457M48 450 60 438M451 450 463 438M69 116V396M63 122 75 110M63 402 75 390M167 103V65M254 103V65M167 80H254M161 86 173 74M248 86 260 74"/>
+<path stroke-width="2" d="M24 37H50M37 24V50M462 37H488M475 24V50M24 475H50M37 462V488M462 475H488M475 462V488"/>
+</g>
+<defs><pattern id="hatch" width="11" height="11" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="4" height="11" fill="white"/></pattern></defs>
+<path d="M54 396 167 116H228L254 190V396L228 282H146L108 396Z M163 230H211L187 162Z" fill-rule="evenodd" fill="url(#hatch)" stroke="white" stroke-width="4" stroke-linejoin="round"/>
+<g transform="translate(254 116)">
+<path d="M0 0 52 50V114H103C145 114 145 50 103 50H67L15 0H107C190 0 217 85 169 135 234 180 201 280 114 280H15L67 230H111C159 230 159 166 111 166H52V230L0 280Z"/>
+</g>
+</svg>

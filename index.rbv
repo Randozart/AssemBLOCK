@@ -1,5 +1,6 @@
 <head>
 <title>AssemBLOCK</title>
+<link rel="icon" href="icon.svg">
 </head>
 import "styles/assemblock.css";
 import "styles/mov-academy.css";
@@ -1075,7 +1076,14 @@ let academyDemoRight: String = "4";
 let academyDemoTotal: String = "—";
 let academyDemoFeedback: String = "";
 let movNextText: String = "Next puzzle →";
-let academyShowingAddList: Bool = false;
+let academyMapOpen: Bool = true;
+let academyVolumeOpen: Bool = true;
+let academyMovOpen: Bool = true;
+let academyAddOpen: Bool = false;
+let academyMovProgress: String = "";
+let academyAddProgress: String = "";
+let academyProgress: String = "";
+let academyResume: String = "Start";
 let academyGuidedEntry: Bool = false;
 let academyShowBlockButton: Bool = false;
 let movHighlightAdd: Bool = false;
@@ -1092,6 +1100,7 @@ let academySecondRead: Int = 0 - 1;
 let movLastDestination: Int = 0 - 1;
 let movRows: List<MovBlockRow> = [];
 let movTiles: List<MovRegisterRow> = [];
+let addStages: List<MovStageRow> = [];
 let movStages: List<MovStageRow> = [];
 let movSelected: Int = 0 - 1;
 let movComposer: Bool = false;
@@ -1135,20 +1144,57 @@ txn mov_refresh [true][movCursor >= 0] {
 txn mov_read_progress [true][movCompleted >= 0 && movCompleted <= 3] {
     movCompleted = movStoredStars(local_get(movStorageKey(movPuzzleIndex, "best"), ""), movPuzzleIndex);
     movHasNext = movCompleted > 0 && movPuzzleIndex + 1 < ACADEMY_OPENING_COUNT;
-    mov_list_chapter(academyShowingAddList);
+    let moving: List<MovStageRow> = [];
+    let adding: List<MovStageRow> = [];
+    let solvedMoves: Int = 0;
+    let solvedSums: Int = 0;
+    foreach i in 0..ACADEMY_OPENING_COUNT {
+        let best: Int = movStoredStars(local_get(movStorageKey(i, "best"), ""), i);
+        when {
+            i < ADD_FIRST_PUZZLE => {
+                moving <- movStageRow(i, best, movPuzzleIndex);
+                when best > 0 { solvedMoves += 1; };
+            },
+            _ => {
+                adding <- movStageRow(i, best, movPuzzleIndex);
+                when best > 0 { solvedSums += 1; };
+            },
+        };
+    };
+    movStages = moving;
+    addStages = adding;
+    academyMovProgress = to_string(solvedMoves) + "/" + to_string(ADD_FIRST_PUZZLE);
+    academyAddProgress = to_string(solvedSums) + "/" + to_string(ACADEMY_OPENING_COUNT - ADD_FIRST_PUZZLE);
+    academyProgress = to_string(solvedMoves + solvedSums) + "/" + to_string(ACADEMY_OPENING_COUNT) + " solved";
     term;
 };
 
-txn mov_list_chapter(showAdd: Bool) [true][academyShowingAddList == showAdd] {
-    academyShowingAddList = showAdd;
-    let firstPuzzle: Int = match showAdd { true => ADD_FIRST_PUZZLE, _ => 0 };
-    let endPuzzle: Int = match showAdd { true => ACADEMY_OPENING_COUNT, _ => ADD_FIRST_PUZZLE };
-    let rows: List<MovStageRow> = [];
-    foreach i in firstPuzzle..endPuzzle {
-        let best: Int = movStoredStars(local_get(movStorageKey(i, "best"), ""), i);
-        rows <- movStageRow(i, best, movPuzzleIndex);
-    };
-    movStages = rows;
+txn academy_map [true][academyMapOpen && academyVolumeOpen] {
+    academyMapOpen = true;
+    academyVolumeOpen = true;
+    academyMovOpen = !academyArithmetic;
+    academyAddOpen = academyArithmetic;
+    term;
+};
+
+txn academy_resume [true][!academyMapOpen] {
+    academyMapOpen = false;
+    academyResume = "Continue";
+    term;
+};
+
+txn academy_volume [academyMapOpen][academyMapOpen] {
+    academyVolumeOpen = !academyVolumeOpen;
+    term;
+};
+
+txn academy_toggle_mov [academyMapOpen && academyVolumeOpen][academyVolumeOpen] {
+    academyMovOpen = !academyMovOpen;
+    term;
+};
+
+txn academy_toggle_add [academyMapOpen && academyVolumeOpen][academyVolumeOpen] {
+    academyAddOpen = !academyAddOpen;
     term;
 };
 
@@ -1176,7 +1222,7 @@ txn mov_select(n: Int) [n >= 0 && n < ACADEMY_OPENING_COUNT][movPuzzleIndex == n
     movTwoStar = puzzle.minimum + 1;
     academyArithmetic = n >= ADD_FIRST_PUZZLE;
     academyGuidedEntry = academyArithmetic && !academyAddSeen;
-    academyShowingAddList = academyArithmetic;
+    academy_resume();
     movChapterName = match academyArithmetic { true => "Accumulation", _ => "The art of moving" };
     movChapterTotal = match academyArithmetic {
         true => ACADEMY_OPENING_COUNT - ADD_FIRST_PUZZLE, _ => ADD_FIRST_PUZZLE,
@@ -1207,11 +1253,15 @@ txn mov_next [movHasNext][movPuzzleIndex >= 0 && movPuzzleIndex < ACADEMY_OPENIN
 txn mov_enter [true][mode == 0] {
     mode = 0;
     workspaceVisible = false;
-    let current: Int = to_int(local_get(movStorageKey(0, "current"), "0"));
+    let savedIndex: String = local_get(movStorageKey(0, "current"), "");
+    let current: Int = 0;
+    when savedIndex != "" { current = to_int(savedIndex); };
     when current < 0 || current >= ACADEMY_OPENING_COUNT { current = 0; };
     academyAddSeen = local_get(movStorageKey(0, "discovered-add"), "") == "1";
     movDiscovered = local_get(movStorageKey(0, "discovered"), "") == "1";
     mov_select(current);
+    when savedIndex == "" { academyResume = "Start"; };
+    academy_map();
     term;
 };
 
@@ -9275,7 +9325,7 @@ hold true { reside; };
 <main b-show="workspaceVisible" b-class="{ 'pulse-on': tutorialMotion == 1, 'pulse-off': tutorialMotion == 2, 'suggest-edit': tutorialAction == 7, 'suggest-next': tutorialAction == 6, 'studio': mode == 1, 'workbench': mode == 0, 'mov-job': academyIndex == 0, 'practice': practiceStep > 0, 'arithmetic': practiceStep >= 2, 'academy-programming': academyProgramJob, 'calculator-job': academyCalculatorStage, 'guess-job': academyIndex == 3, 'theme-blueprint': workbenchTheme == 1, 'theme-digital': workbenchTheme == 2, 'hide-program': workspaceProgramVisible == false, 'hide-blocks': workspaceBlocksVisible == false, 'hide-inspect': workspaceInspectVisible == false, 'memory-sidecar': memorySidecarShown }" b-window:load="boot_project(window.location.protocol == 'file\x3a', window.location.search == '?legacy-test')" b-window:assemblock_autosave="autosave_from_timer" b-window:assemblock_debug_tick="debug_tick" b-window:pointerup="cancel_drag" b-window:pointercancel="cancel_drag" b-window:blur="cancel_drag">
 
 <div class="workspaceChrome">
-<header><div class="brand"><svg width="35" height="36" viewBox="0 0 32 32" fill="#ff8546" aria-hidden="true"><path d="M1 9L16 1L31 9L16 17Z M1 13L16 21L31 13V18L16 26L1 18Z M1 22L16 30L31 22V26L16 34L1 26Z"/></svg>Assem<b>BLOCK</b></div>
+<header><div class="brand"><img src="icon.svg" width="32" height="32" alt="" />Assem<b>BLOCK</b></div>
 <nav aria-label="Workspace">
 <button id="academy" b-on:click="return_to_academy" b-class="{ 'chosen': mode == 0 }"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 9L12 4L22 9L12 14Z M6 12V17L12 20L18 17V12 M22 9V16"/></svg> Academy</button>
 <button id="dev" b-on:click="open_lab(1)" b-class="{ 'chosen': mode == 1 }"><svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 6L1 12L7 18M17 6L23 12L17 18M14 3L10 21"/></svg> Developer</button>
@@ -10578,15 +10628,136 @@ hold true { reside; };
     b-class="{ 'movSteady': tutorialMotion == 2, 'movFollowMotion': tutorialMotion == 0 }"
     aria-label="AssemBLOCK Academy">
 <div class="movTop">
-<a href="#movHeading" class="movBrand">AssemBLOCK <strong>Academy</strong></a>
+<button type="button" class="movBrand" b-on:click="academy_map">
+<img src="icon.svg" width="34" height="34" alt="" />AssemBLOCK <strong>Academy</strong>
+</button>
 <button id="movWorkbench" type="button" b-on:click="open_lab(1)">Workbench ↗</button>
 </div>
+<section id="movPuzzles" b-show="academyMapOpen" aria-label="Academy course map">
+<button type="button" id="academyContinue" b-on:click="academy_resume">
+<img src="blueprint.svg" width="108" height="108" alt="" />
+<span><small><span b-text="academyResume"></span> · <span b-text="movChapterName"></span></small>
+<strong b-text="movTitle"></strong></span><span aria-hidden="true">→</span>
+</button>
+<div class="mapVolume">
+<button type="button" class="mapToggle" aria-controls="registerVolume" b-attr="aria-expanded: academyVolumeOpen"
+    b-on:click="academy_volume"><span>I · The Register Machine</span>
+<small><span b-text="academyProgress"></span></small></button>
+<div id="registerVolume" b-show="academyVolumeOpen">
+<button type="button" class="mapToggle mapChapter" aria-controls="movStages" b-attr="aria-expanded: academyMovOpen"
+    b-on:click="academy_toggle_mov"><span>1 · The art of moving</span>
+<small><span b-text="academyMovProgress"></span></small></button>
+<div id="movStages" class="movMenu" b-show="academyMovOpen">
+<div b-each:stage="movStages" b-key="stage.id">
+<button type="button" b-class="{ 'movHere': stage.active }" b-on:click="mov_select(stage.ordinal)">
+<span b-text="stage.label"></span><span class="movMarks" b-text="stage.stars"></span>
+</button>
+</div>
+</div>
+<button type="button" class="mapToggle mapChapter" aria-controls="addStages" b-attr="aria-expanded: academyAddOpen"
+    b-on:click="academy_toggle_add"><span>2 · Accumulation</span>
+<small><span b-text="academyAddProgress"></span></small></button>
+<div id="addStages" class="movMenu" b-show="academyAddOpen">
+<div b-each:stage="addStages" b-key="stage.id">
+<button type="button" b-class="{ 'movHere': stage.active }" b-on:click="mov_select(stage.ordinal)">
+<span b-text="stage.label"></span><span class="movMarks" b-text="stage.stars"></span>
+</button>
+</div>
+</div>
+<div class="mapLater"><small>Coming later</small>
+<p>3 · Taking things away</p>
+<p>4 · Repetition without loops</p>
+<p>5 · Sharing and leftovers</p>
+</div>
+</div>
+</div>
+<details class="mapVolume"><summary>II · Inside the Processor <small>Coming later</small></summary>
+<div class="mapLater">
+<p>6 · The binary machine</p>
+<p>7 · The switchboard</p>
+<p>8 · The reversible switch</p>
+<p>9 · Sliding numbers</p>
+<p>10 · Negative space</p>
+<p>11 · Smaller containers</p>
+<p>12 · Beyond the register</p>
+</div>
+</details>
+<details class="mapVolume"><summary>III · The Flow of Execution <small>Coming later</small></summary>
+<div class="mapLater">
+<p>13 · The next instruction</p>
+<p>14 · Going elsewhere</p>
+<p>15 · Equal or different</p>
+<p>16 · Greater and smaller</p>
+<p>17 · Unsigned territory</p>
+<p>18 · Decisions as values</p>
+<p>19 · Comparisons and flags</p>
+<p>20 · Going backwards</p>
+<p>21 · Loops</p>
+</div>
+</details>
+<details class="mapVolume"><summary>IV · The Memory Machine <small>Coming later</small></summary>
+<div class="mapLater">
+<p>22 · Somewhere to put things</p>
+<p>23 · Addresses</p>
+<p>24 · Small pieces</p>
+<p>25 · Larger pieces</p>
+<p>26 · Relative addressing</p>
+<p>27 · Walking through memory</p>
+<p>28 · Structured information</p>
+<p>29 · Strings</p>
+<p>30 · Searching</p>
+<p>31 · Organising information</p>
+</div>
+</details>
+<details class="mapVolume"><summary>V · The Programmable Machine <small>Coming later</small></summary>
+<div class="mapLater">
+<p>32 · Reusable behaviour</p>
+<p>33 · Saving your place</p>
+<p>34 · Paired storage</p>
+<p>35 · Nested routines</p>
+<p>36 · Calling conventions</p>
+<p>37 · The stack frame</p>
+<p>38 · Recursion</p>
+<p>39 · Outside the machine</p>
+<p>40 · Fractional values</p>
+<p>41 · Fractional arithmetic</p>
+<p>42 · Sign and magnitude</p>
+<p>43 · Crossing representations</p>
+<p>44 · Comparing fractions</p>
+</div>
+</details>
+<details class="mapVolume"><summary>VI · The Portable Machine <small>Coming later</small></summary>
+<div class="mapLater">
+<p>45 · One program, many machines</p>
+<p>46 · Where did my registers go?</p>
+<p>47 · The cost of an instruction</p>
+<p>48 · Giving things names</p>
+<p>49 · Building an image</p>
+<p>50 · Building your own instructions</p>
+<p>51 · Inline or call?</p>
+<p>52 · Symbolic assembly</p>
+<p>53 · Structured execution</p>
+<p>54 · Architectural variation</p>
+<p>55 · Taking direct control</p>
+<p>56 · Crossing language boundaries</p>
+<p>57 · Proving your program</p>
+</div>
+</details>
+<details class="mapVolume"><summary>VII · Beyond the Processor <small>Coming later</small></summary>
+<div class="mapLater">
+<p>A · Systems programming</p>
+<p>B · Graphics and GPU programming</p>
+<p>C · Toolchain engineering</p>
+</div>
+</details>
+</section>
+<div class="academyPlay" b-show="!academyMapOpen">
 <div class="movHeading" id="movHeading">
 <div>
 <small class="movChapterName" b-text="movChapterName"></small>
 <h1 b-text="movTitle"></h1>
 </div>
-<button id="movPuzzleMenu" type="button" popovertarget="movPuzzles">Puzzles <span b-text="movPage"></span>/<span b-text="movChapterTotal"></span></button>
+<button id="movPuzzleMenu" type="button" b-on:click="academy_map">Puzzles <span b-text="movPage"></span>/<span b-text="movChapterTotal"></span></button>
 </div>
 <p class="movGoal" b-text="movGoal"></p>
 <div class="movMachine" role="group" aria-label="Registers">
@@ -10693,21 +10864,7 @@ hold true { reside; };
 </details>
 </div>
 
-<section id="movPuzzles" class="movPanel" popover aria-label="Choose a puzzle">
-<h2>Choose a puzzle</h2>
-<div class="academyOperationChoices" role="group" aria-label="Chapter">
-<button type="button" b-class="{ 'movHere': academyShowingAddList == false }" b-on:click="mov_list_chapter(false)">The art of moving</button>
-<button type="button" b-class="{ 'movHere': academyShowingAddList }" b-on:click="mov_list_chapter(true)">Accumulation</button>
 </div>
-<div class="movMenu">
-<div b-each:stage="movStages" b-key="stage.id">
-<button type="button" popovertarget="movPuzzles" popovertargetaction="hide"
-    b-class="{ 'movHere': stage.active }" b-on:click="mov_select(stage.ordinal)">
-<span b-text="stage.label"></span><span class="movMarks" b-text="stage.stars"></span>
-</button>
-</div>
-</div>
-</section>
 <section id="movDemo" class="movPanel" popover aria-label="MOV field manual">
 <h2>MOV</h2>
 <p>Read a number or a register. Write that value into the destination.</p>

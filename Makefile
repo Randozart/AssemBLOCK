@@ -6,6 +6,11 @@ build:
 	mkdir -p build
 	$(BRIEVC) build $(CURDIR)/index.rbv --out $(CURDIR)/build
 
+	# RBV head supports icons but does not yet accept manifest or touch-icon links.
+	cp identity/blueprint.svg identity/icon.svg identity/icon-180.png identity/icon-192.png identity/icon-512.png identity/app.webmanifest build/
+	sed -i '/^<title>AssemBLOCK<\/title>$$/a <link rel="manifest" href="app.webmanifest"><link rel="apple-touch-icon" href="icon-180.png"><meta name="theme-color" content="#10479d">' build/index.html
+	grep -q 'rel="manifest"' build/index.html
+
 format-check:
 	node --test tools/check-format.test.cjs
 	node tools/check-format.cjs

@@ -6,7 +6,7 @@ header,.brand,nav,button,.label,h2,.tools,.controls,.read,.legend,.exit,.tray,.s
 header,.label,.legend{justify-content:space-between}
 header{height:78px;border-bottom:1px solid var(--line);position:relative}
 .brand{font-size:23px;letter-spacing:-1px;font-weight:700}
-.brand svg{margin-right:10px}
+.brand img{margin-right:10px}
 .brand b,.eyebrow,h2 svg{color:var(--accent)}
 nav{position:absolute;left:50%;transform:translateX(-50%);background:var(--sheet);border:1px solid var(--line);padding:4px;border-radius:12px}
 button{color:var(--muted);background:none;min-height:40px;border:0;cursor:pointer;font:600 14px system-ui;border-radius:8px;gap:8px;justify-content:center;transition:background .15s,filter .15s}
@@ -174,7 +174,7 @@ main{max-width:560px}
 header{height:62px}
 .local{display:none}
 .brand{font-size:18px}
-.brand svg{width:23px;margin-right:5px}
+.brand img{width:23px;margin-right:5px}
 nav{position:static;transform:none;padding:3px}
 nav button{padding:0 8px;min-height:36px;font-size:12px}
 nav svg{display:none}
@@ -209,8 +209,8 @@ aside{gap:12px}
 #bits{margin:7px 0 3px;gap:4px}
 #bits span{padding:4px 0;font-size:16px}
 }
-@media(max-width:400px){.scene{width:97px;top:3px}.brand svg{width:20px}nav button{padding:0 6px}}
-@media(max-width:355px){.scene,.brand svg{display:none}.tray span{font-size:11px}}
+@media(max-width:400px){.scene{width:97px;top:3px}.brand img{width:20px}nav button{padding:0 6px}}
+@media(max-width:355px){.scene,.brand img{display:none}.tray span{font-size:11px}}
 @media(min-width:761px) and (max-height:850px){
 header{height:62px}
 .brief{margin:14px 0;padding:14px 22px}
@@ -980,7 +980,7 @@ main.theme-digital{
     border-bottom:3px double var(--mark);flex-wrap:wrap;
 }
 .workbench .brand{font:700 clamp(20px,4.4vw,29px)/1 var(--editorial);letter-spacing:-.04em}
-main .brand svg{fill:currentColor;width:23px;margin-right:8px;color:var(--mark)}
+main .brand img{width:26px;height:auto;margin-right:8px;border-radius:6px}
 .workbench header nav{
     position:static;transform:none;padding:0;gap:4px;
     background:none;border:0;border-radius:0;margin-left:auto;

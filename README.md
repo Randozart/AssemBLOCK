@@ -1,10 +1,12 @@
 # AssemBLOCK
 
-From MOV to bootloader. This local prototype shares one scrollable program between Academy and Developer.
+Open **Academy** to learn assembly or **Workbench** to build a project. Academy starts on the [seven-volume course map](docs/academy-design.md). Choose **Start**, **Continue**, or any of the 13 MOV and 9 ADD puzzles. **Puzzles** reopens the map. Stars, drafts and your current assignment are saved in this browser. Chapters marked **Coming later** are previews.
 
-Run `make build` with a current Briev checkout in `../briev-lang` and its release compiler built. Override the location with `make build BRIEV_ROOT=/path/to/briev-lang`. Open `build/index.html` directly in a browser.
+Run `make build` with the release compiler in `../briev-lang-final-gate`, or override it with `make build BRIEV_ROOT=/path/to/briev-lang`. Open `build/index.html` locally. For hosting, serve that file and the six files copied from `identity/` together over HTTPS. The manifest supports standalone launch on compatible browsers. Opening the app requires a connection.
 
-## First delivery
+## Earlier prototype and regression fixtures
+
+The campaign instructions below describe the legacy test mode. Its assignments are separate from the current Academy.
 
 1. In **Put 6 in r0**, tap **Add a block** and choose **MOV**. Choose a destination register, enter a number and check the preview. Tap **Place block**. **Step** runs one block and highlights its destination. **Run** starts from the selected input, tests the program on every starting input and saves successful attempts automatically.
 2. **Next · Two registers** starts three practice steps on that same track. Add another number, combine the two values, then adapt your program to starting values supplied by the machine. Use **Run** and **Continue**. The resulting block carries into **Double r0**.
@@ -18,7 +20,7 @@ Run `make build` with a current Briev checkout in `../briev-lang` and its releas
 
 [Academy design](docs/academy-design.md) · [Academy curriculum](docs/academy-curriculum.md) · [Implementation roadmap](docs/implementation/ACADEMY.md)
 
-**Planned direction.** [Academy grows into Developer](docs/decisions/2026-12-20-academy-one-editor.md) describes how learners will build a playable simulation in the real block editor. The instructions below describe the current prototype.
+**Planned direction.** [Academy grows into Developer](docs/decisions/2026-12-20-academy-one-editor.md) describes how learners will build a playable simulation in the real block editor. These notes document the original prototype.
 
 Academy opens in **Field Manual**. Use **Theme** to preview **Blueprint** or
 **Digital Field Manual**. The choice is saved in this browser and applies in Developer.
