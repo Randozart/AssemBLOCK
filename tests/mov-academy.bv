@@ -326,3 +326,55 @@ test word_complement_and_combined_masks_preserve_the_intended_sources {
     let wrongOrder: Document = movDraft("mov1|1450010100|2005|1004", 58);
     expect movFailure(wrongOrder.bodies[0].instructions, 58) == 0;
 };
+
+test xor_and_shift_solutions_round_trip_across_all_assignments {
+    let answers: List<String> = [
+        "mov1|1006", "mov1|1006|1006", "mov1|1026", "mov1|1026|2006",
+        "mov1|1350000001", "mov1|1350000001", "mov1|1350000001",
+        "mov1|1400000001", "mov1|1400000001",
+        "mov1|1350020001|1350000201|1350000001|2002",
+        "mov1|421|1350000002|1005"
+    ];
+    foreach i in 0..answers::Length {
+        let puzzle: Int = i + 59;
+        let document: Document = movDraft(answers[i], puzzle);
+        expect movEncode(document) == answers[i];
+        expect movStars(document.bodies[0].instructions, puzzle) == 3;
+    };
+};
+
+test reversible_switch_requires_a_flip_and_accepts_equivalent_changeover {
+    let starter: Document = movDraft("", 60);
+    expect movEncode(starter) == "mov1|1006";
+    let blank: Document = movDraft("mov1", 60);
+    expect movFailure(blank.bodies[0].instructions, 60) == 0;
+    let copy: Document = movDraft("mov1|1026|109", 62);
+    expect movStars(copy.bodies[0].instructions, 62) == 3;
+    let packWithAdd: Document = movDraft("mov1|421|1350000002|1002", 69);
+    expect movStars(packWithAdd.bodies[0].instructions, 69) == 3;
+};
+
+test shifts_use_a_full_word_and_fault_before_writing {
+    let shift: Document = movDraft("mov1|1400000001", 67);
+    let initial: List<Int> = [0 - 2147483647 - 1, 1, 0];
+    let logical: AcademyRun = academyRun(shift.bodies[0].instructions, initial);
+    expect logical.registers[0] == 1073741824 && logical.fault == "";
+    let invalid: AcademyRun = academyRun(shift.bodies[0].instructions, [129, 32, 0]);
+    expect invalid.registers[0] == 129;
+    expect invalid.fault == "Block 1 (SHR) stopped: shift count in R1 must be 0 through 31.";
+    let negative: AcademyRun = academyRun(shift.bodies[0].instructions, [129, 0 - 1, 0]);
+    expect negative.registers[0] == 129 && negative.fault == invalid.fault;
+    expect movSource(shift.bodies[0].instructions)
+        == "section .text\nglobal shipment\nshipment:\n    shr r0, r0, r1\n    ret\n";
+};
+
+test new_instructions_respect_the_chapters_and_the_scaling_challenge {
+    let earlyXor: Document = movDraft("mov1|1006", 58);
+    expect earlyXor.bodies[0].instructions::Length == 0;
+    let earlyLeft: Document = movDraft("mov1|1350000001", 62);
+    expect earlyLeft.bodies[0].instructions::Length == 0;
+    let earlyRight: Document = movDraft("mov1|1400000001", 65);
+    expect earlyRight.bodies[0].instructions::Length == 0;
+    let multiply: Document = movDraft("mov1|1200000001", 68);
+    expect multiply.bodies[0].instructions::Length == 0;
+};

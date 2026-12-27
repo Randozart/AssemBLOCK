@@ -1,6 +1,6 @@
 # AssemBLOCK
 
-Open **Academy** to learn assembly or **Workbench** to build a project. Academy starts on the [seven-volume course map](docs/academy-design.md). Choose **Start**, **Continue**, or jump to any of 59 puzzles. Volume I covers MOV through DIV and MOD. Volume II opens with **The binary machine**. Tap switches to build a MOV, then step through programs to see R0 change. **The switchboard** introduces masks with AND, OR and NOT. **Puzzles** reopens the map. Stars, drafts and your current assignment are saved in this browser. Chapters marked **Coming later** are previews.
+Open **Academy** to learn assembly or **Workbench** to build a project. Academy starts on the [seven-volume course map](docs/academy-design.md). Choose **Start**, **Continue**, or jump to any of 70 puzzles. Volume I covers MOV through DIV and MOD. Volume II opens with **The binary machine**. Tap switches to build a MOV, then step through programs to see R0 change. **The switchboard** introduces masks with AND, OR and NOT. **The reversible switch** adds XOR, and **Sliding numbers** teaches SHL and SHR. **Puzzles** reopens the map. Stars, drafts and your current assignment are saved in this browser. Chapters marked **Coming later** are previews.
 
 Academy and Workspace share the Blueprint look by default. The Workspace theme menu also offers Field Manual and Digital Field Manual and remembers your choice in this browser.
 

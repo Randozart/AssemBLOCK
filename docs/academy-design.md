@@ -192,6 +192,16 @@ Seven assignments introduce AND, OR and NOT one at a time. First keep rides that
 
 NOT flips all 32 bits. The first exercise shows the difference between the visible byte and the signed decimal result. Use NOT with AND to remove entries from a changing list. In **Hand over the park**, apply closures and reopenings in order, preserving the reopening list. The grader checks eight starting lineups, including rides listed by both crews.
 
+### 8 · The reversible switch
+
+Four puzzles lead from flipping a single ride switch to comparing and reconciling full lineups. In **Flip it back**, the program must reach the flipped lineup along the way and restore the original by the end. **Changeover** checks the resulting lineup, the preserved target and the computed difference mask across eight starting pairs.
+
+### 9 · Sliding numbers
+
+Seven puzzles introduce SHL with a one-place shift and a variable count, then SHR with odd values and a word whose high bit is set. Step shows the low byte before and after each shift. For wider inputs it also shows the full word. A bit can leave the byte display and stay in the word. Bits shifted past the end of the word are discarded. Counts outside 0–31 stop the Academy machine before writing.
+
+The final assignments ask for ten times an unknown input using MOV, ADD and SHL, then for a packed byte with two independent four-bit fields. The packed result can be assembled with OR or ADD.
+
 | Chapter | New operations | Puzzle progression |
 |---|---|---|
 | 6 · The binary machine | Earlier arithmetic | Build numbers from place values, predict a carry and change a ride lineup. |
