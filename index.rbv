@@ -5,9 +5,10 @@
 import "styles/assemblock.css";
 import "styles/mov-academy.css";
 import {
-    ADD_FIRST_PUZZLE, ACADEMY_OPENING_COUNT, ACADEMY_LAST_SAMPLE,
+    ADD_FIRST_PUZZLE, SUB_FIRST_PUZZLE, NEG_FIRST_PUZZLE, ACADEMY_OPENING_COUNT, ACADEMY_LAST_SAMPLE,
+    academyBinary, academyRegisterInstruction, academyChapterStart, academyChapterLength,
     MovPuzzle, MovBlockRow, MovRegisterRow, MovStageRow, movPuzzle, movInputs, movTargets,
-    academyAddInstruction, academyStepText,
+    academyStepText,
     movStep, movRun, movFailure, movStars, movMismatch, movWord, movRegisterName,
     movDraft, movEncode, movSource, emptyMovDocument, movBlockRows,
     movRegisterRows, movStoredStars, movStageRow, movInstruction
@@ -36,6 +37,7 @@ import { local_get, local_set, local_remove } from "std/web/storage.bv";
 import { select_value } from "std/web/controls.bv";
 import { event_after, event_cancel, web_set_unload_warning } from "std/web/events.bv";
 import {
+    ACADEMY_NEG_KIND,
     Body,
     Definition,
     Diagnostic,
@@ -1068,7 +1070,18 @@ let movChapterTotal: Int = 13;
 let movChapterName: String = "The art of moving";
 let academyArithmetic: Bool = false;
 let academyAddSeen: Bool = false;
-let academyEditingAdd: Bool = false;
+let academyEditKind: Int = 1;
+let academyEditRegisters: Bool = false;
+let academyEditBinary: Bool = false;
+let academyHasSub: Bool = false;
+let academyHasNeg: Bool = false;
+let academySubSeen: Bool = false;
+let academyNegSeen: Bool = false;
+let academyDiscoverKind: Int = 0;
+let academyDemoKind: Int = 2;
+let academyDemoTitle: String = "ADD";
+let academyDemoSign: String = "+";
+let academyDemoCode: String = "ADD R2, R0, R1";
 let academyAddLeft: Int = 0;
 let academyAddRight: Int = 0;
 let academyDemoLeft: String = "6";
@@ -1080,8 +1093,10 @@ let academyMapOpen: Bool = true;
 let academyVolumeOpen: Bool = true;
 let academyMovOpen: Bool = true;
 let academyAddOpen: Bool = false;
+let academySubOpen: Bool = false;
 let academyMovProgress: String = "";
 let academyAddProgress: String = "";
+let academySubProgress: String = "";
 let academyProgress: String = "";
 let academyResume: String = "Start";
 let academyGuidedEntry: Bool = false;
@@ -1100,6 +1115,7 @@ let academySecondRead: Int = 0 - 1;
 let movLastDestination: Int = 0 - 1;
 let movRows: List<MovBlockRow> = [];
 let movTiles: List<MovRegisterRow> = [];
+let subStages: List<MovStageRow> = [];
 let addStages: List<MovStageRow> = [];
 let movStages: List<MovStageRow> = [];
 let movSelected: Int = 0 - 1;
@@ -1146,8 +1162,10 @@ txn mov_read_progress [true][movCompleted >= 0 && movCompleted <= 3] {
     movHasNext = movCompleted > 0 && movPuzzleIndex + 1 < ACADEMY_OPENING_COUNT;
     let moving: List<MovStageRow> = [];
     let adding: List<MovStageRow> = [];
+    let subtracting: List<MovStageRow> = [];
     let solvedMoves: Int = 0;
     let solvedSums: Int = 0;
+    let solvedDifferences: Int = 0;
     foreach i in 0..ACADEMY_OPENING_COUNT {
         let best: Int = movStoredStars(local_get(movStorageKey(i, "best"), ""), i);
         when {
@@ -1155,17 +1173,24 @@ txn mov_read_progress [true][movCompleted >= 0 && movCompleted <= 3] {
                 moving <- movStageRow(i, best, movPuzzleIndex);
                 when best > 0 { solvedMoves += 1; };
             },
-            _ => {
+            i < SUB_FIRST_PUZZLE => {
                 adding <- movStageRow(i, best, movPuzzleIndex);
                 when best > 0 { solvedSums += 1; };
+            },
+            _ => {
+                subtracting <- movStageRow(i, best, movPuzzleIndex);
+                when best > 0 { solvedDifferences += 1; };
             },
         };
     };
     movStages = moving;
     addStages = adding;
+    subStages = subtracting;
     academyMovProgress = to_string(solvedMoves) + "/" + to_string(ADD_FIRST_PUZZLE);
-    academyAddProgress = to_string(solvedSums) + "/" + to_string(ACADEMY_OPENING_COUNT - ADD_FIRST_PUZZLE);
-    academyProgress = to_string(solvedMoves + solvedSums) + "/" + to_string(ACADEMY_OPENING_COUNT) + " solved";
+    academyAddProgress = to_string(solvedSums) + "/" + to_string(academyChapterLength(ADD_FIRST_PUZZLE));
+    academySubProgress = to_string(solvedDifferences) + "/" + to_string(academyChapterLength(SUB_FIRST_PUZZLE));
+    let totalSolved: Int = solvedMoves + solvedSums + solvedDifferences;
+    academyProgress = to_string(totalSolved) + "/" + to_string(ACADEMY_OPENING_COUNT) + " solved";
     term;
 };
 
@@ -1173,7 +1198,8 @@ txn academy_map [true][academyMapOpen && academyVolumeOpen] {
     academyMapOpen = true;
     academyVolumeOpen = true;
     academyMovOpen = !academyArithmetic;
-    academyAddOpen = academyArithmetic;
+    academyAddOpen = academyArithmetic && !academyHasSub;
+    academySubOpen = academyHasSub;
     term;
 };
 
@@ -1195,6 +1221,20 @@ txn academy_toggle_mov [academyMapOpen && academyVolumeOpen][academyVolumeOpen] 
 
 txn academy_toggle_add [academyMapOpen && academyVolumeOpen][academyVolumeOpen] {
     academyAddOpen = !academyAddOpen;
+    term;
+};
+
+txn academy_toggle_sub [academyMapOpen && academyVolumeOpen][academyVolumeOpen] {
+    academySubOpen = !academySubOpen;
+    term;
+};
+
+txn academy_update_discovery [true][academyDiscoverKind >= 0] {
+    academyDiscoverKind = 0;
+    when academyHasSub && !academySubSeen && !academyHasNeg { academyDiscoverKind = 3; };
+    when academyHasNeg && !academyNegSeen { academyDiscoverKind = ACADEMY_NEG_KIND; };
+    when academyArithmetic && !academyHasSub && !academyAddSeen { academyDiscoverKind = 2; };
+    academyGuidedEntry = academyDiscoverKind != 0;
     term;
 };
 
@@ -1221,16 +1261,18 @@ txn mov_select(n: Int) [n >= 0 && n < ACADEMY_OPENING_COUNT][movPuzzleIndex == n
     movMinimum = puzzle.minimum;
     movTwoStar = puzzle.minimum + 1;
     academyArithmetic = n >= ADD_FIRST_PUZZLE;
-    academyGuidedEntry = academyArithmetic && !academyAddSeen;
+    academyHasSub = n >= SUB_FIRST_PUZZLE;
+    academyHasNeg = n >= NEG_FIRST_PUZZLE;
+    academy_update_discovery();
     academy_resume();
-    movChapterName = match academyArithmetic { true => "Accumulation", _ => "The art of moving" };
-    movChapterTotal = match academyArithmetic {
-        true => ACADEMY_OPENING_COUNT - ADD_FIRST_PUZZLE, _ => ADD_FIRST_PUZZLE,
-    };
-    movPage = match academyArithmetic { true => n - ADD_FIRST_PUZZLE + 1, _ => n + 1 };
-    movNextText = match n == ADD_FIRST_PUZZLE - 1 {
-        true => "Next chapter · Accumulation →", _ => "Next puzzle →",
-    };
+    movChapterName = "The art of moving";
+    when academyArithmetic { movChapterName = "Accumulation"; };
+    when academyHasSub { movChapterName = "Taking things away"; };
+    movChapterTotal = academyChapterLength(n);
+    movPage = n - academyChapterStart(n) + 1;
+    movNextText = "Next puzzle →";
+    when n == ADD_FIRST_PUZZLE - 1 { movNextText = "Next chapter · Accumulation →"; };
+    when n == SUB_FIRST_PUZZLE - 1 { movNextText = "Next chapter · Taking things away →"; };
     movDocuments = [movDraft(local_get(movStorageKey(n, "draft"), ""), n)];
     movHistory = [historyNew()];
     movSelected = 0 - 1;
@@ -1258,6 +1300,8 @@ txn mov_enter [true][mode == 0] {
     when savedIndex != "" { current = to_int(savedIndex); };
     when current < 0 || current >= ACADEMY_OPENING_COUNT { current = 0; };
     academyAddSeen = local_get(movStorageKey(0, "discovered-add"), "") == "1";
+    academySubSeen = local_get(movStorageKey(0, "discovered-sub"), "") == "1";
+    academyNegSeen = local_get(movStorageKey(0, "discovered-neg"), "") == "1";
     movDiscovered = local_get(movStorageKey(0, "discovered"), "") == "1";
     mov_select(current);
     when savedIndex == "" { academyResume = "Start"; };
@@ -1276,7 +1320,10 @@ txn mov_save_draft [true][movPuzzleIndex >= 0] {
 txn mov_open_editor(row: Int) [row >= 0 - 1 && row < movRows::Length][movComposer] {
     movComposer = true;
     movSelected = row;
-    academyEditingAdd = academyArithmetic;
+    academy_set_edit_kind(1);
+    when academyArithmetic { academy_set_edit_kind(2); };
+    when academyHasSub { academy_set_edit_kind(3); };
+    when academyHasNeg && movPuzzleIndex == NEG_FIRST_PUZZLE { academy_set_edit_kind(ACADEMY_NEG_KIND); };
     let academyLeftDefault: Int = 0;
     let academyRightDefault: Int = 0;
     let destinationRegister: Int = 0;
@@ -1285,8 +1332,9 @@ txn mov_open_editor(row: Int) [row >= 0 - 1 && row < movRows::Length][movCompose
     when row >= 0 {
         let instruction: Instruction = movDocuments[0].bodies[0].instructions[row];
         destinationRegister = instruction.dst;
-        academyEditingAdd = instruction.kind == 2;
-        when academyEditingAdd {
+        let editKind: Int = match instruction.kind == 9 { true => 1, _ => instruction.kind };
+        academy_set_edit_kind(editKind);
+        when academyEditRegisters {
             academyLeftDefault = instruction.lhs;
             academyRightDefault = instruction.rhs;
         };
@@ -1327,8 +1375,19 @@ txn mov_edit(command: EditCommand) [true][movCursor >= 0] {
     term;
 };
 
-txn academy_choose_add(wantsAdd: Bool) [movComposer && academyArithmetic][academyEditingAdd == wantsAdd] {
-    academyEditingAdd = wantsAdd;
+txn academy_set_edit_kind(kind: Int) [true][academyEditKind == kind] {
+    academyEditKind = kind;
+    academyEditBinary = academyBinary(kind);
+    academyEditRegisters = academyEditBinary || kind == ACADEMY_NEG_KIND;
+    term;
+};
+
+txn academy_choose_operation(kind: Int)
+    [movComposer && academyArithmetic && (kind == 1 || kind == 2
+        || (kind == 3 && academyHasSub) || (kind == ACADEMY_NEG_KIND && academyHasNeg))]
+    [academyEditKind == kind]
+{
+    academy_set_edit_kind(kind);
     term;
 };
 
@@ -1345,12 +1404,13 @@ txn set_academy_add_right(n: Int) [n >= 0 && n < 5][academyAddRight == n] {
 txn mov_place [movComposer][movCursor >= 0] {
     let moveNumber: Int = to_int(movNumber);
     let valid: Bool = movDst >= 0 && movDst < movSize;
-    when academyEditingAdd {
-        valid = valid && academyArithmetic && academyAddSeen
-            && academyAddLeft >= 0 && academyAddLeft < movSize
-            && academyAddRight >= 0 && academyAddRight < movSize;
+    when academyEditRegisters {
+        valid = valid && academyArithmetic && academyAddLeft >= 0 && academyAddLeft < movSize;
+        when academyEditBinary { valid = valid && academyAddRight >= 0 && academyAddRight < movSize; };
+        when academyEditKind == 3 { valid = valid && academyHasSub; };
+        when academyEditKind == ACADEMY_NEG_KIND { valid = valid && academyHasNeg; };
     };
-    when !academyEditingAdd {
+    when !academyEditRegisters {
         valid = valid && movSrc >= 0 - 1 && movSrc < movSize;
         when movSrc < 0 && (moveNumber < 0 || moveNumber > 9999 || to_string(moveNumber) != movNumber) {
             valid = false;
@@ -1359,8 +1419,9 @@ txn mov_place [movComposer][movCursor >= 0] {
     when !valid { movError = "Choose an available register or enter a whole number from 0 to 9999."; };
     when valid {
         let operandValue: Int = match movSrc < 0 { true => moveNumber, _ => 0 };
-        let instruction: Instruction = match academyEditingAdd {
-            true => academyAddInstruction(movDst, academyAddLeft, academyAddRight),
+        let right: Int = match academyEditBinary { true => academyAddRight, _ => 0 };
+        let instruction: Instruction = match academyEditRegisters {
+            true => academyRegisterInstruction(academyEditKind, movDst, academyAddLeft, right),
             _ => movInstruction("", movDst, movSrc, operandValue),
         };
         when movSelected < 0 && movCanAdd {
@@ -1414,8 +1475,8 @@ txn mov_step [movCanStep][movCursor > 0] {
     movLastDestination = instruction.dst;
     movLastSource = 0 - 1;
     academySecondRead = 0 - 1;
-    when instruction.kind == 9 { movLastSource = instruction.lhs; };
-    when instruction.kind == 2 {
+    when instruction.kind == 9 || instruction.kind == ACADEMY_NEG_KIND { movLastSource = instruction.lhs; };
+    when academyBinary(instruction.kind) {
         movLastSource = instruction.lhs;
         academySecondRead = instruction.rhs;
     };
@@ -1440,8 +1501,11 @@ txn mov_run [true][movCursor >= 0] {
         movCursor = instructions::Length;
         movStatus = "Solved. Your program worked on every starting case.";
         when movPuzzleIndex == 12 { movStatus = "Chapter complete. You solved the final register permutation."; };
-        when movPuzzleIndex + 1 == ACADEMY_OPENING_COUNT {
+        when movPuzzleIndex + 1 == SUB_FIRST_PUZZLE {
             movStatus = "Chapter complete. You built fifteen copies using addition.";
+        };
+        when movPuzzleIndex + 1 == ACADEMY_OPENING_COUNT {
+            movStatus = "Chapter complete. You swapped two values without a spare register.";
         };
         let stars: Int = movStars(instructions, movPuzzleIndex);
         when stars > movCompleted {
@@ -1506,10 +1570,35 @@ txn mov_try_demo [true][movDemoValue >= 0] {
     term;
 };
 
-txn academy_discover_add [true][academyAddSeen] {
-    academyAddSeen = true;
-    academyGuidedEntry = false;
-    local_set(movStorageKey(0, "discovered-add"), "1");
+txn academy_open_demo(kind: Int) [kind == 2 || kind == 3 || kind == ACADEMY_NEG_KIND][academyDemoKind == kind] {
+    academyDemoKind = kind;
+    academyDemoTitle = match kind { 3 => "SUB", 100 => "NEG", _ => "ADD" };
+    academyDemoSign = match kind { 3 => "−", _ => "+" };
+    academyDemoCode = match kind {
+        3 => "SUB R2, R0, R1", 100 => "NEG R2, R0", _ => "ADD R2, R0, R1",
+    };
+    when kind != ACADEMY_NEG_KIND && to_int(academyDemoLeft) < 0 { set_academy_demo_left("6"); };
+    academyDemoTotal = "—";
+    academyDemoFeedback = "";
+    term;
+};
+
+txn academy_back_from_demo [true][academyDiscoverKind >= 0] {
+    when {
+        academyDemoKind == 2 => {
+            academyAddSeen = true;
+            local_set(movStorageKey(0, "discovered-add"), "1");
+        },
+        academyDemoKind == 3 => {
+            academySubSeen = true;
+            local_set(movStorageKey(0, "discovered-sub"), "1");
+        },
+        _ => {
+            academyNegSeen = true;
+            local_set(movStorageKey(0, "discovered-neg"), "1");
+        },
+    };
+    academy_update_discovery();
     mov_refresh();
     term;
 };
@@ -1524,13 +1613,20 @@ txn set_academy_demo_right(text: String) [true][academyDemoRight == text] {
     term;
 };
 
-txn academy_try_add [true][academyDemoTotal != ""] {
+txn academy_try_arithmetic [true][academyDemoTotal != ""] {
     let demoA: Int = to_int(academyDemoLeft);
     let demoB: Int = to_int(academyDemoRight);
+    let rightValid: Bool = demoB >= 0 && demoB <= 9999 && to_string(demoB) == academyDemoRight;
+    let leftMin: Int = 0;
     academyDemoFeedback = "Enter two whole numbers from 0 to 9999.";
-    when demoA >= 0 && demoA <= 9999 && to_string(demoA) == academyDemoLeft
-        && demoB >= 0 && demoB <= 9999 && to_string(demoB) == academyDemoRight {
-        let demoWord: Int = movWord(academyAddInstruction(2, 0, 1), [demoA, demoB, 0]);
+    when academyDemoKind == ACADEMY_NEG_KIND {
+        leftMin = 0 - 9999;
+        rightValid = true;
+        academyDemoFeedback = "Enter a whole number from −9999 to 9999.";
+    };
+    when demoA >= leftMin && demoA <= 9999 && to_string(demoA) == academyDemoLeft && rightValid {
+        let demoRight: Int = match academyDemoKind == ACADEMY_NEG_KIND { true => 0, _ => 1 };
+        let demoWord: Int = movWord(academyRegisterInstruction(academyDemoKind, 2, 0, demoRight), [demoA, demoB, 0]);
         academyDemoTotal = to_string(demoWord);
         academyDemoFeedback = "";
     };
@@ -10664,8 +10760,17 @@ hold true { reside; };
 </button>
 </div>
 </div>
+<button type="button" class="mapToggle mapChapter" aria-controls="subStages" b-attr="aria-expanded: academySubOpen"
+    b-on:click="academy_toggle_sub"><span>3 · Taking things away</span>
+<small><span b-text="academySubProgress"></span></small></button>
+<div id="subStages" class="movMenu" b-show="academySubOpen">
+<div b-each:stage="subStages" b-key="stage.id">
+<button type="button" b-class="{ 'movHere': stage.active }" b-on:click="mov_select(stage.ordinal)">
+<span b-text="stage.label"></span><span class="movMarks" b-text="stage.stars"></span>
+</button>
+</div>
+</div>
 <div class="mapLater"><small>Coming later</small>
-<p>3 · Taking things away</p>
 <p>4 · Repetition without loops</p>
 <p>5 · Sharing and leftovers</p>
 </div>
@@ -10789,16 +10894,26 @@ hold true { reside; };
     b-on:click="mov_open_editor(-1)">＋ Add block</button>
 <button id="movDiscover" type="button" class="movAdd movPulse" b-show="!movDiscovered && !academyArithmetic"
     popovertarget="movDemo">Discover MOV</button>
-<button id="academyDiscoverAdd" type="button" class="movAdd movPulse" b-show="academyGuidedEntry"
-    popovertarget="academyAddDemo">Discover ADD</button>
+<button id="academyDiscoverAdd" type="button" class="movAdd movPulse" b-show="academyDiscoverKind == 2"
+    b-on:click="academy_open_demo(2)" popovertarget="academyAddDemo">Discover ADD</button>
+<button id="academyDiscoverSub" type="button" class="movAdd movPulse" b-show="academyDiscoverKind == 3"
+    b-on:click="academy_open_demo(3)" popovertarget="academyAddDemo">Discover SUB</button>
+<button id="academyDiscoverNeg" type="button" class="movAdd movPulse" b-show="academyDiscoverKind == 100"
+    b-on:click="academy_open_demo(100)" popovertarget="academyAddDemo">Discover NEG</button>
 <section id="movEditor" class="movPanel movEditor" b-show="movComposer && mode == 0" role="group" aria-label="Edit block">
 <div class="academyOperationChoices" b-show="academyArithmetic" role="group" aria-label="Instruction">
-<button type="button" b-class="{ 'movHere': academyEditingAdd == false }" b-on:click="academy_choose_add(false)">MOV</button>
-<button type="button" b-class="{ 'movHere': academyEditingAdd }" b-on:click="academy_choose_add(true)">ADD</button>
+<button type="button" b-class="{ 'movHere': academyEditKind == 1 }" b-on:click="academy_choose_operation(1)">MOV</button>
+<button type="button" b-class="{ 'movHere': academyEditKind == 2 }" b-on:click="academy_choose_operation(2)">ADD</button>
+<button type="button" b-show="academyHasSub"
+    b-class="{ 'movHere': academyEditKind == 3 }" b-on:click="academy_choose_operation(3)">SUB</button>
+<button type="button" b-show="academyHasNeg"
+    b-class="{ 'movHere': academyEditKind == 100 }" b-on:click="academy_choose_operation(100)">NEG</button>
 </div>
 <h2 b-show="!academyArithmetic">MOV</h2>
-<p b-show="!academyEditingAdd">Write the source value into the destination.</p>
-<p b-show="academyEditingAdd">Read both source registers and write their sum.</p>
+<p b-show="!academyEditRegisters">Write the source value into the destination.</p>
+<p b-show="academyEditKind == 2">Read both source registers and write their sum.</p>
+<p b-show="academyEditKind == 3">Subtract the second source from the first source.</p>
+<p b-show="academyEditKind == 100">Write zero minus the source.</p>
 <div id="movForm">
 <div class="movOperands">
 <label>Destination<select id="movDestination" b-bind:value="movDst">
@@ -10806,7 +10921,7 @@ hold true { reside; };
 <option value="2" b-show="movSize > 2">R2</option><option value="3" b-show="movSize > 3">R3</option>
 <option value="4" b-show="movSize > 4">R4</option>
 </select></label>
-<label b-show="movPuzzleIndex >= 3 && !academyEditingAdd">Source<select id="movSource" b-bind:value="movSrc">
+<label b-show="movPuzzleIndex >= 3 && !academyEditRegisters">Source<select id="movSource" b-bind:value="movSrc">
 <option value="-1">Number</option>
 <optgroup label="Register" b-show="movPuzzleIndex >= 3">
 <option value="0">R0</option><option value="1" b-show="movSize > 1">R1</option>
@@ -10814,13 +10929,13 @@ hold true { reside; };
 <option value="4" b-show="movSize > 4">R4</option>
 </optgroup>
 </select></label>
-<label b-show="movSrc < 0 && !academyEditingAdd">Number<input id="movNumber" type="text" inputmode="numeric" maxlength="4"
+<label b-show="movSrc < 0 && !academyEditRegisters">Number<input id="movNumber" type="text" inputmode="numeric" maxlength="4"
     b-attr="value: movNumber" b-bind:value="movNumber" /></label>
-<label b-show="academyEditingAdd">First source<select id="academyAddLeft" b-bind:value="academyAddLeft">
+<label b-show="academyEditRegisters">First source<select id="academyAddLeft" b-bind:value="academyAddLeft">
 <option value="0">R0</option><option value="1" b-show="movSize > 1">R1</option>
 <option value="2" b-show="movSize > 2">R2</option>
 </select></label>
-<label b-show="academyEditingAdd">Second source<select id="academyAddRight" b-bind:value="academyAddRight">
+<label b-show="academyEditBinary">Second source<select id="academyAddRight" b-bind:value="academyAddRight">
 <option value="0">R0</option><option value="1" b-show="movSize > 1">R1</option>
 <option value="2" b-show="movSize > 2">R2</option>
 </select></label>
@@ -10851,7 +10966,12 @@ hold true { reside; };
 <p class="movSaveNotice" role="alert" b-show="movSaveNotice != ''" b-text="movSaveNotice"></p>
 <div class="movFoot">
 <button id="movManual" type="button" popovertarget="movDemo">Field manual · MOV</button>
-<button id="academyAddManual" type="button" b-show="academyArithmetic" popovertarget="academyAddDemo">ADD</button>
+<button id="academyAddManual" type="button" b-show="academyArithmetic"
+    b-on:click="academy_open_demo(2)" popovertarget="academyAddDemo">ADD</button>
+<button id="academySubManual" type="button" b-show="academyHasSub"
+    b-on:click="academy_open_demo(3)" popovertarget="academyAddDemo">SUB</button>
+<button id="academyNegManual" type="button" b-show="academyHasNeg"
+    b-on:click="academy_open_demo(100)" popovertarget="academyAddDemo">NEG</button>
 <a class="movExport" download="shipment.bad" b-attr="href: movExport" b-show="movHasBlocks">Download .bad</a>
 <label class="movMotion">Guide
 <select id="movMotion" aria-label="Guide motion" b-bind:value="tutorialMotion">
@@ -10882,22 +11002,24 @@ hold true { reside; };
 </div>
 </section>
 
-<section id="academyAddDemo" class="movPanel" popover aria-label="ADD field manual">
-<h2>ADD</h2>
-<p>Read two registers before writing the sum. Either source can also be the destination.</p>
-<div class="academyAddDemoMachine">
-<label>R0<input id="academyDemoLeft" type="text" inputmode="numeric" maxlength="4" b-bind:value="academyDemoLeft" /></label>
-<span aria-hidden="true">+</span>
-<label>R1<input id="academyDemoRight" type="text" inputmode="numeric" maxlength="4" b-bind:value="academyDemoRight" /></label>
+<section id="academyAddDemo" class="movPanel" popover aria-label="Arithmetic field manual">
+<h2 b-text="academyDemoTitle"></h2>
+<p b-show="academyDemoKind == 2">Read two registers before writing the sum. Either source can also be the destination.</p>
+<p b-show="academyDemoKind == 3">Read R0 first, then subtract R1. Try 6 and 7 to see a negative result.</p>
+<p b-show="academyDemoKind == 100">NEG subtracts its source from zero. Try a positive number, zero, or a negative number.</p>
+<div class="academyAddDemoMachine" b-class="{ 'academyUnaryDemo': academyDemoKind == 100 }">
+<label>R0<input id="academyDemoLeft" type="text" inputmode="text" maxlength="5" b-bind:value="academyDemoLeft" /></label>
+<span aria-hidden="true" b-show="academyDemoKind != 100" b-text="academyDemoSign"></span>
+<label b-show="academyDemoKind != 100">R1<input id="academyDemoRight" type="text" inputmode="numeric" maxlength="4" b-bind:value="academyDemoRight" /></label>
 <span aria-hidden="true">→</span>
 <div class="movRegister"><small>R2</small><output b-text="academyDemoTotal"></output></div>
 </div>
-<code>ADD R2, R0, R1</code>
+<code b-text="academyDemoCode"></code>
 <p b-show="academyDemoFeedback != ''" role="alert" b-text="academyDemoFeedback"></p>
 <div class="movPanelActions">
-<button id="academyTryAdd" type="button" b-on:click="academy_try_add">Try ADD</button>
+<button id="academyTryAdd" type="button" b-on:click="academy_try_arithmetic">Try <span b-text="academyDemoTitle"></span></button>
 <button id="academyBackFromAdd" type="button" class="movPrimary" popovertarget="academyAddDemo"
-    popovertargetaction="hide" b-on:click="academy_discover_add">Back to puzzle</button>
+    popovertargetaction="hide" b-on:click="academy_back_from_demo">Back to puzzle</button>
 </div>
 </section>
 </section>

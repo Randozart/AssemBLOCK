@@ -111,3 +111,51 @@ test addition_exports_three_operands {
     expect movSource(document.bodies[0].instructions)
         == "section .text\nglobal shipment\nshipment:\n    add r2, r0, r1\n    ret\n";
 };
+
+test subtraction_and_negation_have_solutions_with_stable_drafts {
+    let answers: List<String> = [
+        "mov1|1023", "mov1|1003", "mov1|1023", "mov1|1000010", "mov1|123",
+        "mov1|1022", "mov1|1002|1013|1003"
+    ];
+    foreach i in 0..answers::Length {
+        let puzzle: Int = i + 22;
+        let document: Document = movDraft(answers[i], puzzle);
+        expect movEncode(document) == answers[i];
+        expect movStars(document.bodies[0].instructions, puzzle) == 3;
+    };
+};
+
+test negative_one_is_a_required_result_and_register_preservation_is_checked {
+    let blank: Document = movDraft("mov1", 24);
+    expect movFailure(blank.bodies[0].instructions, 24) == 0;
+    let reversed: Document = movDraft("mov1|123", 24);
+    expect movFailure(reversed.bodies[0].instructions, 24) == 0;
+    let incremented: Document = movDraft("mov1|1023|1", 24);
+    expect movFailure(incremented.bodies[0].instructions, 24) == 0;
+    let solution: Document = movDraft("mov1|1023", 24);
+    let inputs: List<Int> = movInputs(24, 0);
+    let output: List<Int> = movRun(solution.bodies[0].instructions, inputs);
+    expect output[2] == 0 - 1;
+};
+
+test negation_is_unary_and_available_from_the_fourth_subtraction_puzzle {
+    let early: Document = movDraft("mov1|1000010", 24);
+    expect early.bodies[0].instructions::Length == 0;
+    let badRegister: Document = movDraft("mov1|1000014", 25);
+    expect badRegister.bodies[0].instructions::Length == 0;
+    let solution: Document = movDraft("mov1|1000010", 25);
+    let output: List<Int> = movRun(solution.bodies[0].instructions, [0 - 7, 0]);
+    expect output[1] == 7;
+    expect movSource(solution.bodies[0].instructions)
+        == "section .text\nglobal shipment\nshipment:\n    neg r1, r0\n    ret\n";
+};
+
+test subtraction_starter_reverses_sources_and_preserves_a_blank_draft {
+    let starter: Document = movDraft("", 23);
+    expect movFailure(starter.bodies[0].instructions, 23) == 0;
+    let blank: Document = movDraft("mov1", 23);
+    expect blank.bodies[0].instructions::Length == 0;
+    let solution: Document = movDraft("mov1|1003", 23);
+    expect movSource(solution.bodies[0].instructions)
+        == "section .text\nglobal shipment\nshipment:\n    sub r0, r0, r1\n    ret\n";
+};

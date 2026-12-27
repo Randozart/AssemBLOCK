@@ -154,6 +154,8 @@ The initial ADD form takes two register sources. Step reports both input values 
 
 New operations — `SUB` `NEG`
 
+Seven playable assignments in Volume I start with change, trace a reversed starter block and assess a shortfall of −1. NEG is introduced after that. The final assignment swaps two registers without a spare.
+
 Calculate change, reverse the operands, discover negative values, negate through subtraction and recover an original from a total. End by exchanging two values through arithmetic without a spare register. Keep the introductory input range exact.
 
 ### 4 · Repetition without loops

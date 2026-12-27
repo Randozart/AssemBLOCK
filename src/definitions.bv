@@ -6,6 +6,7 @@
 // definition-local label a distinct hygienic identity per call site.
 import { to_string } from "std/string";
 import {
+    ACADEMY_NEG_KIND,
     Body,
     Definition,
     Diagnostic,
@@ -993,14 +994,15 @@ defn academyMoveProblem(instruction: Instruction) -> Diagnostic {
     when instruction.kind == 1 && instruction.literal >= 0 && instruction.literal <= 9999 {
         term definitionError("", "", "");
     };
-    when instruction.kind == 9 && instruction.lhs >= 0 && instruction.lhs <= 4 {
+    when (instruction.kind == 9 || instruction.kind == ACADEMY_NEG_KIND)
+        && instruction.lhs >= 0 && instruction.lhs <= 4 {
         term definitionError("", "", "");
     };
-    when instruction.kind == 2 && instruction.lhs >= 0 && instruction.lhs <= 4
+    when (instruction.kind == 2 || instruction.kind == 3) && instruction.lhs >= 0 && instruction.lhs <= 4
         && instruction.rhs >= 0 && instruction.rhs <= 4 {
         term definitionError("", "", "");
     };
-    term definitionError("invalid-academy-operation", "Expected MOV or ADD with available operands.", instruction.id);
+    term definitionError("invalid-academy-operation", "Expected MOV, ADD, SUB or NEG with available operands.", instruction.id);
 };
 
 defn definitionModelErrors(

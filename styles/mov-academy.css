@@ -540,3 +540,7 @@ body:has(.movAcademy:not([style*="display: none"])) {
     #movWorkbench { padding: 6px; font-size: .85rem; white-space: nowrap; }
     .mapVolume summary, .mapVolume .mapToggle { font-size: .9rem; }
 }
+
+.academyAddDemoMachine.academyUnaryDemo {
+    grid-template-columns: minmax(0, 105px) auto minmax(0, 76px);
+}
