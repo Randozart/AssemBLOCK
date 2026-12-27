@@ -210,19 +210,15 @@ Five puzzles connect two’s complement to signed arithmetic. The same low byte 
 
 Seven puzzles introduce ZEXTB, SEXTB, ZEXTH and SEXTH one at a time. Read the packed word and low halfword in hexadecimal. Step shows the selected byte or halfword alongside the widened word. Finish by extracting an unsigned mode and a signed adjustment from different positions in the same word.
 
-| Chapter | New operations | Puzzle progression |
-|---|---|---|
-| 6 · The binary machine | Earlier arithmetic | Build numbers from place values, predict a carry and change a ride lineup. |
-| 7 · The switchboard | `AND` `OR` `NOT` | Read, set and clear a switch while preserving its neighbours. |
-| 8 · The reversible switch | `XOR` | Toggle twice, restore a state and identify changed bits. |
-| 9 · Sliding numbers | `SHL` `SHR` | Discover scaling by powers of two and watch discarded bits disappear. |
-| 10 · Negative space | `SAR` | Interpret two's complement, distinguish carry from signed overflow and compare zero fill with sign fill. |
-| 11 · Smaller containers | `ZEXTB` `SEXTB` `ZEXTH` `SEXTH` | Read hexadecimal, predict truncation, then widen a byte or halfword and interpret identical bits in two ways. |
-| 12 · Beyond the register | `MULHI` `MULHIU` | Recover the upper half of a product and compare signed and unsigned results. |
+### 12 · Beyond the register
+
+Step the starter MUL to see the low and high halves of 65,536 × 65,536. Recover the missing half with MULHIU. Compare MULHI and MULHIU on the same input bits, then scale a changing unsigned dial reading by using the upper product.
+
+The Academy uses 32-bit words. Its product export shifts the input bits into the top half of each 64-bit target register before the native high-half instruction, then extracts the corresponding 32-bit result. The export uses r6 and r7 as scratch registers.
 
 **SHL arc.** Shift 00000101 left once and watch the bits move. Multiply an unknown input by eight in one instruction. Find a way to multiply by ten with shifts and addition, then try a value whose high bits disappear. Pack independent fields into a display word while preserving unrelated bits.
 
-**Graduation · The control panel.** Encode attraction power, mode, lights, speed and safety indicators into a control word. Let the player see each device respond to its field.
+**Graduation · The control panel.** Set the power bit and replace the three-bit mode while preserving every reserved bit. The existing R0 card decodes power and mode after each step. The grader checks all bits across eight starting panels and accepts equivalent programs.
 
 ## III · The Flow of Execution
 

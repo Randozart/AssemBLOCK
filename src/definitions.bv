@@ -6,6 +6,7 @@
 // definition-local label a distinct hygienic identity per call site.
 import { to_string } from "std/string";
 import {
+    ACADEMY_MULHI_KIND, ACADEMY_MULHIU_KIND,
     ACADEMY_NEG_KIND, ACADEMY_ZEXTB_KIND, ACADEMY_SEXTB_KIND, ACADEMY_ZEXTH_KIND,
     Body,
     Definition,
@@ -1001,7 +1002,9 @@ defn academyMoveProblem(instruction: Instruction) -> Diagnostic {
     when leftValid && unary && instruction.rhs == 0 {
         term definitionError("", "", "");
     };
-    when leftValid && ((kind >= 2 && kind <= 6) || (kind >= 24 && kind <= 28) || kind == 30)
+    let binary: Bool = (kind >= 2 && kind <= 6) || (kind >= 24 && kind <= 28) || kind == 30
+        || kind == ACADEMY_MULHI_KIND || kind == ACADEMY_MULHIU_KIND;
+    when leftValid && binary
         && instruction.rhs >= 0 && instruction.rhs <= 4 {
         term definitionError("", "", "");
     };

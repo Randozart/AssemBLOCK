@@ -298,7 +298,7 @@ async function binaryMachine(page) {
     assert.equal(await pattern(), '01100001');
     assert.match(await page.locator('#movNext').textContent(), /The switchboard/);
     await page.locator('#movPuzzleMenu').click();
-    assert.match(await page.locator('[aria-controls="processorVolume"]').textContent(), /8\/38 solved/);
+    assert.match(await page.locator('[aria-controls="processorVolume"]').textContent(), /8\/42 solved/);
     await page.locator('[aria-controls="bitsStages"]').click();
     await page.locator('[aria-controls="bitsStages"]').click();
     await visible(page.locator('#bitsStages .movHere'));
@@ -368,7 +368,7 @@ async function switchboard(page) {
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     }
     await page.locator('#movPuzzleMenu').click();
-    assert.match(await page.locator('[aria-controls="processorVolume"]').textContent(), /15\/38 solved/);
+    assert.match(await page.locator('[aria-controls="processorVolume"]').textContent(), /15\/42 solved/);
 }
 
 async function xorAndShifts(page) {
@@ -448,7 +448,7 @@ async function xorAndShifts(page) {
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     }
     await page.locator('#movPuzzleMenu').click();
-    assert.match(await page.locator('[aria-controls="processorVolume"]').textContent(), /26\/38 solved/);
+    assert.match(await page.locator('[aria-controls="processorVolume"]').textContent(), /26\/42 solved/);
 }
 
 async function signedAndContainers(page) {
@@ -513,13 +513,61 @@ async function signedAndContainers(page) {
     await run.click();
     assert.match(await status.textContent(), /Both controller fields/);
     assert.equal(await page.locator('.movMachine output[aria-label="R1"]').textContent(), '255');
-    assert(await next.isHidden());
+    assert.match(await next.textContent(), /Beyond the register/);
     for (const width of [320, 360, 1280]) {
         await page.setViewportSize({width, height: 760});
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     }
     await page.locator('#movPuzzleMenu').click();
-    assert.match(await page.locator('[aria-controls="processorVolume"]').textContent(), /38\/38 solved/);
+    assert.match(await page.locator('[aria-controls="processorVolume"]').textContent(), /38\/42 solved/);
+}
+
+async function beyondTheRegister(page) {
+    await page.setViewportSize({width: 320, height: 760});
+    await page.locator('#academyContinue').click();
+    const run = page.locator('#movRun');
+    const next = page.locator('#movNext');
+    const status = page.locator('#movFeedback');
+    await run.click();
+    await next.click();
+    await page.locator('#movStep').click();
+    assert.match(await status.textContent(), /high 0x00000001 · low 0x00000000/);
+    await addSum(page, 3, 0, 1, 'MULHIU');
+    await run.click();
+    assert.match(await status.textContent(), /Solved/);
+    await next.click();
+    await addSum(page, 2, 0, 1, 'MULHI');
+    await addSum(page, 3, 0, 1, 'MULHIU');
+    await page.locator('#movStep').click();
+    assert.match(await status.textContent(), /Signed product · high 0xFFFFFFFF · low 0xFFFFFFFE/);
+    await page.locator('#movStep').click();
+    assert.match(await status.textContent(), /Unsigned product · high 0x00000001 · low 0xFFFFFFFE/);
+    await run.click();
+    await next.click();
+    await addSum(page, 2, 0, 1, 'MULHIU');
+    await run.click();
+    assert.match(await next.textContent(), /Graduation/);
+    await next.click();
+    const caption = page.locator('#academyBitCaption');
+    assert.match(await caption.textContent(), /Power off · Mode 5 · Word 0x0000B65E/);
+    await addAcademyLiteral(page, 3, 112);
+    await addAcademyUnary(page, 3, 3, 'NOT');
+    await addSum(page, 0, 0, 3, 'AND');
+    await addSum(page, 4, 1, 2, 'SHL');
+    await addAcademyLiteral(page, 3, 1);
+    await addSum(page, 3, 3, 4, 'OR');
+    await addSum(page, 0, 0, 3, 'OR');
+    await page.reload();
+    await visible(page.locator('#highProductStages .movHere'));
+    await page.locator('#academyContinue').click();
+    assert.equal(await page.locator('.movBlockName').count(), 7);
+    await run.click();
+    assert.match(await status.textContent(), /Volume II complete/);
+    assert.match(await caption.textContent(), /Power on · Mode 3 · Word 0x0000B63F/);
+    assert(await next.isHidden());
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.locator('#movPuzzleMenu').click();
+    assert.match(await page.locator('[aria-controls="processorVolume"]').textContent(), /42\/42 solved/);
 }
 
 async function addAcademyLiteral(page, destination, literal) {
@@ -733,8 +781,9 @@ async function main() {
         await switchboard(page);
         await xorAndShifts(page);
         await signedAndContainers(page);
+        await beyondTheRegister(page);
         assert.deepEqual(errors, []);
-        console.log('Passed portrait Academy from MOV through Smaller containers, including signed arithmetic, extensions, and draft recovery.');
+        console.log('Passed portrait Academy from MOV through the Volume II graduation, including upper products and packed fields.');
     } finally {
         await browser.close();
     }

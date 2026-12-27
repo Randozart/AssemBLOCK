@@ -1,6 +1,7 @@
 import { Document, Instruction } from "../src/program.bv";
 import {
-    AcademyRun, academyRun, academySignedReadout, academyByteAddText, academyDecode, academyStepText,
+    AcademyRun, academyRun, academyHighProduct, academySource, academySampleMismatch,
+    academySignedReadout, academyByteAddText, academyDecode, academyStepText,
     movDecode, movDraft, movEncode, movFailure,
     movInputs, movPuzzle, movRun, movSource, movStars, movWord
 } from "../src/mov_academy.bv";
@@ -420,4 +421,39 @@ test signed_rounding_rejects_plain_sar_and_conversions_keep_only_the_selected_fi
     expect result[1] == 255 && result[2] == 0 - 32640;
     expect movSource(original.bodies[0].instructions)
         == "section .text\nglobal shipment\nshipment:\n    zextb r1, r0\n    shr r4, r0, r3\n    sexth r2, r4\n    ret\n";
+};
+
+test high_product_and_panel_solutions_round_trip {
+    let answers: List<String> = [
+        "mov1|1200020001|1002301", "mov1|1001201|1002301", "mov1|1002201",
+        "mov1|11231|1450030300|3004|1350040102|131|4335|3005"
+    ];
+    foreach i in 0..answers::Length {
+        let puzzle: Int = i + 82;
+        let document: Document = movDraft(answers[i], puzzle);
+        expect movEncode(document) == answers[i];
+        expect movStars(document.bodies[0].instructions, puzzle) == 3;
+    };
+};
+
+test high_words_cover_signed_and_unsigned_extremes {
+    expect academyHighProduct(104, 0 - 2147483647 - 1, 0 - 2147483647 - 1) == 1073741824;
+    expect academyHighProduct(105, 0 - 1, 0 - 1) == 0 - 2;
+    expect academyHighProduct(104, 0 - 1, 2) == 0 - 1;
+    expect academyHighProduct(105, 0 - 1, 2) == 1;
+    let early: Document = movDraft("mov1|1002301", 81);
+    expect early.bodies[0].instructions::Length == 0;
+    let earlySigned: Document = movDraft("mov1|1001201", 82);
+    expect earlySigned.bodies[0].instructions::Length == 0;
+    let draft: Document = movDraft("mov1|1200020001|1002301", 82);
+    expect academySource(draft.bodies[0].instructions, 82)
+        == "section .text\nglobal shipment\nshipment:\n    mul r2, r0, r1\n    shl r2, r2, 32\n    sar r2, r2, 32\n    shl r6, r0, 32\n    shl r7, r1, 32\n    mulhiu r3, r6, r7\n    sar r3, r3, 32\n    ret\n";
+};
+
+test panel_checks_reserved_bits_and_accepts_add_for_disjoint_fields {
+    let alternative: Document = movDraft("mov1|11331|1450030300|3004|1350040102|131|4332|3002", 85);
+    expect movStars(alternative.bodies[0].instructions, 85) == 3;
+    expect academySampleMismatch(82, [0 - 2147483647 - 1], [0]) == 0;
+    let destroysReserved: Document = movDraft("mov1|1350000102|131|3005", 85);
+    expect movFailure(destroysReserved.bodies[0].instructions, 85) == 0;
 };

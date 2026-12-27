@@ -11,13 +11,15 @@ import {
     XOR_FIRST_PUZZLE, SHIFT_FIRST_PUZZLE, SHR_FIRST_PUZZLE, academyOperationAvailable,
     SIGNED_FIRST_PUZZLE, SAR_FIRST_PUZZLE, SIGNED_HALF_PUZZLE, CONTAINERS_FIRST_PUZZLE,
     SEXTB_FIRST_PUZZLE, ZEXTH_FIRST_PUZZLE, SEXTH_FIRST_PUZZLE, academyByteAddText, academySignedReadout,
+    HIGH_PRODUCT_FIRST_PUZZLE, SIGNED_PRODUCT_FIRST_PUZZLE, CONTROL_PANEL_PUZZLE,
+    academyPanelReadout, academyTargetsForSample, academySource, academyProductText, academySampleMismatch,
     ACADEMY_OPENING_COUNT, ACADEMY_LAST_SAMPLE,
     AcademyRun, academyRun, academyDivision, academyArithmeticFault, academyFaultText, academyMnemonic,
     academyBinary, academyRegisterInstruction, academyChapterStart, academyChapterLength,
     MovPuzzle, MovBlockRow, MovRegisterRow, MovStageRow, movPuzzle, movInputs, movTargets,
     academyStepText,
-    movStep, movFailure, movStars, movMismatch, movWord, movRegisterName,
-    movDraft, movEncode, movSource, emptyMovDocument, movBlockRows,
+    movStep, movFailure, movStars, movWord, movRegisterName,
+    movDraft, movEncode, emptyMovDocument, movBlockRows,
     movRegisterRows, movStoredStars, movStageRow, movInstruction
 } from "./src/mov_academy.bv";
 import { AcademySwitch, academySwitches, academyBitSum } from "./src/view/academy_bits.bv";
@@ -1114,6 +1116,12 @@ let academyBitsOpen: Bool = false;
 let academyBitsProgress: String = "";
 let xorStages: List<MovStageRow> = [];
 let signedStages: List<MovStageRow> = [];
+let highProductStages: List<MovStageRow> = [];
+let academyHighProductOpen: Bool = false;
+let academyHighProductProgress: String = "";
+let academyHasMulhi: Bool = false;
+let academyHasMulhiu: Bool = false;
+let academyIsControlPanel: Bool = false;
 let containerStages: List<MovStageRow> = [];
 let academySignedOpen: Bool = false;
 let academyContainerOpen: Bool = false;
@@ -1219,6 +1227,7 @@ txn academy_refresh_bits [showBits][bitValue == movRegisters[0] || bitPractice] 
     let switches: List<AcademySwitch> = academySwitches(bitValue);
     bitSum = academyBitSum(bitValue, switches);
     when movPuzzleIndex >= SIGNED_FIRST_PUZZLE { bitSum = academySignedReadout(bitValue, movPuzzleIndex); };
+    when academyIsControlPanel { bitSum = academyPanelReadout(bitValue); };
     bitButtons = [];
     bitLights = [];
     when bitPractice { bitButtons = switches; };
@@ -1232,7 +1241,7 @@ txn mov_refresh [true][movCursor >= 0] {
         movRegisters, movPuzzleIndex, movSize, [movLastSource, academySecondRead], movLastDestination
     );
     when showBits { academy_refresh_bits(); };
-    movExport = download_url(movSource(movDocuments[0].bodies[0].instructions));
+    movExport = download_url(academySource(movDocuments[0].bodies[0].instructions, movPuzzleIndex));
     movHasBlocks = movRows::Length > 0;
     movCanStep = movCursor < movRows::Length;
     movCanAdd = movRows::Length < 32;
@@ -1243,7 +1252,8 @@ txn mov_refresh [true][movCursor >= 0] {
         || movPuzzleIndex == XOR_FIRST_PUZZLE || movPuzzleIndex == SHIFT_FIRST_PUZZLE
         || movPuzzleIndex == SHR_FIRST_PUZZLE || movPuzzleIndex == SAR_FIRST_PUZZLE
         || movPuzzleIndex == CONTAINERS_FIRST_PUZZLE || movPuzzleIndex == SEXTB_FIRST_PUZZLE
-        || movPuzzleIndex == ZEXTH_FIRST_PUZZLE || movPuzzleIndex == SEXTH_FIRST_PUZZLE;
+        || movPuzzleIndex == ZEXTH_FIRST_PUZZLE || movPuzzleIndex == SEXTH_FIRST_PUZZLE
+        || movPuzzleIndex == HIGH_PRODUCT_FIRST_PUZZLE || movPuzzleIndex == SIGNED_PRODUCT_FIRST_PUZZLE;
     movHighlightAdd = (movPuzzleIndex == 0 || firstLogic) && !movHasBlocks;
     term;
 };
@@ -1264,6 +1274,8 @@ txn mov_read_progress [true][movCompleted >= 0 && movCompleted <= 3] {
     let signedRows: List<MovStageRow> = [];
     let containerRows: List<MovStageRow> = [];
     let solvedSigned: Int = 0;
+    let highProductRows: List<MovStageRow> = [];
+    let solvedHighProducts: Int = 0;
     let solvedContainers: Int = 0;
     let solvedShifts: Int = 0;
     let solvedSwitches: Int = 0;
@@ -1316,9 +1328,13 @@ txn mov_read_progress [true][movCompleted >= 0 && movCompleted <= 3] {
                 signedRows <- movStageRow(i, best, movPuzzleIndex);
                 when best > 0 { solvedSigned += 1; };
             },
-            _ => {
+            i < HIGH_PRODUCT_FIRST_PUZZLE => {
                 containerRows <- movStageRow(i, best, movPuzzleIndex);
                 when best > 0 { solvedContainers += 1; };
+            },
+            _ => {
+                highProductRows <- movStageRow(i, best, movPuzzleIndex);
+                when best > 0 { solvedHighProducts += 1; };
             },
         };
     };
@@ -1333,6 +1349,9 @@ txn mov_read_progress [true][movCompleted >= 0 && movCompleted <= 3] {
     shiftStages = shifting;
     signedStages = signedRows;
     containerStages = containerRows;
+    highProductStages = highProductRows;
+    academyHighProductProgress = to_string(solvedHighProducts) + "/"
+        + to_string(academyChapterLength(HIGH_PRODUCT_FIRST_PUZZLE)) + " solved";
     academySignedProgress = to_string(solvedSigned) + "/" + to_string(academyChapterLength(SIGNED_FIRST_PUZZLE))
         + " solved";
     academyContainerProgress = to_string(solvedContainers) + "/"
@@ -1342,7 +1361,8 @@ txn mov_read_progress [true][movCompleted >= 0 && movCompleted <= 3] {
         + " solved";
     academySwitchProgress = to_string(solvedSwitches) + "/" + to_string(academyChapterLength(SWITCH_FIRST_PUZZLE))
         + " solved";
-    let solvedProcessor: Int = solvedBits + solvedSwitches + solvedXor + solvedShifts + solvedSigned + solvedContainers;
+    let solvedProcessor: Int = solvedBits + solvedSwitches + solvedXor + solvedShifts + solvedSigned
+        + solvedContainers + solvedHighProducts;
     processorProgress = to_string(solvedProcessor) + "/"
         + to_string(ACADEMY_OPENING_COUNT - BITS_FIRST_PUZZLE) + " solved";
     academyBitsProgress = to_string(solvedBits) + "/" + to_string(academyChapterLength(BITS_FIRST_PUZZLE)) + " solved";
@@ -1365,7 +1385,8 @@ txn academy_map [true][academyMapOpen && (academyVolumeOpen || processorOpen)] {
     academyXorOpen = academyHasXor && !academyHasShl;
     academyShiftOpen = academyHasShl && movPuzzleIndex < SIGNED_FIRST_PUZZLE;
     academySignedOpen = movPuzzleIndex >= SIGNED_FIRST_PUZZLE && !academyHasZextb;
-    academyContainerOpen = academyHasZextb;
+    academyContainerOpen = academyHasZextb && !academyHasMulhiu;
+    academyHighProductOpen = academyHasMulhiu;
     academyMovOpen = !academyArithmetic;
     academyAddOpen = academyArithmetic && !academyHasSub;
     academySubOpen = academyHasSub && !academyHasMul;
@@ -1417,6 +1438,11 @@ txn academy_toggle_signed [academyMapOpen && processorOpen][processorOpen] {
 
 txn academy_toggle_container [academyMapOpen && processorOpen][processorOpen] {
     academyContainerOpen = !academyContainerOpen;
+    term;
+};
+
+txn academy_toggle_high_product [academyMapOpen && processorOpen][processorOpen] {
+    academyHighProductOpen = !academyHighProductOpen;
     term;
 };
 
@@ -1495,6 +1521,9 @@ txn mov_select(n: Int) [n >= 0 && n < ACADEMY_OPENING_COUNT][movPuzzleIndex == n
     academyHasSextb = n >= SEXTB_FIRST_PUZZLE;
     academyHasZexth = n >= ZEXTH_FIRST_PUZZLE;
     academyHasSexth = n >= SEXTH_FIRST_PUZZLE;
+    academyHasMulhiu = n >= HIGH_PRODUCT_FIRST_PUZZLE;
+    academyHasMulhi = n >= SIGNED_PRODUCT_FIRST_PUZZLE;
+    academyIsControlPanel = n == CONTROL_PANEL_PUZZLE;
     academyArithmetic = n >= ADD_FIRST_PUZZLE;
     academyHasSub = n >= SUB_FIRST_PUZZLE;
     academyHasNeg = n >= NEG_FIRST_PUZZLE;
@@ -1514,6 +1543,7 @@ txn mov_select(n: Int) [n >= 0 && n < ACADEMY_OPENING_COUNT][movPuzzleIndex == n
     when academyHasShl { movChapterName = "Sliding numbers"; };
     when n >= SIGNED_FIRST_PUZZLE { movChapterName = "Negative space"; };
     when academyHasZextb { movChapterName = "Smaller containers"; };
+    when academyHasMulhiu { movChapterName = "Beyond the register"; };
     movChapterTotal = academyChapterLength(n);
     movPage = n - academyChapterStart(n) + 1;
     movNextText = "Next puzzle →";
@@ -1527,6 +1557,8 @@ txn mov_select(n: Int) [n >= 0 && n < ACADEMY_OPENING_COUNT][movPuzzleIndex == n
     when n == SHIFT_FIRST_PUZZLE - 1 { movNextText = "Next chapter · Sliding numbers →"; };
     when n == SIGNED_FIRST_PUZZLE - 1 { movNextText = "Next chapter · Negative space →"; };
     when n == CONTAINERS_FIRST_PUZZLE - 1 { movNextText = "Next chapter · Smaller containers →"; };
+    when n == HIGH_PRODUCT_FIRST_PUZZLE - 1 { movNextText = "Next chapter · Beyond the register →"; };
+    when n == CONTROL_PANEL_PUZZLE - 1 { movNextText = "Graduation · The control panel →"; };
     movDocuments = [movDraft(local_get(movStorageKey(n, "draft"), ""), n)];
     movHistory = [historyNew()];
     movSelected = 0 - 1;
@@ -1597,6 +1629,9 @@ txn mov_open_editor(row: Int) [row >= 0 - 1 && row < movRows::Length][movCompose
     when academyHasSextb { academy_set_edit_kind(102); };
     when academyHasZexth { academy_set_edit_kind(103); };
     when academyHasSexth { academy_set_edit_kind(7); };
+    when academyHasMulhiu { academy_set_edit_kind(105); };
+    when movPuzzleIndex == SIGNED_PRODUCT_FIRST_PUZZLE { academy_set_edit_kind(104); };
+    when academyIsControlPanel { academy_set_edit_kind(1); };
     let academyLeftDefault: Int = 0;
     let academyRightDefault: Int = 0;
     let destinationRegister: Int = 0;
@@ -1774,6 +1809,9 @@ txn mov_step [movCanStep][movCursor >= 0] {
         let word: Int = movWord(instruction, movRegisters);
         movLastDestination = instruction.dst;
         movStatus = academyStepText(instruction, movRegisters, word);
+        when academyHasMulhiu && instruction.kind == 24 {
+            movStatus = academyProductText(105, movRegisters[instruction.lhs], movRegisters[instruction.rhs]);
+        };
         when (movPuzzleIndex == 71 || movPuzzleIndex == 72) && instruction.kind == 2 {
             movStatus = academyByteAddText(movRegisters[instruction.lhs], movRegisters[instruction.rhs]);
         };
@@ -1836,8 +1874,11 @@ txn mov_run [true][movCursor >= 0] {
         when movPuzzleIndex + 1 == CONTAINERS_FIRST_PUZZLE {
             movStatus = "Chapter complete. Every adjustment was halved toward zero.";
         };
-        when movPuzzleIndex + 1 == ACADEMY_OPENING_COUNT {
+        when movPuzzleIndex + 1 == HIGH_PRODUCT_FIRST_PUZZLE {
             movStatus = "Chapter complete. Both controller fields were decoded across all starting cases.";
+        };
+        when academyIsControlPanel {
+            movStatus = "Volume II complete. Power and mode are correct, and every other bit is preserved.";
         };
         let stars: Int = movStars(instructions, movPuzzleIndex);
         when stars > movCompleted {
@@ -1854,11 +1895,11 @@ txn mov_run [true][movCursor >= 0] {
     when !movPassed {
         movSample = failure;
         initial = movInputs(movPuzzleIndex, failure);
-        let expected: List<Int> = movTargets(movPuzzleIndex, initial);
+        let expected: List<Int> = academyTargetsForSample(movPuzzleIndex, initial, failure);
         let replay: AcademyRun = academyRun(instructions, initial);
         movStatus = replay.fault + " Step to replay this starting case.";
         when replay.fault == "" {
-            let mismatchRegister: Int = movMismatch(expected, replay.registers);
+            let mismatchRegister: Int = academySampleMismatch(movPuzzleIndex, expected, replay.registers);
             when mismatchRegister >= 0 {
                 movStatus = movRegisterName(mismatchRegister) + " needed " + to_string(expected[mismatchRegister])
                     + ". Your program left " + to_string(replay.registers[mismatchRegister])
@@ -11229,9 +11270,15 @@ hold true { reside; };
 </button>
 </div>
 </div>
-<div class="mapLater">
-<small>Coming later</small>
-<p>12 · Beyond the register</p>
+<button type="button" class="mapToggle mapChapter" aria-controls="highProductStages" b-attr="aria-expanded: academyHighProductOpen"
+    b-on:click="academy_toggle_high_product"><span>12 · Beyond the register</span>
+<small b-text="academyHighProductProgress"></small></button>
+<div id="highProductStages" class="movMenu" b-show="academyHighProductOpen">
+<div b-each:stage="highProductStages" b-key="stage.id">
+<button type="button" b-class="{ 'movHere': stage.active }" b-on:click="mov_select(stage.ordinal)">
+<span b-text="stage.label"></span><span class="movMarks" b-text="stage.stars"></span>
+</button>
+</div>
 </div>
 </div>
 </div>
@@ -11313,6 +11360,7 @@ hold true { reside; };
 <button id="movPuzzleMenu" type="button" b-on:click="academy_map">Puzzles <span b-text="movPage"></span>/<span b-text="movChapterTotal"></span></button>
 </div>
 <p class="movGoal" b-text="movGoal"></p>
+<p class="bitSum" b-show="academyIsControlPanel">R0 wiring · Bits 6–4 mode · Bit 0 power · All other bits reserved</p>
 <div class="movMachine" role="group" aria-label="Registers" b-class="{ 'expandedByte': showBits }">
 <div id="academyBits" class="movRegister" b-show="showBits"
     b-class="{ 'movWritten': movLastDestination == 0, 'movRead': bitRead }">
@@ -11420,6 +11468,10 @@ hold true { reside; };
     b-class="{ 'movHere': academyEditKind == 103 }" b-on:click="academy_choose_operation(103)">ZEXTH</button>
 <button type="button" b-show="academyHasSexth"
     b-class="{ 'movHere': academyEditKind == 7 }" b-on:click="academy_choose_operation(7)">SEXTH</button>
+<button type="button" b-show="academyHasMulhiu"
+    b-class="{ 'movHere': academyEditKind == 105 }" b-on:click="academy_choose_operation(105)">MULHIU</button>
+<button type="button" b-show="academyHasMulhi"
+    b-class="{ 'movHere': academyEditKind == 104 }" b-on:click="academy_choose_operation(104)">MULHI</button>
 </div>
 <h2 b-show="!academyArithmetic">MOV</h2>
 <p b-show="!academyEditRegisters">Write the source value into the destination.</p>
@@ -11434,6 +11486,8 @@ hold true { reside; };
 <p b-show="academyEditKind == 102">Keep the low byte. Fill the higher bits with copies of bit 7.</p>
 <p b-show="academyEditKind == 103">Keep the low halfword. Fill the higher bits with zeroes.</p>
 <p b-show="academyEditKind == 7">Keep the low halfword. Fill the higher bits with copies of bit 15.</p>
+<p b-show="academyEditKind == 104">Keep the high 32 bits of the signed product.</p>
+<p b-show="academyEditKind == 105">Keep the high 32 bits of the unsigned product.</p>
 <p b-show="academyEditKind == 2">Read both source registers and write their sum.</p>
 <p b-show="academyEditKind == 3">Subtract the second source from the first source.</p>
 <p b-show="academyEditKind == 100">Write zero minus the source.</p>

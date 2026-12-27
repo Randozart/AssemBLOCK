@@ -1,5 +1,6 @@
 import { split, to_int, to_string } from "std/string";
 import {
+    ACADEMY_MULHI_KIND, ACADEMY_MULHIU_KIND,
     ACADEMY_NEG_KIND, ACADEMY_ZEXTB_KIND, ACADEMY_SEXTB_KIND, ACADEMY_ZEXTH_KIND,
     Body, Definition, Diagnostic, Instruction, Document,
     emptyBody, decodeSlot, encodeInstruction, LegacySlot
@@ -36,12 +37,16 @@ const CONTAINERS_FIRST_PUZZLE: Int = 75;
 const SEXTB_FIRST_PUZZLE: Int = 76;
 const ZEXTH_FIRST_PUZZLE: Int = 78;
 const SEXTH_FIRST_PUZZLE: Int = 79;
-const ACADEMY_OPENING_COUNT: Int = 82;
+const HIGH_PRODUCT_FIRST_PUZZLE: Int = 82;
+const SIGNED_PRODUCT_FIRST_PUZZLE: Int = 83;
+const CONTROL_PANEL_PUZZLE: Int = 85;
+const ACADEMY_OPENING_COUNT: Int = 86;
 // All exercises use small exact results. This out-of-domain word marks a scratch result.
 const ACADEMY_FREE_WORD: Int = 0 - 2147483647 - 1;
 const ACADEMY_LAST_SAMPLE: Int = 7;
 
 defn movPuzzle(n: Int) -> MovPuzzle {
+    when n >= HIGH_PRODUCT_FIRST_PUZZLE { term academyHighProductPuzzle(n); };
     when n >= CONTAINERS_FIRST_PUZZLE { term academyContainerPuzzle(n); };
     when n >= SIGNED_FIRST_PUZZLE { term academySignedPuzzle(n); };
     when n >= SHIFT_FIRST_PUZZLE { term academyShiftPuzzle(n); };
@@ -578,6 +583,67 @@ defn academyContainerTargets(puzzle: Int, initial: List<Int>) -> List<Int> {
     };
 };
 
+defn academyHighProductPuzzle(n: Int) -> MovPuzzle {
+    term match n {
+        82 => MovPuzzle {
+            title: "Find the missing half",
+            goal: "The starter MUL puts the low half of R0 × R1 in R2. Step it, then put the upper 32 bits of the unsigned product in R3. Keep the inputs.",
+            hint: "65,536 × 65,536 is 2³². It takes 33 bits to write that product.",
+            size: 4, minimum: 2,
+        },
+        83 => MovPuzzle {
+            title: "Same bits, different products",
+            goal: "Multiply R0 by R1. Put the signed upper half in R2 and the unsigned upper half in R3. Keep the inputs. R0 starts at 0xFFFFFFFF.",
+            hint: "0xFFFFFFFF means −1 as signed or 4,294,967,295 as unsigned. Their low product halves agree.",
+            size: 4, minimum: 2,
+        },
+        84 => MovPuzzle {
+            title: "Scale the dial",
+            goal: "R0 is an unsigned dial reading. R1 is the size of the output range. Put floor(R0 × R1 ÷ 2³²) in R2. Keep the inputs.",
+            hint: "Which half of the full product is left after dividing by 2³²?",
+            size: 3, minimum: 1,
+        },
+        _ => MovPuzzle {
+            title: "The control panel",
+            goal: "Turn on power in R0 and set its mode to the value in R1. Preserve every other bit. Keep R1 and the shift count in R2. R3 and R4 are scratch.",
+            hint: "Test a panel with power already on and a mode different from the one requested.",
+            size: 5, minimum: 7,
+        },
+    };
+};
+
+defn academyHighProductInputs(puzzle: Int, sample: Int) -> List<Int> {
+    let a: List<Int> = [0 - 1, 0, 0 - 1, ACADEMY_FREE_WORD, 2147483647, 1, 0 - 2, 65536];
+    let b: List<Int> = [2, 0 - 1, 0 - 1, 2, 2, 0 - 1, 3, 65536];
+    when puzzle == 82 && sample == 0 { term [65536, 65536, 0, 0, 0]; };
+    when puzzle == 84 {
+        let scale: List<Int> = [1000, 128, 65536, 255, 10, 65536, 1000, 65536];
+        term [a[sample], scale[sample], 0, 0, 0];
+    };
+    when puzzle == CONTROL_PANEL_PUZZLE {
+        let panels: List<Int> = [46686, 0, 0 - 1, 113, 61954, 65295, ACADEMY_FREE_WORD, 2147483647];
+        let modes: List<Int> = [3, 0, 1, 0, 7, 4, 2, 7];
+        term [panels[sample], modes[sample], 4, 0, 0];
+    };
+    term [a[sample], b[sample], 0, 0, 0];
+};
+
+// Literal fixture results are independent of the simulator's multiply.
+defn academyHighProductTargets(puzzle: Int, sample: Int, initial: List<Int>) -> List<Int> {
+    let a: Int = initial[0];
+    let b: Int = initial[1];
+    let low: List<Int> = [0, 0, 1, 0, 0 - 2, 0 - 1, 0 - 6, 0];
+    let high: List<Int> = [1, 0, 0 - 2, 1, 0, 0, 2, 1];
+    let signed: List<Int> = [0 - 1, 0, 0, 0 - 1, 0, 0 - 1, 0 - 1, 1];
+    let dial: List<Int> = [999, 0, 65535, 127, 4, 0, 999, 1];
+    term match puzzle {
+        82 => [a, b, low[sample], high[sample]],
+        83 => [a, b, signed[sample], high[sample]],
+        84 => [a, b, dial[sample]],
+        _ => [(a & (0 - 113)) | (b << 4) | 1, b, 4, ACADEMY_FREE_WORD, ACADEMY_FREE_WORD],
+    };
+};
+
 defn academyProductInputs(puzzle: Int, sample: Int) -> List<Int> {
     when puzzle == MUL_FIRST_PUZZLE {
         let price: Int = match sample { 0 => 6, 1 => 9, 2 => 0, 3 => 1, 4 => 4, 5 => 12, 6 => 3, _ => 8 };
@@ -615,6 +681,7 @@ defn academyDivisionInputs(puzzle: Int, sample: Int) -> List<Int> {
 };
 
 defn movInputs(puzzle: Int, sample: Int) -> List<Int> {
+    when puzzle >= HIGH_PRODUCT_FIRST_PUZZLE { term academyHighProductInputs(puzzle, sample); };
     when puzzle >= CONTAINERS_FIRST_PUZZLE { term academyContainerInputs(sample); };
     when puzzle >= SIGNED_FIRST_PUZZLE { term academySignedInputs(puzzle, sample); };
     when puzzle >= SHIFT_FIRST_PUZZLE { term academyShiftInputs(puzzle, sample); };
@@ -648,6 +715,22 @@ defn movInputs(puzzle: Int, sample: Int) -> List<Int> {
 };
 
 // ACADEMY_FREE_WORD leaves a scratch register unconstrained.
+// These exercises can require INT_MIN as an actual result. Check it as
+// data here and skip only the explicit scratch slots of the control panel.
+defn academySampleMismatch(puzzle: Int, expected: List<Int>, actual: List<Int>) -> Int {
+    when puzzle < HIGH_PRODUCT_FIRST_PUZZLE { term movMismatch(expected, actual); };
+    let length: Int = match puzzle == CONTROL_PANEL_PUZZLE { true => 3, _ => expected::Length };
+    foreach i in 0..length {
+        when expected[i] != actual[i] { term i; };
+    };
+    term 0 - 1;
+};
+
+defn academyTargetsForSample(puzzle: Int, initial: List<Int>, sample: Int) -> List<Int> {
+    when puzzle >= HIGH_PRODUCT_FIRST_PUZZLE { term academyHighProductTargets(puzzle, sample, initial); };
+    term movTargets(puzzle, initial);
+};
+
 defn movTargets(puzzle: Int, initial: List<Int>) -> List<Int> {
     when puzzle >= CONTAINERS_FIRST_PUZZLE { term academyContainerTargets(puzzle, initial); };
     when puzzle >= SIGNED_FIRST_PUZZLE { term academySignedTargets(puzzle, initial); };
@@ -705,13 +788,52 @@ defn movOperandText(instruction: Instruction) -> String {
     term to_string(instruction.literal);
 };
 
+defn academySignedWord(value: Int) -> Int {
+    let low: Int = value & 4294967295;
+    when low >= 2147483648 { term low - 4294967296; };
+    term low;
+};
+
+// Accumulate one base-256 column at a time. A column fits even in a
+// 32-bit intermediate, including the carry from the previous column.
+defn academyUnsignedUpper(left: Int, right: Int) -> Int {
+    let high: Int = 0;
+    let carry: Int = 0;
+    foreach column in 0..8 {
+        foreach i in 0..4 {
+            let j: Int = column - i;
+            when j >= 0 && j < 4 {
+                carry += ((left >> (8 * i)) & 255) * ((right >> (8 * j)) & 255);
+            };
+        };
+        when column >= 4 { high = high | ((carry & 255) << (8 * (column - 4))); };
+        carry = carry >> 8;
+    };
+    term high;
+};
+
+defn academyHighProduct(kind: Int, left: Int, right: Int) -> Int {
+    let high: Int = academyUnsignedUpper(left, right);
+    when kind == ACADEMY_MULHI_KIND {
+        when (left & 2147483648) != 0 { high -= right; };
+        when (right & 2147483648) != 0 { high -= left; };
+    };
+    term academySignedWord(high);
+};
+
 defn movWord(instruction: Instruction, registers: List<Int>) -> Int {
+    when academyHighMultiply(instruction.kind) {
+        term academyHighProduct(instruction.kind, registers[instruction.lhs], registers[instruction.rhs]);
+    };
     when academyExtension(instruction.kind) { term academyExtendWord(instruction.kind, registers[instruction.lhs]); };
     when instruction.kind == ACADEMY_NEG_KIND { term 0 - registers[instruction.lhs]; };
     when academyShift(instruction.kind) {
         let op: String = lookupByKind(instruction.kind, 0).key;
         let inputs: EvalInputs = EvalInputs { a: registers[instruction.lhs], b: 0, shift: registers[instruction.rhs] };
         term evaluateNormalized(op, 32, inputs).bits;
+    };
+    when instruction.kind == 24 {
+        term academySignedWord(registers[instruction.lhs] * registers[instruction.rhs]);
     };
     when academyBinary(instruction.kind) {
         term canonicalBits(executeSpec(
@@ -811,7 +933,8 @@ defn movFailure(instructions: List<Instruction>, puzzle: Int) -> Int {
         let initial: List<Int> = movInputs(puzzle, sample);
         when puzzle == 60 && !academyFlipVisited(instructions, initial) { term sample; };
         let outcome: AcademyRun = academyRun(instructions, initial);
-        when outcome.fault != "" || movMismatch(movTargets(puzzle, initial), outcome.registers) >= 0 { term sample; };
+        let wanted: List<Int> = academyTargetsForSample(puzzle, initial, sample);
+        when outcome.fault != "" || academySampleMismatch(puzzle, wanted, outcome.registers) >= 0 { term sample; };
     };
     term 0 - 1;
 };
@@ -839,8 +962,13 @@ defn academyShift(kind: Int) -> Bool {
     term kind == 27 || kind == 28 || kind == 30;
 };
 
+defn academyHighMultiply(kind: Int) -> Bool {
+    term kind == ACADEMY_MULHI_KIND || kind == ACADEMY_MULHIU_KIND;
+};
+
 defn academyBinary(kind: Int) -> Bool {
-    term (kind >= 2 && kind <= 6) || kind == 24 || academyDivision(kind) || academyShift(kind);
+    term (kind >= 2 && kind <= 6) || kind == 24 || academyDivision(kind) || academyShift(kind)
+        || academyHighMultiply(kind);
 };
 
 defn academyExtension(kind: Int) -> Bool {
@@ -873,7 +1001,7 @@ defn academyMnemonic(kind: Int) -> String {
     term match kind {
         2 => "ADD", 3 => "SUB", 4 => "AND", 5 => "OR", 24 => "MUL",
         25 => "DIV", 26 => "MOD", 27 => "SHL", 28 => "SHR", 29 => "NOT", 100 => "NEG", 6 => "XOR", 30 => "SAR",
-        7 => "SEXTH", 101 => "ZEXTB", 102 => "SEXTB", 103 => "ZEXTH", _ => "MOV",
+        7 => "SEXTH", 101 => "ZEXTB", 102 => "SEXTB", 103 => "ZEXTH", 104 => "MULHI", 105 => "MULHIU", _ => "MOV",
     };
 };
 
@@ -897,7 +1025,16 @@ defn academyShiftText(instruction: Instruction, registers: List<Int>, word: Int)
     term text;
 };
 
+defn academyProductText(kind: Int, left: Int, right: Int) -> String {
+    let high: Int = academyHighProduct(kind, left, right);
+    let interpretation: String = match kind == ACADEMY_MULHI_KIND { true => "Signed", _ => "Unsigned" };
+    term interpretation + " product · high 0x" + hexString(high, 32) + " · low 0x" + hexString(left * right, 32);
+};
+
 defn academyStepText(instruction: Instruction, registers: List<Int>, word: Int) -> String {
+    when academyHighMultiply(instruction.kind) {
+        term academyProductText(instruction.kind, registers[instruction.lhs], registers[instruction.rhs]);
+    };
     when academyExtension(instruction.kind) {
         let width: Int = match instruction.kind { 7 => 16, 103 => 16, _ => 8 };
         term academyMnemonic(instruction.kind) + " · 0x" + hexString(registers[instruction.lhs], width)
@@ -937,30 +1074,60 @@ defn academyStepText(instruction: Instruction, registers: List<Int>, word: Int) 
 };
 
 defn movSource(instructions: List<Instruction>) -> String {
+    term academySource(instructions, 0);
+};
+
+defn academySource(instructions: List<Instruction>, puzzle: Int) -> String {
     let source: String = "section .text\nglobal shipment\nshipment:\n";
     foreach instruction in instructions {
-        let operand: String = to_string(instruction.literal);
-        when instruction.kind == 9 || academyUnary(instruction.kind) {
-            operand = "r" + to_string(instruction.lhs);
+        when academyHighMultiply(instruction.kind) {
+            source += academyHighProductSource(instruction);
         };
-        when academyBinary(instruction.kind) {
-            operand = "r" + to_string(instruction.lhs) + ", r" + to_string(instruction.rhs);
+        when !academyHighMultiply(instruction.kind) { source += academyOrdinarySource(instruction); };
+        when puzzle >= HIGH_PRODUCT_FIRST_PUZZLE && instruction.kind == 24 {
+            let dst: String = "r" + to_string(instruction.dst);
+            source += "    shl " + dst + ", " + dst + ", 32\n    sar " + dst + ", " + dst + ", 32\n";
         };
-        let mnemonic: String = match instruction.kind {
-            2 => "add", 3 => "sub", 4 => "and", 5 => "or", 24 => "mul",
-            25 => "div", 26 => "mod", 27 => "shl", 28 => "shr", 29 => "not",
-            100 => "neg", 6 => "xor", 30 => "sar", 7 => "sexth",
-            101 => "zextb", 102 => "sextb", 103 => "zexth", _ => "mov",
-        };
-        source = source + "    " + mnemonic + " r" + to_string(instruction.dst) + ", " + operand + "\n";
     };
     term source + "    ret\n";
+};
+
+// Academy words are 32-bit. Align both inputs at the top of each 64-bit target
+// word so the native high-half instruction produces the right 32-bit slice.
+defn academyHighProductSource(instruction: Instruction) -> String {
+    let dst: String = "r" + to_string(instruction.dst);
+    let op: String = match instruction.kind == ACADEMY_MULHI_KIND { true => "mulhi", _ => "mulhiu" };
+    term "    shl r6, r" + to_string(instruction.lhs) + ", 32\n"
+        + "    shl r7, r" + to_string(instruction.rhs) + ", 32\n"
+        + "    " + op + " " + dst + ", r6, r7\n"
+        + "    sar " + dst + ", " + dst + ", 32\n";
+};
+
+defn academyOrdinarySource(instruction: Instruction) -> String {
+    let operand: String = to_string(instruction.literal);
+    when instruction.kind == 9 || academyUnary(instruction.kind) {
+        operand = "r" + to_string(instruction.lhs);
+    };
+    when academyBinary(instruction.kind) {
+        operand = "r" + to_string(instruction.lhs) + ", r" + to_string(instruction.rhs);
+    };
+    let mnemonic: String = match instruction.kind {
+        2 => "add", 3 => "sub", 4 => "and", 5 => "or", 24 => "mul",
+        25 => "div", 26 => "mod", 27 => "shl", 28 => "shr", 29 => "not",
+        100 => "neg", 6 => "xor", 30 => "sar", 7 => "sexth",
+        101 => "zextb", 102 => "sextb", 103 => "zexth", _ => "mov",
+    };
+    term "    " + mnemonic + " r" + to_string(instruction.dst) + ", " + operand + "\n";
 };
 
 defn academyEncoded(instruction: Instruction) -> Int {
     when instruction.kind == ACADEMY_NEG_KIND { term 1000000 + instruction.dst * 10 + instruction.lhs; };
     when instruction.kind >= ACADEMY_ZEXTB_KIND && instruction.kind <= ACADEMY_ZEXTH_KIND {
         term 1000100 + (instruction.kind - ACADEMY_ZEXTB_KIND) * 100 + instruction.dst * 10 + instruction.lhs;
+    };
+    when academyHighMultiply(instruction.kind) {
+        term 1001000 + (instruction.kind - ACADEMY_MULHI_KIND) * 1000
+            + instruction.dst * 100 + instruction.lhs * 10 + instruction.rhs;
     };
     term encodeInstruction(instruction);
 };
@@ -972,6 +1139,11 @@ defn academyDecoded(encoded: Int) -> Instruction {
     when encoded >= 1000100 && encoded <= 1000344 {
         let offset: Int = encoded - 1000100;
         term academyRegisterInstruction(ACADEMY_ZEXTB_KIND + offset / 100, offset / 10 % 10, offset % 10, 0);
+    };
+    when encoded >= 1001000 && encoded <= 1002444 {
+        let offset: Int = encoded - 1001000;
+        let kind: Int = ACADEMY_MULHI_KIND + offset / 1000;
+        term academyRegisterInstruction(kind, offset / 100 % 10, offset / 10 % 10, offset % 10);
     };
     term decodeSlot(LegacySlot { encoded: encoded, authored: "" }, "", "");
 };
@@ -1009,7 +1181,8 @@ defn academyDecodeThrough(text: String, size: Int, puzzle: Int) -> Document {
         let shortEncoding: Bool = encoded > 0 && encoded <= 1000344;
         let wideEncoding: Bool = encoded >= 1200000000 && encoded <= 1300040404;
         let bitEncoding: Bool = encoded >= 1350000000 && encoded <= 1500040404;
-        when !(shortEncoding || wideEncoding || bitEncoding) || to_string(encoded) != fields[i] {
+        let productEncoding: Bool = encoded >= 1001000 && encoded <= 1002444;
+        when !(shortEncoding || wideEncoding || bitEncoding || productEncoding) || to_string(encoded) != fields[i] {
             term emptyMovDocument();
         };
         let instruction: Instruction = academyDecoded(encoded);
@@ -1037,7 +1210,8 @@ defn academyOperationAvailable(kind: Int, puzzle: Int) -> Bool {
         24 => MUL_FIRST_PUZZLE, 25 => DIV_FIRST_PUZZLE, 26 => MOD_FIRST_PUZZLE, 4 => SWITCH_FIRST_PUZZLE,
         5 => OR_FIRST_PUZZLE, 29 => NOT_FIRST_PUZZLE, 6 => XOR_FIRST_PUZZLE, 27 => SHIFT_FIRST_PUZZLE,
         28 => SHR_FIRST_PUZZLE, 30 => SAR_FIRST_PUZZLE, 101 => CONTAINERS_FIRST_PUZZLE,
-        102 => SEXTB_FIRST_PUZZLE, 103 => ZEXTH_FIRST_PUZZLE, 7 => SEXTH_FIRST_PUZZLE, _ => ACADEMY_OPENING_COUNT,
+        102 => SEXTB_FIRST_PUZZLE, 103 => ZEXTH_FIRST_PUZZLE, 7 => SEXTH_FIRST_PUZZLE,
+        104 => SIGNED_PRODUCT_FIRST_PUZZLE, 105 => HIGH_PRODUCT_FIRST_PUZZLE, _ => ACADEMY_OPENING_COUNT,
     };
     term puzzle >= first;
 };
@@ -1055,6 +1229,9 @@ defn movValidInstruction(instruction: Instruction, size: Int, puzzle: Int) -> Bo
 };
 
 defn movDraft(raw: String, puzzle: Int) -> Document {
+    when raw == "" && puzzle == HIGH_PRODUCT_FIRST_PUZZLE {
+        term academyDecodeThrough("mov1|1200020001", 4, puzzle);
+    };
     when raw == "" && (puzzle == 71 || puzzle == 72) { term academyDecodeThrough("mov1|1002", 2, puzzle); };
     when raw == "" && puzzle == 60 { term academyDecodeThrough("mov1|1006", 2, puzzle); };
     when raw == "" && puzzle == 6 { term movDecode("mov1|901|19", 2); };
@@ -1148,6 +1325,7 @@ defn movStageRow(puzzle: Int, stars: Int, selected: Int) -> MovStageRow {
 };
 
 defn academyChapterStart(puzzle: Int) -> Int {
+    when puzzle >= HIGH_PRODUCT_FIRST_PUZZLE { term HIGH_PRODUCT_FIRST_PUZZLE; };
     when puzzle >= CONTAINERS_FIRST_PUZZLE { term CONTAINERS_FIRST_PUZZLE; };
     when puzzle >= SIGNED_FIRST_PUZZLE { term SIGNED_FIRST_PUZZLE; };
     when puzzle >= SHIFT_FIRST_PUZZLE { term SHIFT_FIRST_PUZZLE; };
@@ -1162,7 +1340,8 @@ defn academyChapterStart(puzzle: Int) -> Int {
 };
 
 defn academyChapterLength(puzzle: Int) -> Int {
-    when puzzle >= CONTAINERS_FIRST_PUZZLE { term ACADEMY_OPENING_COUNT - CONTAINERS_FIRST_PUZZLE; };
+    when puzzle >= HIGH_PRODUCT_FIRST_PUZZLE { term ACADEMY_OPENING_COUNT - HIGH_PRODUCT_FIRST_PUZZLE; };
+    when puzzle >= CONTAINERS_FIRST_PUZZLE { term HIGH_PRODUCT_FIRST_PUZZLE - CONTAINERS_FIRST_PUZZLE; };
     when puzzle >= SIGNED_FIRST_PUZZLE { term CONTAINERS_FIRST_PUZZLE - SIGNED_FIRST_PUZZLE; };
     when puzzle >= SHIFT_FIRST_PUZZLE { term SIGNED_FIRST_PUZZLE - SHIFT_FIRST_PUZZLE; };
     when puzzle >= XOR_FIRST_PUZZLE { term SHIFT_FIRST_PUZZLE - XOR_FIRST_PUZZLE; };
@@ -1192,4 +1371,9 @@ defn academySignedReadout(value: Int, puzzle: Int) -> String {
         term "Low byte · unsigned " + to_string(byte) + " · signed " + to_string(signExtend(byte, 1));
     };
     term "Word 0x" + hexString(value, 32) + " · low halfword 0x" + hexString(value, 16);
+};
+
+defn academyPanelReadout(word: Int) -> String {
+    let power: String = match (word & 1) == 1 { true => "on", _ => "off" };
+    term "Power " + power + " · Mode " + to_string((word >> 4) & 7) + " · Word 0x" + hexString(word, 32);
 };
