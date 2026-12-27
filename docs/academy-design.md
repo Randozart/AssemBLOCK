@@ -170,6 +170,8 @@ Revisit addition chains, discover multiplication, calculate areas and evaluate e
 
 New operations — `DIV` `MOD`
 
+Eight playable assignments lead from full cars to a separate remainder, a dispatch sheet, a ride timer and total admission. **Seat everyone** closes Volume I. Calculate how many cars cover the whole queue, including a partial car, and handle empty queues and exact fits. DIV and MOD stop on a zero divisor before writing a result.
+
 Divide visitors into whole groups, reconstruct the leftover manually, discover remainder, test divisibility, convert seconds to minutes and seconds, then make change in denominations. Use positive divisors here.
 
 **Graduation · The ticket calculator.** From changing inputs compute groups, remaining visitors, admission costs and change. Publish the input and result registers. Leave the program blank.

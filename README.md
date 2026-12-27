@@ -1,6 +1,6 @@
 # AssemBLOCK
 
-Open **Academy** to learn assembly or **Workbench** to build a project. Academy starts on the [seven-volume course map](docs/academy-design.md). Choose **Start**, **Continue**, or any of the 13 MOV, 9 ADD, 7 SUB/NEG and 7 MUL puzzles. **Puzzles** reopens the map. Stars, drafts and your current assignment are saved in this browser. Chapters marked **Coming later** are previews.
+Open **Academy** to learn assembly or **Workbench** to build a project. Academy starts on the [seven-volume course map](docs/academy-design.md). Choose **Start**, **Continue**, or any of the 44 puzzles in Volume I, from MOV through DIV and MOD. **Puzzles** reopens the map. Stars, drafts and your current assignment are saved in this browser. Chapters marked **Coming later** are previews.
 
 Run `make build` with the release compiler in `../briev-lang-final-gate`, or override it with `make build BRIEV_ROOT=/path/to/briev-lang`. Open `build/index.html` locally. For hosting, serve that file and the six files copied from `identity/` together over HTTPS. The manifest supports standalone launch on compatible browsers. Opening the app requires a connection.
 

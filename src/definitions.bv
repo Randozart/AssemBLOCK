@@ -998,11 +998,11 @@ defn academyMoveProblem(instruction: Instruction) -> Diagnostic {
         && instruction.lhs >= 0 && instruction.lhs <= 4 {
         term definitionError("", "", "");
     };
-    when (instruction.kind == 2 || instruction.kind == 3 || instruction.kind == 24)
+    when (instruction.kind == 2 || instruction.kind == 3 || (instruction.kind >= 24 && instruction.kind <= 26))
         && instruction.lhs >= 0 && instruction.lhs <= 4 && instruction.rhs >= 0 && instruction.rhs <= 4 {
         term definitionError("", "", "");
     };
-    term definitionError("invalid-academy-operation", "Expected MOV, ADD, SUB, NEG or MUL with available operands.", instruction.id);
+    term definitionError("invalid-academy-operation", "Expected an Academy arithmetic or move operation with available operands.", instruction.id);
 };
 
 defn definitionModelErrors(

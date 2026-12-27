@@ -1,6 +1,6 @@
 import { Document, Instruction } from "../src/program.bv";
 import {
-    academyDecode, academyStepText, movDecode, movDraft, movEncode, movFailure,
+    AcademyRun, academyRun, academyDecode, academyStepText, movDecode, movDraft, movEncode, movFailure,
     movInputs, movPuzzle, movRun, movSource, movStars, movWord
 } from "../src/mov_academy.bv";
 
@@ -205,4 +205,52 @@ test multiplication_uses_two_sources_and_preserves_a_zero_product {
     expect early.bodies[0].instructions::Length == 0;
     let badRegister: Document = movDraft("mov1|1200020401", 30);
     expect badRegister.bodies[0].instructions::Length == 0;
+};
+
+test sharing_and_leftovers_have_solutions_with_stable_drafts {
+    let answers: List<String> = [
+        "mov1|1250020001", "mov1|1250000001", "mov1|1250020001|1200020201|2023",
+        "mov1|1300020001", "mov1|1250020001|1300030001", "mov1|1250020001|1300030001",
+        "mov1|1250030001|1300040001|1200020002", "mov1|131|3133|3022|1250020201"
+    ];
+    foreach i in 0..answers::Length {
+        let puzzle: Int = i + 36;
+        let document: Document = movDraft(answers[i], puzzle);
+        expect movEncode(document) == answers[i];
+        expect movStars(document.bodies[0].instructions, puzzle) == 3;
+    };
+};
+
+test division_and_remainder_are_revealed_separately_and_export_correctly {
+    let earlyDiv: Document = movDraft("mov1|1250020001", 35);
+    expect earlyDiv.bodies[0].instructions::Length == 0;
+    let earlyMod: Document = movDraft("mov1|1300020001", 38);
+    expect earlyMod.bodies[0].instructions::Length == 0;
+    let sheet: Document = movDraft("mov1|1250020001|1300030001", 40);
+    expect movSource(sheet.bodies[0].instructions)
+        == "section .text\nglobal shipment\nshipment:\n    div r2, r0, r1\n    mod r3, r0, r1\n    ret\n";
+};
+
+test division_faults_stop_before_writing_and_cannot_earn_stars {
+    let tape: Document = movDraft("mov1|11|1250020001|109", 36);
+    let initial: List<Int> = movInputs(36, 0);
+    let outcome: AcademyRun = academyRun(tape.bodies[0].instructions, initial);
+    expect outcome.fault == "Block 2 (DIV) stopped: divisor in R1 is zero.";
+    expect outcome.registers[0] == 23 && outcome.registers[1] == 0 && outcome.registers[2] == 3;
+    expect movStars(tape.bodies[0].instructions, 36) == 0;
+    let modTape: Document = movDraft("mov1|11|1300020001", 39);
+    let remainder: AcademyRun = academyRun(modTape.bodies[0].instructions, initial);
+    expect remainder.fault == "Block 2 (MOD) stopped: divisor in R1 is zero.";
+    expect remainder.registers[2] == 3;
+    let divOnly: Document = movDraft("mov1|1250020001", 36);
+    let overflow: AcademyRun = academyRun(divOnly.bodies[0].instructions, [0 - 2147483647 - 1, 0 - 1, 9]);
+    expect overflow.fault == "Block 1 (DIV) stopped: the quotient does not fit in a signed word.";
+    expect overflow.registers[2] == 9;
+};
+
+test final_dispatch_accepts_an_independent_solution_and_rejects_always_rounding_up {
+    let withRemainder: Document = movDraft("mov1|1300030001|121|2123|2332|1250030301|1250020001|3222", 43);
+    expect movStars(withRemainder.bodies[0].instructions, 43) == 1;
+    let alwaysMore: Document = movDraft("mov1|1250020001|131|3222", 43);
+    expect movFailure(alwaysMore.bodies[0].instructions, 43) == 2;
 };

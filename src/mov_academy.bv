@@ -18,7 +18,9 @@ const ADD_FIRST_PUZZLE: Int = 13;
 const SUB_FIRST_PUZZLE: Int = 22;
 const NEG_FIRST_PUZZLE: Int = 25;
 const MUL_FIRST_PUZZLE: Int = 29;
-const ACADEMY_OPENING_COUNT: Int = 36;
+const DIV_FIRST_PUZZLE: Int = 36;
+const MOD_FIRST_PUZZLE: Int = 39;
+const ACADEMY_OPENING_COUNT: Int = 44;
 // All exercises use small exact results. This out-of-domain word marks a scratch result.
 const ACADEMY_FREE_WORD: Int = 0 - 2147483647 - 1;
 const ACADEMY_LAST_SAMPLE: Int = 7;
@@ -131,10 +133,50 @@ defn movPuzzle(n: Int) -> MovPuzzle {
             goal: "R0 is the ticket price and R1 and R2 are group sizes. Put their combined price in R3. Keep the inputs.",
             hint: "Can you add the group sizes before calculating the price?", size: 4, minimum: 2,
         },
-        _ => MovPuzzle {
+        35 => MovPuzzle {
             title: "Price the whole order",
             goal: "Put groups (R0) × tickets per group (R1) × price (R2) − discount (R3) in R4. Keep R0 through R3.",
             hint: "R4 can hold the ticket count, then the price, then the price after the discount.", size: 5, minimum: 3,
+        },
+        36 => MovPuzzle {
+            title: "Fill the cars",
+            goal: "R0 holds the riders and R1 holds seats per car. Put the number of full cars in R2. Keep R0 and R1.",
+            hint: "DIV writes the whole quotient. A partly filled car does not count as a full one.", size: 3, minimum: 1,
+        },
+        37 => MovPuzzle {
+            title: "Use the queue counter",
+            goal: "Replace R0's rider count with the number of full cars. Keep the capacity in R1.",
+            hint: "DIV reads both inputs before replacing the destination.", size: 2, minimum: 1,
+        },
+        38 => MovPuzzle {
+            title: "Count the riders left waiting",
+            goal: "Put the riders who do not fit in a full car into R2. Keep the queue in R0 and capacity in R1.",
+            hint: "How many riders did all the full cars seat? Compare that with the original queue.", size: 3, minimum: 3,
+        },
+        39 => MovPuzzle {
+            title: "Find the leftover directly",
+            goal: "Put the riders left outside the full cars into R2 in one block. Keep R0 and R1.",
+            hint: "MOD writes the remainder of dividing the first source by the second.", size: 3, minimum: 1,
+        },
+        40 => MovPuzzle {
+            title: "Write the dispatch sheet",
+            goal: "Write full cars to R2 and riders still waiting to R3. Keep the queue in R0 and capacity in R1.",
+            hint: "Both results can read the original input registers.", size: 4, minimum: 2,
+        },
+        41 => MovPuzzle {
+            title: "Read the ride timer",
+            goal: "R0 holds elapsed seconds and R1 holds 60. Write whole minutes to R2 and extra seconds to R3. Keep R0 and R1.",
+            hint: "The units changed. Which register now holds the size of one group?", size: 4, minimum: 2,
+        },
+        42 => MovPuzzle {
+            title: "Price and group the queue",
+            goal: "R0 holds riders, R1 holds capacity and R2 holds price per rider. Put full cars in R3 and spare riders in R4. Replace R2 with total admission. Keep R0 and R1.",
+            hint: "The group counts and the price need the same original queue. What can safely be overwritten?", size: 5, minimum: 3,
+        },
+        _ => MovPuzzle {
+            title: "Seat everyone",
+            goal: "R0 holds the riders and R1 holds seats per car. Put the number of cars needed to seat everyone in R2. Keep R0 and R1. R3 is scratch.",
+            hint: "One last car might be partly full. Try an empty queue, an exact fit and a queue with one extra rider.", size: 4, minimum: 4,
         },
     };
 };
@@ -156,7 +198,27 @@ defn academyProductInputs(puzzle: Int, sample: Int) -> List<Int> {
     };
 };
 
+defn academyDivisionInputs(puzzle: Int, sample: Int) -> List<Int> {
+    when puzzle == 41 {
+        let seconds: Int = match sample {
+            0 => 143, 1 => 59, 2 => 0, 3 => 60, 4 => 121, 5 => 2, 6 => 3599, _ => 3600,
+        };
+        term [seconds, 60, 4, 17, 0];
+    };
+    term match sample {
+        0 => [23, 4, 3, 10, 4],
+        1 => [13, 6, 2, 1, 0],
+        2 => [0, 4, 7, 5, 6],
+        3 => [3, 5, 3, 5, 5],
+        4 => [20, 4, 1, 4, 0],
+        5 => [9, 1, 0, 0, 8],
+        6 => [18, 7, 6, 5, 11],
+        _ => [8, 8, 2, 7, 0],
+    };
+};
+
 defn movInputs(puzzle: Int, sample: Int) -> List<Int> {
+    when puzzle >= DIV_FIRST_PUZZLE { term academyDivisionInputs(puzzle, sample); };
     when puzzle >= MUL_FIRST_PUZZLE { term academyProductInputs(puzzle, sample); };
     when puzzle >= ADD_FIRST_PUZZLE && sample >= 2 {
         let basis: List<Int> = [];
@@ -204,8 +266,25 @@ defn movTargets(puzzle: Int, initial: List<Int>) -> List<Int> {
         28 => [b, a],
         29 => [a, b, a * b], 30 => [a, b, a * b], 31 => [a * b, b],
         32 => [a, a * a], 33 => [a, b, c, a * b, a * c], 34 => [a, b, c, a * (b + c)],
-        _ => [a, b, c, d, a * b * c - d],
+        35 => [a, b, c, d, a * b * c - d],
+        _ => academyDivisionTargets(puzzle, initial),
     };
+};
+
+defn academyDivisionTargets(puzzle: Int, initial: List<Int>) -> List<Int> {
+    let a: Int = initial[0];
+    let b: Int = initial[1];
+    let c: Int = initial[2];
+    when b != 0 {
+        term match puzzle {
+            36 => [a, b, a / b], 37 => [a / b, b],
+            38 => [a, b, a % b], 39 => [a, b, a % b],
+            40 => [a, b, a / b, a % b], 41 => [a, b, a / b, a % b],
+            42 => [a, b, a * c, a / b, a % b],
+            _ => [a, b, (a + b - 1) / b, ACADEMY_FREE_WORD],
+        };
+    };
+    term initial;
 };
 
 defn movRegisterName(register: Int) -> String {
@@ -240,10 +319,44 @@ defn movStep(instruction: Instruction, registers: List<Int>) -> List<Int> {
     term next;
 };
 
-defn movRun(instructions: List<Instruction>, initial: List<Int>) -> List<Int> {
+defn academyDivision(kind: Int) -> Bool {
+    term kind == 25 || kind == 26;
+};
+
+defn academyArithmeticFault(instruction: Instruction, registers: List<Int>) -> String {
+    when !academyDivision(instruction.kind) { term ""; };
+    let divisor: Int = registers[instruction.rhs];
+    when divisor == 0 { term "divisor in " + movRegisterName(instruction.rhs) + " is zero"; };
+    when divisor == 0 - 1 && registers[instruction.lhs] == ACADEMY_FREE_WORD {
+        term "the quotient does not fit in a signed word";
+    };
+    term "";
+};
+
+defn academyFaultText(instruction: Instruction, fault: String, cursor: Int) -> String {
+    term "Block " + to_string(cursor + 1) + " (" + academyMnemonic(instruction.kind) + ") stopped: " + fault + ".";
+};
+
+struct AcademyRun {
+    registers: List<Int>;
+    fault: String;
+};
+
+defn academyRun(instructions: List<Instruction>, initial: List<Int>) -> AcademyRun {
     let registers: List<Int> = initial;
-    foreach instruction in instructions { registers = movStep(instruction, registers); };
-    term registers;
+    foreach i in 0..instructions::Length {
+        let instruction: Instruction = instructions[i];
+        let fault: String = academyArithmeticFault(instruction, registers);
+        when fault != "" {
+            term AcademyRun { registers: registers, fault: academyFaultText(instruction, fault, i) };
+        };
+        registers = movStep(instruction, registers);
+    };
+    term AcademyRun { registers: registers, fault: "" };
+};
+
+defn movRun(instructions: List<Instruction>, initial: List<Int>) -> List<Int> {
+    term academyRun(instructions, initial).registers;
 };
 
 defn movMismatch(expected: List<Int>, actual: List<Int>) -> Int {
@@ -261,7 +374,8 @@ defn movFailure(instructions: List<Instruction>, puzzle: Int) -> Int {
     when puzzle >= ADD_FIRST_PUZZLE { samples = ACADEMY_LAST_SAMPLE + 1; };
     foreach sample in 0..samples {
         let initial: List<Int> = movInputs(puzzle, sample);
-        when movMismatch(movTargets(puzzle, initial), movRun(instructions, initial)) >= 0 { term sample; };
+        let outcome: AcademyRun = academyRun(instructions, initial);
+        when outcome.fault != "" || movMismatch(movTargets(puzzle, initial), outcome.registers) >= 0 { term sample; };
     };
     term 0 - 1;
 };
@@ -286,7 +400,7 @@ defn movInstruction(id: String, dst: Int, source: Int, literal: Int) -> Instruct
 };
 
 defn academyBinary(kind: Int) -> Bool {
-    term kind == 2 || kind == 3 || kind == 24;
+    term kind == 2 || kind == 3 || kind == 24 || academyDivision(kind);
 };
 
 defn academyRegisterInstruction(kind: Int, dst: Int, left: Int, right: Int) -> Instruction {
@@ -301,7 +415,7 @@ defn academyAddInstruction(dst: Int, left: Int, right: Int) -> Instruction {
 };
 
 defn academyMnemonic(kind: Int) -> String {
-    term match kind { 2 => "ADD", 3 => "SUB", 24 => "MUL", 100 => "NEG", _ => "MOV" };
+    term match kind { 2 => "ADD", 3 => "SUB", 24 => "MUL", 25 => "DIV", 26 => "MOD", 100 => "NEG", _ => "MOV" };
 };
 
 defn academyStepText(instruction: Instruction, registers: List<Int>, word: Int) -> String {
@@ -319,6 +433,11 @@ defn academyStepText(instruction: Instruction, registers: List<Int>, word: Int) 
             + ") from " + movRegisterName(instruction.lhs) + " (" + to_string(registers[instruction.lhs])
             + "). Wrote " + to_string(word) + " to " + movRegisterName(instruction.dst) + ".";
     };
+    when academyDivision(instruction.kind) {
+        let calculation: String = match instruction.kind { 25 => "Whole quotient", _ => "Remainder" };
+        term "Read " + source + ". " + calculation + " " + to_string(word)
+            + " → " + movRegisterName(instruction.dst) + ".";
+    };
     when instruction.kind == ACADEMY_NEG_KIND { term "Negated " + source + ". Wrote "
         + to_string(word) + " to " + movRegisterName(instruction.dst) + "."; };
     term "Read " + source + ". Wrote " + to_string(word) + " to " + movRegisterName(instruction.dst) + ".";
@@ -334,7 +453,9 @@ defn movSource(instructions: List<Instruction>) -> String {
         when academyBinary(instruction.kind) {
             operand = "r" + to_string(instruction.lhs) + ", r" + to_string(instruction.rhs);
         };
-        let mnemonic: String = match instruction.kind { 2 => "add", 3 => "sub", 24 => "mul", 100 => "neg", _ => "mov" };
+        let mnemonic: String = match instruction.kind {
+            2 => "add", 3 => "sub", 24 => "mul", 25 => "div", 26 => "mod", 100 => "neg", _ => "mov",
+        };
         source = source + "    " + mnemonic + " r" + to_string(instruction.dst) + ", " + operand + "\n";
     };
     term source + "    ret\n";
@@ -382,8 +503,8 @@ defn academyDecodeThrough(text: String, size: Int, puzzle: Int) -> Document {
     foreach i in 1..fields::Length {
         let encoded: Int = to_int(fields[i]);
         let shortEncoding: Bool = encoded > 0 && encoded <= 1000044;
-        let productEncoding: Bool = encoded >= 1200000000 && encoded <= 1200040404;
-        when !(shortEncoding || productEncoding) || to_string(encoded) != fields[i] { term emptyMovDocument(); };
+        let wideEncoding: Bool = encoded >= 1200000000 && encoded <= 1300040404;
+        when !(shortEncoding || wideEncoding) || to_string(encoded) != fields[i] { term emptyMovDocument(); };
         let instruction: Instruction = academyDecoded(encoded);
         when academyEncoded(instruction) != encoded || !movValidInstruction(instruction, size, puzzle) {
             term emptyMovDocument();
@@ -406,7 +527,8 @@ defn movValidInstruction(instruction: Instruction, size: Int, puzzle: Int) -> Bo
     when instruction.lhs < 0 || instruction.lhs >= size { term false; };
     when academyBinary(instruction.kind) {
         let first: Int = match instruction.kind {
-            2 => ADD_FIRST_PUZZLE, 3 => SUB_FIRST_PUZZLE, _ => MUL_FIRST_PUZZLE,
+            2 => ADD_FIRST_PUZZLE, 3 => SUB_FIRST_PUZZLE, 24 => MUL_FIRST_PUZZLE,
+            25 => DIV_FIRST_PUZZLE, _ => MOD_FIRST_PUZZLE,
         };
         term puzzle >= first && instruction.rhs >= 0 && instruction.rhs < size;
     };
@@ -500,6 +622,7 @@ defn movStageRow(puzzle: Int, stars: Int, selected: Int) -> MovStageRow {
 };
 
 defn academyChapterStart(puzzle: Int) -> Int {
+    when puzzle >= DIV_FIRST_PUZZLE { term DIV_FIRST_PUZZLE; };
     when puzzle >= MUL_FIRST_PUZZLE { term MUL_FIRST_PUZZLE; };
     when puzzle >= SUB_FIRST_PUZZLE { term SUB_FIRST_PUZZLE; };
     when puzzle >= ADD_FIRST_PUZZLE { term ADD_FIRST_PUZZLE; };
@@ -507,7 +630,8 @@ defn academyChapterStart(puzzle: Int) -> Int {
 };
 
 defn academyChapterLength(puzzle: Int) -> Int {
-    when puzzle >= MUL_FIRST_PUZZLE { term ACADEMY_OPENING_COUNT - MUL_FIRST_PUZZLE; };
+    when puzzle >= DIV_FIRST_PUZZLE { term ACADEMY_OPENING_COUNT - DIV_FIRST_PUZZLE; };
+    when puzzle >= MUL_FIRST_PUZZLE { term DIV_FIRST_PUZZLE - MUL_FIRST_PUZZLE; };
     when puzzle >= SUB_FIRST_PUZZLE { term MUL_FIRST_PUZZLE - SUB_FIRST_PUZZLE; };
     when puzzle >= ADD_FIRST_PUZZLE { term SUB_FIRST_PUZZLE - ADD_FIRST_PUZZLE; };
     term ADD_FIRST_PUZZLE;

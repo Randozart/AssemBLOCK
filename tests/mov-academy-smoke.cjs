@@ -170,6 +170,65 @@ async function repetitionWithoutLoops(page) {
     assert.deepEqual(await page.locator('.movMachine output').allTextContents(), ['6', '5', '4', '3', '117']);
 }
 
+async function sharingAndLeftovers(page) {
+    await page.locator('#movNext').click();
+    await visible(page.getByRole('heading', { name: 'Fill the cars' }));
+    await page.locator('#academyDiscoverDiv').click();
+    await page.locator('#academyTryAdd').click();
+    assert.equal(await page.locator('#academyAddDemo output').textContent(), '5');
+    await page.locator('#academyDemoRight').fill('0');
+    await page.locator('#academyTryAdd').click();
+    assert.match(await page.locator('#academyAddDemo [role="alert"]').textContent(), /cannot be zero/);
+    await page.locator('#academyBackFromAdd').click();
+    await page.locator('#movAdd').click();
+    await page.getByRole('group', {name:'Instruction'}).getByRole('button', {name:'MOV',exact:true}).click();
+    await page.locator('#movDestination').selectOption('1');
+    await page.locator('#movPlace').click();
+    await addSum(page, 2, 0, 1);
+    await page.locator('#movRun').click();
+    assert.match(await page.locator('#movFeedback').textContent(), /Block 2 .*divisor in R1 is zero/);
+    await page.locator('#movStep').click();
+    await page.locator('#movStep').click();
+    assert.match(await page.locator('#movFeedback').textContent(), /divisor in R1 is zero/);
+    assert.deepEqual(await page.locator('.movMachine output').allTextContents(), ['23', '0', '3']);
+    await page.getByRole('button', {name:'Delete block'}).first().click();
+    await page.locator('#movRun').click();
+    assert.match(await page.locator('#movFeedback').textContent(), /Solved/);
+    await selectPuzzle(page, '3. Count the riders left waiting');
+    await addSum(page, 2, 0, 1);
+    await addSum(page, 2, 2, 1, 'MUL');
+    await addSum(page, 2, 0, 2, 'SUB');
+    await page.locator('#movRun').click();
+    await page.locator('#movNext').click();
+    await page.locator('#academyDiscoverMod').click();
+    await page.locator('#academyTryAdd').click();
+    assert.equal(await page.locator('#academyAddDemo output').textContent(), '3');
+    await page.locator('#academyBackFromAdd').click();
+    await addSum(page, 2, 0, 1);
+    await page.locator('#movRun').click();
+    assert.match(await page.locator('#movFeedback').textContent(), /Solved/);
+    await selectPuzzle(page, '8. Seat everyone');
+    await page.setViewportSize({ width: 320, height: 760 });
+    await page.locator('#movAdd').click();
+    await page.getByRole('group', {name:'Instruction'}).getByRole('button', {name:'MOV',exact:true}).click();
+    await page.locator('#movDestination').selectOption('3');
+    await page.locator('#movNumber').fill('1');
+    await page.locator('#movPlace').click();
+    await addSum(page, 3, 1, 3, 'SUB');
+    await addSum(page, 2, 0, 3, 'ADD');
+    await addSum(page, 2, 2, 1);
+    assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.reload();
+    await visible(page.locator('#divStages .movHere'));
+    await page.locator('#academyContinue').click();
+    assert.equal(await page.locator('.movBlockName').count(), 4);
+    await page.locator('#movRun').click();
+    assert.match(await page.locator('#movFeedback').textContent(), /Volume I complete/);
+    assert.deepEqual(await page.locator('.movMachine output').allTextContents(), ['23', '4', '6', '3']);
+    await page.locator('#movPuzzleMenu').click();
+    assert.equal(await page.locator('#divStages .movMarks').last().textContent(), '★★★');
+}
+
 async function selectPuzzle(page, title) {
     await page.locator('#movPuzzleMenu').click();
     await page.locator('#movPuzzles').getByRole('button', { name: title }).click();
@@ -183,6 +242,7 @@ async function courseMap(page) {
     assert.equal(await page.locator('#addStages button').count(), 9);
     assert.equal(await page.locator('#subStages button').count(), 7);
     assert.equal(await page.locator('#mulStages button').count(), 7);
+    assert.equal(await page.locator('#divStages button').count(), 8);
     assert.equal(await page.locator('.mapLater button').count(), 0);
     const volume = page.locator('[aria-controls="registerVolume"]');
     await volume.click();
@@ -233,7 +293,7 @@ async function main() {
         await visible(page.getByRole('heading', { name: 'Keep both values' }));
         await add(page, 1, -1, 8);
         await page.locator('#movPuzzleMenu').click();
-        assert.match(await page.locator('[aria-controls="registerVolume"]').textContent(), /1\/36 solved/);
+        assert.match(await page.locator('[aria-controls="registerVolume"]').textContent(), /1\/44 solved/);
         assert.equal(await page.locator('#movStages .movMarks').first().textContent(), '★★★');
         await page.locator('#academyContinue').click();
         assert.equal(await page.locator('.movBlockName').textContent(), 'MOV R1, 8');
@@ -285,8 +345,9 @@ async function main() {
         await accumulation(page);
         await takingThingsAway(page);
         await repetitionWithoutLoops(page);
+        await sharingAndLeftovers(page);
         assert.deepEqual(errors, []);
-        console.log('Passed portrait MOV discovery, edits, replay, grading, drafts, five-register reversal, ADD progression, and SUB/NEG and MUL discovery and replay.');
+        console.log('Passed portrait Academy from MOV through DIV/MOD, including faults, replay and the dispatch finale.');
     } finally {
         await browser.close();
     }
