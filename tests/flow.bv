@@ -760,3 +760,58 @@ test djnz_validates_labels_and_reports_loop_branch_trace {
     };
     expect validateBodyFlow(missing)::Length > 0;
 };
+
+defn testBranchDocument(kind: Int, index: Int, initial: Int) -> Document {
+    let instructions: List<Instruction> = [];
+    instructions <- movIns("2", 1, initial);
+    instructions <- Instruction {
+        id: "3", kind: kind, dst: 0, lhs: 1, rhs: 0, literal: index,
+        overrideMask: 0, symbol: "5", authored: "",
+    };
+    instructions <- movIns("4", 0, 99);
+    instructions <- labelIns("5", "done");
+    instructions <- movIns("6", 2, 7);
+    term documentWith(instructions);
+};
+
+test single_register_branches_keep_inputs_and_round_trip {
+    foreach kind in 38..42 {
+        let index: Int = match kind >= 40 { true => 7, _ => 0 };
+        let doc: Document = testBranchDocument(kind, index, 128);
+        let result: RunResult = run(prepare(doc, runtimeFixture(32, 1), starterLimits()), 1, 10);
+        expect result.stop == "halted";
+        expect result.session.r1 == 128 && result.session.r2 == 7;
+        expect result.session.r0 == match kind == 39 || kind == 40 { true => 0, _ => 99 };
+        let opposite: Document = testBranchDocument(kind, index, 0);
+        let other: RunResult = run(prepare(opposite, runtimeFixture(32, 1), starterLimits()), 1, 10);
+        expect other.stop == "halted";
+        expect other.session.r0 != result.session.r0;
+        let built: Result<Project, List<Diagnostic>> = documentToProjectAuto(doc, "main", [], [], []);
+        expect is_ok(built);
+        let project: Project = match built { Ok(value) => value, Err(_) => emptyProject() };
+        let canonical: String = match encode(project) { Ok(value) => value, Err(_) => "" };
+        let decoded: Result<Project, List<Diagnostic>> = decode(canonical, defaultProjectLimits());
+        expect is_ok(decoded);
+        let restored: Project = match decoded { Ok(value) => value, Err(_) => emptyProject() };
+        expect match encode(restored) { Ok(value) => value == canonical, Err(_) => false };
+    };
+};
+
+test indexed_tests_respect_width_and_render_target_sequences {
+    let doc: Document = testBranchDocument(40, 7, 128);
+    let result: EmitResult = emit(doc, ["aarch64", "riscv64"]);
+    expect result.diagnostics::Length == 0;
+    expect contains(result.source, "jset r1, 7, done");
+    let arm: ProfileSource = profileNamed(result, "aarch64");
+    let rv: ProfileSource = profileNamed(result, "riscv64");
+    expect contains(arm.source, "tbnz x1, #7, done");
+    expect contains(rv.source, "slli t2, a1, 56");
+    expect contains(rv.source, "bltz t2, done");
+    let high: BranchTrace = branchTraceFor(40, 0 - 1, 31, 32);
+    expect high.taken && high.relation == "set";
+    let narrow: BranchTrace = branchTraceFor(41, 0, 8, 8);
+    expect !narrow.taken && narrow.successor == "invalid bit index";
+    let bad: Document = testBranchDocument(40, 8, 1);
+    let fault: RunResult = run(prepare(bad, runtimeFixture(8, 1), starterLimits()), 1, 10);
+    expect fault.session.error == "bit-index-out-of-range";
+};

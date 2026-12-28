@@ -11,11 +11,13 @@ import {
 
 test searchable_blocks_keep_catalogue_order_and_operand_tips {
     let catalogue: List<BlockChoice> = searchableBlocks();
-    expect catalogue::Length == 36;
+    expect catalogue::Length == 40;
     expect catalogue[0].id == "mov.imm";
     expect catalogue[0].command == 11;
     expect catalogue[35].id == "djnz";
     expect catalogue[35].command == 72;
+    expect catalogue[36].id == "jz";
+    expect catalogue[39].id == "jclear";
     expect operandTip(11)::Length > 0;
     expect operandTip(62)::Length > 0;
     expect operandTip(72)::Length > 0;
@@ -23,7 +25,7 @@ test searchable_blocks_keep_catalogue_order_and_operand_tips {
 
 test picker_rows_filter_visibility_stage_and_beginner_marks {
     let all: List<PickerRow> = buildPickerRows("", false, false, 0 - 1, 0, true, []);
-    expect all::Length == 28;
+    expect all::Length == 32;
     expect all[0].id == "mov.imm";
     expect all[0].unfamiliar;
     expect all[0].tutorialTarget == false;

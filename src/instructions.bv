@@ -330,6 +330,30 @@ defn controlCatalogue() -> List<OpSpec> {
         usesLiteral: false, readsLhs: true, readsRhs: false, writesDst: true,
         profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
     };
+    ops <- OpSpec {
+        key: "jz", kind: 38, mnemonic: "jz", aarch64: "cbz", riscv64: "beq",
+        category: "control", search: "jz branch jump zero", arity: 2,
+        usesLiteral: false, readsLhs: true, readsRhs: false, writesDst: false,
+        profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
+    };
+    ops <- OpSpec {
+        key: "jnz", kind: 39, mnemonic: "jnz", aarch64: "cbnz", riscv64: "bne",
+        category: "control", search: "jnz branch jump nonzero", arity: 2,
+        usesLiteral: false, readsLhs: true, readsRhs: false, writesDst: false,
+        profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
+    };
+    ops <- OpSpec {
+        key: "jset", kind: 40, mnemonic: "jset", aarch64: "tbnz", riscv64: "bltz",
+        category: "control", search: "jset branch jump bit set", arity: 3,
+        usesLiteral: true, readsLhs: true, readsRhs: false, writesDst: false,
+        profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
+    };
+    ops <- OpSpec {
+        key: "jclear", kind: 41, mnemonic: "jclear", aarch64: "tbz", riscv64: "bgez",
+        category: "control", search: "jclear branch jump bit clear", arity: 3,
+        usesLiteral: true, readsLhs: true, readsRhs: false, writesDst: false,
+        profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
+    };
     term ops;
 };
 
@@ -389,7 +413,8 @@ defn keyForKind(kind: Int) -> String {
         14 => "jne", 15 => "jlt", 16 => "jle", 17 => "jgt", 18 => "jge",
         19 => "jlo", 20 => "jls", 21 => "jhi", 22 => "jhs",
         24 => "mul", 25 => "div", 26 => "mod",
-        27 => "shl", 28 => "shr", 29 => "not", 30 => "sar", 31 => "djnz", _ => "unknown",
+        27 => "shl", 28 => "shr", 29 => "not", 30 => "sar", 31 => "djnz",
+        38 => "jz", 39 => "jnz", 40 => "jset", 41 => "jclear", _ => "unknown",
     };
 };
 
@@ -428,6 +453,9 @@ defn validate(opSpec: OpSpec, args: OpArgs) -> List<Diagnostic> {
     };
     when opSpec.readsRhs && (args.rhs < 0 || args.rhs > 2) {
         errors <- instructionError("bad-register-class", "Source B register must be r0, r1 or r2.", opSpec.key);
+    };
+    when (opSpec.kind == 40 || opSpec.kind == 41) && (args.literal < 0 || args.literal >= 32) {
+        errors <- instructionError("bit-index-out-of-range", "Choose bit 0 through 31.", opSpec.key);
     };
     when opSpec.usesLiteral && (args.literal < 0 || args.literal > 65535) {
         errors <- instructionError("literal-range", "Literal must be a decimal integer from 0 to 65535.", opSpec.key);

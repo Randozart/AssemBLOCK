@@ -880,6 +880,9 @@ let composeError: String = "";
 let composePreview: String = "";
 let composeEffect: String = "";
 let composeReplace: Bool = false;
+let composeHasNumber: Bool = false;
+let composeHasLabel: Bool = false;
+let composeHasTarget: Bool = false;
 let composeReadA: Bool = false;
 let composeReadB: Bool = false;
 let blockQuery: String = "";
@@ -4170,6 +4173,7 @@ defn controlKind(command: Int) -> Int {
     when command == 60 { term 11; };
     when command == 61 { term 12; };
     when command == 72 { term 31; };
+    when command >= 79 && command <= 82 { term command - 41; };
     term command - 49;
 };
 
@@ -4693,7 +4697,7 @@ defn composeAllowed(cmd: Int) -> Bool {
     when cmd == 18 { term mode == 1 && rvVisible; };
     when cmd == 29 { term mode == 1; };
     when cmd >= 20 && cmd <= 26 { term mode == 1; };
-    when cmd == 72 { term mode == 1; };
+    when cmd == 72 || (cmd >= 79 && cmd <= 82) { term mode == 1; };
     term (cmd >= 11 && cmd <= 17) || (cmd >= 60 && cmd <= 71);
 };
 
@@ -4707,6 +4711,14 @@ defn draftInstruction() -> Instruction {
     when composeCmd == 73 || composeCmd == 74 {
         let kind: Int = match composeCmd { 73 => 32, _ => 33 };
         term inventoryQuantityInstruction(kind, composeInventoryTarget, "");
+    };
+    when composeCmd >= 79 && composeCmd <= 82 {
+        let index: Int = match composeCmd >= 81 { true => parse_literal(composeNumber), _ => 0 };
+        term Instruction {
+            id: "", kind: controlKind(composeCmd), dst: 0, lhs: composeA, rhs: 0,
+            literal: index, overrideMask: 0,
+            symbol: labelIdForName(entryBodyOf(documents[0]), composeName), authored: "",
+        };
     };
     when composeCmd >= 60 {
         term flowBlock(documents[0], composeCmd, composeName, composeA, composeB);
@@ -4727,7 +4739,8 @@ defn draftProblem() -> String {
             || isInventoryScanInstruction(old.kind) || isInventoryScratchInstruction(old.kind);
         let oldSpecial: Bool = old.kind > 7 && (old.kind < 11
             || (old.kind > 22 && (old.kind < 24 || (old.kind > 29 && old.kind != 31))));
-        when old.overrideMask != 0 || old.authored != "" || (oldSpecial && !editableMemory) {
+        when old.overrideMask != 0 || old.authored != ""
+            || (oldSpecial && !editableMemory && (old.kind < 38 || old.kind > 41)) {
             term "Use Developer to edit this custom block.";
         };
     };
@@ -4739,7 +4752,15 @@ defn draftProblem() -> String {
         let existing: String = labelIdForName(entryBodyOf(documents[0]), composeName);
         when existing != "" && (!composeReplace || existing != composeId) { term "That label already exists."; };
     };
-    when composeCmd > 60 && composeCmd < 73 && labelIdForName(entryBodyOf(documents[0]), composeName) == "" {
+    when composeCmd >= 81 && composeCmd <= 82 {
+        let index: Int = parse_literal(composeNumber);
+        when width > 32 { term "Choose 8, 16 or 32 bits to test a bit in the simulator."; };
+        when index < 0 || index >= width {
+            term "Choose a bit from 0 to " + to_string(width - 1) + ". Bit 0 is on the right.";
+        };
+    };
+    when ((composeCmd > 60 && composeCmd < 73) || composeCmd >= 79)
+        && labelIdForName(entryBodyOf(documents[0]), composeName) == "" {
         term "Choose a target below or place a LABEL first.";
     };
     term "";
@@ -4770,6 +4791,10 @@ defn draftEffect() -> String {
         61 => "Jump to " + composeName + ".",
         64 => "Jump to " + composeName + " if " + a + " < " + b + ". Otherwise continue.",
         66 => "Jump to " + composeName + " if " + a + " > " + b + ". Otherwise continue.",
+        79 => "Jump to " + composeName + " if " + a + " is zero.",
+        80 => "Jump to " + composeName + " if " + a + " is not zero.",
+        81 => "Jump to " + composeName + " if bit " + composeNumber + " of " + a + " is 1.",
+        82 => "Jump to " + composeName + " if bit " + composeNumber + " of " + a + " is 0.",
         72 => "Decrement r" + to_string(composeA) + " and jump to " + composeName + " while it is not zero.",
         _ => composeHelp,
     };
@@ -4822,8 +4847,11 @@ txn choose_block(cmd: Int) [true][composeCmd >= 0] {
             composeHelp = choice.help;
         };
     };
+    composeHasNumber = cmd == 11 || cmd >= 81;
+    composeHasTarget = (cmd > 60 && cmd < 73) || cmd >= 79;
+    composeHasLabel = cmd == 60 || composeHasTarget;
     composeReadA = (cmd >= 12 && cmd <= 18) || cmd == 28 || cmd == 29
-        || (cmd >= 20 && cmd <= 26) || (cmd >= 62 && cmd <= 71) || cmd == 72;
+        || (cmd >= 20 && cmd <= 26) || (cmd >= 62 && cmd <= 71) || cmd == 72 || (cmd >= 79 && cmd <= 82);
     composeReadB = (cmd >= 12 && cmd <= 16) || (cmd >= 20 && cmd <= 24)
         || cmd == 26 || (cmd >= 62 && cmd <= 71);
     preview_block();
@@ -4889,6 +4917,10 @@ txn begin_block(n: Int, replace: Bool) [true][composeCmd >= 0] {
             compose_scratch_cell(instructionLiteralAt(documents[0], n));
         };
         when cmd == 73 || cmd == 74 { compose_inventory_target(instructionLiteralAt(documents[0], n)); };
+        when kind >= 38 && kind <= 41 && composeAllowed(kind + 41) {
+            cmd = kind + 41;
+            compose_name(flowOperandAt(documents[0], n));
+        };
         when kind == 31 && composeAllowed(72) {
             cmd = 72;
             compose_name(flowOperandAt(documents[0], n));
@@ -4897,6 +4929,11 @@ txn begin_block(n: Int, replace: Bool) [true][composeCmd >= 0] {
     select_value("composeInventoryTarget", to_string(composeInventoryTarget));
     select_value("composeScratchCell", to_string(composeScratchCell));
     choose_block(cmd);
+    term;
+};
+
+txn compose_selection [slot > 0][slot > 0] {
+    begin_block(slot, !inserting);
     term;
 };
 
@@ -10295,6 +10332,7 @@ hold true { reside; };
 </div>
 <div b-show="slot > 0"><div class="tools">
 <strong><span b-show="inserting">Insert before</span><span b-hide="inserting">Block</span> #<span b-text="slot"></span></strong>
+<button id="composeSelection" type="button" b-show="mode == 1" popovertarget="blockPicker" b-on:click="compose_selection"><span b-show="inserting">Insert</span><span b-hide="inserting">Edit</span></button>
 <a id="first" class="moveLink" href="#dropTop" aria-label="Move to start" b-on:click="move_selected(2)">⤒</a>
 <button id="up" aria-label="Move up" b-on:click="move_selected(0)">↑</button>
 <button id="down" aria-label="Move down" b-on:click="move_selected(1)">↓</button>
@@ -11336,13 +11374,13 @@ hold true { reside; };
 <label b-show="composeReadA"><span b-show="composeCmd == 29">From</span><span b-hide="composeCmd == 29">Read A</span><select id="composeA" b-bind:value="composeA"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option><option value="2" b-show="r2Visible" b-text="operandLabel2"></option></select></label>
 <label b-show="composeReadB">Read B<select id="composeB" b-bind:value="composeB"><option value="0" b-text="operandLabel0"></option><option value="1" b-text="operandLabel1"></option><option value="2" b-show="r2Visible" b-text="operandLabel2"></option></select></label>
 <label b-show="composeCmd >= 73 && composeCmd <= 74">Record<select id="composeInventoryTarget" b-bind:value="composeInventoryTarget"><option value="10">Selected record</option><option value="0">Record 0</option><option value="1">Record 1</option><option value="2">Record 2</option><option value="3">Record 3</option><option value="4">Record 4</option><option value="5">Record 5</option><option value="6">Record 6</option><option value="7">Record 7</option><option value="8">Record 8</option><option value="9">Record 9</option></select></label>
-<label b-show="composeCmd >= 77">Scratch cell<select id="composeScratchCell" b-bind:value="composeScratchCell"><option value="0">low</option><option value="1">high</option><option value="2">mid</option></select></label>
+<label b-show="composeCmd >= 77 && composeCmd <= 78">Scratch cell<select id="composeScratchCell" b-bind:value="composeScratchCell"><option value="0">low</option><option value="1">high</option><option value="2">mid</option></select></label>
 <form id="draftFields">
-<label b-show="composeCmd == 11">Number<input id="composeNumber" b-class="{ 'tutorialTarget': tutorialTargetCode == 11 }" type="text" inputmode="numeric" b-attr="value: composeNumber" b-bind:value="composeNumber" /></label>
-<label b-show="composeCmd >= 60 && composeCmd < 73"><span b-show="composeCmd == 60">Label name</span><span b-show="composeCmd > 60">Target label</span><input id="composeName" b-class="{ 'tutorialTarget': tutorialTargetCode == 12 }" type="text" spellcheck="false" autocapitalize="none" maxlength="32" b-attr="value: composeName" b-bind:value="composeName" /></label>
+<label b-show="composeHasNumber"><span b-show="composeCmd == 11">Number</span><span b-show="composeCmd >= 81">Bit index · 0 is rightmost</span><input id="composeNumber" b-class="{ 'tutorialTarget': tutorialTargetCode == 11 }" type="text" inputmode="numeric" b-attr="value: composeNumber" b-bind:value="composeNumber" /></label>
+<label b-show="composeHasLabel"><span b-show="composeCmd == 60">Label name</span><span b-show="composeCmd > 60">Target label</span><input id="composeName" b-class="{ 'tutorialTarget': tutorialTargetCode == 12 }" type="text" spellcheck="false" autocapitalize="none" maxlength="32" b-attr="value: composeName" b-bind:value="composeName" /></label>
 </form>
 </div>
-<div b-show="composeCmd > 60 && composeCmd < 73" class="labelTargets" aria-label="Available labels">
+<div b-show="composeHasTarget" class="labelTargets" aria-label="Available labels">
 <div b-each:target="compose_labels" b-key="target.name"><button type="button" b-text="target.name" b-on:click="compose_name(target.name)"></button></div>
 </div>
 <div class="composeOutput" aria-live="polite">

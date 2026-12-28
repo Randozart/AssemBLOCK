@@ -3224,7 +3224,10 @@ async function workspacePanels(page) {
 }
 
 async function compose(page, name, fields = {}, before = 0) {
-    if (before) await rowAt(page, before).locator('.guideInsert').tap();
+    if (before && await rowAt(page, before).locator('.seam').isVisible()) {
+        await rowAt(page, before).locator('.seam').tap();
+        await page.tap('#composeSelection');
+    } else if (before) await rowAt(page, before).locator('.guideInsert').tap();
     else await page.tap(await page.isVisible('#pickEmptyBlock') ? '#pickEmptyBlock' : '#pickAppendBlock');
     await page.locator('.blockPickerResults').getByText(name, { exact: true }).tap();
     for (const [field, value] of Object.entries(fields)) {
@@ -3236,6 +3239,33 @@ async function compose(page, name, fields = {}, before = 0) {
         else await input.selectOption(String(value));
     }
     await page.tap('#placeBlock');
+}
+
+async function singleRegisterBranches(page) {
+    await freshPage(page);
+    await page.click('#dev');
+    await page.click('#clear');
+    await compose(page, 'MOV', { Dst: 1, Number: 128 });
+    await compose(page, 'MOV', { Dst: 0, Number: 9 });
+    await compose(page, 'LABEL', { Name: 'done' });
+    await compose(page, 'JSET', { A: 1, Number: 7, Target: 'done' }, 2);
+    assert.match(await page.textContent('#source'), /jset r1, 7, done/);
+    await page.click('#run');
+    assert.equal(await page.textContent('#value'), '0');
+    await pieceAt(page, 2).tap();
+    await page.tap('#composeSelection');
+    assert.equal(await page.inputValue('#composeNumber'), '7');
+    await page.fill('#composeNumber', '32');
+    assert.equal(await page.isVisible('#placeBlock'), false);
+    await page.fill('#composeNumber', '6');
+    await page.tap('#placeBlock');
+    await page.click('#run');
+    await page.waitForFunction(() => document.querySelector('#value').textContent === '9');
+    await compose(page, 'JNZ', { A: 1, Target: 'done' }, 3);
+    assert.match(await page.textContent('#source'), /jnz r1, done/);
+    await page.click('#run');
+    await page.waitForFunction(() => document.querySelector('#value').textContent === '0');
+    console.log('Passed single-register branches, bit editing, bounds and both successors');
 }
 
 async function blueprintZoom(page) {
@@ -6783,6 +6813,7 @@ async function main() {
         await inspectOperands(page);
         await canvas(page);
         await developer(page);
+        await singleRegisterBranches(page);
         await registerBanks(page);
         await encodingLab(page);
         await targetComparison(page);

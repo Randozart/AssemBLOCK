@@ -24,7 +24,7 @@ import {
     Parameter,
     makeDiagnostic
 } from "./program.bv";
-import { validateBodyFlow } from "./flow.bv";
+import { isSingleTest, validateBodyFlow } from "./flow.bv";
 import { abiModelErrors } from "./abi.bv";
 import {
     argumentIsImmediate,
@@ -961,11 +961,6 @@ defn decodeInstructionFields(fields: List<(String, JsonValue)>, path: String, li
         Ok(inner) => inner,
         Err(errors) => { term Err(errors); },
     };
-    // Schema 1 stored three-argument equality under the old spellings.
-    // Normalize only project data. The ordinary arity check still applies.
-    let op: String = match storedOp {
-        "jz" => "jeq", "jnz" => "jne", _ => storedOp,
-    };
     let argValues: List<JsonValue> = match requiredArray(fields, "args", path) {
         Ok(inner) => inner,
         Err(errors) => { term Err(errors); },
@@ -974,6 +969,11 @@ defn decodeInstructionFields(fields: List<(String, JsonValue)>, path: String, li
         Ok(inner) => inner,
         Err(errors) => { term Err(errors); },
     };
+    // Schema 1 used three arguments for equality before JZ and JNZ
+    // became single-register tests. Never discard a historical input.
+    let op: String = storedOp;
+    when args::Length == 3 && storedOp == "jz" { op = "jeq"; };
+    when args::Length == 3 && storedOp == "jnz" { op = "jne"; };
     let overridesValue: JsonValue = match requiredValue(fields, "overrides", path) {
         Ok(inner) => inner,
         Err(errors) => { term Err(errors); },
@@ -1315,6 +1315,32 @@ defn decodeInstructionFields(fields: List<(String, JsonValue)>, path: String, li
          });
     };
 
+    when op == "jz" || op == "jnz" || op == "jset" || op == "jclear" {
+        let kind: Int = match op { "jz" => 38, "jnz" => 39, "jset" => 40, _ => 41 };
+        let size: Int = match kind >= 40 { true => 3, _ => 2 };
+        let arity: Bool = match requireArity(args, size, op, path) {
+            Ok(inner) => inner, Err(errors) => { term Err(errors); },
+        };
+        let reg: Int = match argAsRegisterOperand(args[0], path + ".args[0]") {
+            Ok(inner) => inner, Err(errors) => { term Err(errors); },
+        };
+        let index: Int = 0;
+        when kind >= 40 {
+            index = match argAsImmediateOperand(args[1], path + ".args[1]") {
+                Ok(inner) => inner, Err(errors) => { term Err(errors); },
+            };
+        };
+        let targetId: String = match argAsLabel(args[size - 1], path + ".args[" + to_string(size - 1) + "]") {
+            Ok(inner) => inner, Err(errors) => { term Err(errors); },
+        };
+        let unusedMask: Int = match decodeOverrides(overridesValue, path + ".overrides", false, 0, 0, 0, limits) {
+            Ok(inner) => inner, Err(errors) => { term Err(errors); },
+        };
+        term Ok(Instruction {
+            id: id, kind: kind, dst: 0, lhs: reg, rhs: 0, literal: index,
+            overrideMask: 0, symbol: targetId, authored: authored,
+        });
+    };
     when op == "djnz" {
         let arity: Bool = match requireArity(args, 2, op, path) {
             Ok(inner) => inner,
@@ -2052,6 +2078,14 @@ defn checkInstructionShape(instruction: Instruction, path: String, limits: Proje
         };
         term emptyProblem();
     };
+    when isSingleTest(instruction.kind) {
+        when !validRegisterField(instruction.lhs) || instruction.dst != 0 || instruction.rhs != 0
+            || instruction.overrideMask != 0 || instruction.literal < 0 || instruction.literal >= 32
+            || (instruction.kind < 40 && instruction.literal != 0) || instruction.symbol::Length == 0 {
+            term projectDiagnostic("invalid-branch-shape", "Expected one register, an optional bit index and a label.", path);
+        };
+        term emptyProblem();
+    };
     when instruction.kind == 31 {
         when !validRegisterField(instruction.dst)
             || instruction.lhs != instruction.dst
@@ -2774,6 +2808,12 @@ defn instructionCompact(instruction: Instruction, definitions: List<Definition>)
     when instruction.kind == 12 {
         op = "jmp";
         args = "{\"label\":" + quoteJson(instruction.symbol) + "}";
+    };
+    when isSingleTest(instruction.kind) {
+        op = match instruction.kind { 38 => "jz", 39 => "jnz", 40 => "jset", _ => "jclear" };
+        args = regArgText(instruction.lhs);
+        when instruction.kind >= 40 { args = args + "," + literalArgText(instruction.literal); };
+        args = args + ",{\"label\":" + quoteJson(instruction.symbol) + "}";
     };
     when instruction.kind == 31 {
         op = "djnz";

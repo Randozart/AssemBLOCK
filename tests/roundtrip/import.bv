@@ -517,3 +517,12 @@ test equality_source_is_structured_and_retired_forms_remain_verbatim {
     let retired: SourceRange = rangeWithText(source, imported.ranges, "jz r0, r1, done");
     expect retired.opaque;
 }
+
+test branch_arity_ignores_trailing_comment_commas {
+    let source: String = "jz r0, done // zero, skip\njset r1, 7, done // set, skip\njnz r0, r1, done";
+    let imported: ImportedSource = importSource(source);
+    expect imported.summary.instructions == 2;
+    expect imported.originalBytes == source;
+    let retired: SourceRange = rangeWithText(source, imported.ranges, "jnz r0, r1, done");
+    expect retired.opaque;
+}

@@ -33,6 +33,9 @@ import {
 } from "./instructions.bv";
 import { Layout } from "./layout.bv";
 import {
+    isBranchKind,
+    isControlKind,
+    isSingleTest,
     LabelBoundary,
     labelNameInBody,
     scanLabels,
@@ -195,6 +198,23 @@ defn templateCallExpression(
     term text + ")";
 };
 
+defn singleTestLine(instruction: Instruction, target: Int, reg: String, label: String) -> String {
+    let spec: OpSpec = lookupByKind(instruction.kind, target);
+    let indexed: Bool = instruction.kind >= 40;
+    let index: String = to_string(instruction.literal);
+    when target == 1 {
+        let operand: String = match indexed { true => ", #" + index, _ => "" };
+        term spec.aarch64 + " " + reg + operand + ", " + label;
+    };
+    when target == 2 {
+        when !indexed { term spec.riscv64 + " " + reg + ", zero, " + label; };
+        term "slli t2, " + reg + ", " + to_string(63 - instruction.literal)
+            + "\n" + spec.riscv64 + " t2, " + label;
+    };
+    let operand: String = match indexed { true => ", " + index, _ => "" };
+    term spec.mnemonic + " " + reg + operand + ", " + label;
+};
+
 defn templateInstructionLine(
     document: Document,
     owner: Definition,
@@ -205,6 +225,10 @@ defn templateInstructionLine(
     when instruction.kind == 12 {
         let targetName: String = labelNameInBody(body, instruction.symbol);
         term "jmp " + targetName;
+    };
+    when isSingleTest(instruction.kind) {
+        term singleTestLine(instruction, 0, templateRegisterName(owner, instruction.lhs),
+            labelNameInBody(body, instruction.symbol));
     };
     when instruction.kind >= 13 && instruction.kind <= 22 {
         let targetName: String = labelNameInBody(body, instruction.symbol);
@@ -264,6 +288,10 @@ defn expandedListingInstruction(
         when target == 1 { term "b " + targetName; };
         when target == 2 { term "j " + targetName; };
         term "jmp " + targetName;
+    };
+    when isSingleTest(instruction.kind) {
+        term singleTestLine(instruction, target, registerName(target, instruction.lhs),
+            expandedLabelText(labels, instruction.symbol));
     };
     when instruction.kind >= 13 && instruction.kind <= 22 {
         let targetName: String = expandedLabelText(labels, instruction.symbol);
@@ -375,6 +403,9 @@ defn listingInstruction(document: Document, instruction: Instruction, target: In
         when target == 2 { term "j " + targetName; };
         term "jmp " + targetName;
     };
+    when isSingleTest(instruction.kind) {
+        term singleTestLine(instruction, target, registerName(target, instruction.lhs), targetName);
+    };
     when instruction.kind >= 13 && instruction.kind <= 22 {
         let opSpec: OpSpec = lookupByKind(instruction.kind, target);
         when target == 1 {
@@ -448,7 +479,7 @@ defn unresolvedCallDiagnostics(document: Document) -> List<Diagnostic> {
     foreach body in document.bodies {
         let hasControl: Bool = false;
         foreach instruction in body.instructions {
-            when (instruction.kind >= 11 && instruction.kind <= 22) || instruction.kind == 31 { hasControl = true; };
+            when isControlKind(instruction.kind) { hasControl = true; };
             when instruction.kind == 10 {
                 let definition: Definition = findDefinition(document.definitions, instruction.symbol);
                 when definition.id::Length == 0 {
@@ -655,7 +686,7 @@ defn abiRoutineFragment(
                 piece = line + "\n";
                 kind = "label";
             };
-            when (instruction.kind >= 12 && instruction.kind <= 22) || instruction.kind == 31 {
+            when isBranchKind(instruction.kind) {
                 piece = indentBlock(line);
                 kind = "branch";
             };
@@ -691,7 +722,7 @@ defn portableFragment(document: Document, instruction: Instruction, callPath: St
         };
         term EmitFragment { text: text, spans: spans };
     };
-    when (instruction.kind >= 12 && instruction.kind <= 22) || instruction.kind == 31 {
+    when isBranchKind(instruction.kind) {
         let line: String = listingInstruction(document, instruction, 0);
         let text: String = "    " + line + "\n";
         spans <- SourceSpan {
@@ -801,7 +832,7 @@ defn expandedOperationsFragment(
                 piece = line + "\n";
                 kind = "label";
             };
-            when (instruction.kind >= 12 && instruction.kind <= 22) || instruction.kind == 31 {
+            when isBranchKind(instruction.kind) {
                 piece = indentBlock(line);
                 kind = "branch";
             };
@@ -877,7 +908,7 @@ defn profileFragment(
         };
         term EmitFragment { text: text, spans: spans };
     };
-    when (instruction.kind >= 12 && instruction.kind <= 22) || instruction.kind == 31 {
+    when isBranchKind(instruction.kind) {
         let line: String = listingInstruction(document, instruction, target);
         let text: String = indentBlock(line);
         spans <- SourceSpan {
@@ -931,7 +962,7 @@ defn portableTemplateFragment(
         10 => "call",
         12 => "branch",
         31 => "branch",
-        _ => match instruction.kind >= 13 && instruction.kind <= 22 {
+        _ => match isBranchKind(instruction.kind) {
             true => "branch",
             false => "instruction",
         },
@@ -1027,13 +1058,7 @@ defn buildProfileSource(
                 text = line + "\n";
                 kind = "label";
             };
-            when operation.instruction.kind == 12 {
-                text = indentBlock(line);
-                kind = "branch";
-            };
-            when (operation.instruction.kind >= 13
-                    && operation.instruction.kind <= 22)
-                || operation.instruction.kind == 31 {
+            when isBranchKind(operation.instruction.kind) {
                 text = indentBlock(line);
                 kind = "branch";
             };

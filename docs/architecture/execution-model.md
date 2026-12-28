@@ -651,3 +651,13 @@ store a `stars:selection` proof, so reopening restores the same numbered cell.
 Faults and refusals return the original `MemorySession` without partial
 mutation; the old Inventory lab and Developer memory/stack inspectors remain
 unchanged. Block-authored load/store lowering remains a later DATA package.
+
+### Single-register tests
+
+JZ and JNZ inspect the active-width value. JSET and JCLEAR read one bit
+of that value, counting from zero at the least significant bit. A narrower
+width can make a saved index invalid. Execution then stops at that block
+with `bit-index-out-of-range`. A valid test takes the named edge or falls
+through without modifying registers. The trace reports zero/nonzero or
+set/clear from the value before the step. The RV64 preview uses t2 for the
+shift because the editor models r0–r2. The compiler checks scratch liveness.

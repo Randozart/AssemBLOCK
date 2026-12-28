@@ -15,7 +15,7 @@ import {
     registerValueAt
 } from "./instructions.bv";
 import { DebugEvent } from "./debug.bv";
-import { BranchTrace, branchTraceFor } from "./flow.bv";
+import { isSingleTest, BranchTrace, branchTraceFor } from "./flow.bv";
 import { EmitResult, SourceSpan, emit, instructionLine } from "./emit.bv";
 import { runnerQuote } from "./runner.bv";
 
@@ -331,7 +331,7 @@ defn machineLensForInstruction(document: Document, instructionId: String) -> Mac
         writeRegister: 0 - 1,
         writeValue: 0,
         writeFree: false,
-        control: instruction.kind >= 10 && instruction.kind <= 22,
+        control: (instruction.kind >= 10 && instruction.kind <= 22) || isSingleTest(instruction.kind),
         pcBefore: 0 - 1,
         pcAfter: 0 - 1,
         pcText: "Step to observe PC movement",
@@ -354,6 +354,7 @@ defn branchTraceForInstruction(
     when instruction.id::Length == 0 { term branchTraceFor(0, 0, 0, width); };
     let a: Int = registerValueAt(r0, r1, r2, instruction.lhs);
     let b: Int = registerValueAt(r0, r1, r2, instruction.rhs);
+    when isSingleTest(instruction.kind) { b = instruction.literal; };
     term branchTraceFor(instruction.kind, a, b, width);
 };
 
@@ -371,6 +372,7 @@ defn branchTraceForEvent(
     let b: Int = registerValueAt(
         event.r0Before, event.r1Before, event.r2Before, instruction.rhs
     );
+    when isSingleTest(instruction.kind) { b = instruction.literal; };
     term branchTraceFor(instruction.kind, a, b, width);
 };
 
@@ -427,16 +429,18 @@ defn machineLensForEvent(document: Document, event: DebugEvent) -> MachineLens {
         aluLabel = "Bypass " + machineReadName(instruction.lhs)
             + "=" + to_string(firstValue) + " → " + machineReadName(instruction.dst);
     };
+    when aluActive && isSingleTest(instruction.kind) {
+        aluB = instruction.literal;
+        let test: String = " against zero";
+        when instruction.kind >= 40 { test = " at bit " + to_string(aluB); };
+        aluLabel = opSpec.mnemonic + " " + machineReadsText(reads) + test;
+    };
     when aluActive && instruction.kind >= 13 && instruction.kind <= 22 {
         aluLabel = "Compare " + machineReadName(instruction.lhs)
             + "=" + to_string(firstValue) + " with "
             + machineReadName(instruction.rhs) + "=" + to_string(secondValue);
     };
-    when aluActive && instruction.kind <= 9 && instruction.kind >= 2 {
-        aluLabel = opSpec.mnemonic + " " + to_string(firstValue) + ", "
-            + to_string(secondValue) + " → " + to_string(writeValue);
-    };
-    when aluActive && (instruction.kind < 2 || instruction.kind > 9) {
+    when aluActive && !isSingleTest(instruction.kind) && (instruction.kind < 13 || instruction.kind > 22) {
         aluLabel = opSpec.mnemonic + " " + to_string(firstValue) + ", "
             + to_string(secondValue) + " → " + to_string(writeValue);
     };
@@ -478,6 +482,9 @@ defn machineLensForEvent(document: Document, event: DebugEvent) -> MachineLens {
         summary = opSpec.mnemonic + " " + machineReadsText(reads) + " → "
             + writeState + " · PC " + pcText;
     };
+    when isSingleTest(instruction.kind) {
+        summary = aluLabel + " · " + writeState + " · PC " + pcText;
+    };
     when instruction.kind >= 13 && instruction.kind <= 22 {
         summary = "Compare " + machineReadsText(reads) + " · " + writeState
             + " · PC " + pcText;
@@ -515,7 +522,7 @@ defn machineLensForEvent(document: Document, event: DebugEvent) -> MachineLens {
         writeRegister: writeRegister,
         writeValue: writeValue,
         writeFree: writeFree,
-        control: instruction.kind >= 10 && instruction.kind <= 22,
+        control: (instruction.kind >= 10 && instruction.kind <= 22) || isSingleTest(instruction.kind),
         pcBefore: event.blockIndex,
         pcAfter: event.nextBlockIndex,
         pcText: pcText,

@@ -234,3 +234,10 @@ JEQ and JNE compare two registers. The picker, developer blocks, source
 export and branch inspector use the same names. Historical schema 1
 projects retain both registers and the target when reopened. Their next
 export uses the new names. Briev reserves JZ and JNZ for zero tests.
+
+## 2026-12-28 · BAD-005
+
+Developer can place, edit and step through JZ, JNZ, JSET and JCLEAR.
+Bit numbers start at zero on the right. The picker checks the selected
+width. Project saves distinguish direct tests from older comparisons.
+Academy Chapter 15 remains a separate release.

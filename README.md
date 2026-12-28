@@ -497,7 +497,7 @@ See the [master plan](docs/plans/2026-12-17-111426-assemblock-academy-and-develo
 
 The shared typed program, project format, downloader and simulator now represent
 labels and Briev's portable compare-and-branch family: `label`, `jmp`, `jeq`,
-`jne`, `jlt`, `jle`, `jgt`, `jge`, `jlo`, `jls`, `jhi` and `jhs`. Branches
+`jne`, `jlt`, `jle`, `jgt`, `jge`, `jlo`, `jls`, `jhi`, `jhs`, `jz`, `jnz`, `jset` and `jclear`. Branches
 reference stable label IDs, so moving or renaming a label does not silently
 retarget a branch. Duplicate labels and missing targets are rejected before
 execution or export; definition-local labels expand hygienically under DEF-001.
@@ -524,10 +524,17 @@ traversed by bounded block-identity visits, so they render without recursion.
 
 The **Control flow** library uses the same Write/Read A/Read B/Literal strip
 and explicit Label and Target fields to append or replace `LABEL`, `JMP` and
-`JEQ`, `JNE`, `JLT`, `JLE`, `JGT`, `JGE`, `JLO`, `JLS`, `JHI`, `JHS`. Invalid
-label names and missing targets are rejected with a visible notice. A label's
+`JEQ`, `JNE`, `JLT`, `JLE`, `JGT`, `JGE`, `JLO`, `JLS`, `JHI`, `JHS`.
+Invalid label names and missing targets are rejected with a visible notice. A label's
 identity is its instruction ID, so moving a block carries its label and
 branches keep their target.
+
+In Developer, place a LABEL, select the + beside an earlier block and choose
+**Insert**. Pick JZ, JNZ, JSET or JCLEAR. Select a test and choose **Edit**
+to change its operands. `jz r1, done` skips
+to done if r1 is zero. `jnz` reverses that decision. `jset r1, 7, done` tests
+bit 7 (value 128), while `jclear` jumps if that bit is zero. Count from
+bit 0 on the right. All four leave the register unchanged.
 
 Select a block in Graph, use **↑ Preview move** or **↓ Preview move** to see
 the fallthrough change, then **Apply move** or **Cancel**. Preview evaluates a

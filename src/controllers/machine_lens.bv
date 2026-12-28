@@ -145,6 +145,7 @@ defn branchKindLabel(kind: Int) -> String {
         21 => "JHI",
         22 => "JHS",
         31 => "DJNZ",
+        38 => "JZ", 39 => "JNZ", 40 => "JSET", 41 => "JCLEAR",
         _ => "branch",
     };
 };
@@ -156,6 +157,12 @@ defn branchOperandText(value: Int, width: Int, signedness: Int, kind: Int) -> St
 
 defn branchDetailText(trace: BranchTrace, width: Int, signedness: Int) -> String {
     when !trace.isBranch { term ""; };
+    when trace.kind >= 38 && trace.kind <= 41 {
+        let detail: String = trace.relation;
+        when trace.kind >= 40 { detail = "bit " + to_string(trace.b) + " is " + detail; };
+        term branchKindLabel(trace.kind) + " · " + machineValueText(trace.a, width, signedness)
+            + " · " + detail + " → " + trace.successor;
+    };
     let qualifier: String = "";
     when (trace.kind == 13 || trace.kind == 14) && trace.equalityQualified {
         qualifier = " · equality qualified (signed and unsigned agree)";

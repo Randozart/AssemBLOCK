@@ -18,6 +18,8 @@ import {
     makeDiagnostic
 } from "./program.bv";
 import {
+    isBranchKind,
+    isSingleTest,
     LabelBoundary,
     LabelScan,
     scanLabels
@@ -694,6 +696,9 @@ defn substituteInstructionValues(
             dst = resolveRegisterPlaceholder(instruction.dst, params, arguments);
             lhs = resolveRegisterPlaceholder(instruction.lhs, params, arguments);
         };
+        when isSingleTest(instruction.kind) {
+            lhs = resolveRegisterPlaceholder(instruction.lhs, params, arguments);
+        };
         when instruction.kind >= 13 && instruction.kind <= 22 {
             lhs = resolveRegisterPlaceholder(instruction.lhs, params, arguments);
             rhs = resolveRegisterPlaceholder(instruction.rhs, params, arguments);
@@ -873,6 +878,9 @@ defn nonCallParameterProblem(
     when instruction.kind == 7 || instruction.kind == 9 || instruction.kind == 29 {
         problem = registerFieldProblem(instruction.dst, owner, instruction.id);
         when problem.code::Length == 0 { problem = registerFieldProblem(instruction.lhs, owner, instruction.id); };
+    };
+    when isSingleTest(instruction.kind) {
+        problem = registerFieldProblem(instruction.lhs, owner, instruction.id);
     };
     when instruction.kind >= 13 && instruction.kind <= 22 {
         problem = registerFieldProblem(instruction.lhs, owner, instruction.id);
@@ -1232,7 +1240,7 @@ defn expandCallBody(
                     originalLabelIds, hygienicLabelIds, instruction.id
                 );
             };
-            when instruction.kind >= 12 && instruction.kind <= 22 {
+            when isBranchKind(instruction.kind) {
                 rewrittenSymbol = lookupHygienicLabelId(
                     originalLabelIds, hygienicLabelIds, instruction.symbol
                 );

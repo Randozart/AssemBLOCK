@@ -72,7 +72,11 @@ defn searchableBlocks() -> List<BlockChoice> {
         BlockChoice { id: "jls", command: 69, label: "JLS", help: "Jump if unsigned lower or same" },
         BlockChoice { id: "jhi", command: 70, label: "JHI", help: "Jump if unsigned higher" },
         BlockChoice { id: "jhs", command: 71, label: "JHS", help: "Jump if unsigned higher or same" },
-        BlockChoice { id: "djnz", command: 72, label: "DJNZ", help: "Decrement a register and jump while non-zero" }
+        BlockChoice { id: "djnz", command: 72, label: "DJNZ", help: "Decrement a register and jump while non-zero" },
+        BlockChoice { id: "jz", command: 79, label: "JZ", help: "Jump if A is zero" },
+        BlockChoice { id: "jnz", command: 80, label: "JNZ", help: "Jump if A is nonzero" },
+        BlockChoice { id: "jset", command: 81, label: "JSET", help: "Jump if the selected bit is 1" },
+        BlockChoice { id: "jclear", command: 82, label: "JCLEAR", help: "Jump if the selected bit is 0" }
     ];
 };
 
@@ -99,6 +103,10 @@ defn operandTip(cmd: Int) -> String {
         77 => "Copy low, high or mid into r2. The chosen cell still holds its value.",
         78 => "Save r2 into low, high or mid. You can reuse r2 and load the saved value later.",
         66 => "Choose A and B, then name a label. JGT jumps if A is greater than B. With 5 and 2 it jumps. Equal values continue below.",
+        79 => "Jump if A is zero. The register stays unchanged.",
+        80 => "Jump if A is nonzero. The register stays unchanged.",
+        81 => "Jump if the selected bit is 1. Bit 0 is the rightmost bit.",
+        82 => "Jump if the selected bit is 0. Bit 0 is the rightmost bit.",
         72 => "Choose a register and a label. DJNZ decrements the register and jumps back while the result is not zero. Guard zero trips first.",
         _ => "",
     };
@@ -138,7 +146,8 @@ defn buildPickerRows(
         when choice.command == 75 || choice.command == 76 {
             eligible = stage == inventoryScanPickerStage() || stage == inventoryBinaryPickerStage();
         };
-        when choice.command >= 77 { eligible = stage == inventoryBinaryPickerStage(); };
+        when choice.command >= 79 { eligible = stage < 0; };
+        when choice.command >= 77 && choice.command <= 78 { eligible = stage == inventoryBinaryPickerStage(); };
         let allowed: Bool = true;
         when stage >= 0 {
             allowed = academyGuideAllows(choice.command, stage, practiceStep);

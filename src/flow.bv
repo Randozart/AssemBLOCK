@@ -97,8 +97,23 @@ defn flowError(code: String, message: String, subject: String) -> Diagnostic {
     term makeDiagnostic(code, message, subject);
 };
 
+// A single register is tested without writing it. Indexed tests carry
+// a constant in literal, packed in the low two digits of an execution step.
+defn isSingleTest(kind: Int) -> Bool {
+    term kind >= 38 && kind <= 41;
+};
+
+defn singleTestTaken(kind: Int, value: Int, index: Int, width: Int) -> Bool {
+    let bits: Int = canonicalBits(value, width);
+    when kind == 38 { term bits == 0; };
+    when kind == 39 { term bits != 0; };
+    when index < 0 || index >= width { term false; };
+    let setBit: Bool = ((bits >> index) & 1) != 0;
+    term match kind { 40 => setBit, _ => !setBit };
+};
+
 defn isControlKind(kind: Int) -> Bool {
-    term (kind >= 11 && kind <= 22) || kind == 31;
+    term kind == 11 || isBranchKind(kind);
 };
 
 defn isLabelKind(kind: Int) -> Bool {
@@ -110,11 +125,11 @@ defn isJumpKind(kind: Int) -> Bool {
 };
 
 defn isConditionalKind(kind: Int) -> Bool {
-    term kind >= 13 && kind <= 22;
+    term (kind >= 13 && kind <= 22) || isSingleTest(kind);
 };
 
 defn isBranchKind(kind: Int) -> Bool {
-    term kind == 12 || (kind >= 13 && kind <= 22) || kind == 31;
+    term kind == 12 || isConditionalKind(kind) || kind == 31;
 };
 
 defn bodyHasControl(body: Body) -> Bool {
@@ -248,7 +263,7 @@ defn branchTaken(kind: Int, comparison: CompareResult) -> Bool {
 };
 
 defn isConditionalBranchKind(kind: Int) -> Bool {
-    term kind >= 13 && kind <= 22;
+    term (kind >= 13 && kind <= 22) || isSingleTest(kind);
 };
 
 defn relationLabel(relation: Int) -> String {
@@ -262,6 +277,22 @@ defn equalityQualified(comparison: CompareResult) -> Bool {
 };
 
 defn branchTraceFor(kind: Int, a: Int, b: Int, width: Int) -> BranchTrace {
+    when isSingleTest(kind) {
+        let taken: Bool = singleTestTaken(kind, a, b, width);
+        let invalid: Bool = kind >= 40 && (b < 0 || b >= width);
+        let relation: String = match canonicalBits(a, width) == 0 { true => "zero", _ => "nonzero" };
+        when kind >= 40 {
+            relation = match singleTestTaken(40, a, b, width) { true => "set", _ => "clear" };
+        };
+        when invalid { relation = "outside width"; };
+        let successor: String = match taken { true => "taken", _ => "fall-through" };
+        when invalid { successor = "invalid bit index"; };
+        term BranchTrace {
+            isBranch: true, kind: kind, a: a, b: b,
+            signedRelation: 0, unsignedRelation: 0,
+            relation: relation, equalityQualified: false, taken: taken, successor: successor,
+        };
+    };
     when kind == 31 {
         let remaining: Int = canonicalBits(a - 1, width);
         let taken: Bool = remaining != 0;
@@ -355,9 +386,17 @@ defn nextPCResolved(cursor: FlowCursor, kind: Int, lhs: Int, rhs: Int, target: I
     };
     when isConditionalKind(kind) {
         let a: Int = cursorValue(cursor, lhs);
-        let b: Int = cursorValue(cursor, rhs);
-        let comparison: CompareResult = compareRelations(a, b, cursor.width);
-        when branchTaken(kind, comparison) {
+        let take: Bool = false;
+        when isSingleTest(kind) {
+            when kind >= 40 && (rhs < 0 || rhs >= cursor.width) {
+                term FlowResult { ok: false, halted: false, nextPC: cursor.pc, fault: "bit-index-out-of-range" };
+            };
+            take = singleTestTaken(kind, a, rhs, cursor.width);
+        };
+        when !isSingleTest(kind) {
+            take = branchTaken(kind, compareRelations(a, cursorValue(cursor, rhs), cursor.width));
+        };
+        when take {
             when target < 0 {
                 term FlowResult {
                     ok: false, halted: false, nextPC: cursor.pc, fault: "missing-label-target",
@@ -403,7 +442,7 @@ defn nextPC(state: FlowState, instruction: Instruction) -> FlowResult {
         state,
         instruction.kind,
         instruction.lhs,
-        instruction.rhs,
+        match isSingleTest(instruction.kind) { true => instruction.literal, _ => instruction.rhs },
         instruction.symbol
     );
 };
@@ -445,6 +484,17 @@ defn validateControlShape(instruction: Instruction) -> List<Diagnostic> {
                 "A compare-and-branch needs register A, register B and a target label.",
                 instruction.id
             );
+        };
+    };
+    when isSingleTest(instruction.kind) {
+        when instruction.symbol::Length == 0 {
+            errors <- flowError("missing-label-target", "Choose a target label.", instruction.id);
+        };
+        when instruction.dst != 0 || instruction.rhs != 0 || instruction.overrideMask != 0
+            || instruction.lhs < 0 || (instruction.lhs > 2 && (instruction.lhs < 10 || instruction.lhs > 12))
+            || instruction.literal < 0 || instruction.literal >= 32
+            || (instruction.kind < 40 && instruction.literal != 0) {
+            errors <- flowError("invalid-branch-shape", "Choose one register and a valid bit index for indexed tests.", instruction.id);
         };
     };
     when instruction.kind == 31 {
@@ -522,7 +572,7 @@ defn appendUniqueInt(items: List<Int>, value: Int) -> List<Int> {
 };
 
 defn isTerminatorKind(kind: Int) -> Bool {
-    term kind == 12 || (kind >= 13 && kind <= 22);
+    term kind == 12 || isConditionalKind(kind);
 };
 
 defn blockIndexByStart(blocks: List<GraphBlock>, start: Int) -> Int {

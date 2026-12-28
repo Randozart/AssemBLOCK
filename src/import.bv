@@ -377,7 +377,22 @@ defn importClassifyBody(
     when body == "defn" || starts_with(body, "defn ") {
         term importNormalClass("definition", true, false, targetCloser);
     };
-    when importKnownInstruction(importToken(body)) {
+    let mnemonic: String = importToken(body);
+    when mnemonic == "jz" || mnemonic == "jnz" || mnemonic == "jset" || mnemonic == "jclear" {
+        let commas: Int = 0;
+        let comment: Bool = false;
+        foreach i in 0..body::Length {
+            let code: Int = byte_at(body, i);
+            when code == 59 || code == 35 || code == 47 { comment = true; };
+            when !comment && code == 44 { commas += 1; };
+        };
+        let indexed: Bool = mnemonic == "jset" || mnemonic == "jclear";
+        when (indexed && commas == 2) || (!indexed && commas == 1) {
+            term importNormalClass("instruction", true, false, targetCloser);
+        };
+        term importNormalClass("opaque", false, true, targetCloser);
+    };
+    when importKnownInstruction(mnemonic) {
         term importNormalClass("instruction", true, false, targetCloser);
     };
     when importLooksLikeCall(body)

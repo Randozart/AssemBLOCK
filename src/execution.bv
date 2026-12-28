@@ -48,6 +48,8 @@ import {
     storeValueWithPolicy
 } from "./memory.bv";
 import {
+    isBranchKind,
+    isSingleTest,
     FlowCursor,
     FlowResult,
     nextPCResolved
@@ -317,11 +319,12 @@ defn makeStepFromOperation(document: Document, operation: ExpandedOperation) -> 
         encoded = 11 * 50000000;
         targetId = labelTargetId(operation);
     };
-    when instruction.kind >= 12 && instruction.kind <= 22 {
+    when isBranchKind(instruction.kind) && instruction.kind != 31 {
         targetId = instruction.symbol;
         localControl = operation.callPath::Length > 0;
         encoded = instruction.kind * 50000000
             + instruction.lhs * 100 + instruction.rhs;
+        when isSingleTest(instruction.kind) { encoded += instruction.literal; };
     };
     when instruction.kind == 31 {
         targetId = instruction.symbol;
@@ -624,7 +627,7 @@ defn executeStep(
             dst, 1, machine
         );
     };
-    when stepKindValue >= 12 && stepKindValue <= 22 {
+    when isBranchKind(stepKindValue) {
         term okEval(
             r0, r1, r2, carry, overflow, carryDefined, overflowDefined,
             lastWrite, 1, machine
@@ -714,7 +717,7 @@ defn flowSuccessor(session: Session, step: ExecStep, r0: Int, r1: Int, r2: Int) 
     };
     let kind: Int = resolvedKind(step.op);
     let target: Int = 0;
-    when kind == 12 || (kind >= 13 && kind <= 22) || kind == 31 {
+    when isBranchKind(kind) {
         target = labelBlockIndex(session.blocks, step.targetId);
         when target < 0 {
             term FlowResult {
@@ -745,7 +748,7 @@ defn localFlowSuccessor(
 ) -> FlowResult {
     let kind: Int = resolvedKind(step.op);
     let target: Int = 0;
-    when kind == 12 || (kind >= 13 && kind <= 22) || kind == 31 {
+    when isBranchKind(kind) {
         target = localLabelStepIndex(block, step.targetId);
         when target < 0 {
             term FlowResult {
@@ -833,7 +836,7 @@ defn step(session: Session, unit: Int) -> StepResult {
                     lastWrite = evaluated.lastWrite;
                     stepsDone += evaluated.stepsDone;
                     let currentKind: Int = resolvedKind(currentStep.op);
-                    when (currentKind >= 12 && currentKind <= 22 || currentKind == 31)
+                    when isBranchKind(currentKind)
                         && currentStep.localControl {
                         let localFlow: FlowResult = localFlowSuccessor(
                             block, micro, currentStep, r0, r1, r2, session.width
@@ -844,7 +847,7 @@ defn step(session: Session, unit: Int) -> StepResult {
                         };
                     };
                     when fault::Length == 0
-                        && !((currentKind >= 12 && currentKind <= 22 || currentKind == 31)
+                        && !(isBranchKind(currentKind)
                             && currentStep.localControl) {
                         micro = nextExecutableMicroIndex(block, micro + 1);
                     };
@@ -981,7 +984,7 @@ defn step(session: Session, unit: Int) -> StepResult {
     let halted: Bool = false;
     let flowFault: String = "";
     let currentKind: Int = resolvedKind(currentStep.op);
-    when currentKind >= 12 && currentKind <= 22 || currentKind == 31 {
+    when isBranchKind(currentKind) {
         when currentStep.localControl {
             let localFlow: FlowResult = localFlowSuccessor(
                 block, microStart, currentStep,

@@ -302,3 +302,11 @@ Kinds 13 and 14 retain their two registers and label ID. Readers normalize
 historical three-argument project keys `jz` and `jnz` to `jeq` and `jne`.
 Writers emit the new keys. Imported source stays byte-preserving and never
 reinterprets a historical comparison as a test against zero.
+
+### Single-register branches in schema 1
+
+Kinds 38 and 39 use `jz` and `jnz` with exactly two arguments, a register
+and stable label ID. Kinds 40 and 41 use `jset` and `jclear` with a literal
+bit index between those arguments. The simulator stores indices 0–31 and
+checks the active width at execution. Overrides are empty. A two-argument
+zero test always stays distinct from a historical three-argument comparison.
