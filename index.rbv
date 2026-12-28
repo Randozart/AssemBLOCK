@@ -11,7 +11,8 @@ import {
     XOR_FIRST_PUZZLE, SHIFT_FIRST_PUZZLE, SHR_FIRST_PUZZLE, academyOperationAvailable,
     SIGNED_FIRST_PUZZLE, SAR_FIRST_PUZZLE, SIGNED_HALF_PUZZLE, CONTAINERS_FIRST_PUZZLE,
     SEXTB_FIRST_PUZZLE, ZEXTH_FIRST_PUZZLE, SEXTH_FIRST_PUZZLE, academyByteAddText, academySignedReadout,
-    EQUALITY_FIRST_PUZZLE, ORDER_FIRST_PUZZLE, ORDER_CAPSTONE_PUZZLE, academyComparison, academyDecision,
+    EQUALITY_FIRST_PUZZLE, ORDER_FIRST_PUZZLE, ORDER_CAPSTONE_PUZZLE,
+    UNSIGNED_FIRST_PUZZLE, UNSIGNED_CAPSTONE_PUZZLE, academyComparison, academyDecision,
     JUMP_FIRST_PUZZLE, academyRouteBlock, academyRouteFault, academyRouteFaultFor,
     academyExecutable, academyAdvance, academyMarker,
     FLOW_FIRST_PUZZLE, FLOW_EDIT_FIRST, academyFlowProblem,
@@ -1129,10 +1130,15 @@ let equalityOpen: Bool = false;
 let orderingStages: List<MovStageRow> = [];
 let orderingActive: Bool = false;
 let orderingOpen: Bool = false;
+let unsignedStages: List<MovStageRow> = [];
+let unsignedActive: Bool = false;
+let unsignedOpen: Bool = false;
 let comparisonActive: Bool = false;
 let comparisonEditor: Bool = false;
+let multiJoin: Bool = false;
 let equalityProgress: String = "";
 let orderingProgress: String = "";
+let unsignedProgress: String = "";
 let jumpStages: List<MovStageRow> = [];
 let jumpActive: Bool = false;
 let jumpOpen: Bool = false;
@@ -1364,6 +1370,8 @@ txn mov_read_progress [true][movCompleted >= 0 && movCompleted <= 3] {
     let solvedComparisons: Int = 0;
     let orderingRows: List<MovStageRow> = [];
     let solvedOrdering: Int = 0;
+    let unsignedRows: List<MovStageRow> = [];
+    let solvedUnsigned: Int = 0;
     let routes: List<MovStageRow> = [];
     let solvedJumps: Int = 0;
     let nextRows: List<MovStageRow> = [];
@@ -1442,9 +1450,13 @@ txn mov_read_progress [true][movCompleted >= 0 && movCompleted <= 3] {
                 comparisons <- movStageRow(i, best, movPuzzleIndex);
                 when best > 0 { solvedComparisons += 1; };
             },
-            _ => {
+            i < UNSIGNED_FIRST_PUZZLE => {
                 orderingRows <- movStageRow(i, best, movPuzzleIndex);
                 when best > 0 { solvedOrdering += 1; };
+            },
+            _ => {
+                unsignedRows <- movStageRow(i, best, movPuzzleIndex);
+                when best > 0 { solvedUnsigned += 1; };
             },
         };
     };
@@ -1465,10 +1477,13 @@ txn mov_read_progress [true][movCompleted >= 0 && movCompleted <= 3] {
     orderingStages = orderingRows;
     orderingProgress = to_string(solvedOrdering) + "/"
         + to_string(academyChapterLength(ORDER_FIRST_PUZZLE)) + " solved";
+    unsignedStages = unsignedRows;
+    unsignedProgress = to_string(solvedUnsigned) + "/"
+        + to_string(academyChapterLength(UNSIGNED_FIRST_PUZZLE)) + " solved";
     jumpStages = routes;
     jumpProgress = to_string(solvedJumps) + "/" + to_string(academyChapterLength(JUMP_FIRST_PUZZLE)) + " solved";
-    flowVolumeProgress = to_string(solvedFlow + solvedJumps + solvedComparisons + solvedOrdering) + "/"
-        + to_string(ACADEMY_OPENING_COUNT - FLOW_FIRST_PUZZLE) + " solved";
+    flowVolumeProgress = to_string(solvedFlow + solvedJumps + solvedComparisons + solvedOrdering
+        + solvedUnsigned) + "/" + to_string(ACADEMY_OPENING_COUNT - FLOW_FIRST_PUZZLE) + " solved";
     flowStages = nextRows;
     flowProgress = to_string(solvedFlow) + "/" + to_string(academyChapterLength(FLOW_FIRST_PUZZLE)) + " solved";
     highProductStages = highProductRows;
@@ -1505,7 +1520,8 @@ txn academy_map [true][academyMapOpen && (academyVolumeOpen || processorOpen || 
     flowChapterOpen = flowActive && !jumpActive;
     equalityOpen = equalityActive;
     orderingOpen = orderingActive;
-    jumpOpen = jumpActive && !equalityActive && !orderingActive;
+    unsignedOpen = unsignedActive;
+    jumpOpen = jumpActive && !equalityActive && !orderingActive && !unsignedActive;
     processorOpen = showBits;
     academyBitsOpen = showBits && !academyHasAnd;
     academySwitchOpen = academyHasAnd && !academyHasXor;
@@ -1545,6 +1561,11 @@ txn academy_equality_chapter [academyMapOpen && flowOpen][flowOpen] {
 
 txn academy_ordering_chapter [academyMapOpen && flowOpen][flowOpen] {
     orderingOpen = !orderingOpen;
+    term;
+};
+
+txn academy_unsigned_chapter [academyMapOpen && flowOpen][flowOpen] {
+    unsignedOpen = !unsignedOpen;
     term;
 };
 
@@ -1655,6 +1676,7 @@ txn mov_reset_machine(sample: Int)
         when flowFixed { flowPredict = true; flowPrompt = "Tap the next instruction after the jump."; };
         when equalityActive && flowFixed { flowPrompt = "Tap the instruction that follows JEQ for this pair."; };
         when orderingActive && flowFixed { flowPrompt = "Tap the instruction that follows JLT for this pair."; };
+        when unsignedActive && flowFixed { flowPrompt = "Tap the instruction that follows JLO for this pair."; };
     };
     movLastSource = 0 - 1;
     academySecondRead = 0 - 1;
@@ -1678,10 +1700,12 @@ txn mov_select(n: Int) [n >= 0 && n < ACADEMY_OPENING_COUNT][movPuzzleIndex == n
     flowActive = n >= FLOW_FIRST_PUZZLE;
     jumpActive = n >= JUMP_FIRST_PUZZLE;
     equalityActive = n >= EQUALITY_FIRST_PUZZLE && n < ORDER_FIRST_PUZZLE;
-    orderingActive = n >= ORDER_FIRST_PUZZLE;
-    comparisonActive = equalityActive || orderingActive;
+    orderingActive = n >= ORDER_FIRST_PUZZLE && n < UNSIGNED_FIRST_PUZZLE;
+    unsignedActive = n >= UNSIGNED_FIRST_PUZZLE;
+    comparisonActive = equalityActive || orderingActive || unsignedActive;
+    multiJoin = orderingActive || unsignedActive;
     flowFixed = (flowActive && n < FLOW_EDIT_FIRST) || n == JUMP_FIRST_PUZZLE
-        || n == EQUALITY_FIRST_PUZZLE || n == ORDER_FIRST_PUZZLE;
+        || n == EQUALITY_FIRST_PUZZLE || n == ORDER_FIRST_PUZZLE || n == UNSIGNED_FIRST_PUZZLE;
     showBits = n >= BITS_FIRST_PUZZLE && !flowActive;
     byteExpanded = true;
     bitPractice = academyBitPractice(n);
@@ -1725,6 +1749,7 @@ txn mov_select(n: Int) [n >= 0 && n < ACADEMY_OPENING_COUNT][movPuzzleIndex == n
     when jumpActive { movChapterName = "Going elsewhere"; };
     when equalityActive { movChapterName = "Equal or different"; };
     when orderingActive { movChapterName = "Greater and smaller"; };
+    when unsignedActive { movChapterName = "Unsigned territory"; };
     movChapterTotal = academyChapterLength(n);
     movPage = n - academyChapterStart(n) + 1;
     movNextText = "Next puzzle →";
@@ -1744,6 +1769,7 @@ txn mov_select(n: Int) [n >= 0 && n < ACADEMY_OPENING_COUNT][movPuzzleIndex == n
     when n + 1 == JUMP_FIRST_PUZZLE { movNextText = "Next chapter · Going elsewhere →"; };
     when n + 1 == EQUALITY_FIRST_PUZZLE { movNextText = "Next chapter · Equal or different →"; };
     when n + 1 == ORDER_FIRST_PUZZLE { movNextText = "Next chapter · Greater and smaller →"; };
+    when n + 1 == UNSIGNED_FIRST_PUZZLE { movNextText = "Next chapter · Unsigned territory →"; };
     movDocuments = [movDraft(local_get(movStorageKey(n, "draft"), ""), n)];
     movHistory = [historyNew()];
     movSelected = 0 - 1;
@@ -1928,6 +1954,10 @@ txn mov_place [movComposer][movCursor >= 0] {
             112 => academyComparison(112, academyAddLeft, right, routeSlot),
             113 => academyComparison(113, academyAddLeft, right, routeSlot),
             114 => academyComparison(114, academyAddLeft, right, routeSlot),
+            115 => academyComparison(115, academyAddLeft, right, routeSlot),
+            116 => academyComparison(116, academyAddLeft, right, routeSlot),
+            117 => academyComparison(117, academyAddLeft, right, routeSlot),
+            118 => academyComparison(118, academyAddLeft, right, routeSlot),
             _ => match academyEditRegisters {
                 true => academyRegisterInstruction(academyEditKind, movDst, academyAddLeft, right),
                 _ => movInstruction("", movDst, movSrc, operandValue),
@@ -2046,6 +2076,9 @@ txn academy_pick_row(row: Int) [row >= 0 && row < movRows::Length][movCursor >= 
         flowPredict && orderingActive => {
             flowPrompt = "Check the signed order. Smaller takes the arrow. Otherwise go down one instruction.";
         },
+        flowPredict && unsignedActive => {
+            flowPrompt = "Check the unsigned order. Smaller takes the arrow. Otherwise go down one instruction.";
+        },
         flowPredict && jumpActive => {
             flowPrompt = "Follow the arrow to the flag. The flag is a name. Tap the instruction below it.";
         },
@@ -2118,6 +2151,10 @@ txn mov_step [movCanStep && !flowPredict][movCursor >= 0] {
             orderingActive && movSample == 0 => {
                 mov_reset_machine(1);
                 flowPrompt = "Now the pair changed. Tap the next instruction after JLT.";
+            },
+            unsignedActive && movSample == 0 => {
+                mov_reset_machine(1);
+                flowPrompt = "Now the pair changed. Tap the next instruction after JLO.";
             },
             _ => { mov_run(); },
         };
@@ -2199,6 +2236,18 @@ txn mov_run [!flowFixed || (!flowPredict && !movCanStep)][movCursor >= 0] {
         };
         when movPuzzleIndex == ORDER_CAPSTONE_PUZZLE {
             movStatus = "Chapter complete. Smaller, equal and greater were separated across all eight pairs.";
+        };
+        when movPuzzleIndex == UNSIGNED_FIRST_PUZZLE {
+            movStatus = "Solved. JLO followed unsigned order for both pairs.";
+        };
+        when movPuzzleIndex == UNSIGNED_FIRST_PUZZLE + 1 {
+            movStatus = "Solved. JLS kept the equal pair as well as the smaller one.";
+        };
+        when movPuzzleIndex == UNSIGNED_FIRST_PUZZLE + 2 {
+            movStatus = "Solved. JHI cleared R1 only for a strictly greater unsigned R0.";
+        };
+        when movPuzzleIndex == UNSIGNED_CAPSTONE_PUZZLE {
+            movStatus = "Chapter complete. The same bits gave unsigned verdicts across all eight pairs.";
         };
         when movPuzzleIndex == 93 { movStatus = "Chapter complete. Both clears were skipped across all eight inputs."; };
         when movPuzzleIndex == 89 { movStatus = "Chapter complete. The sum held for three steps, then the values swapped."; };
@@ -11688,9 +11737,17 @@ hold true { reside; };
 </button>
 </div>
 </div>
+<button type="button" class="mapToggle mapChapter" aria-controls="unsignedStages" b-attr="aria-expanded: unsignedOpen"
+    b-on:click="academy_unsigned_chapter"><span>17 · Unsigned territory</span><small b-text="unsignedProgress"></small></button>
+<div id="unsignedStages" class="movMenu" b-show="unsignedOpen">
+<div b-each:stage="unsignedStages" b-key="stage.id">
+<button type="button" b-class="{ 'movHere': stage.active }" b-on:click="mov_select(stage.ordinal)">
+<span b-text="stage.label"></span><span class="movMarks" b-text="stage.stars"></span>
+</button>
+</div>
+</div>
 <div class="mapLater">
 <small>Coming later</small>
-<p>17 · Unsigned territory</p>
 <p>18 · Decisions as values</p>
 <p>19 · Comparisons and flags</p>
 <p>20 · Going backwards</p>
@@ -11754,7 +11811,7 @@ hold true { reside; };
 </div>
 </details>
 </section>
-<div class="academyPlay" b-class="{ 'equalityActive': equalityActive, 'orderingActive': orderingActive, 'jumpActive': jumpActive, 'flowActive': flowActive, 'flowFixed': flowFixed, 'flowPredict': flowPredict }" b-show="!academyMapOpen">
+<div class="academyPlay" b-class="{ 'equalityActive': equalityActive, 'orderingActive': orderingActive, 'unsignedActive': unsignedActive, 'jumpActive': jumpActive, 'flowActive': flowActive, 'flowFixed': flowFixed, 'flowPredict': flowPredict }" b-show="!academyMapOpen">
 <div class="movHeading" id="movHeading">
 <div>
 <small class="movChapterName" b-text="movChapterName"></small>
@@ -11862,6 +11919,14 @@ hold true { reside; };
     b-on:click="academy_choose_operation(113)">JGT</button>
 <button type="button" class="compareChoice" b-show="orderingActive" b-class="{ 'movHere': academyEditKind == 114 }"
     b-on:click="academy_choose_operation(114)">JGE</button>
+<button type="button" class="compareChoice" b-show="unsignedActive" b-class="{ 'movHere': academyEditKind == 115 }"
+    b-on:click="academy_choose_operation(115)">JLO</button>
+<button type="button" class="compareChoice" b-show="unsignedActive" b-class="{ 'movHere': academyEditKind == 116 }"
+    b-on:click="academy_choose_operation(116)">JLS</button>
+<button type="button" class="compareChoice" b-show="unsignedActive" b-class="{ 'movHere': academyEditKind == 117 }"
+    b-on:click="academy_choose_operation(117)">JHI</button>
+<button type="button" class="compareChoice" b-show="unsignedActive" b-class="{ 'movHere': academyEditKind == 118 }"
+    b-on:click="academy_choose_operation(118)">JHS</button>
 <button type="button" class="jumpChoice" b-show="jumpActive" b-class="{ 'movHere': academyEditKind == 108 }"
     b-on:click="academy_choose_operation(108)">JMP</button>
 <button type="button" class="labelChoice" b-show="jumpActive" b-class="{ 'movHere': academyEditKind == 107 }"
@@ -11916,9 +11981,13 @@ hold true { reside; };
 <p b-show="academyEditKind == 112">Signed R0 ≤ R1 → jump. Equality counts as below. Neither register changes.</p>
 <p b-show="academyEditKind == 113">Signed R0 &gt; R1 → jump. Equality falls through. Neither register changes.</p>
 <p b-show="academyEditKind == 114">Signed R0 ≥ R1 → jump. Equality counts as above. Neither register changes.</p>
+<p b-show="academyEditKind == 115">Unsigned R0 &lt; R1 → jump. Negative-looking bits are large unsigned values.</p>
+<p b-show="academyEditKind == 116">Unsigned R0 ≤ R1 → jump. Equality counts as below. Neither register changes.</p>
+<p b-show="academyEditKind == 117">Unsigned R0 &gt; R1 → jump. Equality falls through. Neither register changes.</p>
+<p b-show="academyEditKind == 118">Unsigned R0 ≥ R1 → jump. Equality counts as above. Neither register changes.</p>
 <label class="routeField" b-show="routeEditor"><span b-show="comparisonEditor">Jump to</span><span b-show="academyEditKind == 108">Jump to</span>
 <span b-show="academyEditKind == 107">Label name</span>
-<select id="routeSlot" b-bind:value="routeSlot"><option value="0">finish</option><option value="1">relay</option><option value="2" b-show="orderingActive">check</option></select>
+<select id="routeSlot" b-bind:value="routeSlot"><option value="0">finish</option><option value="1">relay</option><option value="2" b-show="multiJoin">check</option></select>
 </label>
 <p b-show="academyEditKind == 106">NOP takes one step and leaves every register alone. It has no operands.</p>
 <p b-show="!academyEditRegisters && academyEditKind != 106 && !routeEditor">Write the source value into the destination.</p>

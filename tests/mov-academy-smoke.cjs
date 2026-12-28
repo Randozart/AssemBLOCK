@@ -682,7 +682,7 @@ async function nextInstruction(page) {
     assert.deepEqual(await values.allTextContents(), ['1','4']);
     assert.match(await next.textContent(), /Going elsewhere/);
     await page.locator('#movPuzzleMenu').click();
-    assert.match(await page.locator('[aria-controls="flowVolume"]').textContent(), /4\/16 solved/);
+    assert.match(await page.locator('[aria-controls="flowVolume"]').textContent(), /4\/20 solved/);
 }
 
 async function placeRoute(page, kind, slot) {
@@ -943,10 +943,99 @@ async function greaterAndSmaller(page) {
     await run.click();
     assert.match(await status.textContent(), /Chapter complete/);
     assert.deepEqual(await values(), ['-4','1','1']);
-    assert(await next.isHidden());
+    await visible(next);
+    assert.match(await next.textContent(), /Unsigned territory/);
     await page.locator('#movPuzzleMenu').click();
     assert.match(await page.locator('[aria-controls="orderingStages"]').textContent(), /4\/4 solved/);
-    assert.match(await page.locator('[aria-controls="flowVolume"]').textContent(), /16\/16 solved/);
+    assert.match(await page.locator('[aria-controls="flowVolume"]').textContent(), /16\/20 solved/);
+}
+
+async function unsignedTerritory(page) {
+    const next = page.locator('#movNext');
+    const run = page.locator('#movRun');
+    const step = page.locator('#movStep');
+    const blocks = page.locator('.movBlockName');
+    const status = page.locator('#movFeedback');
+    const pc = page.locator('#flowPC strong');
+    const pair = page.locator('#otherPair');
+    const values = () => page.locator('.movMachine output').allTextContents();
+    const unsigned = page.locator('[aria-controls="unsignedStages"]');
+    if (await page.locator('#flowVolume').isHidden()) await page.locator('[aria-controls="flowVolume"]').click();
+    await unsigned.click();
+    await page.locator('#unsignedStages button').first().click();
+    assert.equal(await blocks.first().textContent(), 'JLO R0, R1, finish');
+    await blocks.last().click();
+    assert(await step.isHidden());
+    await blocks.nth(1).click();
+    await step.click();
+    assert.equal(await pc.textContent(), '1');
+    assert.match(await status.textContent(), /Unsigned 4294967292 > 1.*fall through/);
+    assert.deepEqual(await values(), ['-4','1']);
+    await step.click();
+    assert.equal(await pc.textContent(), '2');
+    assert.deepEqual(await values(), ['0','1']);
+    await step.click();
+    assert.deepEqual(await values(), ['4','-1']);
+    assert(await next.isHidden());
+    await blocks.last().click();
+    await step.click();
+    assert.match(await status.textContent(), /Unsigned 4 < 4294967295.*jump to finish/);
+    assert.equal(await pc.textContent(), '2');
+    await step.click();
+    await next.click();
+
+    assert.equal(await blocks.first().textContent(), 'JLO R0, R1, finish');
+    await run.click();
+    assert.match(await status.textContent(), /R0 needed -4.*left 0/);
+    await blocks.first().click();
+    await page.locator('.academyOperationChoices').getByText('JLS', {exact: true}).click();
+    await page.locator('#movPlace').click();
+    await run.click();
+    assert.match(await status.textContent(), /JLS kept the equal pair/);
+    await next.click();
+
+    await pair.click();
+    assert.deepEqual(await values(), ['4','-1']);
+    await run.click();
+    assert.match(await status.textContent(), /R1 needed -4.*left 0/);
+    await blocks.first().click();
+    await page.locator('.academyOperationChoices').getByText('JHI', {exact: true}).click();
+    await page.locator('#movPlace').click();
+    await run.click();
+    assert.match(await status.textContent(), /JHI cleared R1 only/);
+    await next.click();
+
+    assert.equal((await values()).length, 3);
+    await placeComparison(page, 'JHS', '2');
+    await addAcademyLiteral(page, 2, 1);
+    await placeRoute(page, 'JMP', '0');
+    await placeRoute(page, 'Label', '2');
+    await placeComparison(page, 'JHI', '1');
+    await addAcademyLiteral(page, 2, 0);
+    await placeRoute(page, 'JMP', '0');
+    await placeRoute(page, 'Label', '1');
+    await addAcademyLiteral(page, 2, 2);
+    await placeRoute(page, 'Label', '0');
+    await page.locator('#movAdd').click();
+    await page.getByRole('button', {name: 'NOP', exact: true}).click();
+    await page.locator('#movPlace').click();
+    assert.equal(await blocks.count(), 11);
+    assert(await page.locator('.routeFault').isHidden());
+    await page.reload();
+    await visible(page.locator('#unsignedStages .movHere'));
+    await page.locator('#academyContinue').click();
+    assert.equal(await blocks.count(), 11);
+    for (const width of [320, 390, 1280]) {
+        await page.setViewportSize({width, height: 780});
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    }
+    await run.click();
+    assert.match(await status.textContent(), /Chapter complete/);
+    assert.deepEqual(await values(), ['-4','1','2']);
+    assert(await next.isHidden());
+    await page.locator('#movPuzzleMenu').click();
+    assert.match(await page.locator('[aria-controls="unsignedStages"]').textContent(), /4\/4 solved/);
+    assert.match(await page.locator('[aria-controls="flowVolume"]').textContent(), /20\/20 solved/);
 }
 
 async function addAcademyLiteral(page, destination, literal) {
@@ -1165,8 +1254,9 @@ async function main() {
         await goingElsewhere(page);
         await equalOrDifferent(page);
         await greaterAndSmaller(page);
+        await unsignedTerritory(page);
         assert.deepEqual(errors, []);
-        console.log('Passed portrait Academy from MOV through Chapter 16, including signed comparisons and three-way classification.');
+        console.log('Passed portrait Academy from MOV through Chapter 17, including signed and unsigned three-way classification.');
     } finally {
         await browser.close();
     }

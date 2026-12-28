@@ -258,3 +258,11 @@ three-way comparison that writes 1, 0 or 2 into R2 and rejoins. The editor
 now offers a third label name, `check`, for the capstone. Eight fixture
 pairs include negative values and both 32-bit boundaries. All earlier
 assignment IDs and scores remain unchanged.
+
+## 2026-12-28 · Unsigned territory
+
+Chapter 17 adds four assignments for unsigned `JLO`, `JLS`, `JHI` and `JHS`.
+It reuses the Chapter 16 boundary pairs so the same bits produce opposing
+verdicts. Step reports full unsigned decimals alongside the branch choice.
+The blank-track capstone classifies unsigned order into R2 and rejoins.
+Earlier assignment IDs and scores remain unchanged.

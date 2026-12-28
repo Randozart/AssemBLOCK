@@ -484,3 +484,27 @@ and the 32-bit boundaries. The grader rejects self-comparisons, unconditional
 shortcuts and programs without the two decisions needed for classification.
 Equivalent branch polarity and operand order remain accepted. Labels take
 no step, and unfinished routes remain editable without export or execution.
+
+### Chapter 17 · Unsigned territory
+
+Assignments 102–105 introduce unsigned `JLO`, `JLS`, `JHI` and `JHS`.
+They reuse the exact eight boundary pairs from Chapter 16 so the same bits
+can be compared under both interpretations. Unsigned order is computed from
+the sign boundary without constructing a value above the signed range. A
+negative register holds a high bit, so it is above every non-negative value.
+
+Assignment 102 predicts the path after `JLO` for −4 and 1, which is now a
+fall-through, then for 4 and −1, which jumps. Step prints both unsigned
+decimals, for example `Unsigned 4294967292 > 1`, and the PC movement.
+Assignment 103 repairs a strict starter to `JLS` so equal values stay alive.
+Assignment 104 repairs an inclusive starter to `JHI` so equal values keep R1.
+Assignment 105 starts blank and classifies unsigned order into R2, then
+rejoins. It uses `JHS` for the inclusive high check and `JHI` for the strict
+upper case.
+
+The unsigned capstone uses three registers, three label names, two
+comparisons and two forward joins just like the signed capstone. The same
+fixture pairs therefore produce visibly different verdicts. Signed −4 is
+smaller than 1. Unsigned −4 is 4,294,967,292 and is greater than 1. Labels
+take no step, and unfinished routes remain editable without execution or
+export.

@@ -38,6 +38,10 @@ const ACADEMY_JLT_KIND: Int = 111;
 const ACADEMY_JLE_KIND: Int = 112;
 const ACADEMY_JGT_KIND: Int = 113;
 const ACADEMY_JGE_KIND: Int = 114;
+const ACADEMY_JLO_KIND: Int = 115;
+const ACADEMY_JLS_KIND: Int = 116;
+const ACADEMY_JHI_KIND: Int = 117;
+const ACADEMY_JHS_KIND: Int = 118;
 
 defn academyEquality(kind: Int) -> Bool {
     term kind == ACADEMY_JEQ_KIND || kind == ACADEMY_JNE_KIND;
@@ -47,8 +51,12 @@ defn academyOrdering(kind: Int) -> Bool {
     term kind >= ACADEMY_JLT_KIND && kind <= ACADEMY_JGE_KIND;
 };
 
+defn academyUnsignedOrdering(kind: Int) -> Bool {
+    term kind >= ACADEMY_JLO_KIND && kind <= ACADEMY_JHS_KIND;
+};
+
 defn academyConditional(kind: Int) -> Bool {
-    term academyEquality(kind) || academyOrdering(kind);
+    term academyEquality(kind) || academyOrdering(kind) || academyUnsignedOrdering(kind);
 };
 
 struct Instruction {

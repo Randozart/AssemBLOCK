@@ -638,3 +638,78 @@ test ordering_exports_signed_branches {
     expect academySource(capstone.bodies[0].instructions, 101)
         == "section .text\nglobal shipment\nshipment:\n    jge r0, r1, check\n    mov r2, 1\n    jmp finish\ncheck:\n    jgt r0, r1, relay\n    mov r2, 0\n    jmp finish\nrelay:\n    mov r2, 2\nfinish:\n    nop\n    ret\n";
 };
+
+test unsigned_order_uses_the_full_32bit_value {
+    let jlo: Instruction = academyComparison(115, 0, 1, 0);
+    expect !academyTakesBranch(jlo, [0 - 4, 1]);
+    expect academyTakesBranch(jlo, [4, 0 - 1]);
+    expect !academyTakesBranch(jlo, [0 - 4, 0 - 4]);
+    expect !academyTakesBranch(jlo, [0 - 2147483647 - 1, 1]);
+    expect academyTakesBranch(jlo, [2147483647, 0 - 1]);
+    expect academyDecision(jlo, [0 - 4, 1]) == "Unsigned 4294967292 > 1 · fall through.";
+    let jls: Instruction = academyComparison(116, 0, 1, 0);
+    expect academyTakesBranch(jls, [0 - 4, 0 - 4]);
+    let jhi: Instruction = academyComparison(117, 0, 1, 0);
+    expect academyTakesBranch(jhi, [0 - 4, 1]);
+    expect !academyTakesBranch(jhi, [4, 0 - 1]);
+    expect !academyTakesBranch(jhi, [0 - 4, 0 - 4]);
+    let jhs: Instruction = academyComparison(118, 0, 1, 0);
+    expect academyTakesBranch(jhs, [0 - 4, 1]);
+    expect !academyTakesBranch(jhs, [4, 0 - 1]);
+    expect academyTakesBranch(jhs, [0 - 4, 0 - 4]);
+};
+
+test unsigned_solutions_round_trip_and_keep_boundaries {
+    let starter102: Document = movDraft("", 102);
+    expect movEncode(starter102) == "mov1|1011010|1|1004000|1003000";
+    expect movStars(starter102.bodies[0].instructions, 102) == 3;
+    let starter103: Document = movDraft("", 103);
+    expect movFailure(starter103.bodies[0].instructions, 103) == 2;
+    let solution103: Document = movDraft("mov1|1012010|1|1004000|1003000", 103);
+    expect movStars(solution103.bodies[0].instructions, 103) == 3;
+    let starter104: Document = movDraft("", 104);
+    expect movFailure(starter104.bodies[0].instructions, 104) == 2;
+    let solution104: Document = movDraft("mov1|1013011|1004010|1004001|11|1004000|1003000", 104);
+    expect movStars(solution104.bodies[0].instructions, 104) == 3;
+    let capstone: Document = movDraft(
+        "mov1|1014012|121|1004010|1004002|1013011|21|1004010|1004001|221|1004000|1003000", 105
+    );
+    expect movEncode(capstone)
+        == "mov1|1014012|121|1004010|1004002|1013011|21|1004010|1004001|221|1004000|1003000";
+    expect movStars(capstone.bodies[0].instructions, 105) == 3;
+    let alternate: Document = movDraft(
+        "mov1|1011011|1013012|21|1004010|1004001|121|1004010|1004002|221|1004000|1003000", 105
+    );
+    expect movStars(alternate.bodies[0].instructions, 105) == 3;
+    let partial: Document = movDraft(
+        "mov1|1011011|121|1004010|1004001|221|1004000|1003000", 105
+    );
+    expect academyOrderProblem(partial.bodies[0].instructions, 105)
+        == "Use two comparisons to distinguish smaller, equal and greater.";
+};
+
+test signed_and_unsigned_verdicts_differ_on_the_same_bits {
+    let signed: Document = movDraft(
+        "mov1|1010012|121|1004010|1004002|1009011|21|1004010|1004001|221|1004000|1003000", 101
+    );
+    let unsigned: Document = movDraft(
+        "mov1|1014012|121|1004010|1004002|1013011|21|1004010|1004001|221|1004000|1003000", 105
+    );
+    expect academyRun(signed.bodies[0].instructions, movInputs(101, 0)).registers[2] == 1;
+    expect academyRun(unsigned.bodies[0].instructions, movInputs(105, 0)).registers[2] == 2;
+    expect academyRun(signed.bodies[0].instructions, movInputs(101, 1)).registers[2] == 2;
+    expect academyRun(unsigned.bodies[0].instructions, movInputs(105, 1)).registers[2] == 1;
+};
+
+test unsigned_codec_unlocks_with_its_chapter_and_exports {
+    expect movEncode(movDraft("mov1|1011010", 101)) == "mov1";
+    expect movEncode(movDraft("mov1|1012012", 103)) == "mov1|1012012";
+    let starter: Document = movDraft("", 102);
+    expect academySource(starter.bodies[0].instructions, 102)
+        == "section .text\nglobal shipment\nshipment:\n    jlo r0, r1, finish\n    mov r0, 0\nfinish:\n    nop\n    ret\n";
+    let capstone: Document = movDraft(
+        "mov1|1014012|121|1004010|1004002|1013011|21|1004010|1004001|221|1004000|1003000", 105
+    );
+    expect academySource(capstone.bodies[0].instructions, 105)
+        == "section .text\nglobal shipment\nshipment:\n    jhs r0, r1, check\n    mov r2, 1\n    jmp finish\ncheck:\n    jhi r0, r1, relay\n    mov r2, 0\n    jmp finish\nrelay:\n    mov r2, 2\nfinish:\n    nop\n    ret\n";
+};
