@@ -228,7 +228,7 @@ Reveal the instruction pointer. Let players predict the next block and step thro
 |---|---|---|
 | 13 · The next instruction | `NOP` | Predict sequential execution even when the data does not change. |
 | 14 · Going elsewhere | `JMP` | Name a destination with a label and skip a destructive write. |
-| 15 · Equal or different | `JZ` `JNZ` | Compare two operands, take one path and repair an accidental fall-through. |
+| 15 · Equal or different | `JEQ` `JNE` | Compare two operands, take one path and repair an accidental fall-through. |
 | 16 · Greater and smaller | `JLT` `JLE` `JGT` `JGE` | Classify signed inputs and handle exact boundaries. |
 | 17 · Unsigned territory | `JLO` `JLS` `JHI` `JHS` | Change the interpretation of the same bits and predict the branch. |
 | 18 · Decisions as values | `SLT` `SLTU` | Compute a condition as a value and revisit a branch puzzle. |
@@ -236,7 +236,7 @@ Reveal the instruction pointer. Let players predict the next block and step thro
 | 20 · Going backwards | Earlier branches | Discover repetition and termination. |
 | 21 · Loops | Composition | Combine counters, nested loops and sequences. |
 
-In `.bad`, JZ compares its two values directly and branches on equality. It needs no preceding CMP. Teach explicit flag consumers on a supporting target. The current [Academy](../src/academy.bv) uses DJNZ. It has no row in the pinned registry. Teach SUB followed by JNZ and show the expansion of any later convenience block.
+In `.bad`, JEQ compares its two values directly and branches on equality. It needs no preceding CMP. Teach explicit flag consumers on a supporting target. The current [Academy](../src/academy.bv) uses DJNZ. It has no row in the pinned registry. Teach SUB followed by JNZ and show the expansion of any later convenience block.
 
 **The loop arc.** Give each step its own playable problem.
 

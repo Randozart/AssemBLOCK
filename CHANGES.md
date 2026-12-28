@@ -227,3 +227,10 @@ a PC number. A dashed block sits outside the executed path. The four puzzles
 use one forward jump and two available names, finish and relay. Incomplete
 routes remain editable and save locally. Resolve them before stepping or
 downloading .bad. All prior puzzle IDs remain unchanged.
+
+## 2026-12-28 · Equality branches
+
+JEQ and JNE compare two registers. The picker, developer blocks, source
+export and branch inspector use the same names. Historical schema 1
+projects retain both registers and the target when reopened. Their next
+export uses the new names. Briev reserves JZ and JNZ for zero tests.

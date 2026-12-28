@@ -113,7 +113,7 @@ test branch_text_renders_equality_qualified_and_unqualified {
     let event: DebugEvent = eventFor(document, fixture(0, 0, 0));
     let trace: BranchTrace = branchTraceForEvent(document, event, 32);
     let detail: String = branchDetailText(trace, 32, 1);
-    expect branchKindLabel(13) == "JZ";
+    expect branchKindLabel(13) == "JEQ";
     expect branchKindLabel(31) == "DJNZ";
     expect branchKindLabel(99) == "branch";
 };

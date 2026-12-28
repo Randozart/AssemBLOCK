@@ -134,8 +134,8 @@ defn machineLensSummaryLabel(
 
 defn branchKindLabel(kind: Int) -> String {
     term match kind {
-        13 => "JZ",
-        14 => "JNZ",
+        13 => "JEQ",
+        14 => "JNE",
         15 => "JLT",
         16 => "JLE",
         17 => "JGT",

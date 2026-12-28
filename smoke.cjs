@@ -5983,11 +5983,11 @@ async function pathCompare(page) {
     await waitStars('★★★');
     await mastered(31);
 
-    // Equality: JZ is introduced only after the relational branch.
+    // Equality: JEQ is introduced only after the relational branch.
     await openDisclosure('academyJobsDisclosure');
     await page.click('#stage32');
     await waitTitle('Choose the open gate');
-    await buildBranch('JZ', 'equal', 0, 1);
+    await buildBranch('JEQ', 'equal', 0, 1);
     await page.locator('#run').tap();
     await waitStars('★★★');
     await mastered(32);
@@ -6145,7 +6145,7 @@ async function pathLoops(page) {
     await page.locator('#clear').tap();
     await compose(page, 'LABEL', { Name: 'loop' });
     await compose(page, 'LABEL', { Name: 'done' });
-    await compose(page, 'JZ', { A: 1, B: 2, Target: 'done' }, 1);
+    await compose(page, 'JEQ', { A: 1, B: 2, Target: 'done' }, 1);
     await compose(page, 'ADD', { Dst: 2, A: 2, B: 0 }, 3);
     await compose(page, 'DJNZ', { A: 1, Target: 'loop' }, 4);
     await page.locator('#run').tap();
@@ -6687,7 +6687,7 @@ async function authoredInventory(page) {
     await compose(page, 'SHELF LENGTH', {}, 2);
     await compose(page, 'JGE', { A: 0, B: 2, Target: 'done' }, 3);
     await compose(page, 'LOAD SKU', {}, 4);
-    await compose(page, 'JZ', { A: 2, B: 1, Target: 'done' }, 5);
+    await compose(page, 'JEQ', { A: 2, B: 1, Target: 'done' }, 5);
     await compose(page, 'MOV', { Dst: 2, Number: 1 }, 6);
     await compose(page, 'ADD', { Dst: 0, A: 0, B: 2 }, 7);
     await compose(page, 'JMP', { Target: 'loop' }, 8);

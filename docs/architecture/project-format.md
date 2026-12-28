@@ -143,7 +143,7 @@ keeping every existing fixture byte-identical. A label marker is
 `{"op":"label","args":[{"name":"loop"}],"overrides":{}}`; `jmp` is
 `{"op":"jmp","args":[{"label":"7"}],"overrides":{}}`; and a conditional branch
 is `{"op":"jge","args":[{"reg":"r0"},{"reg":"r1"},{"label":"4"}],"overrides":{}}`
-(the keys are `jz`, `jnz`, `jlt`, `jle`, `jgt`, `jge`, `jlo`, `jls`, `jhi` and
+(the keys are `jeq`, `jne`, `jlt`, `jle`, `jgt`, `jge`, `jlo`, `jls`, `jhi` and
 `jhs`). A loop branch is
 `{"op":"djnz","args":[{"reg":"r0"},{"label":"4"}],"overrides":{}}`, which
 decrements the register and branches while the result is non-zero. The `label`
@@ -295,3 +295,10 @@ immediate argument. Cells 0, 1, and 2 are `low`, `high`, and `mid`.
 The load copies the cell into `r2`, and the store copies `r2` into the cell.
 These two operations require the Inventory fixture and are rejected by
 standalone emission.
+
+### Equality in schema 1
+
+Kinds 13 and 14 retain their two registers and label ID. Readers normalize
+historical three-argument project keys `jz` and `jnz` to `jeq` and `jne`.
+Writers emit the new keys. Imported source stays byte-preserving and never
+reinterprets a historical comparison as a test against zero.

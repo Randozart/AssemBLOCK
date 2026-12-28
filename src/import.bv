@@ -202,7 +202,7 @@ defn importIsPortableInstruction(word: String) -> Bool {
     when word == "mov" || word == "add" || word == "sub" { term true; };
     when word == "and" || word == "or" || word == "xor" { term true; };
     when word == "sexth" || word == "jmp" || word == "ret" { term true; };
-    when word == "jz" || word == "jnz" || word == "jlt" { term true; };
+    when word == "jeq" || word == "jne" || word == "jlt" { term true; };
     when word == "jle" || word == "jgt" || word == "jge" { term true; };
     when word == "jlo" || word == "jls" || word == "jhi" { term true; };
     when word == "jhs" || word == "call" { term true; };

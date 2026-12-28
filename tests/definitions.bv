@@ -66,7 +66,7 @@ defn labelIns(id: String, name: String) -> Instruction {
     };
 };
 
-defn jnzIns(id: String, lhs: Int, rhs: Int, target: String) -> Instruction {
+defn jneIns(id: String, lhs: Int, rhs: Int, target: String) -> Instruction {
     term Instruction {
         id: id, kind: 14, dst: 0, lhs: lhs, rhs: rhs, literal: 0,
         overrideMask: 0, symbol: target, authored: "",
@@ -253,7 +253,7 @@ test repeated_labels_receive_distinct_hygienic_ids_and_names {
         "13", templateRegisterPlaceholder(0),
         templateRegisterPlaceholder(0), templateRegisterPlaceholder(0)
     );
-    bodyInstructions <- jnzIns("14", templateRegisterPlaceholder(0), templateRegisterPlaceholder(0), "12");
+    bodyInstructions <- jneIns("14", templateRegisterPlaceholder(0), templateRegisterPlaceholder(0), "12");
     let bodies: List<Body> = [];
     bodies <- Body { id: "11", kind: "inline", name: "LoopDouble", instructions: bodyInstructions };
     let definitions: List<Definition> = [];

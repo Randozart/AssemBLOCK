@@ -209,7 +209,7 @@ Read the low digit first, handling the empty and call sentinels. Destination is 
 ## Control catalogue (FLOW-001, 2026-12-18)
 
 `src/instructions.bv` now catalogues the Briev-reviewed portable control family
-with keys `label`, `jmp`, `jz`, `jnz`, `jlt`, `jle`, `jgt`, `jge`, `jlo`,
+with keys `label`, `jmp`, `jeq`, `jne`, `jlt`, `jle`, `jgt`, `jge`, `jlo`,
 `jls`, `jhi` and `jhs` (kinds 11–22). `label` takes a name; `jmp` takes a
 stable label ID; each conditional row takes register A, register B and a stable
 label ID through the instruction's `symbol` operand. Conditional rows read both

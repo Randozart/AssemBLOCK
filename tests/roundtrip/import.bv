@@ -508,3 +508,12 @@ test target_blocks_preserve_bytes_and_match_their_closer {
     expect rangeWithText(crossed, invalid.ranges, "end targ").opaque;
     expect rangeWithText(crossed, invalid.ranges, "}").kind == "site-close";
 };
+
+test equality_source_is_structured_and_retired_forms_remain_verbatim {
+    let source: String = "jeq r0, r1, done\njne r1, r2, done\njz r0, r1, done";
+    let imported: ImportedSource = importSource(source);
+    expect imported.summary.instructions == 2;
+    expect imported.originalBytes == source;
+    let retired: SourceRange = rangeWithText(source, imported.ranges, "jz r0, r1, done");
+    expect retired.opaque;
+}

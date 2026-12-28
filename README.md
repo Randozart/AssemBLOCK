@@ -496,8 +496,8 @@ See the [master plan](docs/plans/2026-12-17-111426-assemblock-academy-and-develo
 ## Control-flow engine (FLOW-001)
 
 The shared typed program, project format, downloader and simulator now represent
-labels and Briev's portable compare-and-branch family: `label`, `jmp`, `jz`,
-`jnz`, `jlt`, `jle`, `jgt`, `jge`, `jlo`, `jls`, `jhi` and `jhs`. Branches
+labels and Briev's portable compare-and-branch family: `label`, `jmp`, `jeq`,
+`jne`, `jlt`, `jle`, `jgt`, `jge`, `jlo`, `jls`, `jhi` and `jhs`. Branches
 reference stable label IDs, so moving or renaming a label does not silently
 retarget a branch. Duplicate labels and missing targets are rejected before
 execution or export; definition-local labels expand hygienically under DEF-001.
@@ -524,7 +524,7 @@ traversed by bounded block-identity visits, so they render without recursion.
 
 The **Control flow** library uses the same Write/Read A/Read B/Literal strip
 and explicit Label and Target fields to append or replace `LABEL`, `JMP` and
-`JZ`, `JNZ`, `JLT`, `JLE`, `JGT`, `JGE`, `JLO`, `JLS`, `JHI`, `JHS`. Invalid
+`JEQ`, `JNE`, `JLT`, `JLE`, `JGT`, `JGE`, `JLO`, `JLS`, `JHI`, `JHS`. Invalid
 label names and missing targets are rejected with a visible notice. A label's
 identity is its instruction ID, so moving a block carries its label and
 branches keep their target.

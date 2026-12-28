@@ -10257,8 +10257,8 @@ hold true { reside; };
 <div class="flowGrid">
 <button id="op60" type="button" b-on:click="edit(60)"><b>LABEL</b><span>begin block</span></button>
 <button id="op61" type="button" b-on:click="edit(61)"><b>JMP</b><span>always target</span></button>
-<button id="op62" type="button" b-show="mode == 1" b-on:click="edit(62)"><b>JZ</b><span>A == B</span></button>
-<button id="op63" type="button" b-show="mode == 1" b-on:click="edit(63)"><b>JNZ</b><span>A != B</span></button>
+<button id="op62" type="button" b-show="mode == 1" b-on:click="edit(62)"><b>JEQ</b><span>A == B</span></button>
+<button id="op63" type="button" b-show="mode == 1" b-on:click="edit(63)"><b>JNE</b><span>A != B</span></button>
 <button id="op64" type="button" b-on:click="edit(64)"><b>JLT</b><span>signed A &lt; B</span></button>
 <button id="op65" type="button" b-show="mode == 1" b-on:click="edit(65)"><b>JLE</b><span>signed A &lt;= B</span></button>
 <button id="op66" type="button" b-on:click="edit(66)"><b>JGT</b><span>signed A &gt; B</span></button>

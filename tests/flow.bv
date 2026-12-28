@@ -2,6 +2,7 @@
 // bounded loops, both successors, deterministic replay and source maps.
 // Expected loop results and emitted source are written independently of the
 // execution and emission code under test.
+import { replace, contains } from "std/string";
 import { is_ok } from "std/result";
 import {
     Body,
@@ -480,6 +481,25 @@ test emitted_control_flow_and_source_maps_match_supported_profiles {
     expect renderPreview(doc, branchIns("6", 18, 0, 1, "4"), 1) == "cmp x0, x1\nb.ge loop";
 };
 
+test historical_equality_projects_retain_both_inputs_and_canonicalize_once {
+    foreach kind in 13..15 {
+        let doc: Document = branchDocument(kind);
+        let mnemonic: String = match kind { 13 => "jeq", _ => "jne" };
+        let old: String = match kind { 13 => "jz", _ => "jnz" };
+        expect instructionLine(doc, branchIns("4", kind, 0, 1, "6")) == mnemonic + " r0, r1, done";
+        let built: Result<Project, List<Diagnostic>> = documentToProjectAuto(doc, "main", [], [], []);
+        expect is_ok(built);
+        let project: Project = match built { Ok(value) => value, Err(_) => emptyProject() };
+        let canonical: String = match encode(project) { Ok(value) => value, Err(_) => "" };
+        expect contains(canonical, mnemonic);
+        let historical: String = replace(canonical, mnemonic, old);
+        let decoded: Result<Project, List<Diagnostic>> = decode(historical, defaultProjectLimits());
+        expect is_ok(decoded);
+        let restored: Project = match decoded { Ok(value) => value, Err(_) => emptyProject() };
+        expect match encode(restored) { Ok(value) => value == canonical, Err(_) => false };
+    };
+}
+
 test project_exchange_round_trips_control_flow_and_rejects_bad_targets {
     let doc: Document = countdownDocument();
     let built: Result<Project, List<Diagnostic>> = documentToProjectAuto(
@@ -696,14 +716,14 @@ test branch_trace_reports_relation_choice_and_equality_qualification {
     expect branchTraceFor(17, 2, 5, 32).taken == false;
 
     // Equality form is qualified only after signed and unsigned views agree.
-    let jzEqual: BranchTrace = branchTraceFor(13, 7, 7, 32);
-    expect jzEqual.isBranch && jzEqual.taken && jzEqual.relation == "equal";
-    expect jzEqual.equalityQualified;
-    let jnzEqual: BranchTrace = branchTraceFor(14, 7, 7, 32);
-    expect jnzEqual.taken == false && jnzEqual.successor == "fall-through";
-    let jzDifferent: BranchTrace = branchTraceFor(13, 6, 7, 32);
-    expect jzDifferent.taken == false && jzDifferent.relation == "not equal";
-    expect jzDifferent.equalityQualified;
+    let jeqEqual: BranchTrace = branchTraceFor(13, 7, 7, 32);
+    expect jeqEqual.isBranch && jeqEqual.taken && jeqEqual.relation == "equal";
+    expect jeqEqual.equalityQualified;
+    let jneEqual: BranchTrace = branchTraceFor(14, 7, 7, 32);
+    expect jneEqual.taken == false && jneEqual.successor == "fall-through";
+    let jeqDifferent: BranchTrace = branchTraceFor(13, 6, 7, 32);
+    expect jeqDifferent.taken == false && jeqDifferent.relation == "not equal";
+    expect jeqDifferent.equalityQualified;
     expect branchTraceFor(14, 6, 7, 32).taken;
 
     // Same bit pattern has different signed and unsigned orderings, but both

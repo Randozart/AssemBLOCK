@@ -6,7 +6,7 @@ the ride. Watch the guests board one at a time and replay the arrivals
 to verify queue order and capacity.
 
 The first simulation tick supplies the guest's route status to a short
-assembly probe. When the route is blocked, `JNZ` takes the blocked branch
+assembly probe. When the route is blocked, `JNE` takes the blocked branch
 and the debugger pauses at its stable source breakpoint. The guest remains
 on tile 0 and the position watch sees no write.
 

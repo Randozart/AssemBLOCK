@@ -70,7 +70,7 @@ Start with MOV 6, ADD self and MOV 9, IDs A, B and C. Override B on both targets
 typed `Instruction` keeps its ordered, stable ID and stores its operation's
 symbol operand in `symbol`: a call uses the definition ID, a label marker uses
 its display name, and a branch uses the stable target label ID. Operation kinds
-11–22 are `label`, `jmp`, `jz`, `jnz`, `jlt`, `jle`, `jgt`, `jge`, `jlo`,
+11–22 are `label`, `jmp`, `jeq`, `jne`, `jlt`, `jle`, `jgt`, `jge`, `jlo`,
 `jls`, `jhi` and `jhs`; legacy kinds 1–10 and their CORE-001 encodings remain
 unchanged. Kinds 24–30 (`mul`, `div`, `mod`, `shl`, `shr`, `not`, `sar`) use
 the high-coded layout documented in the instruction model and round-trip through

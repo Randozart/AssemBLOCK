@@ -541,7 +541,7 @@ rejects a missing required label or jump before awarding stars.
 reading or writing a persistent flag. It computes signed and unsigned
 relations from the current operands, reports the relation relevant to the
 branch form, and records whether the branch is taken or falls through. Equality
-forms (`JZ`/`JNZ`) are qualified only when both signed and unsigned views agree
+forms (`JEQ`/`JNE`) are qualified only when both signed and unsigned views agree
 on equality or inequality; the trace exposes that qualification explicitly
 instead of pretending a flag was stored. Non-branch instructions return an
 empty trace.
@@ -577,7 +577,7 @@ corruption.
 `djnz rN, target` (kind 31) is the portable loop pseudo-instruction: it writes
 `rN - 1` back to the register, counts as one executed step, leaves carry and
 overflow undefined, and branches to the stable target label when the result is
-non-zero. A zero-trip guard remains explicit in the program (`JLT`/`JZ` against
+non-zero. A zero-trip guard remains explicit in the program (`JLT`/`JEQ` against
 a known zero or one register), so the counterexample "unguarded zero loops" is
 teachable rather than hidden. AArch64 lowers to `subs` plus `b.ne`; RV64 lowers
 to `addi -1` plus `bnez`. The instruction is encoded with the same stable label

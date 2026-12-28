@@ -265,14 +265,14 @@ defn controlCatalogue() -> List<OpSpec> {
         profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
     };
     ops <- OpSpec {
-        key: "jz", kind: 13, mnemonic: "jz", aarch64: "b.eq", riscv64: "beq",
-        category: "control", search: "branch equal zero compare control", arity: 3,
+        key: "jeq", kind: 13, mnemonic: "jeq", aarch64: "b.eq", riscv64: "beq",
+        category: "control", search: "branch equal compare control", arity: 3,
         usesLiteral: false, readsLhs: true, readsRhs: true, writesDst: false,
         profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
     };
     ops <- OpSpec {
-        key: "jnz", kind: 14, mnemonic: "jnz", aarch64: "b.ne", riscv64: "bne",
-        category: "control", search: "branch not equal zero compare control", arity: 3,
+        key: "jne", kind: 14, mnemonic: "jne", aarch64: "b.ne", riscv64: "bne",
+        category: "control", search: "branch not equal compare control", arity: 3,
         usesLiteral: false, readsLhs: true, readsRhs: true, writesDst: false,
         profileMask: 3, effectKnown: true, provenance: p, known: true, available: true,
     };
@@ -385,8 +385,8 @@ defn keyForKind(kind: Int) -> String {
     term match kind {
         1 => "mov.imm", 2 => "add", 3 => "sub", 4 => "and", 5 => "or",
         6 => "xor", 7 => "sexth", 8 => "add.double", 9 => "mov.reg",
-        10 => "call.defined", 11 => "label", 12 => "jmp", 13 => "jz",
-        14 => "jnz", 15 => "jlt", 16 => "jle", 17 => "jgt", 18 => "jge",
+        10 => "call.defined", 11 => "label", 12 => "jmp", 13 => "jeq",
+        14 => "jne", 15 => "jlt", 16 => "jle", 17 => "jgt", 18 => "jge",
         19 => "jlo", 20 => "jls", 21 => "jhi", 22 => "jhs",
         24 => "mul", 25 => "div", 26 => "mod",
         27 => "shl", 28 => "shr", 29 => "not", 30 => "sar", 31 => "djnz", _ => "unknown",

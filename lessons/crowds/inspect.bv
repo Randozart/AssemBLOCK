@@ -27,7 +27,7 @@ struct CrowdInspection {
 // fixture. The simulation owns the authoritative guest state.
 const GUEST_POSITION: Int = 4096;
 
-// The real crowd tick supplies the fixture flag. JNZ then selects the
+// The real crowd tick supplies the fixture flag. JNE then selects the
 // blocked arm where the source breakpoint is set, before that arm executes.
 defn probeInstruction(id: String, kind: Int, symbol: String) -> Instruction {
     let rhs: Int = match kind { 14 => 1, _ => 0 };
