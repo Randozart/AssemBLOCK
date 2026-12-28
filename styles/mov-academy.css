@@ -797,3 +797,14 @@
     .jumpActive:not(.flowFixed) .movBlockName { font-size: .82rem; padding: 2px; }
     .jumpActive .movRowActions { gap: 2px; }
 }
+
+.movAcademy .compareChoice { background: #ede6ff; color: #44247b; border-color: #7856ad; }
+.compareChoice::before { content: "⑂ "; }
+.academyOperationChoices :is(.compareChoice,.jumpChoice,.labelChoice).movHere {
+    outline: 2px solid #154181;
+    outline-offset: 1px;
+}
+@media (max-width: 430px) {
+    .equalityActive .movControls { flex-wrap: wrap; gap: 5px; }
+    .movControls #otherPair { order: -1; flex-basis: 100%; }
+}

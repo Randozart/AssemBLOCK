@@ -1,6 +1,7 @@
 import { split, to_int, to_string } from "std/string";
 import {
     ACADEMY_MULHI_KIND, ACADEMY_MULHIU_KIND, ACADEMY_NOP_KIND, ACADEMY_LABEL_KIND, ACADEMY_JUMP_KIND,
+    academyConditional, ACADEMY_JEQ_KIND,
     ACADEMY_NEG_KIND, ACADEMY_ZEXTB_KIND, ACADEMY_SEXTB_KIND, ACADEMY_ZEXTH_KIND,
     Body, Definition, Diagnostic, Instruction, Document,
     emptyBody, decodeSlot, encodeInstruction, LegacySlot
@@ -43,12 +44,14 @@ const CONTROL_PANEL_PUZZLE: Int = 85;
 const FLOW_FIRST_PUZZLE: Int = 86;
 const FLOW_EDIT_FIRST: Int = 88;
 const JUMP_FIRST_PUZZLE: Int = 90;
-const ACADEMY_OPENING_COUNT: Int = 94;
+const EQUALITY_FIRST_PUZZLE: Int = 94;
+const ACADEMY_OPENING_COUNT: Int = 98;
 // All exercises use small exact results. This out-of-domain word marks a scratch result.
 const ACADEMY_FREE_WORD: Int = 0 - 2147483647 - 1;
 const ACADEMY_LAST_SAMPLE: Int = 7;
 
 defn movPuzzle(n: Int) -> MovPuzzle {
+    when n >= EQUALITY_FIRST_PUZZLE { term academyEqualityPuzzle(n); };
     when n >= JUMP_FIRST_PUZZLE { term academyJumpPuzzle(n); };
     when n >= FLOW_FIRST_PUZZLE { term academyFlowPuzzle(n); };
     when n >= HIGH_PRODUCT_FIRST_PUZZLE { term academyHighProductPuzzle(n); };
@@ -686,6 +689,11 @@ defn academyDivisionInputs(puzzle: Int, sample: Int) -> List<Int> {
 };
 
 defn movInputs(puzzle: Int, sample: Int) -> List<Int> {
+    when puzzle >= EQUALITY_FIRST_PUZZLE {
+        let a: List<Int> = [4, 4, 0, 0, 0 - 4, 0 - 4, 7, 21];
+        let b: List<Int> = [4, 1, 0, 8, 0 - 4, 4, 0 - 1, 21];
+        term [a[sample], b[sample]];
+    };
     when puzzle >= FLOW_FIRST_PUZZLE { term academyFlowInputs(sample); };
     when puzzle >= HIGH_PRODUCT_FIRST_PUZZLE { term academyHighProductInputs(puzzle, sample); };
     when puzzle >= CONTAINERS_FIRST_PUZZLE { term academyContainerInputs(sample); };
@@ -854,6 +862,7 @@ defn movWord(instruction: Instruction, registers: List<Int>) -> Int {
 };
 
 defn movStep(instruction: Instruction, registers: List<Int>) -> List<Int> {
+    when academyConditional(instruction.kind) { term registers; };
     when instruction.kind == ACADEMY_JUMP_KIND || instruction.kind == ACADEMY_LABEL_KIND { term registers; };
     when instruction.kind == ACADEMY_NOP_KIND { term registers; };
     let next: List<Int> = [];
@@ -1116,6 +1125,11 @@ defn academyHighProductSource(instruction: Instruction) -> String {
 };
 
 defn academyOrdinarySource(instruction: Instruction) -> String {
+    when academyConditional(instruction.kind) {
+        let op: String = match instruction.kind { 109 => "jeq", _ => "jne" };
+        term "    " + op + " r" + to_string(instruction.lhs) + ", r" + to_string(instruction.rhs)
+            + ", " + academyMarker(instruction.literal) + "\n";
+    };
     when instruction.kind == ACADEMY_LABEL_KIND { term academyMarker(instruction.literal) + ":\n"; };
     when instruction.kind == ACADEMY_JUMP_KIND { term "    jmp " + academyMarker(instruction.literal) + "\n"; };
     when instruction.kind == ACADEMY_NOP_KIND { term "    nop\n"; };
@@ -1136,6 +1150,10 @@ defn academyOrdinarySource(instruction: Instruction) -> String {
 };
 
 defn academyEncoded(instruction: Instruction) -> Int {
+    when academyConditional(instruction.kind) {
+        term 1005000 + (instruction.kind - ACADEMY_JEQ_KIND) * 1000
+            + instruction.lhs * 100 + instruction.rhs * 10 + instruction.literal;
+    };
     when instruction.kind == ACADEMY_LABEL_KIND { term 1004000 + instruction.literal; };
     when instruction.kind == ACADEMY_JUMP_KIND { term 1004010 + instruction.literal; };
     when instruction.kind == ACADEMY_NOP_KIND { term 1003000; };
@@ -1151,6 +1169,10 @@ defn academyEncoded(instruction: Instruction) -> Int {
 };
 
 defn academyDecoded(encoded: Int) -> Instruction {
+    when encoded >= 1005000 && encoded <= 1006111 {
+        term academyComparison(ACADEMY_JEQ_KIND + (encoded - 1005000) / 1000,
+            encoded / 100 % 10, encoded / 10 % 10, encoded % 10);
+    };
     when encoded >= 1004000 && encoded <= 1004011 {
         term academyRouteBlock(ACADEMY_LABEL_KIND + (encoded - 1004000) / 10, encoded % 10);
     };
@@ -1205,7 +1227,9 @@ defn academyDecodeThrough(text: String, size: Int, puzzle: Int) -> Document {
         let bitEncoding: Bool = encoded >= 1350000000 && encoded <= 1500040404;
         let productEncoding: Bool = encoded >= 1001000 && encoded <= 1002444;
         let routeEncoding: Bool = encoded == 1004000 || encoded == 1004001 || encoded == 1004010 || encoded == 1004011;
-        when !(shortEncoding || wideEncoding || bitEncoding || productEncoding || routeEncoding || encoded == 1003000)
+        let comparison: Bool = encoded >= 1005000 && encoded <= 1006111;
+        when !(comparison || shortEncoding || wideEncoding || bitEncoding
+            || productEncoding || routeEncoding || encoded == 1003000)
             || to_string(encoded) != fields[i] {
             term emptyMovDocument();
         };
@@ -1226,6 +1250,7 @@ defn academyDecodeThrough(text: String, size: Int, puzzle: Int) -> Document {
 };
 
 defn academyOperationAvailable(kind: Int, puzzle: Int) -> Bool {
+    when academyConditional(kind) { term puzzle >= EQUALITY_FIRST_PUZZLE; };
     when kind == ACADEMY_LABEL_KIND || kind == ACADEMY_JUMP_KIND { term puzzle >= JUMP_FIRST_PUZZLE; };
     when puzzle >= FLOW_FIRST_PUZZLE {
         term kind == 1 || kind == 9 || kind == 2 || kind == 3 || kind == ACADEMY_NOP_KIND;
@@ -1252,12 +1277,15 @@ defn movValidInstruction(instruction: Instruction, size: Int, puzzle: Int) -> Bo
         term instruction.literal >= 0 && instruction.literal <= maximum;
     };
     when instruction.lhs < 0 || instruction.lhs >= size { term false; };
+    when academyConditional(instruction.kind) {
+        term instruction.rhs >= 0 && instruction.rhs < 2 && instruction.literal >= 0 && instruction.literal <= 1;
+    };
     when academyBinary(instruction.kind) { term instruction.rhs >= 0 && instruction.rhs < size; };
     term instruction.rhs == 0;
 };
 
 defn movDraft(raw: String, puzzle: Int) -> Document {
-    when puzzle >= FLOW_FIRST_PUZZLE && (puzzle < FLOW_EDIT_FIRST || puzzle == 90 || raw == "") {
+    when puzzle >= FLOW_FIRST_PUZZLE && (puzzle < FLOW_EDIT_FIRST || puzzle == 90 || puzzle == 94 || raw == "") {
         term academyDecodeThrough(academyFlowStarter(puzzle), 2, puzzle);
     };
     when raw == "" && puzzle == HIGH_PRODUCT_FIRST_PUZZLE {
@@ -1309,6 +1337,8 @@ struct MovStageRow {
 
 defn movBlockRows(instructions: List<Instruction>, cursor: Int) -> List<MovBlockRow> {
     let fromRow: Int = academyJumpRow(instructions);
+    // A fixed bypass would give away the prediction and mislabel the other path.
+    when academyComparisonRow(instructions) >= 0 { fromRow = 0 - 1; };
     let toRow: Int = 0 - 1;
     when fromRow >= 0 && academyRouteFault(instructions) == "" {
         toRow = academyDestination(instructions, fromRow);
@@ -1328,6 +1358,12 @@ defn movBlockRows(instructions: List<Instruction>, cursor: Int) -> List<MovBlock
         let jump: Bool = instruction.kind == ACADEMY_JUMP_KIND;
         when marker { line = academyMarker(instruction.literal) + ":"; };
         when jump { line = "JMP " + academyMarker(instruction.literal); };
+        when academyConditional(instruction.kind) {
+            jump = true;
+            let name: String = match instruction.kind { 109 => "JEQ", _ => "JNE" };
+            line = name + " " + movRegisterName(instruction.lhs) + ", " + movRegisterName(instruction.rhs)
+                + ", " + academyMarker(instruction.literal);
+        };
         let number: String = "";
         when !marker { number = to_string(address); address += 1; };
         rows <- MovBlockRow {
@@ -1360,7 +1396,8 @@ defn movRegisterRows(
 };
 
 defn movStoredStars(raw: String, puzzle: Int) -> Int {
-    when (puzzle == 86 || puzzle == 87 || puzzle == 90) && raw != academyFlowStarter(puzzle) { term 0; };
+    when (puzzle == 86 || puzzle == 87 || puzzle == 90 || puzzle == 94)
+        && raw != academyFlowStarter(puzzle) { term 0; };
     when raw == "" { term 0; };
     let document: Document = academyDecodeThrough(raw, movPuzzle(puzzle).size, puzzle);
     when document.bodies[0].instructions::Length == 0 { term 0; };
@@ -1378,6 +1415,7 @@ defn movStageRow(puzzle: Int, stars: Int, selected: Int) -> MovStageRow {
 };
 
 defn academyChapterStart(puzzle: Int) -> Int {
+    when puzzle >= EQUALITY_FIRST_PUZZLE { term EQUALITY_FIRST_PUZZLE; };
     when puzzle >= JUMP_FIRST_PUZZLE { term JUMP_FIRST_PUZZLE; };
     when puzzle >= FLOW_FIRST_PUZZLE { term FLOW_FIRST_PUZZLE; };
     when puzzle >= HIGH_PRODUCT_FIRST_PUZZLE { term HIGH_PRODUCT_FIRST_PUZZLE; };
@@ -1395,7 +1433,8 @@ defn academyChapterStart(puzzle: Int) -> Int {
 };
 
 defn academyChapterLength(puzzle: Int) -> Int {
-    when puzzle >= JUMP_FIRST_PUZZLE { term ACADEMY_OPENING_COUNT - JUMP_FIRST_PUZZLE; };
+    when puzzle >= EQUALITY_FIRST_PUZZLE { term ACADEMY_OPENING_COUNT - EQUALITY_FIRST_PUZZLE; };
+    when puzzle >= JUMP_FIRST_PUZZLE { term EQUALITY_FIRST_PUZZLE - JUMP_FIRST_PUZZLE; };
     when puzzle >= FLOW_FIRST_PUZZLE { term JUMP_FIRST_PUZZLE - FLOW_FIRST_PUZZLE; };
     when puzzle >= HIGH_PRODUCT_FIRST_PUZZLE { term FLOW_FIRST_PUZZLE - HIGH_PRODUCT_FIRST_PUZZLE; };
     when puzzle >= CONTAINERS_FIRST_PUZZLE { term HIGH_PRODUCT_FIRST_PUZZLE - CONTAINERS_FIRST_PUZZLE; };
@@ -1473,6 +1512,9 @@ defn academyFlowStarter(puzzle: Int) -> String {
         90 => "mov1|1004010|1|1004000|19",
         91 => "mov1|1004011|1004001|1|1004000|19",
         92 => "mov1|1004010|1|2",
+        94 => "mov1|1005010|1|1004000|1003000",
+        95 => "mov1|1005010|1|1004000|1003000",
+        96 => "mov1|1005011|201|1003000|1004001|101|1004000|1003000",
         _ => "mov1",
     };
 };
@@ -1484,6 +1526,12 @@ defn academyFlowInputs(sample: Int) -> List<Int> {
 };
 
 defn academyFlowTargets(puzzle: Int, initial: List<Int>) -> List<Int> {
+    when puzzle >= EQUALITY_FIRST_PUZZLE {
+        let a: Int = initial[0];
+        let b: Int = initial[1];
+        when a == b { term match puzzle { 94 => [a,b], 95 => [0,b], 96 => [1,b], _ => [a+a,b] }; };
+        term match puzzle { 94 => [0,b], 95 => [a,b], 96 => [2,b], _ => [a-b,b] };
+    };
     when puzzle >= JUMP_FIRST_PUZZLE { term academyJumpTargets(puzzle, initial); };
     let a: Int = initial[0];
     term match puzzle {
@@ -1493,6 +1541,7 @@ defn academyFlowTargets(puzzle: Int, initial: List<Int>) -> List<Int> {
 
 // Recheck the trace on every sample. Reaching the final values early is insufficient.
 defn academyFlowProblem(instructions: List<Instruction>, puzzle: Int, initial: List<Int>) -> String {
+    when puzzle >= EQUALITY_FIRST_PUZZLE { term academyEqualityProblem(instructions, puzzle); };
     when puzzle >= JUMP_FIRST_PUZZLE { term academyJumpProblem(instructions, puzzle); };
     when instructions::Length < 3 { term "The program stopped before step 3. Add another block."; };
     let state: List<Int> = initial;
@@ -1561,6 +1610,7 @@ defn academyRouteBlock(kind: Int, slot: Int) -> Instruction {
 
 defn academyHasRoute(tape: List<Instruction>) -> Bool {
     foreach op in tape {
+        when academyConditional(op.kind) { term true; };
         when op.kind == ACADEMY_LABEL_KIND || op.kind == ACADEMY_JUMP_KIND { term true; };
     };
     term false;
@@ -1588,16 +1638,18 @@ defn academyExecutable(tape: List<Instruction>, start: Int) -> Int {
 };
 
 // Validated forward routes strictly advance. A label consumes neither a PC slot nor a step.
-defn academyAdvance(tape: List<Instruction>, row: Int) -> Int {
+defn academyAdvance(tape: List<Instruction>, row: Int, state: List<Int>) -> Int {
     let start: Int = row + 1;
-    when tape[row].kind == ACADEMY_JUMP_KIND { start = academyDestination(tape, row) + 1; };
+    when academyTakesBranch(tape[row], state) { start = academyDestination(tape, row) + 1; };
     term academyExecutable(tape, start);
 };
 
 defn academyRouteFault(tape: List<Instruction>) -> String {
     let names: Int = 0;
     let jumps: Int = 0;
+    let comparisons: Int = 0;
     foreach op in tape {
+        when academyConditional(op.kind) { comparisons += 1; };
         when op.kind == ACADEMY_JUMP_KIND { jumps += 1; };
         when op.kind == ACADEMY_LABEL_KIND {
             let bit: Int = 1 << op.literal;
@@ -1606,11 +1658,17 @@ defn academyRouteFault(tape: List<Instruction>) -> String {
         };
     };
     when jumps > 1 { term "Use one JMP for this chapter."; };
-    let row: Int = academyJumpRow(tape);
+    when comparisons > 1 { term "Use one comparison. You can also use one JMP."; };
+    let fault: String = academyTargetFault(tape, academyComparisonRow(tape));
+    when fault != "" { term fault; };
+    term academyTargetFault(tape, academyJumpRow(tape));
+};
+
+defn academyTargetFault(tape: List<Instruction>, row: Int) -> String {
     when row < 0 { term ""; };
     let target: Int = academyDestination(tape, row);
     when target < 0 { term "Add the missing label " + academyMarker(tape[row].literal) + "."; };
-    when target <= row { term "Move the target below JMP. Backward jumps come later."; };
+    when target <= row { term "Move the target below its jump. Backward jumps come later."; };
     when academyExecutable(tape, target) == tape::Length { term "Place the target above an instruction."; };
     term "";
 };
@@ -1626,7 +1684,7 @@ defn academyRouteRun(tape: List<Instruction>, initial: List<Int>) -> AcademyRun 
             let problem: String = academyArithmeticFault(op, state);
             when problem != "" { term AcademyRun { registers: state, fault: academyFaultText(op, problem, i) }; };
             state = movStep(op, state);
-            pc = academyAdvance(tape, i);
+            pc = academyAdvance(tape, i, state);
         };
     };
     term AcademyRun { registers: state, fault: "" };
@@ -1651,6 +1709,83 @@ defn academyJumpProblem(tape: List<Instruction>, puzzle: Int) -> String {
             when tape[i].kind == 2 && tape[i].dst == 0 { writesSum = true; };
         };
         when !writesSum { term "After the flag, add the two inputs into R0."; };
+    };
+    term "";
+};
+
+defn academyEqualityPuzzle(n: Int) -> MovPuzzle {
+    term match n {
+        94 => MovPuzzle {
+            title: "Do the tickets match?",
+            goal: "JEQ compares two registers. Equal values jump to the flag. Different values fall through. Tap the block that runs next.",
+            hint: "Read R0 and R1. A label costs no step. Choose the instruction, not the flag.",
+            size: 2, minimum: 4,
+        },
+        95 => MovPuzzle {
+            title: "Reverse the gate",
+            goal: "Clear R0 only when the tickets match. Otherwise keep it. Keep R1. JNE jumps when the values differ.",
+            hint: "Which pairs should skip the clear? Tap the comparison to change its rule.",
+            size: 2, minimum: 4,
+        },
+        96 => MovPuzzle {
+            title: "Two exits",
+            goal: "Set R0 to 1 for matching tickets or 2 for different tickets. Keep R1. Try a different pair and watch what happens after the 2.",
+            hint: "A flag never stops execution. How can the first exit reach finish without entering the other exit?",
+            size: 2, minimum: 7,
+        },
+        _ => MovPuzzle {
+            title: "Settle the accounts",
+            goal: "Compare R0 and R1. If equal, double R0. Otherwise subtract R1 from R0. Keep R1. Give each path its own calculation, then rejoin.",
+            hint: "Use one comparison, one JMP and two flags. A NOP can give both paths a shared landing.",
+            size: 2, minimum: 7,
+        },
+    };
+};
+
+defn academyComparison(kind: Int, left: Int, right: Int, slot: Int) -> Instruction {
+    term Instruction {
+        id: "", kind: kind, literal: slot, dst: 0, lhs: left, rhs: right,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
+defn academyComparisonRow(tape: List<Instruction>) -> Int {
+    foreach i in 0..tape::Length {
+        when academyConditional(tape[i].kind) { term i; };
+    };
+    term 0 - 1;
+};
+
+defn academyTakesBranch(op: Instruction, state: List<Int>) -> Bool {
+    when !academyConditional(op.kind) { term op.kind == ACADEMY_JUMP_KIND; };
+    let equal: Bool = state[op.lhs] == state[op.rhs];
+    term match op.kind { 109 => equal, _ => !equal };
+};
+
+defn academyDecision(op: Instruction, state: List<Int>) -> String {
+    let relation: String = match state[op.lhs] == state[op.rhs] { true => " = ", _ => " ≠ " };
+    let action: String = match academyTakesBranch(op, state) {
+        true => "jump to " + academyMarker(op.literal), _ => "fall through",
+    };
+    term to_string(state[op.lhs]) + relation + to_string(state[op.rhs]) + " · " + action + ".";
+};
+
+defn academyEqualityProblem(tape: List<Instruction>, puzzle: Int) -> String {
+    let fault: String = academyRouteFault(tape);
+    when fault != "" { term fault; };
+    let row: Int = academyComparisonRow(tape);
+    when row < 0 { term "Compare the tickets with JEQ or JNE."; };
+    when tape[row].lhs == tape[row].rhs { term "A register always equals itself. Compare R0 with R1."; };
+    let jump: Int = academyJumpRow(tape);
+    when jump >= 0 && jump < row { term "Compare the two inputs before the unconditional jump."; };
+    when puzzle != 97 { term ""; };
+    let second: Int = academyDestination(tape, row);
+    when jump <= row || jump >= second {
+        term "Give the first calculation a JMP past the second calculation.";
+    };
+    let join: Int = academyDestination(tape, jump);
+    when academyExecutable(tape, row + 1) >= jump || academyExecutable(tape, second) >= join {
+        term "Each path needs its own calculation before the shared landing.";
     };
     term "";
 };

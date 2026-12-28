@@ -7,6 +7,7 @@
 import { to_string } from "std/string";
 import {
     ACADEMY_MULHI_KIND, ACADEMY_MULHIU_KIND, ACADEMY_NOP_KIND, ACADEMY_LABEL_KIND, ACADEMY_JUMP_KIND,
+    academyConditional,
     ACADEMY_NEG_KIND, ACADEMY_ZEXTB_KIND, ACADEMY_SEXTB_KIND, ACADEMY_ZEXTH_KIND,
     Body,
     Definition,
@@ -997,6 +998,11 @@ defn cycleFromDefinition(
 // The Academy's opening track has a five-word register file. Other bodies
 // retain the existing target, parameter and three-register checks.
 defn academyMoveProblem(instruction: Instruction) -> Diagnostic {
+    when academyConditional(instruction.kind) && instruction.dst == 0
+        && instruction.literal >= 0 && instruction.literal <= 1
+        && instruction.lhs >= 0 && instruction.lhs < 2 && instruction.rhs >= 0 && instruction.rhs < 2 {
+        term definitionError("", "", "");
+    };
     when (instruction.kind == ACADEMY_LABEL_KIND || instruction.kind == ACADEMY_JUMP_KIND)
         && instruction.literal >= 0 && instruction.literal <= 1 && instruction.dst == 0
         && instruction.lhs == 0 && instruction.rhs == 0 { term definitionError("", "", ""); };

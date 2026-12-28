@@ -525,3 +525,44 @@ test invalid_routes_stop_before_writing {
         expect outcome.registers[0] == 4;
     };
 };
+
+test equality_keeps_both_paths_live {
+    let solutions: List<String> = [
+        "mov1|1005010|1|1004000|1003000",
+        "mov1|1006100|1|1004000|1003000",
+        "mov1|1005011|201|1004010|1004001|101|1004000|1003000",
+        "mov1|1006011|2|1004010|1004001|1003|1004000|1003000"
+    ];
+    foreach i in 0..4 {
+        let doc: Document = movDraft(solutions[i], 94 + i);
+        expect movEncode(doc) == solutions[i];
+        expect movStars(doc.bodies[0].instructions, 94 + i) == 3;
+        when i > 0 {
+            let starter: Document = movDraft("", 94 + i);
+            expect movStars(starter.bodies[0].instructions, 94 + i) == 0;
+        };
+    };
+    let wrong: Document = movDraft("", 96);
+    expect movFailure(wrong.bodies[0].instructions, 96) == 1;
+    let inverse: Document = movDraft("mov1|1005011|1003|1004010|1004001|2|1004000|1003000", 97);
+    expect movStars(inverse.bodies[0].instructions, 97) == 3;
+};
+
+test comparison_codec_rejects_bad_operands_and_premature_unlocks {
+    let invalid: List<String> = ["mov1|1005012", "mov1|1005020", "mov1|1005200", "mov1|1006112"];
+    foreach raw in invalid { expect movEncode(movDraft(raw, 95)) == "mov1"; };
+    expect movEncode(movDraft("mov1|1005010", 93)) == "mov1";
+    let self: Document = movDraft("mov1|1006000|1|1004000|1003000", 95);
+    expect movStars(self.bodies[0].instructions, 95) == 0;
+    let backward: Document = movDraft("mov1|1004000|1005010|1", 95);
+    expect academyRun(backward.bodies[0].instructions, [4, 1]).fault != "";
+};
+
+test comparison_reads_current_values_and_exports_both_inputs {
+    let tape: Document = movDraft("mov1|19|1005100|1|1004000|1003000", 95);
+    let result: AcademyRun = academyRun(tape.bodies[0].instructions, [7, 3]);
+    expect result.fault == "" && result.registers[0] == 7 && result.registers[1] == 7;
+    let branch: Document = movDraft("mov1|1006101|1|1004001|1003000", 95);
+    expect academySource(branch.bodies[0].instructions, 95)
+        == "section .text\nglobal shipment\nshipment:\n    jne r1, r0, relay\n    mov r0, 0\nrelay:\n    nop\n    ret\n";
+};

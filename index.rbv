@@ -11,6 +11,7 @@ import {
     XOR_FIRST_PUZZLE, SHIFT_FIRST_PUZZLE, SHR_FIRST_PUZZLE, academyOperationAvailable,
     SIGNED_FIRST_PUZZLE, SAR_FIRST_PUZZLE, SIGNED_HALF_PUZZLE, CONTAINERS_FIRST_PUZZLE,
     SEXTB_FIRST_PUZZLE, ZEXTH_FIRST_PUZZLE, SEXTH_FIRST_PUZZLE, academyByteAddText, academySignedReadout,
+    EQUALITY_FIRST_PUZZLE, academyComparison, academyDecision,
     JUMP_FIRST_PUZZLE, academyRouteBlock, academyRouteFault, academyExecutable, academyAdvance, academyMarker,
     FLOW_FIRST_PUZZLE, FLOW_EDIT_FIRST, academyFlowProblem,
     HIGH_PRODUCT_FIRST_PUZZLE, SIGNED_PRODUCT_FIRST_PUZZLE, CONTROL_PANEL_PUZZLE,
@@ -66,7 +67,7 @@ import {
     emptyDocument,
     encodeInstruction,
     findBodyIndex,
-    findInstructionIndex
+    academyConditional, findInstructionIndex
 } from "./src/program.bv";
 import {
     callInstructionFor,
@@ -1121,6 +1122,11 @@ let academyBitsOpen: Bool = false;
 let academyBitsProgress: String = "";
 let xorStages: List<MovStageRow> = [];
 let signedStages: List<MovStageRow> = [];
+let equalityStages: List<MovStageRow> = [];
+let equalityActive: Bool = false;
+let equalityOpen: Bool = false;
+let comparisonEditor: Bool = false;
+let equalityProgress: String = "";
 let jumpStages: List<MovStageRow> = [];
 let jumpActive: Bool = false;
 let jumpOpen: Bool = false;
@@ -1348,6 +1354,8 @@ txn mov_read_progress [true][movCompleted >= 0 && movCompleted <= 3] {
     let signedRows: List<MovStageRow> = [];
     let containerRows: List<MovStageRow> = [];
     let solvedSigned: Int = 0;
+    let comparisons: List<MovStageRow> = [];
+    let solvedComparisons: Int = 0;
     let routes: List<MovStageRow> = [];
     let solvedJumps: Int = 0;
     let nextRows: List<MovStageRow> = [];
@@ -1418,9 +1426,13 @@ txn mov_read_progress [true][movCompleted >= 0 && movCompleted <= 3] {
                 nextRows <- movStageRow(i, best, movPuzzleIndex);
                 when best > 0 { solvedFlow += 1; };
             },
-            _ => {
+            i < EQUALITY_FIRST_PUZZLE => {
                 routes <- movStageRow(i, best, movPuzzleIndex);
                 when best > 0 { solvedJumps += 1; };
+            },
+            _ => {
+                comparisons <- movStageRow(i, best, movPuzzleIndex);
+                when best > 0 { solvedComparisons += 1; };
             },
         };
     };
@@ -1435,9 +1447,12 @@ txn mov_read_progress [true][movCompleted >= 0 && movCompleted <= 3] {
     shiftStages = shifting;
     signedStages = signedRows;
     containerStages = containerRows;
+    equalityStages = comparisons;
+    equalityProgress = to_string(solvedComparisons) + "/"
+        + to_string(academyChapterLength(EQUALITY_FIRST_PUZZLE)) + " solved";
     jumpStages = routes;
     jumpProgress = to_string(solvedJumps) + "/" + to_string(academyChapterLength(JUMP_FIRST_PUZZLE)) + " solved";
-    flowVolumeProgress = to_string(solvedFlow + solvedJumps) + "/"
+    flowVolumeProgress = to_string(solvedFlow + solvedJumps + solvedComparisons) + "/"
         + to_string(ACADEMY_OPENING_COUNT - FLOW_FIRST_PUZZLE) + " solved";
     flowStages = nextRows;
     flowProgress = to_string(solvedFlow) + "/" + to_string(academyChapterLength(FLOW_FIRST_PUZZLE)) + " solved";
@@ -1473,7 +1488,8 @@ txn academy_map [true][academyMapOpen && (academyVolumeOpen || processorOpen || 
     academyVolumeOpen = !showBits && !flowActive;
     flowOpen = flowActive;
     flowChapterOpen = flowActive && !jumpActive;
-    jumpOpen = jumpActive;
+    equalityOpen = equalityActive;
+    jumpOpen = jumpActive && !equalityActive;
     processorOpen = showBits;
     academyBitsOpen = showBits && !academyHasAnd;
     academySwitchOpen = academyHasAnd && !academyHasXor;
@@ -1503,6 +1519,11 @@ txn academy_volume [academyMapOpen][academyMapOpen] {
 
 txn academy_flow [academyMapOpen][academyMapOpen] {
     flowOpen = !flowOpen;
+    term;
+};
+
+txn academy_equality_chapter [academyMapOpen && flowOpen][flowOpen] {
+    equalityOpen = !equalityOpen;
     term;
 };
 
@@ -1593,6 +1614,11 @@ txn academy_update_discovery [true][academyDiscoverKind >= 0] {
     term;
 };
 
+txn academy_other_pair [equalityActive && !flowFixed][movCursor >= 0] {
+    mov_reset_machine((movSample + 1) % (ACADEMY_LAST_SAMPLE + 1));
+    term;
+};
+
 txn mov_reset_machine(sample: Int)
     [sample >= 0 && sample <= ACADEMY_LAST_SAMPLE]
     [movCursor >= 0 && movCursor <= movRows::Length && (jumpActive || movCursor == 0)] {
@@ -1606,6 +1632,7 @@ txn mov_reset_machine(sample: Int)
     when jumpActive {
         movCursor = academyExecutable(movDocuments[0].bodies[0].instructions, 0);
         when flowFixed { flowPredict = true; flowPrompt = "Tap the next instruction after the jump."; };
+        when equalityActive && flowFixed { flowPrompt = "Tap the instruction that follows JEQ for this pair."; };
     };
     movLastSource = 0 - 1;
     academySecondRead = 0 - 1;
@@ -1628,7 +1655,8 @@ txn mov_select(n: Int) [n >= 0 && n < ACADEMY_OPENING_COUNT][movPuzzleIndex == n
     movTwoStar = puzzle.minimum + 1;
     flowActive = n >= FLOW_FIRST_PUZZLE;
     jumpActive = n >= JUMP_FIRST_PUZZLE;
-    flowFixed = (flowActive && n < FLOW_EDIT_FIRST) || n == JUMP_FIRST_PUZZLE;
+    equalityActive = n >= EQUALITY_FIRST_PUZZLE;
+    flowFixed = (flowActive && n < FLOW_EDIT_FIRST) || n == JUMP_FIRST_PUZZLE || n == EQUALITY_FIRST_PUZZLE;
     showBits = n >= BITS_FIRST_PUZZLE && !flowActive;
     byteExpanded = true;
     bitPractice = academyBitPractice(n);
@@ -1670,6 +1698,7 @@ txn mov_select(n: Int) [n >= 0 && n < ACADEMY_OPENING_COUNT][movPuzzleIndex == n
     when academyHasMulhiu { movChapterName = "Beyond the register"; };
     when flowActive { movChapterName = "The next instruction"; };
     when jumpActive { movChapterName = "Going elsewhere"; };
+    when equalityActive { movChapterName = "Equal or different"; };
     movChapterTotal = academyChapterLength(n);
     movPage = n - academyChapterStart(n) + 1;
     movNextText = "Next puzzle →";
@@ -1687,6 +1716,7 @@ txn mov_select(n: Int) [n >= 0 && n < ACADEMY_OPENING_COUNT][movPuzzleIndex == n
     when n == CONTROL_PANEL_PUZZLE - 1 { movNextText = "Graduation · The control panel →"; };
     when n == CONTROL_PANEL_PUZZLE { movNextText = "Volume III · The next instruction →"; };
     when n + 1 == JUMP_FIRST_PUZZLE { movNextText = "Next chapter · Going elsewhere →"; };
+    when n + 1 == EQUALITY_FIRST_PUZZLE { movNextText = "Next chapter · Equal or different →"; };
     movDocuments = [movDraft(local_get(movStorageKey(n, "draft"), ""), n)];
     movHistory = [historyNew()];
     movSelected = 0 - 1;
@@ -1815,9 +1845,10 @@ txn mov_edit(command: EditCommand) [true][movCursor >= 0] {
 };
 
 txn academy_set_edit_kind(kind: Int) [true][academyEditKind == kind] {
-    routeEditor = kind == 107 || kind == 108;
+    comparisonEditor = academyConditional(kind);
+    routeEditor = kind == 107 || kind == 108 || comparisonEditor;
     academyEditKind = kind;
-    academyEditBinary = academyBinary(kind);
+    academyEditBinary = academyBinary(kind) || comparisonEditor;
     academyEditRegisters = academyEditBinary || academyUnary(kind);
     term;
 };
@@ -1849,7 +1880,7 @@ txn mov_place [movComposer][movCursor >= 0] {
         valid = valid && academyOperationAvailable(academyEditKind, movPuzzleIndex);
     };
     when academyEditKind == 106 { valid = flowActive; };
-    when routeEditor { valid = jumpActive && routeSlot >= 0 && routeSlot <= 1; };
+    when routeEditor { valid = valid && jumpActive && routeSlot >= 0 && routeSlot <= 1; };
     when !academyEditRegisters && academyEditKind != 106 && !routeEditor {
         valid = valid && movSrc >= 0 - 1 && movSrc < movSize;
         when movSrc < 0 && (moveNumber < 0 || moveNumber > 9999 || to_string(moveNumber) != movNumber) {
@@ -1864,6 +1895,8 @@ txn mov_place [movComposer][movCursor >= 0] {
             106 => academyRegisterInstruction(106, 0, 0, 0),
             107 => academyRouteBlock(107, routeSlot),
             108 => academyRouteBlock(108, routeSlot),
+            109 => academyComparison(109, academyAddLeft, right, routeSlot),
+            110 => academyComparison(110, academyAddLeft, right, routeSlot),
             _ => match academyEditRegisters {
                 true => academyRegisterInstruction(academyEditKind, movDst, academyAddLeft, right),
                 _ => movInstruction("", movDst, movSrc, operandValue),
@@ -1967,12 +2000,17 @@ txn academy_trace_word(instruction: Instruction, word: Int) [movCanStep][movCanS
 txn academy_pick_row(row: Int) [row >= 0 && row < movRows::Length][movCursor >= 0] {
     let count: Int = match movPuzzleIndex { 86 => 1, _ => 3 };
     let answer: Int = movCursor + count;
-    when jumpActive && flowPredict { answer = academyAdvance(movDocuments[0].bodies[0].instructions, movCursor); };
+    when jumpActive && flowPredict {
+        answer = academyAdvance(movDocuments[0].bodies[0].instructions, movCursor, movRegisters);
+    };
     when {
         !flowFixed => { mov_open_editor(row); },
         flowPredict && row == answer => {
             flowPredict = false;
             flowPrompt = "Correct. Step through the rest and watch the PC.";
+        },
+        flowPredict && equalityActive => {
+            flowPrompt = "Check R0 and R1 again. Equal takes the arrow. Different goes down one instruction.";
         },
         flowPredict && jumpActive => {
             flowPrompt = "Follow the arrow to the flag. The flag is a name. Tap the instruction below it.";
@@ -2003,7 +2041,12 @@ txn mov_step [movCanStep && !flowPredict][movCursor >= 0] {
     when instruction.kind == 108 {
         movStatus = "JMP " + academyMarker(instruction.literal) + " changed the PC. No registers changed.";
     };
-    when fault == "" && instruction.kind != 106 && instruction.kind != 108 {
+    when academyConditional(instruction.kind) {
+        movLastSource = instruction.lhs;
+        academySecondRead = instruction.rhs;
+        movStatus = academyDecision(instruction, movRegisters);
+    };
+    when fault == "" && instruction.kind != 106 && instruction.kind != 108 && !academyConditional(instruction.kind) {
         let word: Int = movWord(instruction, movRegisters);
         academy_trace_word(instruction, word);
         movLastDestination = instruction.dst;
@@ -2018,7 +2061,7 @@ txn mov_step [movCanStep && !flowPredict][movCursor >= 0] {
     when fault == "" {
         movRegisters = movStep(instruction, movRegisters);
         let before: String = flowPC;
-        movCursor = academyAdvance(movDocuments[0].bodies[0].instructions, movCursor);
+        movCursor = academyAdvance(movDocuments[0].bodies[0].instructions, movCursor, movRegisters);
         when flowActive {
             let after: String = "END";
             when movCursor < movRows::Length { after = movRows[movCursor].address; };
@@ -2032,7 +2075,15 @@ txn mov_step [movCanStep && !flowPredict][movCursor >= 0] {
     when fault != "" { movStatus = academyFaultText(instruction, fault, movCursor); };
     movPassed = false;
     mov_refresh();
-    when flowFixed && !movCanStep { mov_run(); };
+    when flowFixed && !movCanStep {
+        when {
+            equalityActive && movSample == 0 => {
+                mov_reset_machine(1);
+                flowPrompt = "Now R1 changed. Tap the next instruction after JEQ.";
+            },
+            _ => { mov_run(); },
+        };
+    };
     term;
 };
 
@@ -2097,6 +2148,8 @@ txn mov_run [!flowFixed || (!flowPredict && !movCanStep)][movCursor >= 0] {
             movStatus = "Solved. PC reached END. Every block took one step, including NOP.";
         };
         when jumpActive && flowFixed { movStatus = "Solved. JMP skipped the clear. The flag took no step."; };
+        when movPuzzleIndex == 94 { movStatus = "Solved. Same JEQ, two pairs, two different paths."; };
+        when movPuzzleIndex == 97 { movStatus = "Chapter complete. Both paths rejoined across all eight pairs."; };
         when movPuzzleIndex == 93 { movStatus = "Chapter complete. Both clears were skipped across all eight inputs."; };
         when movPuzzleIndex == 89 { movStatus = "Chapter complete. The sum held for three steps, then the values swapped."; };
         let stars: Int = movStars(instructions, movPuzzleIndex);
@@ -11567,9 +11620,17 @@ hold true { reside; };
 </button>
 </div>
 </div>
+<button type="button" class="mapToggle mapChapter" aria-controls="equalityStages" b-attr="aria-expanded: equalityOpen"
+    b-on:click="academy_equality_chapter"><span>15 · Equal or different</span><small b-text="equalityProgress"></small></button>
+<div id="equalityStages" class="movMenu" b-show="equalityOpen">
+<div b-each:stage="equalityStages" b-key="stage.id">
+<button type="button" b-class="{ 'movHere': stage.active }" b-on:click="mov_select(stage.ordinal)">
+<span b-text="stage.label"></span><span class="movMarks" b-text="stage.stars"></span>
+</button>
+</div>
+</div>
 <div class="mapLater">
 <small>Coming later</small>
-<p>15 · Equal or different</p>
 <p>16 · Greater and smaller</p>
 <p>17 · Unsigned territory</p>
 <p>18 · Decisions as values</p>
@@ -11635,7 +11696,7 @@ hold true { reside; };
 </div>
 </details>
 </section>
-<div class="academyPlay" b-class="{ 'jumpActive': jumpActive, 'flowActive': flowActive, 'flowFixed': flowFixed, 'flowPredict': flowPredict }" b-show="!academyMapOpen">
+<div class="academyPlay" b-class="{ 'equalityActive': equalityActive, 'jumpActive': jumpActive, 'flowActive': flowActive, 'flowFixed': flowFixed, 'flowPredict': flowPredict }" b-show="!academyMapOpen">
 <div class="movHeading" id="movHeading">
 <div>
 <small class="movChapterName" b-text="movChapterName"></small>
@@ -11731,6 +11792,10 @@ hold true { reside; };
     b-on:click="academy_open_demo(26)" popovertarget="academyAddDemo">Discover MOD</button>
 <section id="movEditor" class="movPanel movEditor" b-show="movComposer && mode == 0" role="group" aria-label="Edit block">
 <div class="academyOperationChoices" b-show="academyArithmetic" role="group" aria-label="Instruction">
+<button type="button" class="compareChoice" b-show="equalityActive" b-class="{ 'movHere': academyEditKind == 109 }"
+    b-on:click="academy_choose_operation(109)">JEQ</button>
+<button type="button" class="compareChoice" b-show="equalityActive" b-class="{ 'movHere': academyEditKind == 110 }"
+    b-on:click="academy_choose_operation(110)">JNE</button>
 <button type="button" class="jumpChoice" b-show="jumpActive" b-class="{ 'movHere': academyEditKind == 108 }"
     b-on:click="academy_choose_operation(108)">JMP</button>
 <button type="button" class="labelChoice" b-show="jumpActive" b-class="{ 'movHere': academyEditKind == 107 }"
@@ -11779,7 +11844,9 @@ hold true { reside; };
 <h2 b-show="!academyArithmetic">MOV</h2>
 <p b-show="academyEditKind == 108">JMP skips ahead to the instruction below the matching flag.</p>
 <p b-show="academyEditKind == 107">A label names the instruction below it. Move the flag to change where JMP lands.</p>
-<label class="routeField" b-show="routeEditor"><span b-show="academyEditKind == 108">Jump to</span>
+<p b-show="academyEditKind == 109">Equal → jump. Different → next block. Neither register changes.</p>
+<p b-show="academyEditKind == 110">Different → jump. Equal → next block. Neither register changes.</p>
+<label class="routeField" b-show="routeEditor"><span b-show="comparisonEditor">Jump to</span><span b-show="academyEditKind == 108">Jump to</span>
 <span b-show="academyEditKind == 107">Label name</span>
 <select id="routeSlot" b-bind:value="routeSlot"><option value="0">finish</option><option value="1">relay</option></select>
 </label>
@@ -11804,9 +11871,9 @@ hold true { reside; };
 <p b-show="academyEditKind == 24">Multiply the two source values and write the product.</p>
 <p b-show="academyEditKind == 25">Divide the first source by the second and keep the whole quotient.</p>
 <p b-show="academyEditKind == 26">Divide the first source by the second and keep the remainder.</p>
-<div id="movForm" b-show="academyEditKind != 106 && !routeEditor">
+<div id="movForm" b-show="academyEditKind != 106 && academyEditKind != 107 && academyEditKind != 108">
 <div class="movOperands">
-<label>Destination<select id="movDestination" b-bind:value="movDst">
+<label b-show="!comparisonEditor">Destination<select id="movDestination" b-bind:value="movDst">
 <option value="0">R0</option><option value="1" b-show="movSize > 1">R1</option>
 <option value="2" b-show="movSize > 2">R2</option><option value="3" b-show="movSize > 3">R3</option>
 <option value="4" b-show="movSize > 4">R4</option>
@@ -11847,6 +11914,7 @@ hold true { reside; };
 <button id="movUndo" type="button" b-on:click="mov_undo" b-show="movUndoReady">Undo</button>
 <button type="button" disabled b-show="!movUndoReady">Undo</button>
 <button type="button" b-show="bitPractice" b-on:click="academy_write_bits(0)">Clear</button>
+<button id="otherPair" type="button" b-show="equalityActive && !flowFixed" b-on:click="academy_other_pair">Change pair</button>
 <button id="movReset" b-show="!bitPractice" type="button" b-on:click="mov_reset_machine(0)">Reset</button>
 <button id="movStep" type="button" b-on:click="mov_step" b-show="movCanStep && !flowPredict">Step</button>
 <button type="button" disabled b-show="!movCanStep && !flowFixed">Step</button>

@@ -444,3 +444,20 @@ Build Chapter 1 as a complete experience before expanding. Include the redesigne
 Observe a first-time player without coaching. Can they find MOV, predict a write, recover from losing a value, solve the swap and carry the insight into a rotation? Can an experienced player skip ahead and return without losing work? Ask which puzzle made them want another and where they wanted to stop.
 
 If players can follow a cue but cannot repair a fresh overwrite, or if they spend the twist hunting for the right control, revise the pilot before introducing ADD. Passing automated tests establishes behaviour. Enjoyment and understanding require playtesting.
+
+### Chapter 15 · Equal or different
+
+Assignments 94–97 use two registers and the existing finish and relay flags.
+The first prediction repeats with a changed R1. Both predictions must be
+correct before completing the tape. Later assignments let the learner
+change the pair or replay the first failing case. JEQ and JNE read the
+current values directly. Step reports the decision and highlights both
+reads. No register is written. A fixed bypass line would imply the same
+route on every run, so conditional programs use the PC highlight instead.
+
+Allow one forward comparison and one optional forward JMP. The final
+assignment needs a calculation on each side and a shared landing. Either
+branch polarity and either operand order can solve it. Grade on eight pairs
+including equal values, zeroes and negative values. These are sample checks.
+Keep incomplete drafts editable and suppress execution and export until
+every target resolves to a later executable block. Labels take no step.

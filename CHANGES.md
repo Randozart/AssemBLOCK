@@ -241,3 +241,11 @@ Developer can place, edit and step through JZ, JNZ, JSET and JCLEAR.
 Bit numbers start at zero on the right. The picker checks the selected
 width. Project saves distinguish direct tests from older comparisons.
 Academy Chapter 15 remains a separate release.
+
+## 2026-12-28 · Equal or different
+
+Chapter 15 adds four assignments. Predict the same JEQ twice with a
+different pair of tickets, reverse the gate, repair a fall-through and
+build a two-way calculation. Change pair restarts an editable program with
+new inputs. Step shows the values compared and the PC movement. Run checks
+eight pairs. The previous 94 assignments keep their IDs and scores.

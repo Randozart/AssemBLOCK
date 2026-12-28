@@ -32,6 +32,12 @@ const ACADEMY_MULHIU_KIND: Int = 105;
 const ACADEMY_NOP_KIND: Int = 106;
 const ACADEMY_LABEL_KIND: Int = 107;
 const ACADEMY_JUMP_KIND: Int = 108;
+const ACADEMY_JEQ_KIND: Int = 109;
+const ACADEMY_JNE_KIND: Int = 110;
+
+defn academyConditional(kind: Int) -> Bool {
+    term kind == ACADEMY_JEQ_KIND || kind == ACADEMY_JNE_KIND;
+};
 
 struct Instruction {
     id: String;
