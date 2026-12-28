@@ -34,9 +34,21 @@ const ACADEMY_LABEL_KIND: Int = 107;
 const ACADEMY_JUMP_KIND: Int = 108;
 const ACADEMY_JEQ_KIND: Int = 109;
 const ACADEMY_JNE_KIND: Int = 110;
+const ACADEMY_JLT_KIND: Int = 111;
+const ACADEMY_JLE_KIND: Int = 112;
+const ACADEMY_JGT_KIND: Int = 113;
+const ACADEMY_JGE_KIND: Int = 114;
+
+defn academyEquality(kind: Int) -> Bool {
+    term kind == ACADEMY_JEQ_KIND || kind == ACADEMY_JNE_KIND;
+};
+
+defn academyOrdering(kind: Int) -> Bool {
+    term kind >= ACADEMY_JLT_KIND && kind <= ACADEMY_JGE_KIND;
+};
 
 defn academyConditional(kind: Int) -> Bool {
-    term kind == ACADEMY_JEQ_KIND || kind == ACADEMY_JNE_KIND;
+    term academyEquality(kind) || academyOrdering(kind);
 };
 
 struct Instruction {

@@ -461,3 +461,26 @@ branch polarity and either operand order can solve it. Grade on eight pairs
 including equal values, zeroes and negative values. These are sample checks.
 Keep incomplete drafts editable and suppress execution and export until
 every target resolves to a later executable block. Labels take no step.
+
+### Chapter 16 · Greater and smaller
+
+Assignments 98–101 introduce signed `JLT`, `JLE`, `JGT` and `JGE`.
+The shared branch engine compares `academySignedWord` values, so the high
+bit is a sign rather than a large magnitude. The first assignment predicts
+the path after `JLT` for −4 and 1, then for 4 and −1. Those two pairs make
+the signed ordering visibly different from the raw bit order. Step reports
+the signed relation and the PC movement while marking both reads.
+
+Assignment 99 changes the strict starter to `JLE` so equal values also skip
+the clear. Assignment 100 changes an inclusive starter to `JGT` so an equal
+pair does not clear R1. Assignment 101 starts blank and classifies R0 against
+R1 into R2: 1 when smaller, 0 when equal, 2 when greater, then rejoins.
+It allows two comparisons and two forward joins in a three-register layout.
+The command picker exposes a third name, `check`, alongside `finish` and
+`relay`. Earlier chapters remain limited to one comparison and one JMP.
+
+Eight fixture pairs cover equal positive and negative values, both signs,
+and the 32-bit boundaries. The grader rejects self-comparisons, unconditional
+shortcuts and programs without the two decisions needed for classification.
+Equivalent branch polarity and operand order remain accepted. Labels take
+no step, and unfinished routes remain editable without export or execution.

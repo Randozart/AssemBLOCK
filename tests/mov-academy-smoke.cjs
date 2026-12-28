@@ -682,7 +682,7 @@ async function nextInstruction(page) {
     assert.deepEqual(await values.allTextContents(), ['1','4']);
     assert.match(await next.textContent(), /Going elsewhere/);
     await page.locator('#movPuzzleMenu').click();
-    assert.match(await page.locator('[aria-controls="flowVolume"]').textContent(), /4\/12 solved/);
+    assert.match(await page.locator('[aria-controls="flowVolume"]').textContent(), /4\/16 solved/);
 }
 
 async function placeRoute(page, kind, slot) {
@@ -691,6 +691,16 @@ async function placeRoute(page, kind, slot) {
     await page.locator('#routeSlot').selectOption(slot);
     assert(await page.locator('#movDestination').isHidden());
     await page.locator('#movPlace').click();
+}
+
+async function placeComparison(page, operation, slot) {
+    await page.locator('#movAdd').click();
+    await page.locator('.academyOperationChoices').getByText(operation, {exact: true}).click();
+    await page.locator('#academyAddLeft').selectOption('0');
+    await page.locator('#academyAddRight').selectOption('1');
+    await page.locator('#routeSlot').selectOption(slot);
+    await page.locator('#movPlace').click();
+    await page.locator('#movEditor').waitFor({state: 'hidden'});
 }
 
 async function goingElsewhere(page) {
@@ -847,9 +857,96 @@ async function equalOrDifferent(page) {
     await run.click();
     assert.match(await status.textContent(), /Chapter complete/);
     assert.deepEqual(await values(), ['8','4']);
-    assert(await next.isHidden());
+    await visible(next);
+    assert.match(await next.textContent(), /Greater and smaller/);
     await page.locator('#movPuzzleMenu').click();
     assert.match(await page.locator('[aria-controls="equalityStages"]').textContent(), /4\/4 solved/);
+}
+
+async function greaterAndSmaller(page) {
+    const next = page.locator('#movNext');
+    const run = page.locator('#movRun');
+    const step = page.locator('#movStep');
+    const blocks = page.locator('.movBlockName');
+    const status = page.locator('#movFeedback');
+    const pc = page.locator('#flowPC strong');
+    const pair = page.locator('#otherPair');
+    const values = () => page.locator('.movMachine output').allTextContents();
+    const order = page.locator('[aria-controls="orderingStages"]');
+    if (await page.locator('#flowVolume').isHidden()) await page.locator('[aria-controls="flowVolume"]').click();
+    await order.click();
+    await page.locator('#orderingStages button').first().click();
+    assert.equal(await blocks.first().textContent(), 'JLT R0, R1, finish');
+    await blocks.nth(1).click();
+    assert(await step.isHidden());
+    await blocks.last().click();
+    await step.click();
+    assert.equal(await pc.textContent(), '2');
+    assert.match(await status.textContent(), /Signed -4 < 1.*jump to finish/);
+    assert.deepEqual(await values(), ['-4','1']);
+    await step.click();
+    assert.deepEqual(await values(), ['4','-1']);
+    assert(await next.isHidden());
+    await blocks.nth(1).click();
+    await step.click();
+    assert.match(await status.textContent(), /Signed 4 > -1.*fall through/);
+    assert.equal(await pc.textContent(), '1');
+    await step.click();
+    await step.click();
+    await next.click();
+
+    assert.equal(await blocks.first().textContent(), 'JLT R0, R1, finish');
+    await run.click();
+    assert.match(await status.textContent(), /R0 needed -4.*left 0/);
+    await blocks.first().click();
+    await page.locator('.academyOperationChoices').getByText('JLE', {exact: true}).click();
+    await page.locator('#movPlace').click();
+    await run.click();
+    assert.match(await status.textContent(), /JLE kept the equal pair/);
+    await next.click();
+
+    await pair.click();
+    assert.deepEqual(await values(), ['4','-1']);
+    await run.click();
+    assert.match(await status.textContent(), /R1 needed -4.*left 0/);
+    await blocks.first().click();
+    await page.locator('.academyOperationChoices').getByText('JGT', {exact: true}).click();
+    await page.locator('#movPlace').click();
+    await run.click();
+    assert.match(await status.textContent(), /JGT cleared R1 only/);
+    await next.click();
+
+    assert.equal((await values()).length, 3);
+    await placeComparison(page, 'JGE', '2');
+    await addAcademyLiteral(page, 2, 1);
+    await placeRoute(page, 'JMP', '0');
+    await placeRoute(page, 'Label', '2');
+    await placeComparison(page, 'JGT', '1');
+    await addAcademyLiteral(page, 2, 0);
+    await placeRoute(page, 'JMP', '0');
+    await placeRoute(page, 'Label', '1');
+    await addAcademyLiteral(page, 2, 2);
+    await placeRoute(page, 'Label', '0');
+    await page.locator('#movAdd').click();
+    await page.getByRole('button', {name: 'NOP', exact: true}).click();
+    await page.locator('#movPlace').click();
+    assert.equal(await blocks.count(), 11);
+    assert(await page.locator('.routeFault').isHidden());
+    await page.reload();
+    await visible(page.locator('#orderingStages .movHere'));
+    await page.locator('#academyContinue').click();
+    assert.equal(await blocks.count(), 11);
+    for (const width of [320, 390, 1280]) {
+        await page.setViewportSize({width, height: 780});
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    }
+    await run.click();
+    assert.match(await status.textContent(), /Chapter complete/);
+    assert.deepEqual(await values(), ['-4','1','1']);
+    assert(await next.isHidden());
+    await page.locator('#movPuzzleMenu').click();
+    assert.match(await page.locator('[aria-controls="orderingStages"]').textContent(), /4\/4 solved/);
+    assert.match(await page.locator('[aria-controls="flowVolume"]').textContent(), /16\/16 solved/);
 }
 
 async function addAcademyLiteral(page, destination, literal) {
@@ -1067,8 +1164,9 @@ async function main() {
         await nextInstruction(page);
         await goingElsewhere(page);
         await equalOrDifferent(page);
+        await greaterAndSmaller(page);
         assert.deepEqual(errors, []);
-        console.log('Passed portrait Academy from MOV through Chapter 15, including JEQ, JNE and rejoining paths.');
+        console.log('Passed portrait Academy from MOV through Chapter 16, including signed comparisons and three-way classification.');
     } finally {
         await browser.close();
     }

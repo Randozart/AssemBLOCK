@@ -999,12 +999,12 @@ defn cycleFromDefinition(
 // retain the existing target, parameter and three-register checks.
 defn academyMoveProblem(instruction: Instruction) -> Diagnostic {
     when academyConditional(instruction.kind) && instruction.dst == 0
-        && instruction.literal >= 0 && instruction.literal <= 1
+        && instruction.literal >= 0 && instruction.literal <= 2
         && instruction.lhs >= 0 && instruction.lhs < 2 && instruction.rhs >= 0 && instruction.rhs < 2 {
         term definitionError("", "", "");
     };
     when (instruction.kind == ACADEMY_LABEL_KIND || instruction.kind == ACADEMY_JUMP_KIND)
-        && instruction.literal >= 0 && instruction.literal <= 1 && instruction.dst == 0
+        && instruction.literal >= 0 && instruction.literal <= 2 && instruction.dst == 0
         && instruction.lhs == 0 && instruction.rhs == 0 { term definitionError("", "", ""); };
     when instruction.kind == ACADEMY_NOP_KIND && instruction.dst == 0 && instruction.lhs == 0
         && instruction.rhs == 0 && instruction.literal == 0 { term definitionError("", "", ""); };

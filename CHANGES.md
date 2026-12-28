@@ -249,3 +249,12 @@ different pair of tickets, reverse the gate, repair a fall-through and
 build a two-way calculation. Change pair restarts an editable program with
 new inputs. Step shows the values compared and the PC movement. Run checks
 eight pairs. The previous 94 assignments keep their IDs and scores.
+
+## 2026-12-28 · Greater and smaller
+
+Chapter 16 adds four assignments for signed `JLT`, `JLE`, `JGT` and `JGE`.
+Predict a signed path, repair strict and inclusive boundaries, then build a
+three-way comparison that writes 1, 0 or 2 into R2 and rejoins. The editor
+now offers a third label name, `check`, for the capstone. Eight fixture
+pairs include negative values and both 32-bit boundaries. All earlier
+assignment IDs and scores remain unchanged.
