@@ -736,3 +736,64 @@
 .flowPredict .movBlockName { background: white; border: 1px solid #678bbe; }
 .flowPredict .movBlockName:hover { background: #d3e6ff; }
 .flowFixed .movControls #movStep { color: white; background: var(--blueprint-primary); }
+
+/* Each segment spans half a row plus its border and the gap to its neighbour. */
+.jumpActive .movBlock { position: relative; margin-left: 17px; }
+.jumpActive .movBlock:is(.jumpBlock,.labelBlock) .movBlockName { font-weight: 800; }
+.jumpActive .jumpBlock, .movAcademy .jumpChoice {
+    background: #efe7ff;
+    border-color: #b49aeb;
+    color: #48238b;
+    border-left: 5px solid #7741ca;
+}
+.jumpActive .labelBlock, .movAcademy .labelChoice {
+    color: #085846;
+    background: #ccf5e7;
+    border: 2px dashed #42ab94;
+    border-radius: 3px 16px 16px 3px;
+}
+.jumpActive .jumpBlock .movBlockName, .jumpActive .labelBlock .movBlockName { color: inherit; }
+.jumpActive .labelBlock .pcGutter::before, .labelChoice::before { content: "⚑ "; color: #086c57; }
+.jumpChoice::before, .jumpBlock .movBlockName::before { content: "↳ "; }
+.jumpActive .movCurrent { outline: 2px solid #ffcd75; }
+.jumpActive .movBlock:is(.bypassBlock,.landingBlock)::before {
+    content: "";
+    position: absolute;
+    top: -8px;
+    bottom: -3px;
+    left: -16px;
+    border-left: 3px solid #d6bdff;
+    pointer-events: none;
+}
+.jumpActive .movBlock.landingBlock::before {
+    bottom: 50%;
+    width: 12px;
+    border-bottom: 3px solid #d6bdff;
+    border-radius: 0 0 0 8px;
+}
+.jumpActive .movBlock.landingBlock::after {
+    content: "▸";
+    position: absolute;
+    left: -8px;
+    top: calc(50% - 13px);
+    color: #d6bdff;
+}
+.jumpActive .movBlocks:has(.landingBlock) .jumpBlock::before {
+    content: "";
+    position: absolute;
+    left: -19px;
+    top: 50%;
+    bottom: -7px;
+    width: 14px;
+    border-top: 3px solid #d6bdff;
+    border-left: 3px solid #d6bdff;
+    border-radius: 8px 0 0;
+}
+.jumpActive .bypassBlock:not(.labelBlock) { background: #dce5f1; border-style: dashed; }
+.jumpActive .routeFault { margin: 0; padding: 8px; background: #fff0d9; border-radius: 6px; color: #793400; }
+.routeField { display: flex; align-items: center; gap: 8px; }
+@media (max-width: 430px) {
+    .jumpActive:not(.flowFixed) .pcGutter { flex-basis: 24px; padding-right: 1px; }
+    .jumpActive:not(.flowFixed) .movBlockName { font-size: .82rem; padding: 2px; }
+    .jumpActive .movRowActions { gap: 2px; }
+}

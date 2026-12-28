@@ -1,6 +1,6 @@
 import { split, to_int, to_string } from "std/string";
 import {
-    ACADEMY_MULHI_KIND, ACADEMY_MULHIU_KIND, ACADEMY_NOP_KIND,
+    ACADEMY_MULHI_KIND, ACADEMY_MULHIU_KIND, ACADEMY_NOP_KIND, ACADEMY_LABEL_KIND, ACADEMY_JUMP_KIND,
     ACADEMY_NEG_KIND, ACADEMY_ZEXTB_KIND, ACADEMY_SEXTB_KIND, ACADEMY_ZEXTH_KIND,
     Body, Definition, Diagnostic, Instruction, Document,
     emptyBody, decodeSlot, encodeInstruction, LegacySlot
@@ -42,12 +42,14 @@ const SIGNED_PRODUCT_FIRST_PUZZLE: Int = 83;
 const CONTROL_PANEL_PUZZLE: Int = 85;
 const FLOW_FIRST_PUZZLE: Int = 86;
 const FLOW_EDIT_FIRST: Int = 88;
-const ACADEMY_OPENING_COUNT: Int = 90;
+const JUMP_FIRST_PUZZLE: Int = 90;
+const ACADEMY_OPENING_COUNT: Int = 94;
 // All exercises use small exact results. This out-of-domain word marks a scratch result.
 const ACADEMY_FREE_WORD: Int = 0 - 2147483647 - 1;
 const ACADEMY_LAST_SAMPLE: Int = 7;
 
 defn movPuzzle(n: Int) -> MovPuzzle {
+    when n >= JUMP_FIRST_PUZZLE { term academyJumpPuzzle(n); };
     when n >= FLOW_FIRST_PUZZLE { term academyFlowPuzzle(n); };
     when n >= HIGH_PRODUCT_FIRST_PUZZLE { term academyHighProductPuzzle(n); };
     when n >= CONTAINERS_FIRST_PUZZLE { term academyContainerPuzzle(n); };
@@ -852,6 +854,7 @@ defn movWord(instruction: Instruction, registers: List<Int>) -> Int {
 };
 
 defn movStep(instruction: Instruction, registers: List<Int>) -> List<Int> {
+    when instruction.kind == ACADEMY_JUMP_KIND || instruction.kind == ACADEMY_LABEL_KIND { term registers; };
     when instruction.kind == ACADEMY_NOP_KIND { term registers; };
     let next: List<Int> = [];
     let value: Int = movWord(instruction, registers);
@@ -894,6 +897,7 @@ struct AcademyRun {
 };
 
 defn academyRun(instructions: List<Instruction>, initial: List<Int>) -> AcademyRun {
+    when academyHasRoute(instructions) { term academyRouteRun(instructions, initial); };
     let registers: List<Int> = initial;
     foreach i in 0..instructions::Length {
         let instruction: Instruction = instructions[i];
@@ -1112,6 +1116,8 @@ defn academyHighProductSource(instruction: Instruction) -> String {
 };
 
 defn academyOrdinarySource(instruction: Instruction) -> String {
+    when instruction.kind == ACADEMY_LABEL_KIND { term academyMarker(instruction.literal) + ":\n"; };
+    when instruction.kind == ACADEMY_JUMP_KIND { term "    jmp " + academyMarker(instruction.literal) + "\n"; };
     when instruction.kind == ACADEMY_NOP_KIND { term "    nop\n"; };
     let operand: String = to_string(instruction.literal);
     when instruction.kind == 9 || academyUnary(instruction.kind) {
@@ -1130,6 +1136,8 @@ defn academyOrdinarySource(instruction: Instruction) -> String {
 };
 
 defn academyEncoded(instruction: Instruction) -> Int {
+    when instruction.kind == ACADEMY_LABEL_KIND { term 1004000 + instruction.literal; };
+    when instruction.kind == ACADEMY_JUMP_KIND { term 1004010 + instruction.literal; };
     when instruction.kind == ACADEMY_NOP_KIND { term 1003000; };
     when instruction.kind == ACADEMY_NEG_KIND { term 1000000 + instruction.dst * 10 + instruction.lhs; };
     when instruction.kind >= ACADEMY_ZEXTB_KIND && instruction.kind <= ACADEMY_ZEXTH_KIND {
@@ -1143,6 +1151,9 @@ defn academyEncoded(instruction: Instruction) -> Int {
 };
 
 defn academyDecoded(encoded: Int) -> Instruction {
+    when encoded >= 1004000 && encoded <= 1004011 {
+        term academyRouteBlock(ACADEMY_LABEL_KIND + (encoded - 1004000) / 10, encoded % 10);
+    };
     when encoded == 1003000 { term academyRegisterInstruction(ACADEMY_NOP_KIND, 0, 0, 0); };
     when encoded >= 1000000 && encoded <= 1000044 {
         term academyRegisterInstruction(ACADEMY_NEG_KIND, (encoded - 1000000) / 10, encoded % 10, 0);
@@ -1193,7 +1204,8 @@ defn academyDecodeThrough(text: String, size: Int, puzzle: Int) -> Document {
         let wideEncoding: Bool = encoded >= 1200000000 && encoded <= 1300040404;
         let bitEncoding: Bool = encoded >= 1350000000 && encoded <= 1500040404;
         let productEncoding: Bool = encoded >= 1001000 && encoded <= 1002444;
-        when !(shortEncoding || wideEncoding || bitEncoding || productEncoding || encoded == 1003000)
+        let routeEncoding: Bool = encoded == 1004000 || encoded == 1004001 || encoded == 1004010 || encoded == 1004011;
+        when !(shortEncoding || wideEncoding || bitEncoding || productEncoding || routeEncoding || encoded == 1003000)
             || to_string(encoded) != fields[i] {
             term emptyMovDocument();
         };
@@ -1214,6 +1226,7 @@ defn academyDecodeThrough(text: String, size: Int, puzzle: Int) -> Document {
 };
 
 defn academyOperationAvailable(kind: Int, puzzle: Int) -> Bool {
+    when kind == ACADEMY_LABEL_KIND || kind == ACADEMY_JUMP_KIND { term puzzle >= JUMP_FIRST_PUZZLE; };
     when puzzle >= FLOW_FIRST_PUZZLE {
         term kind == 1 || kind == 9 || kind == 2 || kind == 3 || kind == ACADEMY_NOP_KIND;
     };
@@ -1244,7 +1257,7 @@ defn movValidInstruction(instruction: Instruction, size: Int, puzzle: Int) -> Bo
 };
 
 defn movDraft(raw: String, puzzle: Int) -> Document {
-    when puzzle >= FLOW_FIRST_PUZZLE && (puzzle < FLOW_EDIT_FIRST || raw == "") {
+    when puzzle >= FLOW_FIRST_PUZZLE && (puzzle < FLOW_EDIT_FIRST || puzzle == 90 || raw == "") {
         term academyDecodeThrough(academyFlowStarter(puzzle), 2, puzzle);
     };
     when raw == "" && puzzle == HIGH_PRODUCT_FIRST_PUZZLE {
@@ -1261,6 +1274,11 @@ defn movDraft(raw: String, puzzle: Int) -> Document {
 };
 
 struct MovBlockRow {
+    address: String;
+    marker: Bool;
+    jump: Bool;
+    bypass: Bool;
+    landing: Bool;
     id: String;
     ordinal: Int;
     line: String;
@@ -1290,6 +1308,12 @@ struct MovStageRow {
 };
 
 defn movBlockRows(instructions: List<Instruction>, cursor: Int) -> List<MovBlockRow> {
+    let fromRow: Int = academyJumpRow(instructions);
+    let toRow: Int = 0 - 1;
+    when fromRow >= 0 && academyRouteFault(instructions) == "" {
+        toRow = academyDestination(instructions, fromRow);
+    };
+    let address: Int = 0;
     let rows: List<MovBlockRow> = [];
     foreach i in 0..instructions::Length {
         let instruction: Instruction = instructions[i];
@@ -1300,7 +1324,14 @@ defn movBlockRows(instructions: List<Instruction>, cursor: Int) -> List<MovBlock
                 + movRegisterName(instruction.lhs) + ", " + movRegisterName(instruction.rhs);
         };
         when instruction.kind == ACADEMY_NOP_KIND { line = "NOP"; };
+        let marker: Bool = instruction.kind == ACADEMY_LABEL_KIND;
+        let jump: Bool = instruction.kind == ACADEMY_JUMP_KIND;
+        when marker { line = academyMarker(instruction.literal) + ":"; };
+        when jump { line = "JMP " + academyMarker(instruction.literal); };
+        let number: String = "";
+        when !marker { number = to_string(address); address += 1; };
         rows <- MovBlockRow {
+            address: number, marker: marker, jump: jump, bypass: i > fromRow && i < toRow, landing: i == toRow,
             id: instruction.id, ordinal: i,
             line: line,
             current: cursor == i, earlier: i > 0, later: i + 1 < instructions::Length,
@@ -1329,7 +1360,7 @@ defn movRegisterRows(
 };
 
 defn movStoredStars(raw: String, puzzle: Int) -> Int {
-    when puzzle >= FLOW_FIRST_PUZZLE && puzzle < FLOW_EDIT_FIRST && raw != academyFlowStarter(puzzle) { term 0; };
+    when (puzzle == 86 || puzzle == 87 || puzzle == 90) && raw != academyFlowStarter(puzzle) { term 0; };
     when raw == "" { term 0; };
     let document: Document = academyDecodeThrough(raw, movPuzzle(puzzle).size, puzzle);
     when document.bodies[0].instructions::Length == 0 { term 0; };
@@ -1347,6 +1378,7 @@ defn movStageRow(puzzle: Int, stars: Int, selected: Int) -> MovStageRow {
 };
 
 defn academyChapterStart(puzzle: Int) -> Int {
+    when puzzle >= JUMP_FIRST_PUZZLE { term JUMP_FIRST_PUZZLE; };
     when puzzle >= FLOW_FIRST_PUZZLE { term FLOW_FIRST_PUZZLE; };
     when puzzle >= HIGH_PRODUCT_FIRST_PUZZLE { term HIGH_PRODUCT_FIRST_PUZZLE; };
     when puzzle >= CONTAINERS_FIRST_PUZZLE { term CONTAINERS_FIRST_PUZZLE; };
@@ -1363,7 +1395,8 @@ defn academyChapterStart(puzzle: Int) -> Int {
 };
 
 defn academyChapterLength(puzzle: Int) -> Int {
-    when puzzle >= FLOW_FIRST_PUZZLE { term ACADEMY_OPENING_COUNT - FLOW_FIRST_PUZZLE; };
+    when puzzle >= JUMP_FIRST_PUZZLE { term ACADEMY_OPENING_COUNT - JUMP_FIRST_PUZZLE; };
+    when puzzle >= FLOW_FIRST_PUZZLE { term JUMP_FIRST_PUZZLE - FLOW_FIRST_PUZZLE; };
     when puzzle >= HIGH_PRODUCT_FIRST_PUZZLE { term FLOW_FIRST_PUZZLE - HIGH_PRODUCT_FIRST_PUZZLE; };
     when puzzle >= CONTAINERS_FIRST_PUZZLE { term HIGH_PRODUCT_FIRST_PUZZLE - CONTAINERS_FIRST_PUZZLE; };
     when puzzle >= SIGNED_FIRST_PUZZLE { term CONTAINERS_FIRST_PUZZLE - SIGNED_FIRST_PUZZLE; };
@@ -1437,6 +1470,9 @@ defn academyFlowStarter(puzzle: Int) -> String {
         86 => "mov1|1003000|601|19",
         87 => "mov1|19|1003000|19|1002|1003000",
         88 => "mov1|19|2",
+        90 => "mov1|1004010|1|1004000|19",
+        91 => "mov1|1004011|1004001|1|1004000|19",
+        92 => "mov1|1004010|1|2",
         _ => "mov1",
     };
 };
@@ -1448,6 +1484,7 @@ defn academyFlowInputs(sample: Int) -> List<Int> {
 };
 
 defn academyFlowTargets(puzzle: Int, initial: List<Int>) -> List<Int> {
+    when puzzle >= JUMP_FIRST_PUZZLE { term academyJumpTargets(puzzle, initial); };
     let a: Int = initial[0];
     term match puzzle {
         86 => [6, 6], 87 => [a + a, a], 88 => [a + a, a], _ => [initial[1], a],
@@ -1456,6 +1493,7 @@ defn academyFlowTargets(puzzle: Int, initial: List<Int>) -> List<Int> {
 
 // Recheck the trace on every sample. Reaching the final values early is insufficient.
 defn academyFlowProblem(instructions: List<Instruction>, puzzle: Int, initial: List<Int>) -> String {
+    when puzzle >= JUMP_FIRST_PUZZLE { term academyJumpProblem(instructions, puzzle); };
     when instructions::Length < 3 { term "The program stopped before step 3. Add another block."; };
     let state: List<Int> = initial;
     foreach i in 0..3 {
@@ -1472,6 +1510,147 @@ defn academyFlowProblem(instructions: List<Instruction>, puzzle: Int, initial: L
             term "After step " + to_string(i + 1) + ", R0 needed the sum "
                 + to_string(initial[0] + initial[1]) + ". It held " + to_string(state[0]) + ".";
         };
+    };
+    term "";
+};
+
+defn academyJumpPuzzle(n: Int) -> MovPuzzle {
+    term match n {
+        90 => MovPuzzle {
+            title: "Follow the arrow",
+            goal: "JMP sends the PC to a label. The flag names the instruction below it and takes no step. Tap the instruction that runs right after JMP.",
+            hint: "Follow the line to finish, then look below the flag.", size: 2, minimum: 4,
+        },
+        91 => MovPuzzle {
+            title: "Wrong stop",
+            goal: "The jump lands too early. Edit JMP to skip MOV R0, 0. Keep the clear block and copy the original R0 into R1.",
+            hint: "Tap the violet JMP and choose the label after the clear.", size: 2, minimum: 5,
+        },
+        92 => MovPuzzle {
+            title: "Plant the flag",
+            goal: "JMP finish has no destination. Add a label and move it so the jump skips the clear but still doubles R0. Keep R1 unchanged.",
+            hint: "Use Add block, choose Label, then move the flag above ADD.", size: 2, minimum: 4,
+        },
+        _ => MovPuzzle {
+            title: "The emergency bypass",
+            goal: "Build a route that skips two clears, MOV R0, 0 and MOV R1, 0. Keep both clears in the program. After landing, use ADD to put their sum in R0. Keep R1.",
+            hint: "One jump can cross several blocks. The two clears may appear in either order.", size: 2, minimum: 5,
+        },
+    };
+};
+
+defn academyJumpTargets(puzzle: Int, initial: List<Int>) -> List<Int> {
+    let a: Int = initial[0];
+    let b: Int = initial[1];
+    when puzzle == 92 { term [a + a, b]; };
+    when puzzle == 93 { term [a + b, b]; };
+    term [a, a];
+};
+
+// Academy marker slots are independent of editor row IDs, even across a draft reload.
+defn academyMarker(slot: Int) -> String {
+    term match slot { 0 => "finish", _ => "relay" };
+};
+
+defn academyRouteBlock(kind: Int, slot: Int) -> Instruction {
+    term Instruction {
+        id: "", kind: kind, literal: slot, dst: 0, lhs: 0, rhs: 0,
+        overrideMask: 0, symbol: "", authored: "",
+    };
+};
+
+defn academyHasRoute(tape: List<Instruction>) -> Bool {
+    foreach op in tape {
+        when op.kind == ACADEMY_LABEL_KIND || op.kind == ACADEMY_JUMP_KIND { term true; };
+    };
+    term false;
+};
+
+defn academyJumpRow(tape: List<Instruction>) -> Int {
+    foreach i in 0..tape::Length {
+        when tape[i].kind == ACADEMY_JUMP_KIND { term i; };
+    };
+    term 0 - 1;
+};
+
+defn academyDestination(tape: List<Instruction>, row: Int) -> Int {
+    foreach i in 0..tape::Length {
+        when tape[i].kind == ACADEMY_LABEL_KIND && tape[i].literal == tape[row].literal { term i; };
+    };
+    term 0 - 1;
+};
+
+defn academyExecutable(tape: List<Instruction>, start: Int) -> Int {
+    foreach i in start..tape::Length {
+        when tape[i].kind != ACADEMY_LABEL_KIND { term i; };
+    };
+    term tape::Length;
+};
+
+// Validated forward routes strictly advance. A label consumes neither a PC slot nor a step.
+defn academyAdvance(tape: List<Instruction>, row: Int) -> Int {
+    let start: Int = row + 1;
+    when tape[row].kind == ACADEMY_JUMP_KIND { start = academyDestination(tape, row) + 1; };
+    term academyExecutable(tape, start);
+};
+
+defn academyRouteFault(tape: List<Instruction>) -> String {
+    let names: Int = 0;
+    let jumps: Int = 0;
+    foreach op in tape {
+        when op.kind == ACADEMY_JUMP_KIND { jumps += 1; };
+        when op.kind == ACADEMY_LABEL_KIND {
+            let bit: Int = 1 << op.literal;
+            when (names & bit) != 0 { term "Two flags use " + academyMarker(op.literal) + ". Rename one."; };
+            names = names | bit;
+        };
+    };
+    when jumps > 1 { term "Use one JMP for this chapter."; };
+    let row: Int = academyJumpRow(tape);
+    when row < 0 { term ""; };
+    let target: Int = academyDestination(tape, row);
+    when target < 0 { term "Add the missing label " + academyMarker(tape[row].literal) + "."; };
+    when target <= row { term "Move the target below JMP. Backward jumps come later."; };
+    when academyExecutable(tape, target) == tape::Length { term "Place the target above an instruction."; };
+    term "";
+};
+
+defn academyRouteRun(tape: List<Instruction>, initial: List<Int>) -> AcademyRun {
+    let fault: String = academyRouteFault(tape);
+    when fault != "" { term AcademyRun { registers: initial, fault: fault }; };
+    let state: List<Int> = initial;
+    let pc: Int = academyExecutable(tape, 0);
+    foreach i in 0..tape::Length {
+        when i == pc {
+            let op: Instruction = tape[i];
+            let problem: String = academyArithmeticFault(op, state);
+            when problem != "" { term AcademyRun { registers: state, fault: academyFaultText(op, problem, i) }; };
+            state = movStep(op, state);
+            pc = academyAdvance(tape, i);
+        };
+    };
+    term AcademyRun { registers: state, fault: "" };
+};
+
+defn academyJumpProblem(tape: List<Instruction>, puzzle: Int) -> String {
+    let fault: String = academyRouteFault(tape);
+    when fault != "" { term fault; };
+    let row: Int = academyJumpRow(tape);
+    when row < 0 { term "Add a JMP to skip the clear."; };
+    let target: Int = academyDestination(tape, row);
+    let skipped: Int = 0;
+    foreach i in row..target {
+        let op: Instruction = tape[i];
+        when op.kind == 1 && op.literal == 0 { skipped = skipped | (1 << op.dst); };
+    };
+    when (skipped & 1) == 0 { term "The jump must cross MOV R0, 0. Put the flag after the clear."; };
+    when puzzle == 93 && skipped != 3 { term "Jump over MOV R1, 0 as well."; };
+    when puzzle == 93 {
+        let writesSum: Bool = false;
+        foreach i in target..tape::Length {
+            when tape[i].kind == 2 && tape[i].dst == 0 { writesSum = true; };
+        };
+        when !writesSum { term "After the flag, add the two inputs into R0."; };
     };
     term "";
 };

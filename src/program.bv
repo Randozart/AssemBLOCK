@@ -30,6 +30,8 @@ const ACADEMY_ZEXTH_KIND: Int = 103;
 const ACADEMY_MULHI_KIND: Int = 104;
 const ACADEMY_MULHIU_KIND: Int = 105;
 const ACADEMY_NOP_KIND: Int = 106;
+const ACADEMY_LABEL_KIND: Int = 107;
+const ACADEMY_JUMP_KIND: Int = 108;
 
 struct Instruction {
     id: String;

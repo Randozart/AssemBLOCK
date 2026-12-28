@@ -218,3 +218,12 @@ introduce fall-through and NOP. The two editable programs check intermediate
 register values as well as final results across eight inputs. Use MOV, ADD,
 SUB and NOP here. NOP exports directly to .bad. Older drafts and scores
 retain their original puzzle IDs.
+
+## 2026-12-28 08:58 CET
+
+Chapter 14 introduces a forward JMP and labels. Follow the violet arrow
+to a teal flag. Labels name the next executable instruction without taking
+a PC number. A dashed block sits outside the executed path. The four puzzles
+use one forward jump and two available names, finish and relay. Incomplete
+routes remain editable and save locally. Resolve them before stepping or
+downloading .bad. All prior puzzle IDs remain unchanged.

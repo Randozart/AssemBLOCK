@@ -496,3 +496,32 @@ test flow_grades_intermediate_states_on_changing_inputs {
     let alternative: Document = movDraft("mov1|102|1013|1003000|1003|1003000", 89);
     expect movStars(alternative.bodies[0].instructions, 89) == 2;
 };
+
+test forward_route_codec_and_grading {
+    let first: Document = movDraft("", 90);
+    expect movStars(first.bodies[0].instructions, 90) == 3;
+    expect academySource(first.bodies[0].instructions, 90)
+        == "section .text\nglobal shipment\nshipment:\n    jmp finish\n    mov r0, 0\nfinish:\n    mov r1, r0\n    ret\n";
+    let early: Document = movDraft("mov1|1004010", 89);
+    expect movEncode(early) == "mov1";
+    let wrong: Document = movDraft("", 91);
+    expect movStars(wrong.bodies[0].instructions, 91) == 0;
+    let alternate: Document = movDraft("mov1|1004011|11|1|1004001|102", 93);
+    expect movStars(alternate.bodies[0].instructions, 93) == 3;
+    let tooSoon: Document = movDraft("mov1|1002|1004010|11|1|1004000|1003000", 93);
+    expect movStars(tooSoon.bodies[0].instructions, 93) == 0;
+    let shortcut: Document = movDraft("mov1|1002", 93);
+    expect movStars(shortcut.bodies[0].instructions, 93) == 0;
+};
+
+test invalid_routes_stop_before_writing {
+    let bad: List<String> = ["mov1|1|1004010", "mov1|1004000|1004010|1", "mov1|1004010|1004000",
+        "mov1|1004000|1004000|1", "mov1|1004010|1004010|1004000|1"];
+    foreach raw in bad {
+        let doc: Document = movDraft(raw, 92);
+        expect movEncode(doc) == raw;
+        let outcome: AcademyRun = academyRun(doc.bodies[0].instructions, [4, 1]);
+        expect outcome.fault != "";
+        expect outcome.registers[0] == 4;
+    };
+};

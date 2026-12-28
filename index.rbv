@@ -11,6 +11,7 @@ import {
     XOR_FIRST_PUZZLE, SHIFT_FIRST_PUZZLE, SHR_FIRST_PUZZLE, academyOperationAvailable,
     SIGNED_FIRST_PUZZLE, SAR_FIRST_PUZZLE, SIGNED_HALF_PUZZLE, CONTAINERS_FIRST_PUZZLE,
     SEXTB_FIRST_PUZZLE, ZEXTH_FIRST_PUZZLE, SEXTH_FIRST_PUZZLE, academyByteAddText, academySignedReadout,
+    JUMP_FIRST_PUZZLE, academyRouteBlock, academyRouteFault, academyExecutable, academyAdvance, academyMarker,
     FLOW_FIRST_PUZZLE, FLOW_EDIT_FIRST, academyFlowProblem,
     HIGH_PRODUCT_FIRST_PUZZLE, SIGNED_PRODUCT_FIRST_PUZZLE, CONTROL_PANEL_PUZZLE,
     academyPanelReadout, academyTargetsForSample, academySource, academyProductText, academySampleMismatch,
@@ -1117,6 +1118,14 @@ let academyBitsOpen: Bool = false;
 let academyBitsProgress: String = "";
 let xorStages: List<MovStageRow> = [];
 let signedStages: List<MovStageRow> = [];
+let jumpStages: List<MovStageRow> = [];
+let jumpActive: Bool = false;
+let jumpOpen: Bool = false;
+let jumpProgress: String = "";
+let flowVolumeProgress: String = "";
+let routeSlot: Int = 0;
+let routeFault: String = "";
+let routeEditor: Bool = false;
 let flowStages: List<MovStageRow> = [];
 let flowProgress: String = "";
 let flowOpen: Bool = false;
@@ -1295,10 +1304,16 @@ txn mov_refresh [true][movCursor >= 0] {
         bitPairs = [];
     };
     traceVisible = bitPairs::Length > 0;
-    movExport = download_url(academySource(movDocuments[0].bodies[0].instructions, movPuzzleIndex));
+    let tape: List<Instruction> = movDocuments[0].bodies[0].instructions;
+    routeFault = "";
+    when jumpActive { routeFault = academyRouteFault(tape); };
+    movExport = "";
+    when routeFault == "" { movExport = download_url(academySource(tape, movPuzzleIndex)); };
     movHasBlocks = movRows::Length > 0;
     movCanStep = movCursor < movRows::Length;
     flowPC = match movCanStep { true => to_string(movCursor), _ => "END" };
+    when jumpActive && movCanStep { flowPC = movRows[movCursor].address; };
+    when routeFault != "" { movCanStep = false; flowPC = "–"; };
     when !movHasBlocks { flowPC = "–"; };
     movCanAdd = movRows::Length < 32 && !flowFixed;
     academyShowBlockButton = movCanAdd && !bitPractice && (movDiscovered || academyArithmetic) && !academyGuidedEntry;
@@ -1330,6 +1345,8 @@ txn mov_read_progress [true][movCompleted >= 0 && movCompleted <= 3] {
     let signedRows: List<MovStageRow> = [];
     let containerRows: List<MovStageRow> = [];
     let solvedSigned: Int = 0;
+    let routes: List<MovStageRow> = [];
+    let solvedJumps: Int = 0;
     let nextRows: List<MovStageRow> = [];
     let solvedFlow: Int = 0;
     let highProductRows: List<MovStageRow> = [];
@@ -1394,9 +1411,13 @@ txn mov_read_progress [true][movCompleted >= 0 && movCompleted <= 3] {
                 highProductRows <- movStageRow(i, best, movPuzzleIndex);
                 when best > 0 { solvedHighProducts += 1; };
             },
-            _ => {
+            i < JUMP_FIRST_PUZZLE => {
                 nextRows <- movStageRow(i, best, movPuzzleIndex);
                 when best > 0 { solvedFlow += 1; };
+            },
+            _ => {
+                routes <- movStageRow(i, best, movPuzzleIndex);
+                when best > 0 { solvedJumps += 1; };
             },
         };
     };
@@ -1411,6 +1432,10 @@ txn mov_read_progress [true][movCompleted >= 0 && movCompleted <= 3] {
     shiftStages = shifting;
     signedStages = signedRows;
     containerStages = containerRows;
+    jumpStages = routes;
+    jumpProgress = to_string(solvedJumps) + "/" + to_string(academyChapterLength(JUMP_FIRST_PUZZLE)) + " solved";
+    flowVolumeProgress = to_string(solvedFlow + solvedJumps) + "/"
+        + to_string(ACADEMY_OPENING_COUNT - FLOW_FIRST_PUZZLE) + " solved";
     flowStages = nextRows;
     flowProgress = to_string(solvedFlow) + "/" + to_string(academyChapterLength(FLOW_FIRST_PUZZLE)) + " solved";
     highProductStages = highProductRows;
@@ -1444,7 +1469,8 @@ txn academy_map [true][academyMapOpen && (academyVolumeOpen || processorOpen || 
     academyMapOpen = true;
     academyVolumeOpen = !showBits && !flowActive;
     flowOpen = flowActive;
-    flowChapterOpen = flowActive;
+    flowChapterOpen = flowActive && !jumpActive;
+    jumpOpen = jumpActive;
     processorOpen = showBits;
     academyBitsOpen = showBits && !academyHasAnd;
     academySwitchOpen = academyHasAnd && !academyHasXor;
@@ -1474,6 +1500,11 @@ txn academy_volume [academyMapOpen][academyMapOpen] {
 
 txn academy_flow [academyMapOpen][academyMapOpen] {
     flowOpen = !flowOpen;
+    term;
+};
+
+txn academy_jump_chapter [academyMapOpen && flowOpen][flowOpen] {
+    jumpOpen = !jumpOpen;
     term;
 };
 
@@ -1559,7 +1590,9 @@ txn academy_update_discovery [true][academyDiscoverKind >= 0] {
     term;
 };
 
-txn mov_reset_machine(sample: Int) [sample >= 0 && sample <= ACADEMY_LAST_SAMPLE][movCursor == 0] {
+txn mov_reset_machine(sample: Int)
+    [sample >= 0 && sample <= ACADEMY_LAST_SAMPLE]
+    [movCursor >= 0 && movCursor <= movRows::Length && (jumpActive || movCursor == 0)] {
     flowPredict = movPuzzleIndex == 87;
     flowPrompt = "";
     when movPuzzleIndex == 86 { flowPrompt = "Press Step to execute block 0."; };
@@ -1567,6 +1600,10 @@ txn mov_reset_machine(sample: Int) [sample >= 0 && sample <= ACADEMY_LAST_SAMPLE
     movSample = sample;
     movRegisters = movInputs(movPuzzleIndex, sample);
     movCursor = 0;
+    when jumpActive {
+        movCursor = academyExecutable(movDocuments[0].bodies[0].instructions, 0);
+        when flowFixed { flowPredict = true; flowPrompt = "Tap the next instruction after the jump."; };
+    };
     movLastSource = 0 - 1;
     academySecondRead = 0 - 1;
     movLastDestination = 0 - 1;
@@ -1587,7 +1624,8 @@ txn mov_select(n: Int) [n >= 0 && n < ACADEMY_OPENING_COUNT][movPuzzleIndex == n
     movMinimum = puzzle.minimum;
     movTwoStar = puzzle.minimum + 1;
     flowActive = n >= FLOW_FIRST_PUZZLE;
-    flowFixed = flowActive && n < FLOW_EDIT_FIRST;
+    jumpActive = n >= JUMP_FIRST_PUZZLE;
+    flowFixed = (flowActive && n < FLOW_EDIT_FIRST) || n == JUMP_FIRST_PUZZLE;
     showBits = n >= BITS_FIRST_PUZZLE && !flowActive;
     byteExpanded = true;
     bitPractice = academyBitPractice(n);
@@ -1628,6 +1666,7 @@ txn mov_select(n: Int) [n >= 0 && n < ACADEMY_OPENING_COUNT][movPuzzleIndex == n
     when academyHasZextb { movChapterName = "Smaller containers"; };
     when academyHasMulhiu { movChapterName = "Beyond the register"; };
     when flowActive { movChapterName = "The next instruction"; };
+    when jumpActive { movChapterName = "Going elsewhere"; };
     movChapterTotal = academyChapterLength(n);
     movPage = n - academyChapterStart(n) + 1;
     movNextText = "Next puzzle →";
@@ -1644,6 +1683,7 @@ txn mov_select(n: Int) [n >= 0 && n < ACADEMY_OPENING_COUNT][movPuzzleIndex == n
     when n == HIGH_PRODUCT_FIRST_PUZZLE - 1 { movNextText = "Next chapter · Beyond the register →"; };
     when n == CONTROL_PANEL_PUZZLE - 1 { movNextText = "Graduation · The control panel →"; };
     when n == CONTROL_PANEL_PUZZLE { movNextText = "Volume III · The next instruction →"; };
+    when n + 1 == JUMP_FIRST_PUZZLE { movNextText = "Next chapter · Going elsewhere →"; };
     movDocuments = [movDraft(local_get(movStorageKey(n, "draft"), ""), n)];
     movHistory = [historyNew()];
     movSelected = 0 - 1;
@@ -1717,6 +1757,7 @@ txn mov_open_editor(row: Int) [row >= 0 - 1 && row < movRows::Length][movCompose
     when academyHasMulhiu { academy_set_edit_kind(105); };
     when movPuzzleIndex == SIGNED_PRODUCT_FIRST_PUZZLE { academy_set_edit_kind(104); };
     when academyIsControlPanel || flowActive { academy_set_edit_kind(1); };
+    set_route_slot(0);
     let academyLeftDefault: Int = 0;
     let academyRightDefault: Int = 0;
     let destinationRegister: Int = 0;
@@ -1727,6 +1768,7 @@ txn mov_open_editor(row: Int) [row >= 0 - 1 && row < movRows::Length][movCompose
         destinationRegister = instruction.dst;
         let editKind: Int = match instruction.kind == 9 { true => 1, _ => instruction.kind };
         academy_set_edit_kind(editKind);
+        when routeEditor { set_route_slot(instruction.literal); };
         when academyEditRegisters {
             academyLeftDefault = instruction.lhs;
             academyRightDefault = instruction.rhs;
@@ -1740,6 +1782,7 @@ txn mov_open_editor(row: Int) [row >= 0 - 1 && row < movRows::Length][movCompose
     set_mov_src(sourceRegister);
     set_mov_number(number);
     movError = "";
+    select_value("routeSlot", to_string(routeSlot));
     select_value("movDestination", to_string(movDst));
     select_value("movSource", to_string(movSrc));
     select_value("academyAddLeft", to_string(academyAddLeft));
@@ -1769,6 +1812,7 @@ txn mov_edit(command: EditCommand) [true][movCursor >= 0] {
 };
 
 txn academy_set_edit_kind(kind: Int) [true][academyEditKind == kind] {
+    routeEditor = kind == 107 || kind == 108;
     academyEditKind = kind;
     academyEditBinary = academyBinary(kind);
     academyEditRegisters = academyEditBinary || academyUnary(kind);
@@ -1802,7 +1846,8 @@ txn mov_place [movComposer][movCursor >= 0] {
         valid = valid && academyOperationAvailable(academyEditKind, movPuzzleIndex);
     };
     when academyEditKind == 106 { valid = flowActive; };
-    when !academyEditRegisters && academyEditKind != 106 {
+    when routeEditor { valid = jumpActive && routeSlot >= 0 && routeSlot <= 1; };
+    when !academyEditRegisters && academyEditKind != 106 && !routeEditor {
         valid = valid && movSrc >= 0 - 1 && movSrc < movSize;
         when movSrc < 0 && (moveNumber < 0 || moveNumber > 9999 || to_string(moveNumber) != movNumber) {
             valid = false;
@@ -1814,6 +1859,8 @@ txn mov_place [movComposer][movCursor >= 0] {
         let right: Int = match academyEditBinary { true => academyAddRight, _ => 0 };
         let instruction: Instruction = match academyEditKind {
             106 => academyRegisterInstruction(106, 0, 0, 0),
+            107 => academyRouteBlock(107, routeSlot),
+            108 => academyRouteBlock(108, routeSlot),
             _ => match academyEditRegisters {
                 true => academyRegisterInstruction(academyEditKind, movDst, academyAddLeft, right),
                 _ => movInstruction("", movDst, movSrc, operandValue),
@@ -1916,11 +1963,16 @@ txn academy_trace_word(instruction: Instruction, word: Int) [movCanStep][movCanS
 
 txn academy_pick_row(row: Int) [row >= 0 && row < movRows::Length][movCursor >= 0] {
     let count: Int = match movPuzzleIndex { 86 => 1, _ => 3 };
+    let answer: Int = movCursor + count;
+    when jumpActive && flowPredict { answer = academyAdvance(movDocuments[0].bodies[0].instructions, movCursor); };
     when {
         !flowFixed => { mov_open_editor(row); },
-        flowPredict && row == movCursor + count => {
+        flowPredict && row == answer => {
             flowPredict = false;
             flowPrompt = "Correct. Step through the rest and watch the PC.";
+        },
+        flowPredict && jumpActive => {
+            flowPrompt = "Follow the arrow to the flag. The flag is a name. Tap the instruction below it.";
         },
         flowPredict => {
             flowPrompt = "You chose PC " + to_string(row) + ". Count from PC " + to_string(movCursor)
@@ -1945,7 +1997,10 @@ txn mov_step [movCanStep && !flowPredict][movCursor >= 0] {
     when instruction.kind == 106 {
         movStatus = "NOP wrote nothing. The PC still advanced one block.";
     };
-    when fault == "" && instruction.kind != 106 {
+    when instruction.kind == 108 {
+        movStatus = "JMP " + academyMarker(instruction.literal) + " changed the PC. No registers changed.";
+    };
+    when fault == "" && instruction.kind != 106 && instruction.kind != 108 {
         let word: Int = movWord(instruction, movRegisters);
         academy_trace_word(instruction, word);
         movLastDestination = instruction.dst;
@@ -1959,10 +2014,12 @@ txn mov_step [movCanStep && !flowPredict][movCursor >= 0] {
     };
     when fault == "" {
         movRegisters = movStep(instruction, movRegisters);
-        movCursor += 1;
+        let before: String = flowPC;
+        movCursor = academyAdvance(movDocuments[0].bodies[0].instructions, movCursor);
         when flowActive {
-            movStatus += " PC " + to_string(movCursor - 1) + " → ";
-            movStatus += match movCursor == movRows::Length { true => "END", _ => to_string(movCursor) };
+            let after: String = "END";
+            when movCursor < movRows::Length { after = movRows[movCursor].address; };
+            movStatus += " PC " + before + " → " + after;
         };
         when movPuzzleIndex == 86 && movCursor == 1 {
             flowPredict = true;
@@ -2036,6 +2093,8 @@ txn mov_run [!flowFixed || (!flowPredict && !movCanStep)][movCursor >= 0] {
             flowPrompt = "";
             movStatus = "Solved. PC reached END. Every block took one step, including NOP.";
         };
+        when jumpActive && flowFixed { movStatus = "Solved. JMP skipped the clear. The flag took no step."; };
+        when movPuzzleIndex == 93 { movStatus = "Chapter complete. Both clears were skipped across all eight inputs."; };
         when movPuzzleIndex == 89 { movStatus = "Chapter complete. The sum held for three steps, then the values swapped."; };
         let stars: Int = movStars(instructions, movPuzzleIndex);
         when stars > movCompleted {
@@ -2074,7 +2133,7 @@ txn mov_run [!flowFixed || (!flowPredict && !movCanStep)][movCursor >= 0] {
             movStatus = "Your switches make " + to_string(bitValue) + ". " + movHint;
         };
         movRegisters = initial;
-        movCursor = 0;
+        movCursor = academyExecutable(instructions, 0);
     };
     mov_refresh();
     term;
@@ -2094,6 +2153,11 @@ txn set_mov_demo_input(text: String) [true][movDemoInput == text] {
 
 txn set_mov_number(text: String) [true][movNumber == text] {
     movNumber = text;
+    term;
+};
+
+txn set_route_slot(n: Int) [n >= 0 && n <= 1][routeSlot == n] {
+    routeSlot = n;
     term;
 };
 
@@ -11445,7 +11509,7 @@ hold true { reside; };
 </div>
 <div class="mapVolume">
 <button type="button" class="mapToggle" aria-controls="flowVolume" b-attr="aria-expanded: flowOpen"
-    b-on:click="academy_flow"><span>III · The Flow of Execution</span><small b-text="flowProgress"></small></button>
+    b-on:click="academy_flow"><span>III · The Flow of Execution</span><small b-text="flowVolumeProgress"></small></button>
 <div id="flowVolume" b-show="flowOpen">
 <button type="button" class="mapToggle mapChapter" aria-controls="flowStages" b-attr="aria-expanded: flowChapterOpen"
     b-on:click="academy_flow_chapter"><span>13 · The next instruction</span><small b-text="flowProgress"></small></button>
@@ -11456,9 +11520,17 @@ hold true { reside; };
 </button>
 </div>
 </div>
+<button type="button" class="mapToggle mapChapter" aria-controls="jumpStages" b-attr="aria-expanded: jumpOpen"
+    b-on:click="academy_jump_chapter"><span>14 · Going elsewhere</span><small b-text="jumpProgress"></small></button>
+<div id="jumpStages" class="movMenu" b-show="jumpOpen">
+<div b-each:stage="jumpStages" b-key="stage.id">
+<button type="button" b-class="{ 'movHere': stage.active }" b-on:click="mov_select(stage.ordinal)">
+<span b-text="stage.label"></span><span class="movMarks" b-text="stage.stars"></span>
+</button>
+</div>
+</div>
 <div class="mapLater">
 <small>Coming later</small>
-<p>14 · Going elsewhere</p>
 <p>15 · Equal or different</p>
 <p>16 · Greater and smaller</p>
 <p>17 · Unsigned territory</p>
@@ -11525,7 +11597,7 @@ hold true { reside; };
 </div>
 </details>
 </section>
-<div class="academyPlay" b-class="{ 'flowActive': flowActive, 'flowFixed': flowFixed, 'flowPredict': flowPredict }" b-show="!academyMapOpen">
+<div class="academyPlay" b-class="{ 'jumpActive': jumpActive, 'flowActive': flowActive, 'flowFixed': flowFixed, 'flowPredict': flowPredict }" b-show="!academyMapOpen">
 <div class="movHeading" id="movHeading">
 <div>
 <small class="movChapterName" b-text="movChapterName"></small>
@@ -11582,12 +11654,13 @@ hold true { reside; };
 <div class="movBoard" aria-label="Program blueprint" b-class="{ 'bitPractice': bitPractice }">
 <p class="bitPrompt" b-show="bitPractice && !movHasBlocks">Tap a bit to build your MOV block.</p>
 <div class="movBlocks">
+<p class="routeFault" role="status" b-show="routeFault != ''" b-text="routeFault"></p>
 <p id="flowPrompt" role="status" b-show="flowPrompt != ''" b-text="flowPrompt"></p>
 <div class="movBlock bitPreview" b-show="bitPractice && movHasBlocks">MOV R0, <span b-text="bitValue"></span></div>
 <div b-show="!bitPractice">
 <div b-each:blockrow="movRows" b-key="blockrow.id">
-<div class="movBlock" b-class="{ 'movCurrent': blockrow.current }">
-<span class="pcGutter" b-text="blockrow.ordinal"></span>
+<div class="movBlock" b-class="{ 'movCurrent': blockrow.current, 'jumpBlock': blockrow.jump, 'labelBlock': blockrow.marker, 'bypassBlock': blockrow.bypass, 'landingBlock': blockrow.landing }">
+<span class="pcGutter" b-text="blockrow.address"></span>
 <button class="movBlockName" type="button"
     b-on:click="academy_pick_row(blockrow.ordinal)" b-text="blockrow.line"></button>
 <div class="movRowActions">
@@ -11620,6 +11693,10 @@ hold true { reside; };
     b-on:click="academy_open_demo(26)" popovertarget="academyAddDemo">Discover MOD</button>
 <section id="movEditor" class="movPanel movEditor" b-show="movComposer && mode == 0" role="group" aria-label="Edit block">
 <div class="academyOperationChoices" b-show="academyArithmetic" role="group" aria-label="Instruction">
+<button type="button" class="jumpChoice" b-show="jumpActive" b-class="{ 'movHere': academyEditKind == 108 }"
+    b-on:click="academy_choose_operation(108)">JMP</button>
+<button type="button" class="labelChoice" b-show="jumpActive" b-class="{ 'movHere': academyEditKind == 107 }"
+    b-on:click="academy_choose_operation(107)">Label</button>
 <button type="button" b-show="flowActive" b-class="{ 'movHere': academyEditKind == 106 }"
     b-on:click="academy_choose_operation(106)">NOP</button>
 <button type="button" b-class="{ 'movHere': academyEditKind == 1 }" b-on:click="academy_choose_operation(1)">MOV</button>
@@ -11662,8 +11739,14 @@ hold true { reside; };
     b-class="{ 'movHere': academyEditKind == 104 }" b-on:click="academy_choose_operation(104)">MULHI</button>
 </div>
 <h2 b-show="!academyArithmetic">MOV</h2>
+<p b-show="academyEditKind == 108">JMP skips ahead to the instruction below the matching flag.</p>
+<p b-show="academyEditKind == 107">A label names the instruction below it. Move the flag to change where JMP lands.</p>
+<label class="routeField" b-show="routeEditor"><span b-show="academyEditKind == 108">Jump to</span>
+<span b-show="academyEditKind == 107">Label name</span>
+<select id="routeSlot" b-bind:value="routeSlot"><option value="0">finish</option><option value="1">relay</option></select>
+</label>
 <p b-show="academyEditKind == 106">NOP takes one step and leaves every register alone. It has no operands.</p>
-<p b-show="!academyEditRegisters && academyEditKind != 106">Write the source value into the destination.</p>
+<p b-show="!academyEditRegisters && academyEditKind != 106 && !routeEditor">Write the source value into the destination.</p>
 <p b-show="academyEditKind == 4">Keep a 1 where both source bits are 1.</p>
 <p b-show="academyEditKind == 5">Keep a 1 where either source bit is 1.</p>
 <p b-show="academyEditKind == 29">Flip all 32 bits of the source.</p>
@@ -11683,7 +11766,7 @@ hold true { reside; };
 <p b-show="academyEditKind == 24">Multiply the two source values and write the product.</p>
 <p b-show="academyEditKind == 25">Divide the first source by the second and keep the whole quotient.</p>
 <p b-show="academyEditKind == 26">Divide the first source by the second and keep the remainder.</p>
-<div id="movForm" b-show="academyEditKind != 106">
+<div id="movForm" b-show="academyEditKind != 106 && !routeEditor">
 <div class="movOperands">
 <label>Destination<select id="movDestination" b-bind:value="movDst">
 <option value="0">R0</option><option value="1" b-show="movSize > 1">R1</option>
@@ -11769,7 +11852,7 @@ hold true { reside; };
     b-on:click="academy_open_demo(25)" popovertarget="academyAddDemo">DIV</button>
 <button id="academyModManual" type="button" b-show="academyHasMod"
     b-on:click="academy_open_demo(26)" popovertarget="academyAddDemo">MOD</button>
-<a class="movExport" download="shipment.bad" b-attr="href: movExport" b-show="movHasBlocks">Download .bad</a>
+<a class="movExport" download="shipment.bad" b-attr="href: movExport" b-show="movHasBlocks && routeFault == ''">Download .bad</a>
 <label class="movMotion">Guide
 <select id="movMotion" aria-label="Guide motion" b-bind:value="tutorialMotion">
 <option value="1">Pulse</option><option value="2">Steady</option><option value="0">Follow device</option>
