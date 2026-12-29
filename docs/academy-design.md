@@ -180,47 +180,51 @@ Divide visitors into whole groups, reconstruct the leftover manually, discover r
 
 ## II · Inside the Processor
 
+The 54 assignments use the same editor as Volume I. **Change case** cycles through the available examples without changing the program. Run still checks every case. The [course order](../src/processor_jobs.bv) separates position from stored ID and tool availability. The two replacement sensor jobs use new draft and best keys. Prior saves remain in the browser. The [model suite](../tests/mov-academy.bv) checks the sequence, restrictions, reference programs and counterexamples.
+
 ### 6 · The binary machine
 
-Eight playable assignments open Volume II. In the first four, tap the switches inside R0 to edit a single MOV literal. Build 8, 13 and 70, then predict the result of adding one to 01111111. The preview, Undo, saved draft and exported .bad all describe the same block.
+Nine playable assignments open Volume II. In the first four, tap the switches inside R0 to edit a single MOV literal. Build 8, 13 and 70, then predict the result of adding one to 01111111. The preview, Undo, saved draft and exported .bad all describe the same block.
 
-In the next four, only instructions change R0. Step through an increment and a doubling, count the open rides on a fixed panel, then change two named rides without disturbing the rest. The last puzzle checks eight lineups. Either change the two contributions separately or work out their net effect.
+In the next five, only instructions change R0. Step through an increment and a doubling, count the open rides on a fixed panel, remove a switch guaranteed to be on, then change two named rides without disturbing the rest. The last puzzle checks eight lineups. Either change the two contributions separately or work out their net effect.
 
 R0 shows the low eight bits alongside the full decimal value. Tap the register heading to fold the bits away during programming. The machine retains its normal word width. Hexadecimal, truncation and signed overflow belong with later representation lessons.
 
 ### 7 · The switchboard
 
-Seven assignments introduce AND, OR and NOT one at a time. First keep rides that appear in both lists, then open rides from either list, including overlaps. Step shows the low eight bits of both operands and the result. The existing compact register cards show the masks alongside their decimal values.
+Nine assignments introduce AND, OR and NOT. Step a subtraction when the switch worth 8 is already off. A panel of 16 becomes 8, damaging two switches. Repair the program, then keep rides that appear in both lists, then open rides from either list, including overlaps. Step shows the low eight bits of both operands and the result. The existing compact register cards show the masks alongside their decimal values.
 
-NOT flips all 32 bits. The first exercise shows the difference between the visible byte and the signed decimal result. Use NOT with AND to remove entries from a changing list. In **Hand over the park**, apply closures and reopenings in order, preserving the reopening list. The grader checks eight starting lineups, including rides listed by both crews.
+NOT flips all 32 bits. The first exercise shows the difference between the visible byte and the signed decimal result. Use NOT with AND to remove entries from a changing list. In **Hand over the park**, apply closures and reopenings in order, preserving the reopening list. The grader checks eight starting lineups, including rides listed by both crews. **The safety veto** reverses the priority. A requested ride on the allow list must remain closed during repairs.
 
 ### 8 · The reversible switch
 
-Four puzzles lead from flipping a single ride switch to comparing and reconciling full lineups. In **Flip it back**, the program must reach the flipped lineup along the way and restore the original by the end. **Changeover** checks the resulting lineup, the preserved target and the computed difference mask across eight starting pairs.
+Five puzzles lead from flipping a single ride switch to comparing and reconciling full lineups. In **Flip it back**, the program must reach the flipped lineup along the way and restore the original by the end. **Changeover** checks the resulting lineup, the preserved target and the computed difference mask across eight starting pairs. **Swap without arithmetic** limits the player to MOV and XOR, even on a replay with more tools.
 
 ### 9 · Sliding numbers
 
-Seven puzzles introduce SHL with a one-place shift and a variable count, then SHR with odd values and a word whose high bit is set. Step shows the low byte before and after each shift. For wider inputs it also shows the full word. A bit can leave the byte display and stay in the word. Bits shifted past the end of the word are discarded. Counts outside 0–31 stop the Academy machine before writing.
+Nine puzzles introduce SHL with a one-place shift and a variable count, then SHR with odd values and a word whose high bit is set. Step shows the low byte before and after each shift. For wider inputs it also shows the full word. A bit can leave the byte display and stay in the word. Bits shifted past the end of the word are discarded. Counts outside 0–31 stop the Academy machine before writing.
 
-The final assignments ask for ten times an unknown input using MOV, ADD and SHL, then for a packed byte with two independent four-bit fields. The packed result can be assembled with OR or ADD.
+The final assignments ask for ten times an unknown input using MOV, ADD and SHL, then for a packed byte with two independent four-bit fields. Between these challenges, produce four and twelve times a count at once. The packed result can be assembled with OR or ADD. Finish by extracting a gate number surrounded by unrelated bits, preserving the original word.
 
 ### 10 · Negative space
 
-Five puzzles connect two’s complement to signed arithmetic. The same low byte has signed and unsigned readings in the register card. Step the two starter ADD blocks to compare carry and signed overflow in an explicitly eight-bit preview. The full word remains visible. Compare SHR and SAR on the same input, then build a signed halving routine that rounds toward zero across odd, even and boundary inputs.
+Six puzzles connect two’s complement to signed arithmetic. The same low byte has signed and unsigned readings in the register card. Build two calibration programs from scratch. Save the low byte alongside a full sum, then report a carry separately. Step ADD to compare 127 + 1 and 255 + 1 in an eight-bit preview. The full word remains visible. Compare SHR and SAR on the same input. Decode a signed sensor byte, calibrate it and halve it rounding down. Then build a signed halving routine that rounds toward zero across odd, even and boundary inputs.
 
 ### 11 · Smaller containers
 
-Seven puzzles introduce ZEXTB, SEXTB, ZEXTH and SEXTH one at a time. Read the packed word and low halfword in hexadecimal. Step shows the selected byte or halfword alongside the widened word. Finish by extracting an unsigned mode and a signed adjustment from different positions in the same word.
+Nine puzzles introduce ZEXTB, SEXTB, ZEXTH and SEXTH one at a time. Read the packed word and low halfword in hexadecimal. Step shows the selected byte or halfword alongside the widened word. Extract an unsigned mode and a signed adjustment. Decode three fields from a controller word, then handle a second layout. For 0x80FFFF07 the first layout gives ID 7, temperature −1 and status 128. The second gives ID 33023, temperature −1 and status 7.
 
 ### 12 · Beyond the register
 
-Step the starter MUL to see the low and high halves of 65,536 × 65,536. Recover the missing half with MULHIU. Compare MULHI and MULHIU on the same input bits, then scale a changing unsigned dial reading by using the upper product.
+Seven assignments close the volume. Step the starter MUL to see the low and high halves of 65,536 × 65,536. Recover the missing half with MULHIU. Compare MULHI and MULHIU on the same input bits, then scale a changing unsigned dial reading by using the upper product. Apply a display offset. A fixed-point fare with eight fractional bits then tests when rounding happens. Two fares of 384 units together cost three whole credits.
 
-The Academy uses 32-bit words. Its product export shifts the input bits into the top half of each 64-bit target register before the native high-half instruction, then extracts the corresponding 32-bit result. The export uses r6 and r7 as scratch registers.
+The Academy uses 32-bit words. Its product export shifts the input bits into the top half of each 64-bit target register before the native high-half instruction, then extracts the corresponding 32-bit result. The export uses r6 and r7 as scratch registers. Volume II logical shifts clear excess high bits before SHR and restore the signed 32-bit representation after SHL or SHR.
 
 **SHL arc.** Shift 00000101 left once and watch the bits move. Multiply an unknown input by eight in one instruction. Find a way to multiply by ten with shifts and addition, then try a value whose high bits disappear. Pack independent fields into a display word while preserving unrelated bits.
 
-**Graduation · The control panel.** Set the power bit and replace the three-bit mode while preserving every reserved bit. The existing R0 card decodes power and mode after each step. The grader checks all bits across eight starting panels and accepts equivalent programs.
+**The control panel.** Set the power bit and replace the three-bit mode while preserving every reserved bit. The existing R0 card decodes power and mode after each step. The grader checks all bits across eight starting panels and accepts equivalent programs.
+
+**Graduation · Repair with a receipt.** Keep the same wiring. Return the original three-bit mode in R3 while changing the panel. Only R4 is free at the end.
 
 ## III · The Flow of Execution
 

@@ -820,7 +820,7 @@
     outline-offset: 1px;
 }
 @media (max-width: 430px) {
-    .flowActive .movControls { flex-wrap: wrap; gap: 5px; }
+    .movControls:has(#otherPair) { flex-wrap: wrap; gap: 5px; }
     .movControls #otherPair { order: -1; flex-basis: 100%; }
 }
 

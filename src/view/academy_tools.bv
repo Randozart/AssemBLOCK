@@ -1,4 +1,5 @@
 import { contains, to_lower_str, to_string, trim_str } from "std/string";
+import { coursePosition, toolStage } from "../processor_jobs.bv";
 import { academyToolAllowed, academyToolStart, academyChapterStart, academyMnemonic } from "../mov_academy.bv";
 
 struct AcademyTool {
@@ -40,7 +41,7 @@ defn academyTools(puzzle: Int, learned: Int, selected: Int, family: Int, text: S
             let group: Int = academyToolFamily(kind);
             let name: String = match kind == 107 { true => "Label", _ => academyMnemonic(kind) };
             let first: Int = academyToolStart(kind);
-            let fresh: Bool = first >= chapter && first <= puzzle;
+            let fresh: Bool = coursePosition(first) >= chapter && first <= toolStage(puzzle);
             let quick: Bool = puzzle == 74 || fresh || kind == selected || kind <= 3 || (kind >= 106 && kind <= 108);
             let visible: Bool = match family == 0 { true => quick, _ => group == family };
             when query != "" {

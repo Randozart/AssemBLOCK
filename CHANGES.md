@@ -279,3 +279,7 @@ keep their existing block targets. No assignment IDs changed.
 ## 2026-12-29 · Build the flow of execution
 
 Chapters 13–17 now have 36 editable assignments, including a timing strip, detours, a division guard, a median, overflow detection and a dual maximum. Change case keeps the program in place. Old compatible programs retain their save keys. See the [Academy design](docs/academy-design.md) and [implementation plan](docs/plans/2026-12-29-112851-academy-flow-construction.md).
+
+## 2026-12-29 · Processor programs
+
+Volume II grows from 42 to 54 assignments. Two solved ADD traces become blank sensor programs. Players can now change cases, swap without arithmetic, decode two controller layouts, scale a fractional fare and save the old mode during a panel repair. Existing compatible IDs keep their programs. See the [course design](docs/academy-design.md) and [implementation plan](docs/plans/2026-12-29-153937-processor-programs.md).

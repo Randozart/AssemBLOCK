@@ -1,3 +1,4 @@
+import { courseJob, coursePosition, toolStage } from "../src/processor_jobs.bv";
 import { flowSaveId, flowLegacyPosition, flowTimeline } from "../src/flow_jobs.bv";
 import { AcademyTool, academyTools } from "../src/view/academy_tools.bv";
 import { AcademyBitPair, academyBitPairs } from "../src/view/academy_bits.bv";
@@ -8,7 +9,7 @@ import {
     academySignedReadout, academyByteAddText, academyDecode, academyStepText,
     academyComparison, academyDecision, academyTakesBranch, academyFlowProblem,
     movDecode, movDraft, movEncode, movFailure,
-    movInputs, movPuzzle, movRun, movSource, movStars, movWord
+    academyRestriction, movTargets, movInputs, movPuzzle, movRun, movSource, movStars, movWord
 } from "../src/mov_academy.bv";
 
 defn puzzleSolution(puzzle: Int) -> String {
@@ -388,7 +389,7 @@ test new_instructions_respect_the_chapters_and_the_scaling_challenge {
 
 test signed_and_container_solutions_round_trip {
     let answers: List<String> = [
-        "mov1|25621|2013", "mov1|1002", "mov1|1002", "mov1|1400020001|1500030001",
+        "mov1|25621|2013", "mov1|1002|25531|3024", "mov1|1022|1400030204", "mov1|1400020001|1500030001",
         "mov1|3121|1400030002|3002|1500000001",
         "mov1|1000110", "mov1|1000210", "mov1|1000110|1000220",
         "mov1|1000310", "mov1|17", "mov1|1400010002|1000211",
@@ -1004,7 +1005,144 @@ test legacy_positions_are_distinct_from_durable_keys {
     expect flowSaveId(flowLegacyPosition(101)) == 101;
     expect flowSaveId(flowLegacyPosition(105)) > 105;
     expect flowLegacyPosition(106) == 0;
-    foreach n in 86..122 {
+    foreach n in 44..134 {
         foreach other in 0..n { expect flowSaveId(n) != flowSaveId(other); };
     };
+};
+
+test processor_order_is_reversible_and_keeps_old_saves {
+    foreach i in 0..134 {
+        expect coursePosition(courseJob(i)) == i;
+        expect courseJob(coursePosition(i)) == i;
+    };
+    expect courseJob(97) == 133 && courseJob(98) == 86;
+    expect flowSaveId(71) != 71 && flowSaveId(72) != 72;
+    expect flowSaveId(73) == 73 && flowSaveId(85) == 85;
+    expect toolStage(125) == 62 && toolStage(133) == 85;
+    expect !academyToolAllowed(108, 133, 0);
+    expect !academyToolAllowed(2, 125, 121);
+    expect !academyToolAllowed(24, 126, 121);
+    expect movEncode(academyDraft("mov1|1002", 125, 121)) == "mov1";
+};
+
+test processor_122_round_trip {
+    let code: String = "mov1|1003";
+    let doc: Document = movDraft(code, 122);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 122) == 3;
+};
+
+test processor_123_round_trip {
+    let code: String = "mov1|24711|1004";
+    let doc: Document = movDraft(code, 123);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 123) == 3;
+};
+
+test processor_124_round_trip {
+    let code: String = "mov1|1005|2004|1450040300|4004";
+    let doc: Document = movDraft(code, 124);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 124) == 3;
+};
+
+test processor_125_round_trip {
+    let code: String = "mov1|1006|1016|1006";
+    let doc: Document = movDraft(code, 125);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 125) == 3;
+};
+
+test processor_126_round_trip {
+    let code: String = "mov1|1350020001|1350000203|2002";
+    let doc: Document = movDraft(code, 126);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 126) == 3;
+};
+
+test processor_127_round_trip {
+    let code: String = "mov1|1400010002|3114";
+    let doc: Document = movDraft(code, 127);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 127) == 3;
+};
+
+test processor_128_round_trip {
+    let code: String = "mov1|2441|1350020004|1500020204|1222|141|1500030204";
+    let doc: Document = movDraft(code, 128);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 128) == 3;
+};
+
+test processor_129_round_trip {
+    let code: String = "mov1|1000110|1400020004|227|2441|1400030004";
+    let doc: Document = movDraft(code, 129);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 129) == 3;
+};
+
+test processor_130_round_trip {
+    let code: String = "mov1|1000130|1400020004|1000222|1641|1400010004";
+    let doc: Document = movDraft(code, 130);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 130) == 3;
+};
+
+test processor_replay_uses_original_tool_stage {
+    expect academyRestriction(133, 121) == academyRestriction(85, 121);
+    expect academyRestriction(133, 121) != "";
+    expect academyRestriction(133, 85) == "";
+    let dial: List<Int> = movTargets(131, [0 - 1,1000,10,0]);
+    expect dial[3] == 1009;
+};
+
+test processor_131_round_trip {
+    let code: String = "mov1|1002301|2332";
+    let doc: Document = movDraft(code, 131);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 131) == 3;
+};
+
+test processor_132_round_trip {
+    let code: String = "mov1|1200020001|1400020203";
+    let doc: Document = movDraft(code, 132);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 132) == 3;
+};
+
+test processor_133_round_trip {
+    let code: String = "mov1|1400030002|741|4334|11241|1450040400|4004|1350040102|4005|141|4005";
+    let doc: Document = movDraft(code, 133);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 133) == 3;
+};
+
+test processor_starters_cannot_solve_their_own_assignments {
+    foreach i in 44..98 {
+        let job: Int = courseJob(i);
+        let starter: Document = movDraft("", job);
+        expect movStars(starter.bodies[0].instructions, job) == 0;
+    };
+};
+
+test unreliable_switch_borrows {
+    let borrow: Document = movDraft("", 123);
+    let result: List<Int> = movRun(borrow.bodies[0].instructions, movInputs(123, 0));
+    expect result[0] == 8;
+};
+
+test processor_shortcuts_fail {
+    expect movStoredStars("mov1|1002", 71, 121) == 0;
+    expect movStoredStars("mov1|1002", 72, 121) == 0;
+    expect movStoredStars("mov1|1450040300|4004|1005|2004", 124, 121) == 0;
+    expect movStoredStars("mov1|1400010002", 127, 121) == 0;
+    expect movStoredStars("mov1|1000110|1400020004|1000322|2441|1400030004", 129, 121) == 0;
+    expect movStoredStars("mov1|1400020003|1200020201", 132, 121) == 0;
+    expect movStoredStars("mov1|11231|1450030300|3004|1350040102|131|4335|3005", 133, 121) == 0;
+};
+test cold_check {
+    let tape: Document = movDraft("mov1|2441|1350020004|1500020204|1222|141|1500030204",128);
+    let result: List<Int> = movRun(tape.bodies[0].instructions, movInputs(128,0));
+    expect result[2] == 0 - 5;
+    expect result[3] == 0 - 3;
 };

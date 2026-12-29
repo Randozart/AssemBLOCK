@@ -297,12 +297,17 @@ async function binaryMachine(page) {
         await page.locator('#movPlace').click();
         if (literal === 56) await addSum(page, 0, 0, 1, 'ADD');
         await page.locator('#movRun').click();
-        if (literal === 3) await page.locator('#movNext').click();
+        if (literal === 3) {
+            await page.locator('#movNext').click();
+            await addSum(page, 0, 0, 1, 'SUB');
+            await page.locator('#movRun').click();
+            await page.locator('#movNext').click();
+        }
     }
     assert.equal(await pattern(), '01100001');
     assert.match(await page.locator('#movNext').textContent(), /The switchboard/);
     await page.locator('#movPuzzleMenu').click();
-    assert.match(await page.locator('[aria-controls="processorVolume"]').textContent(), /8\/42 solved/);
+    assert.match(await page.locator('[aria-controls="processorVolume"]').textContent(), /9\/54 solved/);
     await page.locator('[aria-controls="bitsStages"]').click();
     await page.locator('[aria-controls="bitsStages"]').click();
     await visible(page.locator('#bitsStages .movHere'));
@@ -323,6 +328,15 @@ async function switchboard(page) {
     const status = page.locator('#movFeedback');
     const next = page.locator('#movNext');
     const choices = page.getByRole('group', {name:'Instruction'});
+    await page.locator('#movStep').click();
+    assert.equal(await page.locator('#bitValue').textContent(), '8');
+    await page.locator('#movRun').click();
+    assert.match(await status.textContent(), /borrowed from 16/);
+    await page.getByRole('button', {name:'Delete block', exact:true}).click();
+    await addAcademyLiteral(page, 1, 247);
+    await addSum(page, 0, 0, 1, 'AND');
+    await page.locator('#movRun').click();
+    await next.click();
     await page.locator('#movAdd').click();
     assert(await choices.getByRole('button', {name:'AND', exact:true}).isVisible());
     assert(await choices.getByRole('button', {name:'OR', exact:true}).isHidden());
@@ -364,15 +378,22 @@ async function switchboard(page) {
     await page.locator('#academyContinue').click();
     assert.equal(await page.locator('.movBlockName').count(), 3);
     await page.locator('#movRun').click();
-    assert.match(await status.textContent(), /Chapter complete/);
     assert.equal(await page.locator('#bitValue').textContent(), '109');
+    await next.click();
+    await addSum(page, 0, 0, 1, 'OR');
+    await addSum(page, 0, 0, 2, 'AND');
+    await addNot(page, 4, 3);
+    await addSum(page, 0, 0, 4, 'AND');
+    await page.locator('#movRun').click();
+    assert.match(await status.textContent(), /Chapter complete/);
+    assert.equal(await page.locator('#bitValue').textContent(), '0');
     assert.match(await next.textContent(), /The reversible switch/);
     for (const width of [320, 360, 1280]) {
         await page.setViewportSize({width, height: 760});
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     }
     await page.locator('#movPuzzleMenu').click();
-    assert.match(await page.locator('[aria-controls="processorVolume"]').textContent(), /15\/42 solved/);
+    assert.match(await page.locator('[aria-controls="processorVolume"]').textContent(), /18\/54 solved/);
 }
 
 async function xorAndShifts(page) {
@@ -409,6 +430,13 @@ async function xorAndShifts(page) {
     await addSum(page, 2, 0, 1, 'XOR');
     await addSum(page, 0, 0, 2, 'XOR');
     await run.click();
+    await next.click();
+    await page.locator('#movAdd').click();
+    assert.deepEqual(await page.locator('.academyOperationChoices button:visible').allTextContents(), ['MOV','XOR']);
+    await page.getByRole('button', {name:'Cancel', exact:true}).click();
+    for (const dst of [0,1,0]) await addSum(page, dst, 0, 1, 'XOR');
+    await run.click();
+    assert.match(await status.textContent(), /without arithmetic/);
     assert.match(await next.textContent(), /Sliding numbers/);
     await next.click();
     for (const [operation, feedback] of [
@@ -443,6 +471,13 @@ async function xorAndShifts(page) {
     await run.click();
     await next.click();
     await page.locator('#movAdd').click();
+    await page.getByRole('button', {name:'Cancel', exact:true}).click();
+    await addSum(page, 2, 0, 1, 'SHL');
+    await addSum(page, 0, 2, 3, 'SHL');
+    await addSum(page, 0, 0, 2, 'ADD');
+    await run.click();
+    await next.click();
+    await page.locator('#movAdd').click();
     await instruction.getByRole('button', {name:'MOV', exact:true}).click();
     await page.locator('#movDestination').selectOption('2');
     await page.locator('#movNumber').fill('4');
@@ -456,13 +491,17 @@ async function xorAndShifts(page) {
     await run.click();
     assert.match(await status.textContent(), /Both four-bit fields/);
     assert.equal(await value.textContent(), '165');
+    await next.click();
+    await addSum(page, 1, 0, 2, 'SHR');
+    await addSum(page, 1, 1, 3, 'AND');
+    await run.click();
     assert.match(await next.textContent(), /Negative space/);
     for (const width of [320, 360, 1280]) {
         await page.setViewportSize({width, height: 760});
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     }
     await page.locator('#movPuzzleMenu').click();
-    assert.match(await page.locator('[aria-controls="processorVolume"]').textContent(), /26\/42 solved/);
+    assert.match(await page.locator('[aria-controls="processorVolume"]').textContent(), /32\/54 solved/);
 }
 
 async function signedAndContainers(page) {
@@ -479,13 +518,20 @@ async function signedAndContainers(page) {
     await addSum(page, 1, 0, 2, 'SUB');
     await run.click();
     await next.click();
+    assert.equal(await page.locator('.movBlockName').count(), 0);
+    await addSum(page, 0, 0, 1, 'ADD');
+    await addAcademyLiteral(page, 3, 255);
+    await addSum(page, 2, 0, 3, 'AND');
     await step.click();
     assert.match(await status.textContent(), /Carry: no. Signed overflow: yes/);
     await run.click();
     await next.click();
+    await addSum(page, 2, 0, 1, 'ADD');
+    await addSum(page, 3, 2, 4, 'SHR');
     await step.click();
     assert.match(await status.textContent(), /Carry: yes. Signed overflow: no/);
-    assert.equal(await page.locator('#bitValue').textContent(), '256');
+    assert.equal(await page.locator('output[aria-label="R2"]').textContent(), '256');
+    assert.equal(await page.locator('#bitValue').textContent(), '255');
     await run.click();
     await next.click();
     await addSum(page, 2, 0, 1, 'SHR');
@@ -495,6 +541,15 @@ async function signedAndContainers(page) {
     assert.match(await status.textContent(), /Copies the sign bit/);
     assert.equal(await page.locator('.movMachine output[aria-label="R3"]').textContent(), '-3');
     await run.click();
+    await next.click();
+    await addAcademyLiteral(page, 4, 24);
+    await addSum(page, 2, 0, 4, 'SHL');
+    await addSum(page, 2, 2, 4, 'SAR');
+    await addSum(page, 2, 2, 1, 'ADD');
+    await addAcademyLiteral(page, 4, 1);
+    await addSum(page, 3, 2, 4, 'SAR');
+    await run.click();
+    assert.equal(await page.locator('output[aria-label="R3"]').textContent(), '-3');
     await next.click();
     await addAcademyLiteral(page, 2, 31);
     await addSum(page, 3, 0, 2, 'SHR');
@@ -527,13 +582,29 @@ async function signedAndContainers(page) {
     await run.click();
     assert.match(await status.textContent(), /Both controller fields/);
     assert.equal(await page.locator('.movMachine output[aria-label="R1"]').textContent(), '255');
+    await next.click();
+    assert.match(await page.locator('#academyBitCaption').textContent(), /0x80FFFF07/);
+    await addAcademyUnary(page, 1, 0, 'ZEXTB');
+    await addSum(page, 2, 0, 4, 'SHR');
+    await addAcademyUnary(page, 2, 2, 'SEXTH');
+    await addAcademyLiteral(page, 4, 24);
+    await addSum(page, 3, 0, 4, 'SHR');
+    await run.click();
+    assert.deepEqual(await page.locator('.movMachine output').allTextContents(), ['7','-1','128','24']);
+    await next.click();
+    await addAcademyUnary(page, 3, 0, 'ZEXTB');
+    await addSum(page, 2, 0, 4, 'SHR');
+    await addAcademyUnary(page, 2, 2, 'SEXTB');
+    await addAcademyLiteral(page, 4, 16);
+    await addSum(page, 1, 0, 4, 'SHR');
+    await run.click();
     assert.match(await next.textContent(), /Beyond the register/);
     for (const width of [320, 360, 1280]) {
         await page.setViewportSize({width, height: 760});
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     }
     await page.locator('#movPuzzleMenu').click();
-    assert.match(await page.locator('[aria-controls="processorVolume"]').textContent(), /38\/42 solved/);
+    assert.match(await page.locator('[aria-controls="processorVolume"]').textContent(), /47\/54 solved/);
 }
 
 async function beyondTheRegister(page) {
@@ -572,7 +643,16 @@ async function beyondTheRegister(page) {
     await next.click();
     await addSum(page, 2, 0, 1, 'MULHIU');
     await run.click();
-    assert.match(await next.textContent(), /Graduation/);
+    await next.click();
+    await addSum(page, 3, 0, 1, 'MULHIU');
+    await addSum(page, 3, 3, 2, 'ADD');
+    await run.click();
+    assert.equal(await page.locator('output[aria-label="R3"]').textContent(), '1009');
+    await next.click();
+    await addSum(page, 2, 0, 1, 'MUL');
+    await addSum(page, 2, 2, 3, 'SHR');
+    await run.click();
+    assert.equal(await page.locator('output[aria-label="R2"]').textContent(), '3');
     await next.click();
     const caption = page.locator('#academyBitCaption');
     assert.match(await caption.textContent(), /Power off · Mode 5 · Word 0x0000B65E/);
@@ -603,12 +683,30 @@ async function beyondTheRegister(page) {
     await page.locator('#academyContinue').click();
     assert.equal(await page.locator('.movBlockName').count(), 7);
     await run.click();
+    assert.match(await caption.textContent(), /Power on · Mode 3 · Word 0x0000B63F/);
+    assert.match(await next.textContent(), /Graduation/);
+    await next.click();
+    await page.locator('#otherPair').click();
+    assert.equal(await page.locator('#bitValue').textContent(), '0');
+    await page.locator('#movReset').click();
+    await addSum(page, 3, 0, 2, 'SHR');
+    await addAcademyLiteral(page, 4, 7);
+    await addSum(page, 3, 3, 4, 'AND');
+    await addAcademyLiteral(page, 4, 112);
+    await addNot(page, 4, 4);
+    await addSum(page, 0, 0, 4, 'AND');
+    await addSum(page, 4, 1, 2, 'SHL');
+    await addSum(page, 0, 0, 4, 'OR');
+    await addAcademyLiteral(page, 4, 1);
+    await addSum(page, 0, 0, 4, 'OR');
+    await run.click();
     assert.match(await status.textContent(), /Volume II complete/);
+    assert.equal(await page.locator('output[aria-label="R3"]').textContent(), '5');
     assert.match(await caption.textContent(), /Power on · Mode 3 · Word 0x0000B63F/);
     assert.match(await next.textContent(), /Volume III/);
     assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     await page.locator('#movPuzzleMenu').click();
-    assert.match(await page.locator('[aria-controls="processorVolume"]').textContent(), /42\/42 solved/);
+    assert.match(await page.locator('[aria-controls="processorVolume"]').textContent(), /54\/54 solved/);
 }
 
 async function addNop(page) {

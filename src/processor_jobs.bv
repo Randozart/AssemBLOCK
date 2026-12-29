@@ -1,0 +1,160 @@
+import { MovPuzzle } from "./flow_jobs.bv";
+import { signExtend } from "./memory.bv";
+
+// The map, Next and chapter ordinals share one sequence. Existing IDs stay stable.
+defn processorOrder() -> List<Int> {
+    term [
+        44,45,46,47,48,49,50,122,51,
+        123,52,53,54,55,56,57,58,124,
+        59,60,61,62,125,
+        63,64,65,66,67,68,126,69,127,
+        70,71,72,73,128,74,
+        75,76,77,78,79,80,81,129,130,
+        82,83,84,131,132,85,133
+    ];
+};
+
+defn courseJob(position: Int) -> Int {
+    when position < 44 { term position; };
+    let order: List<Int> = processorOrder();
+    when position < 44 + order::Length { term order[position - 44]; };
+    term position - (order::Length - 42);
+};
+
+defn coursePosition(job: Int) -> Int {
+    when job < 44 { term job; };
+    let order: List<Int> = processorOrder();
+    when job >= 86 && job < 122 { term job + (order::Length - 42); };
+    foreach i in 0..order::Length {
+        when order[i] == job { term 44 + i; };
+    };
+    term 0;
+};
+
+// New jobs inherit the tools already taught at this point in the original sequence.
+defn toolStage(job: Int) -> Int {
+    term match job {
+        122 => 50, 123 => 52, 124 => 58, 125 => 62, 126 => 68, 127 => 69,
+        128 => 73, 129 => 81, 130 => 81, 131 => 84, 132 => 84, 133 => 85, _ => job,
+    };
+};
+
+defn processorPuzzle(job: Int) -> MovPuzzle {
+    term match job {
+        122 => MovPuzzle {
+            title: "The broken switchboard",
+            goal: "The ride worth 8 is always on. Turn it off in R0. Preserve every other switch. R1 holds 8 and must stay intact.",
+            hint: "When a switch is on, its weight is part of the total. What happens when you remove that weight?",
+            size: 2, minimum: 1,
+        },
+        123 => MovPuzzle {
+            title: "The unreliable switch",
+            goal: "Turn off the ride worth 8 in R0 even when it starts off. Step the faulty program on 16. Keep every other switch. R1 is spare.",
+            hint: "Subtracting 8 from 16 borrows from the next ride. AND keeps a bit only where the mask has a 1. Which mask keeps seven switches?",
+            size: 2, minimum: 2,
+        },
+        124 => MovPuzzle {
+            title: "The safety veto",
+            goal: "Add requests R1 to open rides R0. Only rides on the allow list R2 may run. Repairs R3 always win. Return the final lineup in R0. Keep R1–R3. R4 is spare.",
+            hint: "Try a ride on all four lists. Can a late request undo a repair closure?",
+            size: 5, minimum: 4,
+        },
+        125 => MovPuzzle {
+            title: "Swap without arithmetic",
+            goal: "Exchange R0 and R1 without a spare register. Both lineups change between cases.",
+            hint: "If you know which bits differ and still have one original lineup, can you recover the other?",
+            size: 2, minimum: 3,
+        },
+        126 => MovPuzzle {
+            title: "Two ticket rolls",
+            goal: "From the count in R0, make a roll of four times that count in R2 and twelve times it in R0. R1 holds 2. R3 holds 1. Keep both shift counts.",
+            hint: "Which smaller roll can you reuse while building the larger one?",
+            size: 4, minimum: 3,
+        },
+        127 => MovPuzzle {
+            title: "Read the gate number",
+            goal: "Copy bits 7–4 of R0 into R1 as a number from 0 to 15. Keep the entire word in R0. R2 holds 4 and R3 holds 15.",
+            hint: "More data lives above the visible byte. Inspect R0 before trusting a shifted value.",
+            size: 4, minimum: 2,
+        },
+        128 => MovPuzzle {
+            title: "Cold storage",
+            goal: "R0 is a signed byte stored as 0–255. Put its signed value plus calibration R1 in R2. Halve that result in R3, rounding down. Preserve R0 and R1. R4 is spare.",
+            hint: "Move bit 7 to bit 31 before shifting the sign back down. For −5 the lower whole half is −3.",
+            size: 5, minimum: 6,
+        },
+        129 => MovPuzzle {
+            title: "Three instruments",
+            goal: "Keep R0. Decode its unsigned device ID (bits 7–0) into R1, signed temperature (23–8) into R2 and unsigned status (31–24) into R3. R4 starts at 8 and is spare.",
+            hint: "The first reading is 0x80FFFF07. If the temperature is 65535, what happened to its sign?",
+            size: 5, minimum: 5,
+        },
+        130 => MovPuzzle {
+            title: "A replacement controller",
+            goal: "The wiring changed. Keep R0. Put the unsigned ID (31–16) in R1, signed temperature (15–8) in R2 and unsigned status (7–0) in R3. R4 starts at 8 and is spare.",
+            hint: "Moving a field to the low end and deciding its signed width are separate operations.",
+            size: 5, minimum: 5,
+        },
+        131 => MovPuzzle {
+            title: "Offset the dial",
+            goal: "R0 represents an unsigned fraction of a turn, from 0 to just below 1. Map it to R1 positions starting at R2. Put the position in R3, rounding down. Keep all inputs.",
+            hint: "The fraction is the unsigned word divided by 2³². A nearly full turn must reach the last position, never the first one beyond it.",
+            size: 4, minimum: 2,
+        },
+        132 => MovPuzzle {
+            title: "Fractional fares",
+            goal: "R0 stores an unsigned fare with 8 fractional bits. 384 means 1.5 credits. Multiply by passenger count R1 and put whole credits in R2, rounding down. Keep R0 and R1. R3 holds 8. Products fit in 32 bits.",
+            hint: "Two passengers paying 1.5 each owe 3 credits. At what point can you afford to discard the fraction?",
+            size: 4, minimum: 2,
+        },
+        _ => MovPuzzle {
+            title: "Repair with a receipt",
+            goal: "Save the old mode (0–7) in R3. Power on and install mode R1 in R0. Keep all reserved bits, R1 and shift count R2. R4 is spare.",
+            hint: "Read the old field before erasing it. R4 can hold several masks, one at a time.",
+            size: 5, minimum: 10,
+        },
+    };
+};
+
+defn controllerWord(sample: Int) -> Int {
+    let ids: List<Int> = [7,7,7,0,255,1,128,42];
+    let temperatures: List<Int> = [65535,65535,0,32768,32767,128,65408,65280];
+    let status: List<Int> = [128,0,128,255,1,254,127,42];
+    let high: Int = signExtend(status[sample], 1);
+    term (high << 24) | (temperatures[sample] << 8) | ids[sample];
+};
+
+defn processorInputs(job: Int, sample: Int) -> List<Int> {
+    let rides: List<Int> = [16,8,0,255,41,128,24,7];
+    let requests: List<Int> = [16,3,255,0,8,85,24,4];
+    let allowed: List<Int> = [16,1,85,255,255,170,0,7];
+    let repairs: List<Int> = [16,0,1,128,8,0,24,2];
+    let readings: List<Int> = [251,127,128,255,0,5,129,254];
+    let offsets: List<Int> = [0,1,0 - 1,1,4,0 - 2,1,0 - 3];
+    let fares: List<Int> = [384,255,256,257,0,65535,128,511];
+    let counts: List<Int> = [2,3,4,0,9,255,1,2];
+    let a: Int = rides[sample];
+    term match job {
+        122 => [a | 8,8], 123 => [a,8], 124 => [a,requests[sample],allowed[sample],repairs[sample],0],
+        125 => [a,requests[sample]], 126 => [a,2,0,1], 127 => [controllerWord(sample),0,4,15],
+        128 => [readings[sample],offsets[sample],0,0,0],
+        129 => [controllerWord(sample),0,0,0,8], 130 => [controllerWord(sample),0,0,0,8],
+        _ => [fares[sample],counts[sample],0,8],
+    };
+};
+
+defn processorTargets(job: Int, initial: List<Int>) -> List<Int> {
+    let a: Int = initial[0];
+    let b: Int = initial[1];
+    let calibrated: Int = signExtend(a & 255, 1) + b;
+    term match job {
+        122 => [a - 8,b], 123 => [a & 247],
+        124 => [(a | b) & initial[2] & (255 ^ initial[3]),b,initial[2],initial[3]],
+        125 => [b,a], 126 => [a * 12,b,a * 4,1], 127 => [a,(a >> 4) & 15,4,15],
+        128 => [a,b,calibrated,calibrated >> 1],
+        129 => [a,a & 255,signExtend((a >> 8) & 65535,2),(a >> 24) & 255],
+        130 => [a,(a >> 16) & 65535,signExtend((a >> 8) & 255,1),a & 255],
+        132 => [a,b,(a * b) / 256],
+        _ => [(a & (0 - 113)) | (b << 4) | 1,b,4,(a >> 4) & 7],
+    };
+};
