@@ -1,4 +1,4 @@
-import { academySetLess } from "../program.bv";
+import { academySetLess, ACADEMY_CMP } from "../program.bv";
 import { contains, to_lower_str, to_string, trim_str } from "std/string";
 import { coursePosition, toolStage } from "../processor_jobs.bv";
 import { academyToolAllowed, academyToolStart, academyChapterStart, academyMnemonic } from "../mov_academy.bv";
@@ -33,7 +33,7 @@ defn academyFamilyName(family: Int) -> String {
 };
 
 defn academyTools(puzzle: Int, learned: Int, selected: Int, family: Int, text: String) -> List<AcademyTool> {
-    let kinds: List<Int> = [119,120,109,110,111,112,113,114,115,116,117,118,108,107,106,
+    let kinds: List<Int> = [ACADEMY_CMP,119,120,109,110,111,112,113,114,115,116,117,118,108,107,106,
         1,2,3,100,24,25,26,4,5,29,6,27,28,30,101,102,103,7,105,104];
     let tools: List<AcademyTool> = [];
     let query: String = to_lower_str(trim_str(text));
@@ -53,7 +53,8 @@ defn academyTools(puzzle: Int, learned: Int, selected: Int, family: Int, text: S
             when visible {
                 tools <- AcademyTool {
                     id: to_string(kind), kind: kind, label: name, active: kind == selected,
-                    fresh: fresh, compare: kind >= 109 && !academySetLess(kind), jump: kind == 108, marker: kind == 107,
+                    fresh: fresh, compare: kind >= 109 && !academySetLess(kind) && kind != ACADEMY_CMP,
+                    jump: kind == 108, marker: kind == 107,
                 };
             };
         };

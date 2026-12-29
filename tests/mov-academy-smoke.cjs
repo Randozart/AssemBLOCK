@@ -872,7 +872,7 @@ async function buildFlowPrograms(page) {
         }
     }
     await buildDecisionPrograms(page);
-    assert.match(await page.locator('[aria-controls="flowVolume"]').textContent(), /42\/42 solved/);
+    assert.match(await page.locator('[aria-controls="flowVolume"]').textContent(), /43\/43 solved/);
 }
 
 async function buildDecisionPrograms(page) {
@@ -920,15 +920,61 @@ async function exerciseDecisionPrograms(page) {
             assert.deepEqual(await blocks.allTextContents(), before);
             await run.click();
             assert.match(await status.textContent(), /carry is now a value/);
-            assert(await next.isHidden());
+            assert.match(await next.textContent(), /Comparisons and flags/);
             for (const width of [320,390,1280]) {
                 await page.setViewportSize({width, height:780});
                 assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
             }
         } else await next.click();
     }
-    await page.locator('#movPuzzleMenu').click();
+    await next.click();
+    await exerciseFlags(page);
     assert.match(await page.locator('[aria-controls="decisionStages"]').textContent(), /6\/6 solved/);
+}
+
+async function exerciseFlags(page) {
+    const zf = page.locator('#academyZeroFlag output');
+    const run = page.locator('#movRun');
+    const step = page.locator('#movStep');
+    const status = page.locator('#movFeedback');
+    const readings = page.locator('.movMachine button.movRegister output');
+    await visible(page.getByRole('heading', {name:'Do the readings match?'}));
+    assert.equal(await zf.textContent(), '—');
+    await run.click();
+    assert.match(await status.textContent(), /Compare R0 with R1/);
+
+    await page.locator('#movAdd').click();
+    await chooseTool(page, 'CMP');
+    assert(await page.locator('#movDestination').isHidden());
+    assert(await page.locator('#routeSlot').isHidden());
+    await page.locator('#academyAddLeft').selectOption('0');
+    await page.locator('#academyAddRight').selectOption('1');
+    await page.locator('#movPlace').click();
+    assert.equal(await page.locator('.movBlockName').textContent(), 'CMP R0, R1');
+
+    await step.click();
+    assert.equal(await zf.textContent(), '1');
+    assert.deepEqual(await readings.allTextContents(), ['7','7']);
+    assert.equal(await page.locator('#flowPC strong').textContent(), 'END');
+    await page.locator('#otherPair').click();
+    assert.equal(await zf.textContent(), '—');
+    await step.click();
+    assert.equal(await zf.textContent(), '0');
+    assert.deepEqual(await readings.allTextContents(), ['7','8']);
+    await run.click();
+    assert.match(await page.locator('#academyResult').textContent(), /3\/3/);
+    await visible(page.getByRole('link', {name:'Download x86-64 .bad'}));
+    await page.reload();
+    await visible(page.locator('#flagStages .movHere'));
+    assert.match(await page.locator('[aria-controls="flagStages"]').textContent(), /1\/1 solved/);
+    await page.locator('#academyContinue').click();
+    assert.equal(await zf.textContent(), '—');
+    assert.equal(await page.locator('.movBlockName').textContent(), 'CMP R0, R1');
+    for (const width of [320,390,1280]) {
+        await page.setViewportSize({width,height:780});
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    }
+    await page.locator('#movPuzzleMenu').click();
 }
 
 async function addAcademyLiteral(page, destination, literal) {
@@ -1257,7 +1303,7 @@ async function main() {
         await beyondTheRegister(page);
         await buildFlowPrograms(page);
         assert.deepEqual(errors, []);
-        console.log('Passed portrait Academy from MOV through Chapter 18, including all 42 editable flow programs.');
+        console.log('Passed portrait Academy from MOV through Chapter 19, including all 43 editable flow programs.');
     } finally {
         await browser.close();
     }

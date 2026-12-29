@@ -2,7 +2,23 @@ import { MovPuzzle } from "./flow_jobs.bv";
 
 const DECISION_FIRST: Int = 139;
 const DECISION_LAST: Int = 144;
-const ACADEMY_JOB_COUNT: Int = 145;
+const FLAGS_FIRST: Int = 145;
+const ACADEMY_JOB_COUNT: Int = 146;
+
+defn flagPuzzle() -> MovPuzzle {
+    term MovPuzzle {
+        title: "Do the readings match?",
+        goal: "Compare R0 and R1. Set the zero flag (ZF) to 1 when the readings match and 0 when they differ. Keep both readings.",
+        hint: "CMP subtracts the second reading from the first without saving the difference in a register. The zero flag records whether that difference was zero.",
+        size: 2, minimum: 1,
+    };
+};
+
+defn flagInputs(sample: Int) -> List<Int> {
+    let a: List<Int> = [7,7,0,0 - 1,0 - 1,2147483647,0 - 2147483647 - 1,0 - 2147483647 - 1];
+    let b: List<Int> = [7,8,0,0 - 1,1,0 - 2147483647 - 1,0 - 2147483647 - 1,0];
+    term [a[sample],b[sample]];
+};
 
 defn decisionPuzzle(job: Int) -> MovPuzzle {
     term match job {

@@ -264,6 +264,10 @@ In `.bad`, JEQ compares its two values directly and branches on equality. It nee
 
 The last two assignments add the results to count readings below a limit and revisit the Chapter 17 carry puzzle. When an unsigned sum wraps, the wrapped result is smaller than either original operand. `SLTU` writes that test into a register. Each assignment checks eight cases, allows straight-line instructions and grades efficiency by stored blocks. The earlier branch version remains in Chapter 17.
 
+**Chapter 19 · Comparisons and flags.** The first assignment uses x86-64 and shows the zero flag next to the register file. Players build `CMP R0, R1` from two source operands, step through matching and mismatching readings, and check all eight cases. ZF starts as a dash until the program sets it. CMP updates processor flags and preserves both operands. The exercise displays ZF.
+
+The x86-64 BAD export shifts both low 32-bit operands into the high halves of temporary registers before `cmp`. This preserves 32-bit equality on the wider target and leaves ZF set at return. The pinned compiler also has CMP rows for AArch64 and Thumb. RV64 has no CMP row. Portable BAD `JZ` tests an explicit register, so the later flag-consuming branch needs a target instruction. Branch consumption, flag overwrites and the RV64 alternative are subsequent assignments.
+
 **The loop arc.** Give each step its own playable problem.
 
 1. Increment a counter three times.

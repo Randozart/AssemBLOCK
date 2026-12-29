@@ -291,3 +291,7 @@ Volume I now offers five independent programs alongside the original 44 assignme
 ## 2026-12-29 · Decisions as values
 
 Academy Chapter 18 adds six programs using SLT and SLTU. Players compare the same bits both ways, count readings and revisit the carry exercise with a straight-line program. See the [course design](docs/academy-design.md).
+
+## 2026-12-29 · First comparison with flags
+
+Academy Chapter 19 opens with an x86-64 CMP assignment. Build a comparison, step between equal and unequal inputs, and watch the zero flag beside the source registers. The BAD export can be assembled for x86-64. See the [course design](docs/academy-design.md).

@@ -1249,3 +1249,23 @@ test carry_must_use_unsigned_wrapped_ordering {
     let doc: Document = movDraft(decisionSolution(144), 144);
     expect contains(academySource(doc.bodies[0].instructions, 144), "sltu r3, r6, r7");
 };
+
+test cmp_grades_the_zero_flag_on_equal_and_unequal_words {
+    let code: String = "mov1|1017001";
+    let program: Document = movDraft(code, 145);
+    expect movEncode(program) == code;
+    expect movStoredStars(code, 145, 0) == 3;
+    expect movStoredStars("mov1|1017010", 145, 0) == 3;
+    expect movStoredStars("mov1|1017001|1017001", 145, 0) == 2;
+    expect movStoredStars("mov1|1017000", 145, 0) == 0;
+    expect movStoredStars("mov1|1017001|1017011", 145, 0) == 0;
+    expect movStoredStars("mov1", 145, 0) == 0;
+    expect movStoredStars(code, 144, 145) == 0;
+    expect !academyToolAllowed(119, 145, 145);
+    let initial: List<Int> = [0 - 1,1];
+    let actual: List<Int> = movRun(program.bodies[0].instructions, initial);
+    expect actual[0] == initial[0] && actual[1] == initial[1];
+    expect contains(academySource(program.bodies[0].instructions, 145), "cmp r6, r7");
+    expect courseJob(coursePosition(144) + 1) == 145;
+    expect flowSaveId(145) == 1145;
+};

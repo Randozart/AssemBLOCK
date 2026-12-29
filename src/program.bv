@@ -45,6 +45,7 @@ const ACADEMY_JHS_KIND: Int = 118;
 
 const ACADEMY_SLT: Int = 119;
 const ACADEMY_SLTU: Int = 120;
+const ACADEMY_CMP: Int = 121;
 
 defn academySetLess(kind: Int) -> Bool {
     term kind == ACADEMY_SLT || kind == ACADEMY_SLTU;
