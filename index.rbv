@@ -11989,7 +11989,7 @@ hold true { reside; };
 </div>
 <div id="academyZeroFlag" class="movRegister" b-show="flagsActive">
 <small>Zero flag (ZF)</small>
-<output aria-label="Zero flag" b-text="zeroFlag"></output>
+<strong class="flagValue" b-text="zeroFlag"></strong>
 </div>
 </div>
 <div id="wordLens" b-show="inspectedRegister >= 0">

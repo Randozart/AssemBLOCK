@@ -933,7 +933,7 @@ async function exerciseDecisionPrograms(page) {
 }
 
 async function exerciseFlags(page) {
-    const zf = page.locator('#academyZeroFlag output');
+    const zf = page.locator('#academyZeroFlag .flagValue');
     const run = page.locator('#movRun');
     const step = page.locator('#movStep');
     const status = page.locator('#movFeedback');

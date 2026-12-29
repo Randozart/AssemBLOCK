@@ -38,3 +38,5 @@ Record actual outcomes, affected contracts/docs, commits and evidence links as w
 - 2026-12-29T18:34:26+01:00 — Plan created before implementation.
 
 - 2026-12-29T18:40:43+01:00 — Implemented one CMP-only Academy assignment (stable ID 145, key 1145), its zero flag display and x86-64 BAD export. The pinned registry supports CMP on x86-64, AArch64 and Thumb. On RV64 it rejects CMP. Portable JZ consumes a register. The browser transition and 118 Academy model tests passed. Native x86-64 checked ZF and operand preservation over 49 word pairs. Final gates on the committed source are make test, Praetor, verified-development against 9ba5727, browser export and native verification, plus public replay. Evidence in ~/.cache/assemblock-ch19.
+
+- 2026-12-29T18:46:15+01:00 — The separate full Academy replay found hidden ZF included in the existing register-output selectors. Display ZF in its own text element with register styling, keeping the prior browser assertions and adding a flag-specific selector. Restarted all final gates on the fixed commit.

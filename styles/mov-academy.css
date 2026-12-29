@@ -95,7 +95,7 @@
     color: #35567a;
 }
 
-.movRegister output {
+.movRegister output, .movRegister .flagValue {
     display: block;
     font-size: clamp(1.05rem, 3vw, 1.6rem);
     overflow-wrap: anywhere;
