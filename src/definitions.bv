@@ -7,7 +7,7 @@
 import { to_string } from "std/string";
 import {
     ACADEMY_MULHI_KIND, ACADEMY_MULHIU_KIND, ACADEMY_NOP_KIND, ACADEMY_LABEL_KIND, ACADEMY_JUMP_KIND,
-    academyConditional,
+    academyConditional, academySetLess,
     ACADEMY_NEG_KIND, ACADEMY_ZEXTB_KIND, ACADEMY_SEXTB_KIND, ACADEMY_ZEXTH_KIND,
     Body,
     Definition,
@@ -1022,7 +1022,7 @@ defn academyMoveProblem(instruction: Instruction) -> Diagnostic {
         term definitionError("", "", "");
     };
     let binary: Bool = (kind >= 2 && kind <= 6) || (kind >= 24 && kind <= 28) || kind == 30
-        || kind == ACADEMY_MULHI_KIND || kind == ACADEMY_MULHIU_KIND;
+        || kind == ACADEMY_MULHI_KIND || kind == ACADEMY_MULHIU_KIND || academySetLess(kind);
     when leftValid && binary
         && instruction.rhs >= 0 && instruction.rhs <= 4 {
         term definitionError("", "", "");

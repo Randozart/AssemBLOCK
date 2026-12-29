@@ -1,3 +1,4 @@
+import { contains } from "std/string";
 import { courseJob, coursePosition, toolStage } from "../src/processor_jobs.bv";
 import { flowSaveId, flowLegacyPosition, flowTimeline } from "../src/flow_jobs.bv";
 import { AcademyTool, academyTools } from "../src/view/academy_tools.bv";
@@ -1187,4 +1188,64 @@ test ticket_calculator_rejects_lost_inputs {
     expect empty[0] == 0 && empty[2] == 0 && empty[3] == 20 && empty[4] == 0;
     let exactFit: List<Int> = movTargets(138, movInputs(138, 2));
     expect exactFit[0] == 0 && exactFit[2] == 24 && exactFit[3] == 0 && exactFit[4] == 3;
+};
+
+defn decisionSolution(job: Int) -> String {
+    term match job {
+        139 => "mov1|1015201",
+        140 => "mov1|1015210",
+        141 => "mov1|1016201",
+        142 => "mov1|1015201|1016301",
+        143 => "mov1|1015302|1015412|4332",
+        _ => "mov1|1022|1016320",
+    };
+};
+
+test decisions_append_after_unsigned_and_skip_mastery {
+    expect coursePosition(121) + 1 == coursePosition(139);
+    foreach position in 134..140 {
+        let job: Int = courseJob(position);
+        expect coursePosition(job) == position;
+        expect flowSaveId(job) == 1000 + job;
+    };
+};
+
+test decision_programs_round_trip_and_require_work {
+    foreach job in 139..145 {
+        let blank: Document = movDraft("", job);
+        expect blank.bodies[0].instructions::Length == 0;
+        expect movFailure(blank.bodies[0].instructions, job) >= 0;
+        let code: String = decisionSolution(job);
+        let document: Document = movDraft(code, job);
+        expect movEncode(document) == code;
+        expect movStars(document.bodies[0].instructions, job) == 3;
+    };
+};
+
+test signed_and_unsigned_decisions_disagree_on_mixed_signs {
+    expect movStoredStars("mov1|1015201", 141, 0) == 0;
+    expect movStoredStars("mov1|1016201", 139, 144) == 0;
+    expect movStoredStars("mov1|1015201", 134, 144) == 0;
+    expect academyToolAllowed(115, 121, 144);
+    expect !academyToolAllowed(119, 121, 144);
+    expect !academyToolAllowed(115, 144, 144);
+    expect !academyToolAllowed(119, 43, 144);
+};
+
+test comparisons_consume_both_operands_before_overwriting_one {
+    let doc: Document = movDraft("mov1|1016010|1015101", 142);
+    let initial: List<Int> = [0 - 1,1,0,0];
+    let actual: List<Int> = movRun(doc.bodies[0].instructions, initial);
+    expect actual[0] == 1;
+    expect actual[1] == 0;
+    let equal: List<Int> = movRun(doc.bodies[0].instructions, [7,7,0,0]);
+    expect equal[0] == 0;
+    expect equal[1] == 1;
+};
+
+test carry_must_use_unsigned_wrapped_ordering {
+    expect movStoredStars("mov1|1022|1015320", 144, 0) == 0;
+    expect movStoredStars("mov1|1016320|1022", 144, 0) == 0;
+    let doc: Document = movDraft(decisionSolution(144), 144);
+    expect contains(academySource(doc.bodies[0].instructions, 144), "sltu r3, r6, r7");
 };

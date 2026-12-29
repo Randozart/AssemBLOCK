@@ -287,3 +287,7 @@ Volume II grows from 42 to 54 assignments. Two solved ADD traces become blank se
 ## 2026-12-29 · Optional register mastery
 
 Volume I now offers five independent programs alongside the original 44 assignments. Each uses the chapter’s tools and keeps its own draft and stars. The final ticket calculator returns four results while preserving the car capacity. See the [register contract](docs/academy-design.md) and [implementation plan](docs/plans/2026-12-29-162346-register-mastery.md).
+
+## 2026-12-29 · Decisions as values
+
+Academy Chapter 18 adds six programs using SLT and SLTU. Players compare the same bits both ways, count readings and revisit the carry exercise with a straight-line program. See the [course design](docs/academy-design.md).

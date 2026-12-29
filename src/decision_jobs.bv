@@ -1,0 +1,54 @@
+import { MovPuzzle } from "./flow_jobs.bv";
+
+const DECISION_FIRST: Int = 139;
+const DECISION_LAST: Int = 144;
+const ACADEMY_JOB_COUNT: Int = 145;
+
+defn decisionPuzzle(job: Int) -> MovPuzzle {
+    term match job {
+        139 => MovPuzzle {
+            title: "Keep the answer",
+            goal: "R0 is the temperature and R1 is the signed minimum. Write 1 in R2 if the temperature is below the minimum, or 0 otherwise. Keep R0 and R1.",
+            hint: "SLT writes 1 when the first signed input is strictly less than the second. Equal inputs give 0. Step once to see the result and the next block.",
+            size: 3, minimum: 1,
+        },
+        140 => MovPuzzle {
+            title: "Above the line",
+            goal: "Write 1 in R2 when the signed reading R0 is above the limit R1. Write 0 at or below it. Keep both inputs.",
+            hint: "If the reading is above the limit, which of the two values is less?",
+            size: 3, minimum: 1,
+        },
+        141 => MovPuzzle {
+            title: "The counter that looked negative",
+            goal: "R0 and R1 are unsigned device counters. Write 1 in R2 if R0 is lower, or 0 otherwise. Keep R0 and R1.",
+            hint: "SLTU reads all 32 bits as an unsigned value. The bits for signed −1 represent unsigned 4,294,967,295. Try signed SLT once and inspect the failing case.",
+            size: 3, minimum: 1,
+        },
+        142 => MovPuzzle {
+            title: "Two readings of the same bits",
+            goal: "For the same R0 and R1, store signed R0 < R1 in R2 and unsigned R0 < R1 in R3. Keep the two inputs.",
+            hint: "When are these results different? Change case and compare the signed and unsigned readings.",
+            size: 4, minimum: 2,
+        },
+        143 => MovPuzzle {
+            title: "Count the cold readings",
+            goal: "R0 and R1 are two signed temperatures. Count how many are strictly below the minimum R2. Store the count in R3. Keep R0–R2. R4 is spare.",
+            hint: "Each comparison produces a number you can add. A reading exactly at the minimum contributes zero.",
+            size: 5, minimum: 3,
+        },
+        _ => MovPuzzle {
+            title: "Carry without a detour",
+            goal: "Add the unsigned counters R0 and R1. Put the wrapped 32-bit sum in R2 and the carry (0 or 1) in R3. Keep R0 and R1.",
+            hint: "In Chapter 17 the carry test controlled a jump. Compare the wrapped sum with either original counter to store the carry directly.",
+            size: 4, minimum: 2,
+        },
+    };
+};
+
+defn decisionInputs(job: Int, sample: Int) -> List<Int> {
+    let a: List<Int> = [0 - 1,4,0 - 4,7,0 - 5,0 - 2,0 - 2147483647 - 1,2147483647];
+    let b: List<Int> = [1,0 - 1,0 - 4,7,0 - 2,0 - 5,1,1];
+    let limit: List<Int> = [0,0,0 - 4,8,0 - 4,0 - 2,2,2147483647];
+    when job == 143 { term [a[sample],b[sample],limit[sample],0,0]; };
+    term [a[sample],b[sample],0,0,0];
+};

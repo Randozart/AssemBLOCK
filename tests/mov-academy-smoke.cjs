@@ -871,8 +871,64 @@ async function buildFlowPrograms(page) {
             throw new Error('Flow assignment ' + (86 + offset) + ' (' + program + ')', {cause:error});
         }
     }
+    await buildDecisionPrograms(page);
+    assert.match(await page.locator('[aria-controls="flowVolume"]').textContent(), /42\/42 solved/);
+}
+
+async function buildDecisionPrograms(page) {
+    const next = page.locator('#movNext');
+    assert.match(await next.textContent(), /Decisions as values/);
+    await next.click();
+    await exerciseDecisionPrograms(page);
+}
+
+async function exerciseDecisionPrograms(page) {
+    const next = page.locator('#movNext');
+    const status = page.locator('#movFeedback');
+    const blocks = page.locator('.movBlockName');
+    const run = page.locator('#movRun');
+    const programs = [
+        'SLT201', 'SLT210', 'SLTU201', 'SLT201 SLTU301', 'SLT302 SLT412 ADD334', 'ADD201 SLTU320',
+    ];
+    for (const [offset, program] of programs.entries()) {
+        assert.match(await page.locator('#movPuzzleMenu').textContent(), new RegExp((offset + 1) + ' / 6'));
+        assert.equal(await blocks.count(), 0);
+        if (offset === 2) {
+            assert.match(await page.locator('.unsignedWord').first().textContent(), /4294967295/);
+            await page.locator('.movRegister').first().click();
+            assert.match(await page.locator('#wordLens').textContent(), /0xFFFFFFFF/i);
+            await addSum(page, 2, 0, 1, 'SLT');
+            await run.click();
+            assert.match(await status.textContent(), /R2 needed 0.*left 1/);
+            await page.getByLabel('Delete block', {exact:true}).click();
+        }
+        for (const token of program.split(' ')) await placeFlowBlock(page, token, 139 + offset);
+        if (offset === 0 || offset === 2) {
+            await page.locator('#movStep').click();
+            assert.match(await status.textContent(), offset === 0
+                ? /Signed -1 < 1 · wrote 1 to R2/
+                : /Unsigned 4294967295 > 1 · wrote 0 to R2/);
+            assert.equal(await page.locator('#flowPC strong').textContent(), 'END');
+        }
+        await run.click();
+        assert.match(await page.locator('#academyResult').textContent(), /3\/3 ★/, await status.textContent());
+        if (offset === 5) {
+            const before = await blocks.allTextContents();
+            await page.reload();
+            await visible(page.locator('#decisionStages .movHere'));
+            await page.locator('#academyContinue').click();
+            assert.deepEqual(await blocks.allTextContents(), before);
+            await run.click();
+            assert.match(await status.textContent(), /carry is now a value/);
+            assert(await next.isHidden());
+            for (const width of [320,390,1280]) {
+                await page.setViewportSize({width, height:780});
+                assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+            }
+        } else await next.click();
+    }
     await page.locator('#movPuzzleMenu').click();
-    assert.match(await page.locator('[aria-controls="flowVolume"]').textContent(), /36\/36 solved/);
+    assert.match(await page.locator('[aria-controls="decisionStages"]').textContent(), /6\/6 solved/);
 }
 
 async function addAcademyLiteral(page, destination, literal) {
@@ -1201,7 +1257,7 @@ async function main() {
         await beyondTheRegister(page);
         await buildFlowPrograms(page);
         assert.deepEqual(errors, []);
-        console.log('Passed portrait Academy from MOV through Chapter 17, including all 36 editable flow programs.');
+        console.log('Passed portrait Academy from MOV through Chapter 18, including all 42 editable flow programs.');
     } finally {
         await browser.close();
     }

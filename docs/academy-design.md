@@ -1,6 +1,6 @@
 # AssemBLOCK Academy · From your first instruction to your own machine
 
-**29 December 2026 · Proposed revision.** Read the [review of Chapters 1–17](academy-programming-review.md) before planning Chapter 18. It covers independent programming, cumulative tools, grading and the proposed replacement for the first five flow chapters. The current assignments remain playable.
+The [review of Chapters 1–17](academy-programming-review.md) describes the progression through independent programming, cumulative tools and grading. Chapter 18 extends it with comparison results that can be used as data.
 
 **Accepted design direction · 26 December 2026 · Implementation and playtesting pending**
 
@@ -259,6 +259,10 @@ Browser saves keep the original keys for Chapters 1–12 and six compatible flow
 | 21 · Loops | Composition | Combine counters, nested loops and sequences. |
 
 In `.bad`, JEQ compares its two values directly and branches on equality. It needs no preceding CMP. Teach explicit flag consumers on a supporting target. The current [Academy](../src/academy.bv) uses DJNZ. It has no row in the pinned registry. Teach SUB followed by JNZ and show the expansion of any later convenience block.
+
+**Chapter 18 · Decisions as values.** Six editable programs start with `SLT`, then reverse the operands to detect a reading above a limit. The next two programs compare the same 32 bits as signed and unsigned with `SLT` and `SLTU`. Step shows the relation and the written 0 or 1. The register inspector shows the binary word, hex and both decimal readings.
+
+The last two assignments add the results to count readings below a limit and revisit the Chapter 17 carry puzzle. When an unsigned sum wraps, the wrapped result is smaller than either original operand. `SLTU` writes that test into a register. Each assignment checks eight cases, allows straight-line instructions and grades efficiency by stored blocks. The earlier branch version remains in Chapter 17.
 
 **The loop arc.** Give each step its own playable problem.
 

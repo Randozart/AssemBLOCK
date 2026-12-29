@@ -43,6 +43,13 @@ const ACADEMY_JLS_KIND: Int = 116;
 const ACADEMY_JHI_KIND: Int = 117;
 const ACADEMY_JHS_KIND: Int = 118;
 
+const ACADEMY_SLT: Int = 119;
+const ACADEMY_SLTU: Int = 120;
+
+defn academySetLess(kind: Int) -> Bool {
+    term kind == ACADEMY_SLT || kind == ACADEMY_SLTU;
+};
+
 defn academyEquality(kind: Int) -> Bool {
     term kind == ACADEMY_JEQ_KIND || kind == ACADEMY_JNE_KIND;
 };

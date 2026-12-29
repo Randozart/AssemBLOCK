@@ -1,7 +1,11 @@
 import { MovPuzzle } from "./flow_jobs.bv";
 
 const MASTERY_FIRST: Int = 134;
-const ACADEMY_JOB_COUNT: Int = 139;
+const MASTERY_END: Int = 139;
+
+defn isMastery(job: Int) -> Bool {
+    term job >= MASTERY_FIRST && job < MASTERY_END;
+};
 
 // Each optional detour rejoins the main path at the next chapter.
 defn masteryJob(stage: Int) -> Int {

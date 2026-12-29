@@ -1,8 +1,10 @@
-import { MASTERY_FIRST, masteryPuzzle, masteryInputs, masteryTargets } from "./mastery_jobs.bv";
+import { DECISION_FIRST, decisionPuzzle, decisionInputs } from "./decision_jobs.bv";
+import { MASTERY_FIRST, isMastery, masteryPuzzle, masteryInputs, masteryTargets } from "./mastery_jobs.bv";
 import { split, to_int, to_string } from "std/string";
 import {
     ACADEMY_MULHI_KIND, ACADEMY_MULHIU_KIND, ACADEMY_NOP_KIND, ACADEMY_LABEL_KIND, ACADEMY_JUMP_KIND,
-    academyConditional, academyEquality, academyOrdering, academyUnsignedOrdering,
+    ACADEMY_SLT, ACADEMY_SLTU, academySetLess, academyConditional, academyEquality,
+    academyOrdering, academyUnsignedOrdering,
     ACADEMY_JEQ_KIND, ACADEMY_JLT_KIND,
     ACADEMY_NEG_KIND, ACADEMY_ZEXTB_KIND, ACADEMY_SEXTB_KIND, ACADEMY_ZEXTH_KIND,
     Body, Definition, Diagnostic, Instruction, Document,
@@ -52,13 +54,14 @@ const ORDER_CAPSTONE_PUZZLE: Int = 113;
 const UNSIGNED_FIRST_PUZZLE: Int = 114;
 const UNSIGNED_CAPSTONE_PUZZLE: Int = 121;
 const FLOW_END: Int = 122;
-const ACADEMY_OPENING_COUNT: Int = 134;
+const ACADEMY_OPENING_COUNT: Int = 140;
 // All exercises use small exact results. This out-of-domain word marks a scratch result.
 const ACADEMY_FREE_WORD: Int = 0 - 2147483647 - 1;
 const ACADEMY_LAST_SAMPLE: Int = 7;
 
 defn movPuzzle(n: Int) -> MovPuzzle {
-    when n >= MASTERY_FIRST { term masteryPuzzle(n); };
+    when n >= DECISION_FIRST { term decisionPuzzle(n); };
+    when isMastery(n) { term masteryPuzzle(n); };
     when n >= FLOW_END { term processorPuzzle(n); };
     when n >= UNSIGNED_FIRST_PUZZLE { term academyUnsignedRoutePuzzle(n); };
     when n >= ORDER_FIRST_PUZZLE { term academySignedRoutePuzzle(n); };
@@ -709,7 +712,8 @@ defn academyDivisionInputs(puzzle: Int, sample: Int) -> List<Int> {
 };
 
 defn movInputs(puzzle: Int, sample: Int) -> List<Int> {
-    when puzzle >= MASTERY_FIRST { term masteryInputs(puzzle, sample); };
+    when puzzle >= DECISION_FIRST { term decisionInputs(puzzle, sample); };
+    when isMastery(puzzle) { term masteryInputs(puzzle, sample); };
     when puzzle == 131 || puzzle == 133 { term academyHighProductInputs(puzzle, sample); };
     when puzzle >= FLOW_END { term processorInputs(puzzle, sample); };
     when puzzle >= FLOW_FIRST_PUZZLE { term academyFlowInputs(puzzle, sample); };
@@ -753,7 +757,7 @@ defn academySampleMismatch(puzzle: Int, expected: List<Int>, actual: List<Int>) 
     when puzzle == 137 && expected[4] == actual[4] { term 0 - 1; };
     when puzzle == 137 { term 4; };
     when puzzle < SIGNED_FIRST_PUZZLE { term movMismatch(expected, actual); };
-    let length: Int = match puzzle == CONTROL_PANEL_PUZZLE { true => 3, _ => expected::Length };
+    let length: Int = match puzzle { 85 => 3, 143 => 4, _ => expected::Length };
     foreach i in 0..length {
         let scratch: Bool = (puzzle == 117 && i == 1) || (puzzle == 70 && i == 2)
             || (puzzle == SIGNED_HALF_PUZZLE && i >= 2) || (puzzle == 81 && i == 4);
@@ -763,7 +767,8 @@ defn academySampleMismatch(puzzle: Int, expected: List<Int>, actual: List<Int>) 
 };
 
 defn academyTargetsForSample(puzzle: Int, initial: List<Int>, sample: Int) -> List<Int> {
-    when puzzle >= MASTERY_FIRST { term masteryTargets(puzzle, initial); };
+    when puzzle >= DECISION_FIRST { term decisionTargets(puzzle, initial); };
+    when isMastery(puzzle) { term masteryTargets(puzzle, initial); };
     when puzzle == 131 { term academyHighProductTargets(puzzle, sample, initial); };
     when puzzle >= FLOW_END { term processorTargets(puzzle, initial); };
     when puzzle >= FLOW_FIRST_PUZZLE { term academyFlowTargets(puzzle, initial); };
@@ -772,7 +777,8 @@ defn academyTargetsForSample(puzzle: Int, initial: List<Int>, sample: Int) -> Li
 };
 
 defn movTargets(puzzle: Int, initial: List<Int>) -> List<Int> {
-    when puzzle >= MASTERY_FIRST { term masteryTargets(puzzle, initial); };
+    when puzzle >= DECISION_FIRST { term decisionTargets(puzzle, initial); };
+    when isMastery(puzzle) { term masteryTargets(puzzle, initial); };
     when puzzle == 131 {
         let high: Int = academyHighProduct(ACADEMY_MULHIU_KIND, initial[0], initial[1]);
         term [initial[0],initial[1],initial[2],high + initial[2]];
@@ -869,6 +875,14 @@ defn academyHighProduct(kind: Int, left: Int, right: Int) -> Int {
 };
 
 defn movWord(instruction: Instruction, registers: List<Int>) -> Int {
+    when academySetLess(instruction.kind) {
+        let left: Int = registers[instruction.lhs];
+        let right: Int = registers[instruction.rhs];
+        when instruction.kind == ACADEMY_SLTU {
+            term match academyUnsignedLess(left, right) { true => 1, _ => 0 };
+        };
+        term match academySignedWord(left) < academySignedWord(right) { true => 1, _ => 0 };
+    };
     when academyHighMultiply(instruction.kind) {
         term academyHighProduct(instruction.kind, registers[instruction.lhs], registers[instruction.rhs]);
     };
@@ -987,7 +1001,13 @@ defn academyCaseCount(puzzle: Int) -> Int {
 
 defn movFailure(instructions: List<Instruction>, puzzle: Int) -> Int {
     let samples: Int = academyCaseCount(puzzle);
-    let flow: Bool = toolStage(puzzle) >= FLOW_FIRST_PUZZLE;
+    let stage: Int = toolStage(puzzle);
+    let flow: Bool = stage >= FLOW_FIRST_PUZZLE && stage < DECISION_FIRST;
+    when puzzle >= DECISION_FIRST {
+        foreach op in instructions {
+            when !academyToolAllowed(op.kind, puzzle, 0) { term 0; };
+        };
+    };
     when !flow && academyHasRoute(instructions) {
         when academyRouteFaultFor(instructions, puzzle) != "" { term 0; };
     };
@@ -1058,7 +1078,7 @@ defn academyHighMultiply(kind: Int) -> Bool {
 
 defn academyBinary(kind: Int) -> Bool {
     term (kind >= 2 && kind <= 6) || kind == 24 || academyDivision(kind) || academyShift(kind)
-        || academyHighMultiply(kind);
+        || academyHighMultiply(kind) || academySetLess(kind);
 };
 
 defn academyExtension(kind: Int) -> Bool {
@@ -1094,7 +1114,7 @@ defn academyMnemonic(kind: Int) -> String {
         7 => "SEXTH", 101 => "ZEXTB", 102 => "SEXTB", 103 => "ZEXTH", 104 => "MULHI", 105 => "MULHIU",
         106 => "NOP", 107 => "LABEL", 108 => "JMP", 109 => "JEQ", 110 => "JNE",
         111 => "JLT", 112 => "JLE", 113 => "JGT", 114 => "JGE",
-        115 => "JLO", 116 => "JLS", 117 => "JHI", 118 => "JHS", _ => "MOV",
+        115 => "JLO", 116 => "JLS", 117 => "JHI", 118 => "JHS", 119 => "SLT", 120 => "SLTU", _ => "MOV",
     };
 };
 
@@ -1125,6 +1145,16 @@ defn academyProductText(kind: Int, left: Int, right: Int) -> String {
 };
 
 defn academyStepText(instruction: Instruction, registers: List<Int>, word: Int) -> String {
+    when academySetLess(instruction.kind) {
+        let left: Int = registers[instruction.lhs];
+        let right: Int = registers[instruction.rhs];
+        let comparison: String = "Signed " + to_string(left) + academyOrderSymbol(left, right) + to_string(right);
+        when instruction.kind == ACADEMY_SLTU {
+            comparison = "Unsigned " + unsignedText(left, 32) + academyUnsignedSymbol(left, right)
+                + unsignedText(right, 32);
+        };
+        term comparison + " · wrote " + to_string(word) + " to " + movRegisterName(instruction.dst) + ".";
+    };
     when academyHighMultiply(instruction.kind) {
         term academyProductText(instruction.kind, registers[instruction.lhs], registers[instruction.rhs]);
     };
@@ -1174,6 +1204,9 @@ defn academySource(instructions: List<Instruction>, puzzle: Int) -> String {
     let source: String = "section .text\nglobal shipment\nshipment:\n";
     let narrowProduct: Bool = toolStage(puzzle) >= HIGH_PRODUCT_FIRST_PUZZLE || academyHasRoute(instructions);
     foreach instruction in instructions {
+        when academySetLess(instruction.kind) {
+            source += academySetLessSource(instruction);
+        };
         when academyHighMultiply(instruction.kind) {
             source += academyHighProductSource(instruction);
         };
@@ -1182,7 +1215,8 @@ defn academySource(instructions: List<Instruction>, puzzle: Int) -> String {
             source += "    shl r6, r" + to_string(instruction.lhs) + ", 32\n    shr r6, r6, 32\n"
                 + "    shr r" + to_string(instruction.dst) + ", r6, r" + to_string(instruction.rhs) + "\n";
         };
-        when !academyHighMultiply(instruction.kind) && (puzzle < BITS_FIRST_PUZZLE || instruction.kind != 28) {
+        when !academySetLess(instruction.kind) && !academyHighMultiply(instruction.kind)
+            && (puzzle < BITS_FIRST_PUZZLE || instruction.kind != 28) {
             source += academyOrdinarySource(instruction);
         };
         let sum: Bool = toolStage(puzzle) >= UNSIGNED_FIRST_PUZZLE && (instruction.kind == 2 || instruction.kind == 3);
@@ -1204,6 +1238,14 @@ defn academyHighProductSource(instruction: Instruction) -> String {
         + "    shl r7, r" + to_string(instruction.rhs) + ", 32\n"
         + "    " + op + " " + dst + ", r6, r7\n"
         + "    sar " + dst + ", " + dst + ", 32\n";
+};
+
+// Align the low 32 bits at the top of each 64-bit target word, preserving either ordering.
+defn academySetLessSource(instruction: Instruction) -> String {
+    let mnemonic: String = match instruction.kind == ACADEMY_SLT { true => "slt", _ => "sltu" };
+    term "    shl r6, r" + to_string(instruction.lhs) + ", 32\n"
+        + "    shl r7, r" + to_string(instruction.rhs) + ", 32\n"
+        + "    " + mnemonic + " r" + to_string(instruction.dst) + ", r6, r7\n";
 };
 
 defn academyOrdinarySource(instruction: Instruction) -> String {
@@ -1235,6 +1277,10 @@ defn academyOrdinarySource(instruction: Instruction) -> String {
 };
 
 defn academyEncoded(instruction: Instruction) -> Int {
+    when academySetLess(instruction.kind) {
+        term 1015000 + (instruction.kind - ACADEMY_SLT) * 1000
+            + instruction.dst * 100 + instruction.lhs * 10 + instruction.rhs;
+    };
     when academyConditional(instruction.kind) {
         term 1005000 + (instruction.kind - ACADEMY_JEQ_KIND) * 1000
             + instruction.lhs * 100 + instruction.rhs * 10 + instruction.literal;
@@ -1254,6 +1300,11 @@ defn academyEncoded(instruction: Instruction) -> Int {
 };
 
 defn academyDecoded(encoded: Int) -> Instruction {
+    when encoded >= 1015000 && encoded <= 1016444 {
+        let offset: Int = encoded - 1015000;
+        term academyRegisterInstruction(ACADEMY_SLT + offset / 1000,
+            offset / 100 % 10, offset / 10 % 10, offset % 10);
+    };
     when encoded >= 1005000 && encoded <= 1014442 {
         let offset: Int = encoded - 1005000;
         term academyComparison(ACADEMY_JEQ_KIND + offset / 1000,
@@ -1319,7 +1370,8 @@ defn academyDecodeLearned(text: String, size: Int, puzzle: Int, learned: Int) ->
         let routeEncoding: Bool = (encoded >= 1004000 && encoded <= 1004002)
             || (encoded >= 1004010 && encoded <= 1004012);
         let comparison: Bool = encoded >= 1005000 && encoded <= 1014442;
-        when !(comparison || shortEncoding || wideEncoding || bitEncoding
+        let setLess: Bool = encoded >= 1015000 && encoded <= 1016444;
+        when !(setLess || comparison || shortEncoding || wideEncoding || bitEncoding
             || productEncoding || routeEncoding || encoded == 1003000)
             || to_string(encoded) != fields[i] {
             term emptyMovDocument();
@@ -1348,8 +1400,14 @@ defn academyToolAllowed(kind: Int, puzzle: Int, learned: Int) -> Bool {
     when puzzle == SIGNED_HALF_PUZZLE { term kind == 1 || kind == 9 || kind == 2 || kind == 28 || kind == 30; };
     when puzzle >= JUMP_FIRST_PUZZLE && puzzle < EQUALITY_FIRST_PUZZLE && academyConditional(kind) { term false; };
     let stage: Int = toolStage(puzzle);
-    when puzzle >= MASTERY_FIRST { term academyToolStart(kind) <= stage; };
-    when learned > stage && learned < FLOW_END { stage = learned; };
+    when puzzle >= DECISION_FIRST {
+        when kind == ACADEMY_SLT { term true; };
+        when kind == ACADEMY_SLTU { term puzzle >= 141; };
+        term academyToolStart(kind) < FLOW_FIRST_PUZZLE;
+    };
+    when isMastery(puzzle) { term academyToolStart(kind) <= stage; };
+    let prior: Int = match learned >= DECISION_FIRST { true => FLOW_END - 1, _ => learned };
+    when prior > stage && prior < FLOW_END { stage = prior; };
     // These puzzles inspect a linear sequence of intermediate states.
     when puzzle == 60 || (puzzle >= FLOW_FIRST_PUZZLE && puzzle < JUMP_FIRST_PUZZLE) {
         when kind >= ACADEMY_LABEL_KIND { term false; };
@@ -1358,6 +1416,8 @@ defn academyToolAllowed(kind: Int, puzzle: Int, learned: Int) -> Bool {
 };
 
 defn academyToolStart(kind: Int) -> Int {
+    when kind == ACADEMY_SLT { term DECISION_FIRST; };
+    when kind == ACADEMY_SLTU { term 141; };
     when academyUnsignedOrdering(kind) { term UNSIGNED_FIRST_PUZZLE; };
     when academyOrdering(kind) { term ORDER_FIRST_PUZZLE; };
     when academyEquality(kind) { term EQUALITY_FIRST_PUZZLE; };
@@ -1400,7 +1460,7 @@ defn movDraft(raw: String, puzzle: Int) -> Document {
 };
 
 defn academyDraft(raw: String, puzzle: Int, learned: Int) -> Document {
-    when toolStage(puzzle) >= FLOW_FIRST_PUZZLE && raw == "" {
+    when toolStage(puzzle) >= FLOW_FIRST_PUZZLE && puzzle < DECISION_FIRST && raw == "" {
         term academyDecodeThrough(academyFlowStarter(puzzle), movPuzzle(puzzle).size, puzzle);
     };
     when raw == "" && puzzle == HIGH_PRODUCT_FIRST_PUZZLE {
@@ -1528,7 +1588,7 @@ defn movStoredStars(raw: String, puzzle: Int, learned: Int) -> Int {
 
 defn movStageRow(puzzle: Int, stars: Int, selected: Int) -> MovStageRow {
     let ordinal: Int = coursePosition(puzzle) - academyChapterStart(puzzle) + 1;
-    when puzzle >= MASTERY_FIRST { ordinal = puzzle - MASTERY_FIRST + 1; };
+    when isMastery(puzzle) { ordinal = puzzle - MASTERY_FIRST + 1; };
     let id: String = to_string(puzzle + 1);
     let marks: String = match stars { 1 => "★☆☆", 2 => "★★☆", 3 => "★★★", _ => "☆☆☆" };
     term MovStageRow {
@@ -1538,7 +1598,7 @@ defn movStageRow(puzzle: Int, stars: Int, selected: Int) -> MovStageRow {
 };
 
 defn academyChapterStart(puzzle: Int) -> Int {
-    let boundaries: List<Int> = [114,105,97,92,86,82,75,70,63,59,52,44,36,29,22,13,0];
+    let boundaries: List<Int> = [DECISION_FIRST,114,105,97,92,86,82,75,70,63,59,52,44,36,29,22,13,0];
     let stage: Int = toolStage(puzzle);
     foreach first in boundaries {
         when stage >= first {
@@ -1551,7 +1611,7 @@ defn academyChapterStart(puzzle: Int) -> Int {
 
 defn academyChapterLength(puzzle: Int) -> Int {
     let start: Int = academyChapterStart(puzzle);
-    let boundaries: List<Int> = [13,22,29,36,44,123,59,63,70,75,82,86,92,97,105,114];
+    let boundaries: List<Int> = [13,22,29,36,44,123,59,63,70,75,82,86,92,97,105,114,DECISION_FIRST];
     foreach job in boundaries {
         let next: Int = coursePosition(job);
         when next > start { term next - start; };
@@ -1598,6 +1658,25 @@ defn academyFlowInputs(n: Int, sample: Int) -> List<Int> {
     let a: List<Int> = [4, 7, 0, 3, 10, 0 - 4, 1, 21];
     let b: List<Int> = [1, 2, 8, 3, 0, 7, 0 - 1, 13];
     term [a[sample], b[sample]];
+};
+
+defn decisionTargets(job: Int, initial: List<Int>) -> List<Int> {
+    let a: Int = initial[0];
+    let b: Int = initial[1];
+    let signed: Int = match a < b { true => 1, _ => 0 };
+    // Offset the signed ordering by half a word for an independent unsigned oracle.
+    let unsigned: Int = match (a ^ ACADEMY_FREE_WORD) < (b ^ ACADEMY_FREE_WORD) { true => 1, _ => 0 };
+    let min: Int = initial[2];
+    let coldA: Int = match a < min { true => 1, _ => 0 };
+    let coldB: Int = match b < min { true => 1, _ => 0 };
+    term match job {
+        139 => [a,b,signed],
+        140 => [a,b,match b < a { true => 1, _ => 0 }],
+        141 => [a,b,unsigned],
+        142 => [a,b,signed,unsigned],
+        143 => [a,b,min,coldA + coldB,ACADEMY_FREE_WORD],
+        _ => academyUnsignedTargets(118, initial),
+    };
 };
 
 defn academyUnsignedTargets(n: Int, initial: List<Int>) -> List<Int> {
@@ -1912,6 +1991,7 @@ defn academyBoundaryPair(sample: Int) -> List<Int> {
 };
 
 defn academyFlowProblem(tape: List<Instruction>, n: Int, initial: List<Int>) -> String {
+    when n >= DECISION_FIRST { term ""; };
     when n < JUMP_FIRST_PUZZLE { term academyTimingProblem(tape,n,initial); };
     let fault: String = academyRouteFaultFor(tape,n);
     when fault != "" { term fault; };
@@ -1948,7 +2028,8 @@ defn academyFlowProblem(tape: List<Instruction>, n: Int, initial: List<Int>) -> 
 defn academyRestriction(puzzle: Int, learned: Int) -> String {
     when academyBitPractice(puzzle) { term "One MOV · edit the eight switches"; };
     when puzzle == MASTERY_FIRST { term "MOV only"; };
-    when puzzle >= MASTERY_FIRST { term "Use only tools from Chapters 1–" + to_string(puzzle - MASTERY_FIRST + 1); };
+    when puzzle >= DECISION_FIRST { term "Straight-line program · use comparisons as values"; };
+    when isMastery(puzzle) { term "Use only tools from Chapters 1–" + to_string(puzzle - MASTERY_FIRST + 1); };
     when puzzle == 125 { term "MOV and XOR only"; };
     when puzzle == 68 || puzzle == 126 { term "MOV, ADD and SHL only"; };
     when puzzle == SIGNED_HALF_PUZZLE { term "MOV, ADD, SHR and SAR only"; };
