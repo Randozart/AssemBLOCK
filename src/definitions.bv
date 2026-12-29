@@ -1000,7 +1000,7 @@ defn cycleFromDefinition(
 defn academyMoveProblem(instruction: Instruction) -> Diagnostic {
     when academyConditional(instruction.kind) && instruction.dst == 0
         && instruction.literal >= 0 && instruction.literal <= 2
-        && instruction.lhs >= 0 && instruction.lhs < 2 && instruction.rhs >= 0 && instruction.rhs < 2 {
+        && instruction.lhs >= 0 && instruction.lhs < 5 && instruction.rhs >= 0 && instruction.rhs < 5 {
         term definitionError("", "", "");
     };
     when (instruction.kind == ACADEMY_LABEL_KIND || instruction.kind == ACADEMY_JUMP_KIND)

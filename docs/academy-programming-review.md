@@ -1,6 +1,6 @@
 # Academy review · Give the player a problem and let them write the program
 
-**29 December 2026 · Design proposal for AssemBLOCK Academy.** The inventory describes commit `c3167c0`. The exercises and delivery sequence below are proposed changes, awaiting implementation and playtesting. Keep the [seven-volume design](academy-design.md), [exercise bank](academy-curriculum.md) and [implementation handbook](implementation/ACADEMY.md) alongside this review.
+**29 December 2026 · Design proposal for AssemBLOCK Academy.** The inventory describes commit `c3167c0`. The inventory is historical. The cumulative toolbox and [36 editable flow assignments](academy-design.md#iii--the-flow-of-execution) implement the first two legs. The shared exit moved into Chapter 15 so both paths can run. The highest address now asks for the maximum of three addresses to extend the previous two-input exercise. Human playtesting and legs 3–5 remain open. Keep the [seven-volume design](academy-design.md), [exercise bank](academy-curriculum.md) and [implementation handbook](implementation/ACADEMY.md) alongside this review.
 
 The player loved *Swap without a spare* enough to look for ideas outside the game. Later chapters felt like multiple choice. In the swap, you know what every instruction does, yet you still have to discover how two values can survive without a spare register. In a nearly finished program whose brief names the missing comparison, the author has already made most of the interesting decisions.
 

@@ -275,3 +275,7 @@ to the displayed restrictions. Flow retains binary register previews.
 The emergency bypass, Reverse the gate and Settle the accounts award stars
 for the longest executed path across eight cases. Other editable puzzles
 keep their existing block targets. No assignment IDs changed.
+
+## 2026-12-29 · Build the flow of execution
+
+Chapters 13–17 now have 36 editable assignments, including a timing strip, detours, a division guard, a median, overflow detection and a dual maximum. Change case keeps the program in place. Old compatible programs retain their save keys. See the [Academy design](docs/academy-design.md) and [implementation plan](docs/plans/2026-12-29-112851-academy-flow-construction.md).

@@ -224,15 +224,19 @@ The Academy uses 32-bit words. Its product export shifts the input bits into the
 
 ## III · The Flow of Execution
 
-Reveal the instruction pointer. Let players predict the next block and step through a trace before asking them to create detours.
+Build a program from the first assignment. PC counts executable blocks from zero. The timing strip shows required register values **after** each numbered step. A dot leaves that register free. Step highlights the next target. Run checks every starting case and returns to a failing input for inspection. Change case lets the player experiment without losing their code.
+
+Chapters 13–17 have 36 editable assignments. Thirty start blank. Six supply an obstacle or broken program. Keep badges identify blocks required on a detour. The shared exit comes after equality because it needs two reachable paths. The median allows three comparisons and tests ten triples. Unsigned cards show the signed value and its unsigned reading marked U. The [assignment definitions](../src/flow_jobs.bv) and [program tests](../tests/mov-academy.bv) specify the cases and examples.
+
+Browser saves keep the original keys for Chapters 1–12 and six compatible flow assignments. New or replaced assignments have separate keys. The current position and learned tools migrate independently. Retired programs remain in local storage and do not award stars for new problems.
 
 | Chapter | New operations | Puzzle progression |
 |---|---|---|
-| 13 · The next instruction | `NOP` | Predict sequential execution even when the data does not change. |
+| 13 · The next instruction | `NOP` | Build six timed programs, ending with a swap while displaying a sum. |
 | 14 · Going elsewhere | `JMP` | Name a destination with a label and skip a destructive write. |
 | 15 · Equal or different | `JEQ` `JNE` | Compare two operands, take one path and repair an accidental fall-through. |
 | 16 · Greater and smaller | `JLT` `JLE` `JGT` `JGE` | Classify signed inputs and handle exact boundaries. |
-| 17 · Unsigned territory | `JLO` `JLS` `JHI` `JHS` | Change the interpretation of the same bits and predict the branch. |
+| 17 · Unsigned territory | `JLO` `JLS` `JHI` `JHS` | Detect wrap, saturate a sum and compute two maxima from the same words. |
 | 18 · Decisions as values | `SLT` `SLTU` | Compute a condition as a value and revisit a branch puzzle. |
 | 19 · Comparisons and flags | `CMP` | Inspect target flags where supported. Compare with direct branches. |
 | 20 · Going backwards | Earlier branches | Discover repetition and termination. |
@@ -447,6 +451,10 @@ Observe a first-time player without coaching. Can they find MOV, predict a write
 
 If players can follow a cue but cannot repair a fresh overwrite, or if they spend the twist hunting for the right control, revise the pilot before introducing ADD. Passing automated tests establishes behaviour. Enjoyment and understanding require playtesting.
 
+## Historical delivery notes for Chapters 15–17
+
+The editable sequence above supersedes the original exercises and constraints below.
+
 ### Chapter 15 · Equal or different
 
 Assignments 94–97 use two registers and the existing finish and relay flags.
@@ -511,7 +519,7 @@ smaller than 1. Unsigned −4 is 4,294,967,292 and is greater than 1. Labels
 take no step, and unfinished routes remain editable without execution or
 export.
 
-### Cumulative tools and cost goals · 29 December 2026
+## Cumulative tools and cost goals · 29 December 2026
 
 The first leg of the [programming review](academy-programming-review.md)
 retains the current assignment IDs. A direct start includes the tools
@@ -522,20 +530,18 @@ quick picks and a group filter. Search quick picks to find any learned
 mnemonic or category. Search within a selected family to narrow it.
 
 The switch exercises still edit one literal. Ten tickets without MUL and
-Half the adjustment show their explicit subsets. Flip it back and the two
+Half the adjustment show their explicit subsets. Flip it back and the six
 timing jobs require linear execution because the intermediate state is
-part of the assignment. Fixed prediction exercises remain fixed until
-the chapter redesign. Forward routes retain their published limits.
+part of the assignment. The goal shows the forward route limits.
 
 | Assignment | Maximum steps for two stars | Maximum steps for three stars |
 |---|---:|---:|
-| The emergency bypass | 3 | 2 |
-| Reverse the gate | 4 | 3 |
+| Express delivery | 3 | 2 |
+| The shortest route | 4 | 3 |
 | Settle the accounts | 5 | 4 |
 
 Correct programs earn at least one star. These three jobs measure the
 longest executed path across eight input pairs. Labels and skipped blocks
 take zero steps. NOP costs one. Other editable jobs use stored block count,
 including labels. The result shows both measurements. Neither measures
-native processor cycles. Additional resource goals and the replacement
-flow assignments remain planned.
+native processor cycles. Additional resource goals remain planned.

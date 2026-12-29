@@ -1,0 +1,437 @@
+import { to_string } from "std/string";
+
+// Assignment positions are separate from the durable save keys.
+struct MovPuzzle {
+    title: String;
+    goal: String;
+    hint: String;
+    size: Int;
+    minimum: Int;
+};
+
+defn academyTimelinePuzzle(n: Int) -> MovPuzzle {
+    term match n {
+        86 => MovPuzzle {
+            title: "One step at a time",
+            goal: "Put 6 in R0 on step 1. Copy it to R1 on step 2. PC starts at 0 and points to the next block. Try Step.",
+            hint: "After the first write, PC 1 means the second block runs next. This is fall-through.",
+            size: 2, minimum: 2,
+        },
+        87 => MovPuzzle {
+            title: "The disappearing value",
+            goal: "Show the sum in R0 on step 1. On step 2 save that sum in R1. Finish with R0 cleared.",
+            hint: "If you clear the display first, where can you still read the sum?",
+            size: 2, minimum: 3,
+        },
+        88 => MovPuzzle {
+            title: "A moment of silence",
+            goal: "Save the original R0 in R1 on step 1. Use NOP for a silent step 2. Double R0 on step 3.",
+            hint: "NOP takes a step without writing anything. Watch PC while the registers stay still.",
+            size: 2, minimum: 3,
+        },
+        89 => MovPuzzle {
+            title: "The signal lamp",
+            goal: "Flash R0 in this rhythm. On, on, off, on. Each step lasts one beat. Keep R1.",
+            hint: "On means 1 and off means 0. What could keep the lamp on for another beat?",
+            size: 2, minimum: 4,
+        },
+        90 => MovPuzzle {
+            title: "Two signals",
+            goal: "Follow both rows of the timing strip. Change only one lamp per beat. Both start off.",
+            hint: "Each instruction writes at most one register. Find the beat when neither lamp changes.",
+            size: 2, minimum: 5,
+        },
+        91 => MovPuzzle {
+            title: "The passing signal",
+            goal: "Show the sum of the two starting values in R0 after each of the first three steps. Finish with the starting values swapped. No spare register.",
+            hint: "While R0 holds the sum, what can you recover by subtracting R1?",
+            size: 2, minimum: 4,
+        },
+        _ => MovPuzzle { title: "", goal: "", hint: "", size: 2, minimum: 1 },
+    };
+};
+
+defn academyDetourPuzzle(n: Int) -> MovPuzzle {
+    term match n {
+        92 => MovPuzzle {
+            title: "The emergency bypass",
+            goal: "Keep MOV R0, 0 in the program but skip it. Copy R0 to R1 and keep R0. JMP goes to a matching Label. The label takes no step.",
+            hint: "Place a flag above the next instruction you want to run. The jump and flag need the same name.",
+            size: 2, minimum: 4,
+        },
+        93 => MovPuzzle {
+            title: "The wrong destination",
+            goal: "The route skips too much. Skip the R0 clear, but finish with R0 doubled. Keep R1.",
+            hint: "Step once. Which instruction did the PC land on? A flag names the next instruction below it.",
+            size: 2, minimum: 4,
+        },
+        94 => MovPuzzle {
+            title: "The maintenance section",
+            goal: "Double R0 before jumping over MOV R0, 0. After landing, use ADD to add R1 into R0. Keep R1.",
+            hint: "Read R0 just before the jump. It should already be twice its starting value.",
+            size: 2, minimum: 5,
+        },
+        95 => MovPuzzle {
+            title: "Express delivery",
+            goal: "Jump over MOV R0, 0 and MOV R1, 0. After landing, use ADD to put their sum in R0. Keep R1. Aim for two steps.",
+            hint: "One jump can cross both clears. Labels cost no steps.",
+            size: 2, minimum: 5,
+        },
+        96 => MovPuzzle {
+            title: "The shortest route",
+            goal: "Keep both clears and both NOPs. Skip the clears and return twice the sum in R0. Keep R1. Can you do it in three steps?",
+            hint: "Move work that never needs to run into the section that the jump crosses.",
+            size: 2, minimum: 8,
+        },
+        _ => MovPuzzle { title: "", goal: "", hint: "", size: 2, minimum: 1 },
+    };
+};
+
+defn academyTicketPuzzle(n: Int) -> MovPuzzle {
+    term match n {
+        97 => MovPuzzle {
+            title: "Matching tickets",
+            goal: "Set R2 to 1 if R0 and R1 match, otherwise 0. Keep both tickets. JEQ jumps on equality. JNE jumps on a difference.",
+            hint: "R2 starts at zero. Which pairs can skip a write? NOP can give a flag a landing.",
+            size: 3, minimum: 4,
+        },
+        98 => MovPuzzle {
+            title: "Reject duplicates",
+            goal: "Count a new arrival in R2 only when IDs R0 and R1 differ. Keep both IDs. R3 holds 1.",
+            hint: "The counter already has a value. A duplicate must leave that value alone.",
+            size: 4, minimum: 4,
+        },
+        99 => MovPuzzle {
+            title: "Free admission",
+            goal: "Waive the fee in R2 when code R0 matches R1. Otherwise leave the price alone. Keep both codes.",
+            hint: "Which path needs to change the price?",
+            size: 3, minimum: 4,
+        },
+        100 => MovPuzzle {
+            title: "The accidental overwrite",
+            goal: "Matching tickets should return 1 in R0, different tickets 2. Keep R1. Step the broken program with different IDs.",
+            hint: "A label does not stop execution. Watch the second write to R0.",
+            size: 2, minimum: 7,
+        },
+        101 => MovPuzzle {
+            title: "Two prices",
+            goal: "R2 is the unit price. Matching codes R0 and R1 pay for two tickets, others pay for three. Return the total in R2. Keep both codes. R3 is spare.",
+            hint: "Both groups pay for two. What part of the calculation is unique to one group?",
+            size: 4, minimum: 6,
+        },
+        102 => MovPuzzle {
+            title: "Divide safely",
+            goal: "Put the whole quotient R0 ÷ R1 in R2. Return 0 for a zero divisor. Keep the inputs. R2 starts at zero.",
+            hint: "The machine stops on division by zero. Decide whether division is safe before it executes.",
+            size: 3, minimum: 4,
+        },
+        103 => MovPuzzle {
+            title: "The shared exit",
+            goal: "Choose R2 as the fee for matching codes or R3 otherwise. Both paths must reach one final ADD that adds R4 to the chosen fee in R2. Keep R0 and R1.",
+            hint: "What belongs above the shared label, and what belongs below it?",
+            size: 5, minimum: 4,
+        },
+        104 => MovPuzzle {
+            title: "Settle the accounts",
+            goal: "For equal inputs double R0. Otherwise subtract R1 from R0. Keep R1. Give each path its own calculation, then rejoin.",
+            hint: "One JMP can prevent the first calculation falling through into the second.",
+            size: 2, minimum: 7,
+        },
+        _ => MovPuzzle { title: "", goal: "", hint: "", size: 2, minimum: 1 },
+    };
+};
+
+defn academySignedRoutePuzzle(n: Int) -> MovPuzzle {
+    term match n {
+        105 => MovPuzzle {
+            title: "The smaller number",
+            goal: "Keep the smaller signed value in R0. Preserve R1. JLT jumps for less than, JLE also includes equality.",
+            hint: "Negative values come before zero. Which pairs need no write?",
+            size: 2, minimum: 4,
+        },
+        106 => MovPuzzle {
+            title: "The larger number",
+            goal: "Put the larger signed value in R2. Keep both inputs. JGT jumps for greater than, JGE includes equality.",
+            hint: "Start with one candidate. When should the other replace it?",
+            size: 3, minimum: 5,
+        },
+        107 => MovPuzzle {
+            title: "The absolute adjustment",
+            goal: "Turn R0 into its distance from zero. Keep the zero in R1. The minimum signed word is excluded.",
+            hint: "Only negative readings need to change sign.",
+            size: 2, minimum: 4,
+        },
+        108 => MovPuzzle {
+            title: "The spending limit",
+            goal: "R0 is your balance and R1 the price. Subtract the price if you can afford it. Keep R1. These cases have no exact matches.",
+            hint: "When funds fall short, no money should move.",
+            size: 2, minimum: 4,
+        },
+        109 => MovPuzzle {
+            title: "Exact change",
+            goal: "The till rejects a purchase when the price exactly matches the balance. Fix it. Preserve R1 and decline unaffordable purchases.",
+            hint: "Should equality be grouped with a shortage or a successful purchase?",
+            size: 2, minimum: 4,
+        },
+        110 => MovPuzzle {
+            title: "The thermostat",
+            goal: "Clamp R0 to the interval from R1 to R2, including both ends. Preserve both limits.",
+            hint: "First keep the reading above the floor. What still needs to happen at the ceiling?",
+            size: 3, minimum: 7,
+        },
+        111 => MovPuzzle {
+            title: "Out of order",
+            goal: "Sort R0 and R1 into ascending signed order. R2 is spare.",
+            hint: "What should happen if the two values are already in order?",
+            size: 3, minimum: 6,
+        },
+        112 => MovPuzzle {
+            title: "The middle number",
+            goal: "Return the middle of three signed readings in R0. R1 through R3 may change. Repeated readings count separately.",
+            hint: "Order two readings. The third is below both, between them or above both. Which two can still be the middle?",
+            size: 4, minimum: 14,
+        },
+        113 => MovPuzzle {
+            title: "Sort the signal",
+            goal: "Compare signed R0 and R1. Put 1 in R2 when smaller, 0 when equal and 2 when greater. Keep R0 and R1. Use two comparisons.",
+            hint: "A second decision can separate the two cases still together after the first.",
+            size: 3, minimum: 11,
+        },
+        _ => MovPuzzle { title: "", goal: "", hint: "", size: 2, minimum: 1 },
+    };
+};
+
+defn academyUnsignedRoutePuzzle(n: Int) -> MovPuzzle {
+    term match n {
+        114 => MovPuzzle {
+            title: "The enormous counter",
+            goal: "Return the larger unsigned counter in R0. Keep R1. JLO means lower and JHS means higher or same. Tap a register to read both interpretations.",
+            hint: "The high bit now adds to the value. A word displayed as −1 is the largest unsigned counter.",
+            size: 2, minimum: 4,
+        },
+        115 => MovPuzzle {
+            title: "The broken comparison",
+            goal: "The old signed maximum gets 0xFFFFFFFF and 1 wrong. Save the larger unsigned word in R2. Keep R0 and R1.",
+            hint: "Compare the same pair with signed and unsigned branches. JHI is strictly higher and JLS includes equality.",
+            size: 3, minimum: 5,
+        },
+        116 => MovPuzzle {
+            title: "The highest address",
+            goal: "Return the highest of three unsigned addresses in R0. R1 and R2 must survive.",
+            hint: "A running winner can be compared with the next candidate.",
+            size: 3, minimum: 7,
+        },
+        117 => MovPuzzle {
+            title: "The full register",
+            goal: "R1 holds the largest unsigned word. Set R2 to 1 when R0 is within one of that maximum, otherwise 0. Keep R0. R3 holds 1.",
+            hint: "Build the lowest qualifying value. Check the word just below it too.",
+            size: 4, minimum: 5,
+        },
+        118 => MovPuzzle {
+            title: "The overflow detector",
+            goal: "Add R0 and R1 into R2. Set R3 to 1 only if the unsigned sum wrapped, otherwise 0. Keep both inputs. There is no carry flag.",
+            hint: "Watch the sum when a full counter increases by one. How does it compare with either input?",
+            size: 4, minimum: 5,
+        },
+        119 => MovPuzzle {
+            title: "The safe counter",
+            goal: "Increment R0 unless it is already full. R1 holds 1 and R2 holds the unsigned maximum. Preserve both.",
+            hint: "What value would increasing a full counter produce?",
+            size: 3, minimum: 4,
+        },
+        120 => MovPuzzle {
+            title: "The saturated sum",
+            goal: "Return the unsigned sum in R0. If it wraps, return the maximum instead. R2 holds that maximum. Preserve R1 and R2.",
+            hint: "After overwriting R0, which original addend is still available for an overflow test?",
+            size: 3, minimum: 5,
+        },
+        121 => MovPuzzle {
+            title: "Same bits, different answers",
+            goal: "Keep both inputs. Put their signed maximum in R2 and unsigned maximum in R3. Solve both in one program.",
+            hint: "The two answers can differ only when the high bits differ. Search the control flow group for earlier branches.",
+            size: 4, minimum: 9,
+        },
+        _ => MovPuzzle { title: "", goal: "", hint: "", size: 2, minimum: 1 },
+    };
+};
+
+defn academyFlowStarter(puzzle: Int) -> String {
+    term match puzzle {
+        92 => "mov1|1",
+        93 => "mov1|1004010|1|2|1004000|1003000",
+        96 => "mov1|1003000|1|11|1003000",
+        100 => "mov1|1005011|201|1003000|1004001|101|1004000|1003000",
+        109 => "mov1|1008010|1003|1004000|1003000",
+        115 => "mov1|29|1010010|129|1004000|1003000",
+        _ => "mov1",
+    };
+};
+
+defn flowSaveId(n: Int) -> Int {
+    when n < 86 { term n; };
+    // Only identical contracts reuse a prior draft and best program.
+    term match n { 88 => 88, 91 => 89, 95 => 93, 100 => 96, 104 => 97, 113 => 101, _ => 1000 + n };
+};
+
+defn flowLegacyPosition(n: Int) -> Int {
+    when n < 86 { term n; };
+    term match n {
+        86 => 86, 87 => 87, 88 => 88, 89 => 91, 90 => 92, 91 => 93, 92 => 94, 93 => 95,
+        94 => 97, 95 => 99, 96 => 100, 97 => 104, 98 => 105, 99 => 108, 100 => 109, 101 => 113,
+        102 => 114, 103 => 115, 104 => 116, 105 => 121, _ => 0,
+    };
+};
+
+defn flowTicketInputs(n: Int, sample: Int) -> List<Int> {
+    let a: List<Int> = [4,4,0,0,0 - 4,0 - 4,7,21];
+    let b: List<Int> = [4,1,0,8,0 - 4,4,0 - 1,21];
+    let fees: List<Int> = [6,8,2,9,0,3,5,11];
+    let x: Int = a[sample];
+    let y: Int = b[sample];
+    let price: Int = fees[sample];
+    when n == 102 {
+        let totals: List<Int> = [12,8,5,0,17,7,21,100];
+        let counts: List<Int> = [3,0,2,1,5,7,0,9];
+        term [totals[sample],counts[sample],0];
+    };
+    term match n {
+        97 => [x,y,0], 98 => [x,y,price,1], 99 => [x,y,price],
+        101 => [x,y,price,0], 103 => [x,y,price,13 - price,1 + sample], _ => [x,y],
+    };
+};
+
+defn flowTicketTargets(n: Int, initial: List<Int>) -> List<Int> {
+    let a: Int = initial[0];
+    let b: Int = initial[1];
+    let same: Bool = a == b;
+    let flag: Int = match same { true => 1, _ => 0 };
+    when n == 100 { term [2 - flag,b]; };
+    when n == 104 {
+        when same { term [a+a,b]; };
+        term [a-b,b];
+    };
+    when n == 102 {
+        when b == 0 { term [a,b,0]; };
+        term [a,b,a / b];
+    };
+    let price: Int = initial[2];
+    when n == 103 && !same { price = initial[3]; };
+    term match n {
+        97 => [a,b,flag], 98 => [a,b,price + 1 - flag], 99 => [a,b,price * (1 - flag)],
+        101 => [a,b,price * (3 - flag)], _ => [a,b,price + initial[4]],
+    };
+};
+
+defn flowSignedInputs(n: Int, sample: Int) -> List<Int> {
+    when n == 112 {
+        let x: List<Int> = [2,0 - 8,3,5,11,9,4,0 - 2,7,0];
+        let y: List<Int> = [5,9,2,12,2,5,4,6,7,0 - 3];
+        let z: List<Int> = [9,5,9,2,5,2,1,6,7,0 - 3];
+        term [x[sample],y[sample],z[sample],0];
+    };
+    when n == 108 || n == 109 {
+        let balances: List<Int> = [12,3,0,9,11,4,7,23];
+        let prices: List<Int> = [5,4,1,8,0,9,11,17];
+        when n == 109 && (sample == 0 || sample == 4) { term [balances[sample],balances[sample]]; };
+        term [balances[sample],prices[sample]];
+    };
+    let readings: List<Int> = [0 - 7,5,0,9,1,0 - 1,0 - 12,20];
+    when n == 107 { term [readings[sample],0]; };
+    let lower: List<Int> = [0 - 3,1,0,5,0 - 5,0 - 2,0 - 10,20];
+    let upper: List<Int> = [4,4,5,9,3,0,0 - 7,20];
+    term [readings[sample],lower[sample],upper[sample]];
+};
+
+defn flowSignedTargets(n: Int, initial: List<Int>) -> List<Int> {
+    let a: Int = initial[0];
+    let b: Int = initial[1];
+    let low: Int = match a < b { true => a, _ => b };
+    let high: Int = match a > b { true => a, _ => b };
+    when n == 107 && a < 0 { term [0 - a,b]; };
+    when (n == 108 || n == 109) && a >= b { term [a - b,b]; };
+    when n == 110 {
+        let ceiling: Int = initial[2];
+        when high > ceiling { term [ceiling,b,ceiling]; };
+        term [high,b,ceiling];
+    };
+    when n == 112 {
+        let c: Int = initial[2];
+        when c < low { term [low]; };
+        when c > high { term [high]; };
+        term [c];
+    };
+    let mark: Int = match a < b { true => 1, _ => 2 };
+    when a == b { mark = 0; };
+    term match n {
+        105 => [low,b], 106 => [a,b,high], 111 => [low,high], 113 => [a,b,mark], _ => [a,b],
+    };
+};
+
+defn flowCounterInputs(n: Int, sample: Int) -> List<Int> {
+    let full: Int = 0 - 1;
+    let top: Int = 0 - 2147483647 - 1;
+    let a: List<Int> = [full,0 - 2,0 - 3,0,2147483647,top,9,full];
+    let b: List<Int> = [1,1,4,full,1,top,0,full];
+    let c: List<Int> = [2,full,0,1,top,0,12,0 - 3];
+    let x: Int = a[sample];
+    let y: Int = b[sample];
+    term match n {
+        116 => [x,y,c[sample]], 117 => [x,full,0,1], 118 => [x,y,0,0],
+        119 => [x,1,full], _ => [x,y,full],
+    };
+};
+
+defn flowBeatCount(n: Int) -> Int {
+    term match n { 86 => 2, 87 => 3, 88 => 3, 89 => 4, 90 => 5, 91 => 3, _ => 0 };
+};
+
+// The same target pairs drive both the visible strip and the trace grader.
+defn flowBeat(n: Int, beat: Int, initial: List<Int>) -> List<Int> {
+    let a: Int = initial[0];
+    let b: Int = initial[1];
+    let sum: Int = a + b;
+    when n == 86 && beat == 1 { term [6,b]; };
+    when n == 87 {
+        when beat == 1 { term [sum,b]; };
+        when beat == 2 { term [sum,sum]; };
+        term [0,sum];
+    };
+    when n == 88 {
+        when beat == 3 { term [a+a,a]; };
+        term [a,a];
+    };
+    when n == 89 {
+        when beat == 3 { term [0,b]; };
+        term [1,b];
+    };
+    when n == 90 {
+        let left: List<Int> = [1,1,0,0,0];
+        let right: List<Int> = [0,1,1,1,0];
+        term [left[beat-1],right[beat-1]];
+    };
+    when n == 91 { term [sum,b]; };
+    term [6,6];
+};
+
+struct FlowBeatRow {
+    id: String;
+    left: String;
+    right: String;
+    current: Bool;
+    played: Bool;
+};
+
+defn flowTimeline(n: Int, initial: List<Int>, cursor: Int) -> List<FlowBeatRow> {
+    let rows: List<FlowBeatRow> = [];
+    let count: Int = flowBeatCount(n);
+    foreach i in 0..count {
+        let pair: List<Int> = flowBeat(n, i + 1, initial);
+        let right: String = to_string(pair[1]);
+        when n == 91 { right = "·"; };
+        rows <- FlowBeatRow {
+            id: to_string(i+1), left: to_string(pair[0]), right: right,
+            current: i == cursor, played: i < cursor,
+        };
+    };
+    term rows;
+};

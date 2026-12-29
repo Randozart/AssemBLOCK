@@ -704,8 +704,7 @@
 }
 
 /* The gutter numbers Academy blocks, independently of target instruction size. */
-.pcGutter, .flowFixed .movRowActions, .flowFixed .movControls button:disabled,
-.flowFixed .movFoot button, .flowFixed .movExport { display: none; }
+.pcGutter { display: none; }
 .flowActive .movMachine { grid-template-columns: repeat(auto-fit, minmax(56px, 1fr)); max-width: 430px; }
 #flowPC {
     order: 1;
@@ -719,7 +718,27 @@
     font: 700 1rem ui-monospace, monospace;
 }
 #flowPC small { color: inherit; font: inherit; font-size: .75rem; }
-#flowPrompt { margin: 0 0 6px; color: white; font-weight: 600; }
+.beatStrip {
+    display: flex;
+    gap: 3px;
+    margin-bottom: 8px;
+    padding: 4px;
+    border-radius: 8px;
+    background: #e6f2ff;
+    color: #17365b;
+    font: 600 .8rem/1.35 ui-monospace, monospace;
+}
+.beatStrip > div { flex: 1; text-align: center; }
+.beatStrip > .beatLabels { order: -1; flex: 0 0 auto; padding: 2px 4px; text-align: left; }
+.beatStrip span, .beatStrip strong { display: block; }
+.beat { padding: 2px; border-radius: 5px; background: white; }
+.beat.upNext { background: #ffe4a3; color: #623700; }
+.beat.played { background: #d3e2f1; }
+.keepBlock { color: #623700; background: #ffe4a3; padding: 2px 4px; border-radius: 4px; }
+.unsignedActive .movMachine { grid-template-columns: repeat(auto-fit, minmax(104px, 1fr)); max-width: 580px; }
+.flowActive.unsignedActive .movRegister output, .unsignedWord { font: 700 .8rem ui-monospace, monospace; }
+.unsignedWord { color: #184a82; }
+.flowActive.unsignedActive .academyRegisterBits { display: none; }
 .flowActive .pcGutter {
     display: block;
     flex: 0 0 32px;
@@ -732,10 +751,6 @@
 .flowActive .movCurrent .pcGutter::before { content: "▸"; }
 .flowActive .movBlock { margin-bottom: 5px; }
 .flowActive .movBlockName { min-width: 0; overflow-wrap: anywhere; padding-inline: 3px; }
-.flowFixed:not(.flowPredict) .movBlockName { cursor: default; }
-.flowPredict .movBlockName { background: white; border: 1px solid #678bbe; }
-.flowPredict .movBlockName:hover { background: #d3e6ff; }
-.flowFixed .movControls #movStep { color: white; background: var(--blueprint-primary); }
 
 /* Each segment spans half a row plus its border and the gap to its neighbour. */
 .jumpActive .movBlock { position: relative; margin-left: 17px; }
@@ -793,8 +808,8 @@
 .jumpActive .routeFault { margin: 0; padding: 8px; background: #fff0d9; border-radius: 6px; color: #793400; }
 .routeField { display: flex; align-items: center; gap: 8px; }
 @media (max-width: 430px) {
-    .jumpActive:not(.flowFixed) .pcGutter { flex-basis: 24px; padding-right: 1px; }
-    .jumpActive:not(.flowFixed) .movBlockName { font-size: .82rem; padding: 2px; }
+    .jumpActive .pcGutter { flex-basis: 24px; padding-right: 1px; }
+    .jumpActive .movBlockName { font-size: .82rem; padding: 2px; }
     .jumpActive .movRowActions { gap: 2px; }
 }
 
@@ -805,9 +820,7 @@
     outline-offset: 1px;
 }
 @media (max-width: 430px) {
-    .equalityActive .movControls,
-    .orderingActive .movControls,
-    .unsignedActive .movControls { flex-wrap: wrap; gap: 5px; }
+    .flowActive .movControls { flex-wrap: wrap; gap: 5px; }
     .movControls #otherPair { order: -1; flex-basis: 100%; }
 }
 

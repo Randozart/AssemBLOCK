@@ -1,3 +1,4 @@
+import { flowSaveId, flowLegacyPosition, flowTimeline } from "../src/flow_jobs.bv";
 import { AcademyTool, academyTools } from "../src/view/academy_tools.bv";
 import { AcademyBitPair, academyBitPairs } from "../src/view/academy_bits.bv";
 import { Document, Instruction } from "../src/program.bv";
@@ -5,7 +6,7 @@ import {
     academyToolAllowed, academyDraft, academyWorstSteps, movStoredStars,
     AcademyRun, academyRun, academyHighProduct, academySource, academySampleMismatch,
     academySignedReadout, academyByteAddText, academyDecode, academyStepText,
-    academyComparison, academyDecision, academyTakesBranch, academyOrderProblem,
+    academyComparison, academyDecision, academyTakesBranch, academyFlowProblem,
     movDecode, movDraft, movEncode, movFailure,
     movInputs, movPuzzle, movRun, movSource, movStars, movWord
 } from "../src/mov_academy.bv";
@@ -475,101 +476,368 @@ test shift_trace_tracks_word_edges_and_zero_distance {
     expect !same[0].lost && !same[31].filled && !same[31].changed;
 };
 
-test flow_starters_and_nop_codec {
-    let first: Document = movDraft("", 86);
-    expect movEncode(first) == "mov1|1003000|601|19";
-    expect movStars(first.bodies[0].instructions, 86) == 3;
-    expect academySource(first.bodies[0].instructions, 86)
-        == "section .text\nglobal shipment\nshipment:\n    nop\n    mov r0, 6\n    mov r1, r0\n    ret\n";
-    let second: Document = movDraft("mov1|1", 87);
-    expect movStars(second.bodies[0].instructions, 87) == 3;
-    let early: Document = movDraft("mov1|1003000", 85);
-    expect movEncode(early) == "mov1";
-    let wrong: Document = movDraft("mov1|19|2|1003000", 88);
-    expect movStars(wrong.bodies[0].instructions, 88) == 0;
-    let correct: Document = movDraft("mov1|19|1003000|2", 88);
-    expect movStars(correct.bodies[0].instructions, 88) == 3;
+test program_86_one_step_at_a_time {
+    let code: String = "mov1|601|19";
+    let doc: Document = movDraft(code, 86);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 86) == 3;
+    let starter: Document = movDraft("", 86);
+    expect movStars(starter.bodies[0].instructions, 86) == 0;
 };
 
-test flow_grades_intermediate_states_on_changing_inputs {
-    let shortcut: Document = movDraft("mov1|1002|1013|1003|1003000", 89);
-    expect movStars(shortcut.bodies[0].instructions, 89) == 0;
-    let passing: Document = movDraft("mov1|1002|1003000|1013|1003", 89);
-    expect movStars(passing.bodies[0].instructions, 89) == 3;
-    let alternative: Document = movDraft("mov1|102|1013|1003000|1003|1003000", 89);
-    expect movStars(alternative.bodies[0].instructions, 89) == 2;
+test program_87_the_disappearing_value {
+    let code: String = "mov1|1002|19|1";
+    let doc: Document = movDraft(code, 87);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 87) == 3;
+    let starter: Document = movDraft("", 87);
+    expect movStars(starter.bodies[0].instructions, 87) == 0;
 };
 
-test forward_route_codec_and_grading {
-    let first: Document = movDraft("", 90);
-    expect movStars(first.bodies[0].instructions, 90) == 3;
-    expect academySource(first.bodies[0].instructions, 90)
-        == "section .text\nglobal shipment\nshipment:\n    jmp finish\n    mov r0, 0\nfinish:\n    mov r1, r0\n    ret\n";
-    let early: Document = movDraft("mov1|1004010", 89);
-    expect movEncode(early) == "mov1";
-    let wrong: Document = movDraft("", 91);
-    expect movStars(wrong.bodies[0].instructions, 91) == 0;
-    let alternate: Document = movDraft("mov1|1004011|11|1|1004001|102", 93);
-    expect movStars(alternate.bodies[0].instructions, 93) == 3;
-    let tooSoon: Document = movDraft("mov1|1002|1004010|11|1|1004000|1003000", 93);
-    expect movStars(tooSoon.bodies[0].instructions, 93) == 0;
-    let shortcut: Document = movDraft("mov1|1002", 93);
-    expect movStars(shortcut.bodies[0].instructions, 93) == 0;
+test program_88_a_moment_of_silence {
+    let code: String = "mov1|19|1003000|2";
+    let doc: Document = movDraft(code, 88);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 88) == 3;
+    let starter: Document = movDraft("", 88);
+    expect movStars(starter.bodies[0].instructions, 88) == 0;
+};
+
+test program_89_the_signal_lamp {
+    let code: String = "mov1|101|1003000|1|101";
+    let doc: Document = movDraft(code, 89);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 89) == 3;
+    let starter: Document = movDraft("", 89);
+    expect movStars(starter.bodies[0].instructions, 89) == 0;
+};
+
+test program_90_two_signals {
+    let code: String = "mov1|101|111|1|1003000|11";
+    let doc: Document = movDraft(code, 90);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 90) == 3;
+    let starter: Document = movDraft("", 90);
+    expect movStars(starter.bodies[0].instructions, 90) == 0;
+};
+
+test program_91_the_passing_signal {
+    let code: String = "mov1|1002|1003000|1013|1003";
+    let doc: Document = movDraft(code, 91);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 91) == 3;
+    let starter: Document = movDraft("", 91);
+    expect movStars(starter.bodies[0].instructions, 91) == 0;
+};
+
+test program_92_the_emergency_bypass {
+    let code: String = "mov1|1004010|1|1004000|19";
+    let doc: Document = movDraft(code, 92);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 92) == 3;
+    let starter: Document = movDraft("", 92);
+    expect movStars(starter.bodies[0].instructions, 92) == 0;
+};
+
+test program_93_the_wrong_destination {
+    let code: String = "mov1|1004010|1|1004000|2";
+    let doc: Document = movDraft(code, 93);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 93) == 3;
+    let starter: Document = movDraft("", 93);
+    expect movStars(starter.bodies[0].instructions, 93) == 0;
+};
+
+test program_94_the_maintenance_section {
+    let code: String = "mov1|2|1004010|1|1004000|1002";
+    let doc: Document = movDraft(code, 94);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 94) == 3;
+    let starter: Document = movDraft("", 94);
+    expect movStars(starter.bodies[0].instructions, 94) == 0;
+};
+
+test program_95_express_delivery {
+    let code: String = "mov1|1004011|11|1|1004001|102";
+    let doc: Document = movDraft(code, 95);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 95) == 3;
+    let starter: Document = movDraft("", 95);
+    expect movStars(starter.bodies[0].instructions, 95) == 0;
+};
+
+test program_96_the_shortest_route {
+    let code: String = "mov1|1004010|1|11|1003000|1003000|1004000|1002|2";
+    let doc: Document = movDraft(code, 96);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 96) == 3;
+    let starter: Document = movDraft("", 96);
+    expect movStars(starter.bodies[0].instructions, 96) == 0;
+};
+
+test program_97_matching_tickets {
+    let code: String = "mov1|1006010|121|1004000|1003000";
+    let doc: Document = movDraft(code, 97);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 97) == 3;
+    let starter: Document = movDraft("", 97);
+    expect movStars(starter.bodies[0].instructions, 97) == 0;
+};
+
+test program_98_reject_duplicates {
+    let code: String = "mov1|1005010|3222|1004000|1003000";
+    let doc: Document = movDraft(code, 98);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 98) == 3;
+    let starter: Document = movDraft("", 98);
+    expect movStars(starter.bodies[0].instructions, 98) == 0;
+};
+
+test program_99_free_admission {
+    let code: String = "mov1|1006010|21|1004000|1003000";
+    let doc: Document = movDraft(code, 99);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 99) == 3;
+    let starter: Document = movDraft("", 99);
+    expect movStars(starter.bodies[0].instructions, 99) == 0;
+};
+
+test program_100_the_accidental_overwrite {
+    let code: String = "mov1|1005011|201|1004010|1004001|101|1004000|1003000";
+    let doc: Document = movDraft(code, 100);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 100) == 3;
+    let starter: Document = movDraft("", 100);
+    expect movStars(starter.bodies[0].instructions, 100) == 0;
+};
+
+test program_101_two_prices {
+    let code: String = "mov1|239|2222|1005010|3222|1004000|1003000";
+    let doc: Document = movDraft(code, 101);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 101) == 3;
+    let starter: Document = movDraft("", 101);
+    expect movStars(starter.bodies[0].instructions, 101) == 0;
+};
+
+test program_102_divide_safely {
+    let code: String = "mov1|1005120|1250020001|1004000|1003000";
+    let doc: Document = movDraft(code, 102);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 102) == 3;
+    let starter: Document = movDraft("", 102);
+    expect movStars(starter.bodies[0].instructions, 102) == 0;
+};
+
+test program_103_the_shared_exit {
+    let code: String = "mov1|1005010|329|1004000|4222";
+    let doc: Document = movDraft(code, 103);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 103) == 3;
+    let starter: Document = movDraft("", 103);
+    expect movStars(starter.bodies[0].instructions, 103) == 0;
+};
+
+test program_104_settle_the_accounts {
+    let code: String = "mov1|1006011|2|1004010|1004001|1003|1004000|1003000";
+    let doc: Document = movDraft(code, 104);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 104) == 3;
+    let starter: Document = movDraft("", 104);
+    expect movStars(starter.bodies[0].instructions, 104) == 0;
+};
+
+test program_105_the_smaller_number {
+    let code: String = "mov1|1008010|109|1004000|1003000";
+    let doc: Document = movDraft(code, 105);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 105) == 3;
+    let starter: Document = movDraft("", 105);
+    expect movStars(starter.bodies[0].instructions, 105) == 0;
+};
+
+test program_106_the_larger_number {
+    let code: String = "mov1|29|1010010|129|1004000|1003000";
+    let doc: Document = movDraft(code, 106);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 106) == 3;
+    let starter: Document = movDraft("", 106);
+    expect movStars(starter.bodies[0].instructions, 106) == 0;
+};
+
+test program_107_the_absolute_adjustment {
+    let code: String = "mov1|1010010|1000000|1004000|1003000";
+    let doc: Document = movDraft(code, 107);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 107) == 3;
+    let starter: Document = movDraft("", 107);
+    expect movStars(starter.bodies[0].instructions, 107) == 0;
+};
+
+test program_108_the_spending_limit {
+    let code: String = "mov1|1007010|1003|1004000|1003000";
+    let doc: Document = movDraft(code, 108);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 108) == 3;
+    let starter: Document = movDraft("", 108);
+    expect movStars(starter.bodies[0].instructions, 108) == 0;
+};
+
+test program_109_exact_change {
+    let code: String = "mov1|1007010|1003|1004000|1003000";
+    let doc: Document = movDraft(code, 109);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 109) == 3;
+    let starter: Document = movDraft("", 109);
+    expect movStars(starter.bodies[0].instructions, 109) == 0;
+};
+
+test program_110_the_thermostat {
+    let code: String = "mov1|1010011|109|1004001|1008020|209|1004000|1003000";
+    let doc: Document = movDraft(code, 110);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 110) == 3;
+    let starter: Document = movDraft("", 110);
+    expect movStars(starter.bodies[0].instructions, 110) == 0;
+};
+
+test program_111_out_of_order {
+    let code: String = "mov1|1008010|29|109|219|1004000|1003000";
+    let doc: Document = movDraft(code, 111);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 111) == 3;
+    let starter: Document = movDraft("", 111);
+    expect movStars(starter.bodies[0].instructions, 111) == 0;
+};
+
+test program_112_the_middle_number {
+    let code: String = "mov1|1008011|39|109|319|1004001|1010020|209|1008010|109|1004000|1003000";
+    let doc: Document = movDraft(code, 112);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 112) == 3;
+    let starter: Document = movDraft("", 112);
+    expect movStars(starter.bodies[0].instructions, 112) == 0;
+};
+
+test program_113_sort_the_signal {
+    let code: String = "mov1|1010012|121|1004010|1004002|1009011|21|1004010|1004001|221|1004000|1003000";
+    let doc: Document = movDraft(code, 113);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 113) == 3;
+    let starter: Document = movDraft("", 113);
+    expect movStars(starter.bodies[0].instructions, 113) == 0;
+};
+
+test program_114_the_enormous_counter {
+    let code: String = "mov1|1014010|109|1004000|1003000";
+    let doc: Document = movDraft(code, 114);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 114) == 3;
+    let starter: Document = movDraft("", 114);
+    expect movStars(starter.bodies[0].instructions, 114) == 0;
+};
+
+test program_115_the_broken_comparison {
+    let code: String = "mov1|29|1014010|129|1004000|1003000";
+    let doc: Document = movDraft(code, 115);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 115) == 3;
+    let starter: Document = movDraft("", 115);
+    expect movStars(starter.bodies[0].instructions, 115) == 0;
+};
+
+test program_116_the_highest_address {
+    let code: String = "mov1|1014011|109|1004001|1014020|209|1004000|1003000";
+    let doc: Document = movDraft(code, 116);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 116) == 3;
+    let starter: Document = movDraft("", 116);
+    expect movStars(starter.bodies[0].instructions, 116) == 0;
+};
+
+test program_117_the_full_register {
+    let code: String = "mov1|3113|1011010|121|1004000|1003000";
+    let doc: Document = movDraft(code, 117);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 117) == 3;
+    let starter: Document = movDraft("", 117);
+    expect movStars(starter.bodies[0].instructions, 117) == 0;
+};
+
+test program_118_the_overflow_detector {
+    let code: String = "mov1|1022|1014200|131|1004000|1003000";
+    let doc: Document = movDraft(code, 118);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 118) == 3;
+    let starter: Document = movDraft("", 118);
+    expect movStars(starter.bodies[0].instructions, 118) == 0;
+};
+
+test program_119_the_safe_counter {
+    let code: String = "mov1|1005020|1002|1004000|1003000";
+    let doc: Document = movDraft(code, 119);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 119) == 3;
+    let starter: Document = movDraft("", 119);
+    expect movStars(starter.bodies[0].instructions, 119) == 0;
+};
+
+test program_120_the_saturated_sum {
+    let code: String = "mov1|1002|1014010|209|1004000|1003000";
+    let doc: Document = movDraft(code, 120);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 120) == 3;
+    let starter: Document = movDraft("", 120);
+    expect movStars(starter.bodies[0].instructions, 120) == 0;
+};
+
+test program_121_same_bits_different_answers {
+    let code: String = "mov1|29|39|1010011|129|1004001|1014010|139|1004000|1003000";
+    let doc: Document = movDraft(code, 121);
+    expect movEncode(doc) == code;
+    expect movStars(doc.bodies[0].instructions, 121) == 3;
+    let starter: Document = movDraft("", 121);
+    expect movStars(starter.bodies[0].instructions, 121) == 0;
 };
 
 test invalid_routes_stop_before_writing {
     let bad: List<String> = ["mov1|1|1004010", "mov1|1004000|1004010|1", "mov1|1004010|1004000",
         "mov1|1004000|1004000|1"];
     foreach raw in bad {
-        let doc: Document = movDraft(raw, 92);
+        let doc: Document = movDraft(raw, 93);
         expect movEncode(doc) == raw;
         let outcome: AcademyRun = academyRun(doc.bodies[0].instructions, [4, 1]);
         expect outcome.fault != "";
         expect outcome.registers[0] == 4;
     };
-    let doubleJump: Document = movDraft("mov1|1004010|1004010|1004000|1", 92);
+    let doubleJump: Document = movDraft("mov1|1004010|1004010|1004000|1", 93);
     expect movEncode(doubleJump) == "mov1|1004010|1004010|1004000|1";
-    expect movFailure(doubleJump.bodies[0].instructions, 92) == 0;
+    expect movFailure(doubleJump.bodies[0].instructions, 93) == 0;
 };
 
 test equality_keeps_both_paths_live {
-    let solutions: List<String> = [
-        "mov1|1005010|1|1004000|1003000",
-        "mov1|1006100|1|1004000|1003000",
-        "mov1|1005011|201|1004010|1004001|101|1004000|1003000",
-        "mov1|1006011|2|1004010|1004001|1003|1004000|1003000"
-    ];
-    foreach i in 0..4 {
-        let doc: Document = movDraft(solutions[i], 94 + i);
-        expect movEncode(doc) == solutions[i];
-        expect movStars(doc.bodies[0].instructions, 94 + i) == 3;
-        when i > 0 {
-            let starter: Document = movDraft("", 94 + i);
-            expect movStars(starter.bodies[0].instructions, 94 + i) == 0;
-        };
-    };
-    let wrong: Document = movDraft("", 96);
-    expect movFailure(wrong.bodies[0].instructions, 96) == 1;
-    let inverse: Document = movDraft("mov1|1005011|1003|1004010|1004001|2|1004000|1003000", 97);
-    expect movStars(inverse.bodies[0].instructions, 97) == 3;
+    let inverse: Document = movDraft("mov1|1005011|1003|1004010|1004001|2|1004000|1003000", 104);
+    expect movStars(inverse.bodies[0].instructions, 104) == 3;
+    let wrong: Document = movDraft("", 100);
+    expect movFailure(wrong.bodies[0].instructions, 100) == 1;
 };
 
 test comparison_codec_rejects_bad_operands_and_premature_unlocks {
     let invalid: List<String> = ["mov1|1005012", "mov1|1005020", "mov1|1005200", "mov1|1006112"];
-    foreach raw in invalid { expect movEncode(movDraft(raw, 95)) == "mov1"; };
-    expect movEncode(movDraft("mov1|1005010", 93)) == "mov1";
-    let self: Document = movDraft("mov1|1006000|1|1004000|1003000", 95);
-    expect movStars(self.bodies[0].instructions, 95) == 0;
-    let backward: Document = movDraft("mov1|1004000|1005010|1", 95);
+    foreach raw in invalid { expect movEncode(movDraft(raw, 100)) == "mov1"; };
+    expect movEncode(movDraft("mov1|1005010", 95)) == "mov1";
+    let self: Document = movDraft("mov1|1006000|1|1004000|1003000", 100);
+    expect movStars(self.bodies[0].instructions, 100) == 0;
+    let backward: Document = movDraft("mov1|1004000|1005010|1", 100);
     expect academyRun(backward.bodies[0].instructions, [4, 1]).fault != "";
 };
 
 test comparison_reads_current_values_and_exports_both_inputs {
-    let tape: Document = movDraft("mov1|19|1005100|1|1004000|1003000", 95);
+    let tape: Document = movDraft("mov1|19|1005100|1|1004000|1003000", 100);
     let result: AcademyRun = academyRun(tape.bodies[0].instructions, [7, 3]);
     expect result.fault == "" && result.registers[0] == 7 && result.registers[1] == 7;
-    let branch: Document = movDraft("mov1|1006101|1|1004001|1003000", 95);
-    expect academySource(branch.bodies[0].instructions, 95)
+    let branch: Document = movDraft("mov1|1006101|1|1004001|1003000", 100);
+    expect academySource(branch.bodies[0].instructions, 100)
         == "section .text\nglobal shipment\nshipment:\n    jne r1, r0, relay\n    mov r0, 0\nrelay:\n    nop\n    ret\n";
 };
 
@@ -591,53 +859,34 @@ test signed_order_compares_signed_values {
     expect !academyTakesBranch(jge, [0 - 4, 1]);
 };
 
-test ordering_solutions_round_trip_and_keep_boundaries {
-    let starter98: Document = movDraft("", 98);
-    expect movEncode(starter98) == "mov1|1007010|1|1004000|1003000";
-    expect movStars(starter98.bodies[0].instructions, 98) == 3;
-    let starter99: Document = movDraft("", 99);
-    expect movFailure(starter99.bodies[0].instructions, 99) == 2;
-    let solution99: Document = movDraft("mov1|1008010|1|1004000|1003000", 99);
-    expect movEncode(solution99) == "mov1|1008010|1|1004000|1003000";
-    expect movStars(solution99.bodies[0].instructions, 99) == 3;
-    let starter100: Document = movDraft("", 100);
-    expect movFailure(starter100.bodies[0].instructions, 100) == 2;
-    expect movStars(starter100.bodies[0].instructions, 100) == 0;
-    let solution100: Document = movDraft("mov1|1009011|1004010|1004001|11|1004000|1003000", 100);
-    expect movStars(solution100.bodies[0].instructions, 100) == 3;
-    let capstone: Document = movDraft(
-        "mov1|1010012|121|1004010|1004002|1009011|21|1004010|1004001|221|1004000|1003000", 101
-    );
-    expect movEncode(capstone)
-        == "mov1|1010012|121|1004010|1004002|1009011|21|1004010|1004001|221|1004000|1003000";
-    expect movStars(capstone.bodies[0].instructions, 101) == 3;
+test ordering_alternate_and_incomplete_routes {
     let alternate: Document = movDraft(
-        "mov1|1007011|1009012|21|1004010|1004001|121|1004010|1004002|221|1004000|1003000", 101
+        "mov1|1007011|1009012|21|1004010|1004001|121|1004010|1004002|221|1004000|1003000", 113
     );
-    expect movStars(alternate.bodies[0].instructions, 101) == 3;
+    expect movStars(alternate.bodies[0].instructions, 113) == 3;
     let partial: Document = movDraft(
-        "mov1|1007011|121|1004010|1004001|221|1004000|1003000", 101
+        "mov1|1007011|121|1004010|1004001|221|1004000|1003000", 113
     );
-    expect academyOrderProblem(partial.bodies[0].instructions, 101)
+    expect academyFlowProblem(partial.bodies[0].instructions, 113, [1,2,0])
         == "Use two comparisons to distinguish smaller, equal and greater.";
 };
 
 test ordering_codec_slots_roll_over_with_their_chapter {
-    expect movEncode(movDraft("mov1|1005012", 95)) == "mov1";
-    expect movEncode(movDraft("mov1|1008012", 99)) == "mov1|1008012";
-    let self: Document = movDraft("mov1|1007000|1|1004000|1003000", 99);
-    expect academyOrderProblem(self.bodies[0].instructions, 99)
-        == "A register always equals itself. Compare R0 with R1.";
+    expect movEncode(movDraft("mov1|1005012", 100)) == "mov1";
+    expect movEncode(movDraft("mov1|1008012", 106)) == "mov1|1008012";
+    let self: Document = movDraft("mov1|1007000|1|1004000|1003000", 106);
+    expect movStars(self.bodies[0].instructions, 106) == 0;
+    expect academyFlowProblem(self.bodies[0].instructions, 106, [1,2,0]) != "";
 };
 
 test ordering_exports_signed_branches {
-    let starter: Document = movDraft("", 98);
-    expect academySource(starter.bodies[0].instructions, 98)
+    let starter: Document = movDraft("mov1|1007010|1|1004000|1003000", 105);
+    expect academySource(starter.bodies[0].instructions, 105)
         == "section .text\nglobal shipment\nshipment:\n    jlt r0, r1, finish\n    mov r0, 0\nfinish:\n    nop\n    ret\n";
     let capstone: Document = movDraft(
-        "mov1|1010012|121|1004010|1004002|1009011|21|1004010|1004001|221|1004000|1003000", 101
+        "mov1|1010012|121|1004010|1004002|1009011|21|1004010|1004001|221|1004000|1003000", 113
     );
-    expect academySource(capstone.bodies[0].instructions, 101)
+    expect academySource(capstone.bodies[0].instructions, 113)
         == "section .text\nglobal shipment\nshipment:\n    jge r0, r1, check\n    mov r2, 1\n    jmp finish\ncheck:\n    jgt r0, r1, relay\n    mov r2, 0\n    jmp finish\nrelay:\n    mov r2, 2\nfinish:\n    nop\n    ret\n";
 };
 
@@ -661,70 +910,41 @@ test unsigned_order_uses_the_full_32bit_value {
     expect academyTakesBranch(jhs, [0 - 4, 0 - 4]);
 };
 
-test unsigned_solutions_round_trip_and_keep_boundaries {
-    let starter102: Document = movDraft("", 102);
-    expect movEncode(starter102) == "mov1|1011010|1|1004000|1003000";
-    expect movStars(starter102.bodies[0].instructions, 102) == 3;
-    let starter103: Document = movDraft("", 103);
-    expect movFailure(starter103.bodies[0].instructions, 103) == 2;
-    let solution103: Document = movDraft("mov1|1012010|1|1004000|1003000", 103);
-    expect movStars(solution103.bodies[0].instructions, 103) == 3;
-    let starter104: Document = movDraft("", 104);
-    expect movFailure(starter104.bodies[0].instructions, 104) == 2;
-    let solution104: Document = movDraft("mov1|1013011|1004010|1004001|11|1004000|1003000", 104);
-    expect movStars(solution104.bodies[0].instructions, 104) == 3;
-    let capstone: Document = movDraft(
-        "mov1|1014012|121|1004010|1004002|1013011|21|1004010|1004001|221|1004000|1003000", 105
-    );
-    expect movEncode(capstone)
-        == "mov1|1014012|121|1004010|1004002|1013011|21|1004010|1004001|221|1004000|1003000";
-    expect movStars(capstone.bodies[0].instructions, 105) == 3;
-    let alternate: Document = movDraft(
-        "mov1|1011011|1013012|21|1004010|1004001|121|1004010|1004002|221|1004000|1003000", 105
-    );
-    expect movStars(alternate.bodies[0].instructions, 105) == 3;
-    let partial: Document = movDraft(
-        "mov1|1011011|121|1004010|1004001|221|1004000|1003000", 105
-    );
-    expect academyOrderProblem(partial.bodies[0].instructions, 105)
-        == "Use two comparisons to distinguish smaller, equal and greater.";
-};
-
 test signed_and_unsigned_verdicts_differ_on_the_same_bits {
     let signed: Document = movDraft(
-        "mov1|1010012|121|1004010|1004002|1009011|21|1004010|1004001|221|1004000|1003000", 101
+        "mov1|1010012|121|1004010|1004002|1009011|21|1004010|1004001|221|1004000|1003000", 113
     );
     let unsigned: Document = movDraft(
-        "mov1|1014012|121|1004010|1004002|1013011|21|1004010|1004001|221|1004000|1003000", 105
+        "mov1|1014012|121|1004010|1004002|1013011|21|1004010|1004001|221|1004000|1003000", 121
     );
-    expect academyRun(signed.bodies[0].instructions, movInputs(101, 0)).registers[2] == 1;
-    expect academyRun(unsigned.bodies[0].instructions, movInputs(105, 0)).registers[2] == 2;
-    expect academyRun(signed.bodies[0].instructions, movInputs(101, 1)).registers[2] == 2;
-    expect academyRun(unsigned.bodies[0].instructions, movInputs(105, 1)).registers[2] == 1;
+    expect academyRun(signed.bodies[0].instructions, movInputs(121, 0)).registers[2] == 1;
+    expect academyRun(unsigned.bodies[0].instructions, movInputs(121, 0)).registers[2] == 2;
+    expect academyRun(signed.bodies[0].instructions, movInputs(121, 1)).registers[2] == 2;
+    expect academyRun(unsigned.bodies[0].instructions, movInputs(121, 1)).registers[2] == 1;
 };
 
 test unsigned_codec_unlocks_with_its_chapter_and_exports {
-    expect movEncode(movDraft("mov1|1011010", 101)) == "mov1";
-    expect movEncode(movDraft("mov1|1012012", 103)) == "mov1|1012012";
-    let starter: Document = movDraft("", 102);
-    expect academySource(starter.bodies[0].instructions, 102)
+    expect movEncode(movDraft("mov1|1011010", 113)) == "mov1";
+    expect movEncode(movDraft("mov1|1012012", 115)) == "mov1|1012012";
+    let starter: Document = movDraft("mov1|1011010|1|1004000|1003000", 114);
+    expect academySource(starter.bodies[0].instructions, 114)
         == "section .text\nglobal shipment\nshipment:\n    jlo r0, r1, finish\n    mov r0, 0\nfinish:\n    nop\n    ret\n";
     let capstone: Document = movDraft(
-        "mov1|1014012|121|1004010|1004002|1013011|21|1004010|1004001|221|1004000|1003000", 105
+        "mov1|1014012|121|1004010|1004002|1013011|21|1004010|1004001|221|1004000|1003000", 121
     );
-    expect academySource(capstone.bodies[0].instructions, 105)
+    expect academySource(capstone.bodies[0].instructions, 121)
         == "section .text\nglobal shipment\nshipment:\n    jhs r0, r1, check\n    mov r2, 1\n    jmp finish\ncheck:\n    jhi r0, r1, relay\n    mov r2, 0\n    jmp finish\nrelay:\n    mov r2, 2\nfinish:\n    nop\n    ret\n";
 };
 
 test toolbox_preserves_prior_operations_and_assignment_constraints {
     let groups: List<Int> = [1,2,3,100,24,25,26,4,5,29,6,27,28,30,101,102,103,7,105,104,106,107,108,109,110,111,114];
-    foreach kind in groups { expect academyToolAllowed(kind, 103, 0); };
+    foreach kind in groups { expect academyToolAllowed(kind, 115, 0); };
     expect !academyToolAllowed(115, 99, 0);
-    expect !academyToolAllowed(24, 68, 105);
-    expect !academyToolAllowed(108, 89, 105);
-    expect !academyToolAllowed(27, 74, 105);
-    expect !academyToolAllowed(9, 44, 105);
-    let matches: List<AcademyTool> = academyTools(103, 0, 1, 0, " jLt ");
+    expect !academyToolAllowed(24, 68, 121);
+    expect !academyToolAllowed(108, 89, 121);
+    expect !academyToolAllowed(27, 74, 121);
+    expect !academyToolAllowed(9, 44, 121);
+    let matches: List<AcademyTool> = academyTools(115, 0, 1, 0, " jLt ");
     expect matches::Length == 1 && matches[0].kind == 111;
     let locked: List<AcademyTool> = academyTools(68, 105, 1, 0, "mul");
     expect locked::Length == 0;
@@ -742,12 +962,49 @@ test learned_xor_round_trips_on_an_earlier_swap {
 };
 
 test execution_budget_distinguishes_skipped_work_and_checks_every_path {
-    let fast: Document = movDraft("mov1|1004011|11|1|1003000|1004001|102", 93);
-    let slow: Document = movDraft("mov1|1004011|11|1|1004001|1003000|102", 93);
-    expect academyWorstSteps(fast.bodies[0].instructions, 93) == 2;
-    expect movStars(fast.bodies[0].instructions, 93) == 3;
-    expect movStars(slow.bodies[0].instructions, 93) == 2;
-    let other: Document = movDraft("mov1|1005011|1003|1004010|1004001|2|1004000|1003000", 97);
-    expect academyRun(other.bodies[0].instructions, movInputs(97, 0)).steps == 3;
-    expect academyWorstSteps(other.bodies[0].instructions, 97) == 4;
+    let fast: Document = movDraft("mov1|1004011|11|1|1003000|1004001|102", 95);
+    let slow: Document = movDraft("mov1|1004011|11|1|1004001|1003000|102", 95);
+    expect academyWorstSteps(fast.bodies[0].instructions, 95) == 2;
+    expect movStars(fast.bodies[0].instructions, 95) == 3;
+    expect movStars(slow.bodies[0].instructions, 95) == 2;
+    let other: Document = movDraft("mov1|1005011|1003|1004010|1004001|2|1004000|1003000", 104);
+    expect academyRun(other.bodies[0].instructions, movInputs(104, 0)).steps == 3;
+    expect academyWorstSteps(other.bodies[0].instructions, 104) == 4;
+};
+
+test timing_rejects_right_final_values_at_wrong_beats {
+    expect movEncode(movDraft("mov1|1003000", 87)) == "mov1";
+    let wrong: Document = movDraft("mov1|19|2|1003000", 88);
+    expect movStars(wrong.bodies[0].instructions, 88) == 0;
+    let shortcut: Document = movDraft("mov1|1002|1013|1003|1003000", 91);
+    expect movStars(shortcut.bodies[0].instructions, 91) == 0;
+    let alternative: Document = movDraft("mov1|102|1013|1003000|1003|1003000", 91);
+    expect movStars(alternative.bodies[0].instructions, 91) == 2;
+    let beats = flowTimeline(91, [5,7], 1);
+    expect beats::Length == 3 && beats[0].played && beats[1].current;
+    expect beats[1].left == "12" && beats[1].right == "·";
+};
+
+test detours_keep_the_hazard_and_land_before_the_calculation {
+    let first: Document = movDraft("mov1|1004010|1|1004000|19", 92);
+    expect academySource(first.bodies[0].instructions, 92)
+        == "section .text\nglobal shipment\nshipment:\n    jmp finish\n    mov r0, 0\nfinish:\n    mov r1, r0\n    ret\n";
+    expect movEncode(movDraft("mov1|1004010", 91)) == "mov1";
+    let tooSoon: Document = movDraft("mov1|1002|1004010|11|1|1004000|1003000", 95);
+    expect movStars(tooSoon.bodies[0].instructions, 95) == 0;
+    let shortcut: Document = movDraft("mov1|1002", 95);
+    expect movStars(shortcut.bodies[0].instructions, 95) == 0;
+    expect !academyToolAllowed(108, 103, 121);
+    expect academyToolAllowed(107, 103, 121);
+};
+
+test legacy_positions_are_distinct_from_durable_keys {
+    expect flowSaveId(85) == 85;
+    expect flowSaveId(flowLegacyPosition(89)) == 89;
+    expect flowSaveId(flowLegacyPosition(101)) == 101;
+    expect flowSaveId(flowLegacyPosition(105)) > 105;
+    expect flowLegacyPosition(106) == 0;
+    foreach n in 86..122 {
+        foreach other in 0..n { expect flowSaveId(n) != flowSaveId(other); };
+    };
 };
