@@ -43,6 +43,13 @@ async function accumulation(page) {
         await add(page, dst, src);
     }
     await page.locator('#movRun').click();
+    await visible(page.locator('#movMastery'));
+    await page.locator('#movMastery').click();
+    await visible(page.getByRole('heading', {name:'Two turntables'}));
+    await page.locator('#movPuzzleMenu').click();
+    await page.locator('[aria-controls="movStages"]').click();
+    await page.locator('#movStages button').last().click();
+    await page.locator('#movRun').click();
     assert.match(await page.locator('#movNext').textContent(), /Accumulation/);
     await page.locator('#movNext').click();
     await visible(page.getByRole('heading', { name: 'Join two queues' }));
@@ -1037,10 +1044,62 @@ async function legacyFlowReplay(page) {
     assert.match(await page.locator('#academyResult').textContent(), /3\/3/);
 }
 
+async function registerMastery(page) {
+    await page.goto(url);
+    await visible(page.locator('#academyContinue'));
+    await page.evaluate(() => {
+        localStorage.setItem('assemblock:academy:mov:v1:0:learned-v2', '121');
+    });
+    await page.reload();
+    await page.locator('[aria-controls="masteryStages"]').click();
+    const jobs = page.locator('#masteryStages button');
+    assert.equal(await jobs.count(), 5);
+    const programs = [
+        [[4,0],[0,1],[1,4],[4,2],[2,3],[3,4]],
+        [[1,0,0,'ADD'],[1,1,0,'ADD'],[2,1,1,'ADD'],[2,2,1,'ADD']],
+        [[0,0,1,'SUB'],[1,1,1,'ADD'],[1,0,1,'ADD']],
+        [[4,0,1,'ADD'],[4,4,2,'MUL'],[4,4,3,'SUB']],
+        [[4,0,1,'DIV'],[2,0,2,'MUL'],[3,3,2,'SUB'],[0,0,1,'MOD']],
+    ];
+    for (const [index, program] of programs.entries()) {
+        await jobs.nth(index).click();
+        if (index === 0) {
+            await page.locator('#movDiscover').click();
+            await page.locator('#movDemoClose').click();
+        }
+        await visible(page.locator('#otherPair'));
+        assert.equal(await page.locator('.movBlockName').count(), 0);
+        await page.locator('#otherPair').click();
+        for (const op of program) {
+            if (index === 0) await add(page, ...op);
+            else await addSum(page, ...op);
+        }
+        await page.locator('#movRun').click();
+        assert.match(await page.locator('#academyResult').textContent(), /3\/3/);
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+        await page.locator('#movPuzzleMenu').click();
+        assert.match(await jobs.nth(index).textContent(), /★★★/);
+    }
+    await page.reload();
+    await visible(page.locator('#masteryStages .movHere'));
+    assert.match(await page.locator('[aria-controls="masteryStages"]').textContent(), /5\/5/);
+    assert.match(await page.locator('[aria-controls="registerVolume"]').textContent(), /0\/44 solved/);
+    await page.locator('#academyContinue').click();
+    await page.locator('#movRun').click();
+    assert.deepEqual(await page.locator('.movMachine output').allTextContents(), ['2','5','51','9','3']);
+    await page.locator('#movNext').click();
+    await visible(page.locator('#movPuzzleMenu'));
+    assert.match(await page.locator('.movHeading').textContent(), /The binary machine/);
+}
+
 async function main() {
     const browser = await chromium.launch();
     try {
         if (!process.env.ASSEMBLOCK_ACADEMY_PROBE) {
+            const mastery = await browser.newPage({viewport: {width: 320, height: 760}});
+            mastery.setDefaultTimeout(5000);
+            await registerMastery(mastery);
+            await mastery.close();
             const launch = await browser.newPage({viewport: {width: 360, height: 760}});
             await coldStart(launch);
             await launch.close();

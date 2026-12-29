@@ -1,3 +1,4 @@
+import { MASTERY_FIRST, masteryPuzzle, masteryInputs, masteryTargets } from "./mastery_jobs.bv";
 import { split, to_int, to_string } from "std/string";
 import {
     ACADEMY_MULHI_KIND, ACADEMY_MULHIU_KIND, ACADEMY_NOP_KIND, ACADEMY_LABEL_KIND, ACADEMY_JUMP_KIND,
@@ -57,6 +58,7 @@ const ACADEMY_FREE_WORD: Int = 0 - 2147483647 - 1;
 const ACADEMY_LAST_SAMPLE: Int = 7;
 
 defn movPuzzle(n: Int) -> MovPuzzle {
+    when n >= MASTERY_FIRST { term masteryPuzzle(n); };
     when n >= FLOW_END { term processorPuzzle(n); };
     when n >= UNSIGNED_FIRST_PUZZLE { term academyUnsignedRoutePuzzle(n); };
     when n >= ORDER_FIRST_PUZZLE { term academySignedRoutePuzzle(n); };
@@ -707,6 +709,7 @@ defn academyDivisionInputs(puzzle: Int, sample: Int) -> List<Int> {
 };
 
 defn movInputs(puzzle: Int, sample: Int) -> List<Int> {
+    when puzzle >= MASTERY_FIRST { term masteryInputs(puzzle, sample); };
     when puzzle == 131 || puzzle == 133 { term academyHighProductInputs(puzzle, sample); };
     when puzzle >= FLOW_END { term processorInputs(puzzle, sample); };
     when puzzle >= FLOW_FIRST_PUZZLE { term academyFlowInputs(puzzle, sample); };
@@ -747,6 +750,8 @@ defn movInputs(puzzle: Int, sample: Int) -> List<Int> {
 // These exercises can require INT_MIN as an actual result. Check it as
 // data here and skip scratch slots by position for the panel and full-register task.
 defn academySampleMismatch(puzzle: Int, expected: List<Int>, actual: List<Int>) -> Int {
+    when puzzle == 137 && expected[4] == actual[4] { term 0 - 1; };
+    when puzzle == 137 { term 4; };
     when puzzle < SIGNED_FIRST_PUZZLE { term movMismatch(expected, actual); };
     let length: Int = match puzzle == CONTROL_PANEL_PUZZLE { true => 3, _ => expected::Length };
     foreach i in 0..length {
@@ -758,6 +763,7 @@ defn academySampleMismatch(puzzle: Int, expected: List<Int>, actual: List<Int>) 
 };
 
 defn academyTargetsForSample(puzzle: Int, initial: List<Int>, sample: Int) -> List<Int> {
+    when puzzle >= MASTERY_FIRST { term masteryTargets(puzzle, initial); };
     when puzzle == 131 { term academyHighProductTargets(puzzle, sample, initial); };
     when puzzle >= FLOW_END { term processorTargets(puzzle, initial); };
     when puzzle >= FLOW_FIRST_PUZZLE { term academyFlowTargets(puzzle, initial); };
@@ -766,6 +772,7 @@ defn academyTargetsForSample(puzzle: Int, initial: List<Int>, sample: Int) -> Li
 };
 
 defn movTargets(puzzle: Int, initial: List<Int>) -> List<Int> {
+    when puzzle >= MASTERY_FIRST { term masteryTargets(puzzle, initial); };
     when puzzle == 131 {
         let high: Int = academyHighProduct(ACADEMY_MULHIU_KIND, initial[0], initial[1]);
         term [initial[0],initial[1],initial[2],high + initial[2]];
@@ -1341,6 +1348,7 @@ defn academyToolAllowed(kind: Int, puzzle: Int, learned: Int) -> Bool {
     when puzzle == SIGNED_HALF_PUZZLE { term kind == 1 || kind == 9 || kind == 2 || kind == 28 || kind == 30; };
     when puzzle >= JUMP_FIRST_PUZZLE && puzzle < EQUALITY_FIRST_PUZZLE && academyConditional(kind) { term false; };
     let stage: Int = toolStage(puzzle);
+    when puzzle >= MASTERY_FIRST { term academyToolStart(kind) <= stage; };
     when learned > stage && learned < FLOW_END { stage = learned; };
     // These puzzles inspect a linear sequence of intermediate states.
     when puzzle == 60 || (puzzle >= FLOW_FIRST_PUZZLE && puzzle < JUMP_FIRST_PUZZLE) {
@@ -1499,7 +1507,7 @@ defn movRegisterRows(
     foreach i in first..size {
         let name: String = movRegisterName(i);
         let bits: String = "";
-        when puzzle >= SWITCH_FIRST_PUZZLE { bits = bitString(registers[i], 8); };
+        when stage >= SWITCH_FIRST_PUZZLE { bits = bitString(registers[i], 8); };
         let unsignedValue: String = "";
         when stage >= UNSIGNED_FIRST_PUZZLE { unsignedValue = "U " + unsignedText(registers[i], 32); };
         rows <- MovRegisterRow {
@@ -1520,6 +1528,7 @@ defn movStoredStars(raw: String, puzzle: Int, learned: Int) -> Int {
 
 defn movStageRow(puzzle: Int, stars: Int, selected: Int) -> MovStageRow {
     let ordinal: Int = coursePosition(puzzle) - academyChapterStart(puzzle) + 1;
+    when puzzle >= MASTERY_FIRST { ordinal = puzzle - MASTERY_FIRST + 1; };
     let id: String = to_string(puzzle + 1);
     let marks: String = match stars { 1 => "★☆☆", 2 => "★★☆", 3 => "★★★", _ => "☆☆☆" };
     term MovStageRow {
@@ -1938,6 +1947,8 @@ defn academyFlowProblem(tape: List<Instruction>, n: Int, initial: List<Int>) -> 
 
 defn academyRestriction(puzzle: Int, learned: Int) -> String {
     when academyBitPractice(puzzle) { term "One MOV · edit the eight switches"; };
+    when puzzle == MASTERY_FIRST { term "MOV only"; };
+    when puzzle >= MASTERY_FIRST { term "Use only tools from Chapters 1–" + to_string(puzzle - MASTERY_FIRST + 1); };
     when puzzle == 125 { term "MOV and XOR only"; };
     when puzzle == 68 || puzzle == 126 { term "MOV, ADD and SHL only"; };
     when puzzle == SIGNED_HALF_PUZZLE { term "MOV, ADD, SHR and SAR only"; };

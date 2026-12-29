@@ -176,7 +176,19 @@ Eight playable assignments lead from full cars to a separate remainder, a dispat
 
 Divide visitors into whole groups, reconstruct the leftover manually, discover remainder, test divisibility, convert seconds to minutes and seconds, then make change in denominations. Use positive divisors here.
 
-**Graduation · The ticket calculator.** From changing inputs compute groups, remaining visitors, admission costs and change. Publish the input and result registers. Leave the program blank.
+**Optional mastery.** After a chapter finale, Next continues the original route. Try optional mastery opens a blank challenge using that chapter’s cumulative tools. The Volume I drawer lists all five, tracks their scores separately and allows direct entry. Finishing a challenge resumes the following chapter. Changing cases retains the program. Each solution must work on eight fixtures. The three-star budgets are six blocks for two swaps with one temporary, four for tripling twice, three for two counters, three for group pricing and four for the calculator. One extra block earns two stars. Longer correct programs still earn one.
+
+**Graduation · The ticket calculator.** Every rider pays, including those waiting for a partial car. Return the number of completely filled cars separately. Fixtures include an empty queue, exact fits, spare riders, a free ride and exact payment.
+
+| Register | Input | Required output |
+|---|---|---|
+| R0 | Riders | Riders left after filling whole cars |
+| R1 | Positive seats per car | Original capacity |
+| R2 | Price per rider | Total admission |
+| R3 | Cash tendered | Change |
+| R4 | Spare | Full cars |
+
+For 17 riders, five seats, a price of three and 60 paid, the final registers must read 2, 5, 51, 9 and 3. See [mastery fixtures](../src/mastery_jobs.bv) and [program checks](../tests/mov-academy.bv).
 
 ## II · Inside the Processor
 

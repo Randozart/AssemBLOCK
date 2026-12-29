@@ -1146,3 +1146,45 @@ test cold_check {
     expect result[2] == 0 - 5;
     expect result[3] == 0 - 3;
 };
+
+defn masterySolution(job: Int) -> String {
+    term match job {
+        134 => "mov1|49|109|419|249|329|439",
+        135 => "mov1|12|112|1122|1222",
+        136 => "mov1|1003|1112|1012",
+        137 => "mov1|1042|1200040402|3443",
+        _ => "mov1|1250040001|1200020002|2333|1300000001",
+    };
+};
+
+test optional_mastery_preserves_progression {
+    foreach job in 134..139 {
+        let blank: Document = academyDraft("", job, 121);
+        expect blank.bodies[0].instructions::Length == 0;
+        expect movFailure(blank.bodies[0].instructions, job) == 0;
+        let code: String = masterySolution(job);
+        expect movStoredStars(code, job, 0) == 3;
+        expect movStoredStars(code, job, 121) == 3;
+        expect flowSaveId(job) == 1000 + job;
+        expect !academyToolAllowed(108, job, 121);
+    };
+    expect !academyToolAllowed(2, 134, 121);
+    expect !academyToolAllowed(24, 135, 121);
+    expect !academyToolAllowed(25, 137, 121);
+};
+
+test independent_products_earn_credit_before_factoring {
+    expect movStoredStars("mov1|1200000002|1200010102|1042|3443", 137, 0) == 2;
+    expect movStoredStars("mov1|1042|1200040402", 137, 0) == 0;
+};
+
+test ticket_calculator_rejects_lost_inputs {
+    expect movStoredStars("mov1|1250040001|1300000001|1200020002|2333", 138, 0) == 0;
+    expect movStoredStars("mov1|1250040001|1200020002|2333|1300000001|11", 138, 0) == 0;
+    let literal: Document = movDraft("mov1|201|5121|931|341", 138);
+    expect movFailure(literal.bodies[0].instructions, 138) == 1;
+    let empty: List<Int> = movTargets(138, movInputs(138, 1));
+    expect empty[0] == 0 && empty[2] == 0 && empty[3] == 20 && empty[4] == 0;
+    let exactFit: List<Int> = movTargets(138, movInputs(138, 2));
+    expect exactFit[0] == 0 && exactFit[2] == 24 && exactFit[3] == 0 && exactFit[4] == 3;
+};

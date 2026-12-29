@@ -1,0 +1,81 @@
+import { MovPuzzle } from "./flow_jobs.bv";
+
+const MASTERY_FIRST: Int = 134;
+const ACADEMY_JOB_COUNT: Int = 139;
+
+// Each optional detour rejoins the main path at the next chapter.
+defn masteryJob(stage: Int) -> Int {
+    term match stage { 12 => 134, 21 => 135, 28 => 136, 35 => 137, 43 => 138, _ => 0 };
+};
+
+defn masteryStage(job: Int) -> Int {
+    term match job { 134 => 12, 135 => 21, 136 => 28, 137 => 35, _ => 43 };
+};
+
+defn masteryPuzzle(job: Int) -> MovPuzzle {
+    term match job {
+        134 => MovPuzzle {
+            title: "Two turntables",
+            goal: "Swap R0 with R1 and R2 with R3. Leave the original R2 in R4 as a receipt. Use only MOV.",
+            hint: "R4 is your only spare. Which swap should use it last?",
+            size: 5, minimum: 6,
+        },
+        135 => MovPuzzle {
+            title: "Three rows, three cars",
+            goal: "R0 holds seats per row. Put seats per car (3 rows) in R1 and seats per train (3 cars) in R2. Keep R0.",
+            hint: "Once you know the seats in one car, can you count whole cars instead of rows?",
+            size: 3, minimum: 4,
+        },
+        136 => MovPuzzle {
+            title: "The two counters",
+            goal: "R0 counts entries and R1 counts exits. Put the net change in R0 and total crossings in R1. No spare register.",
+            hint: "If you know entries minus exits, how many copies of exits separate that from entries plus exits?",
+            size: 2, minimum: 3,
+        },
+        137 => MovPuzzle {
+            title: "One group discount",
+            goal: "R0 and R1 are two group sizes. Both pay R2 per person. Put the combined price after one flat discount R3 in R4. R0–R3 may change.",
+            hint: "Try pricing each group. What work happens twice?",
+            size: 5, minimum: 3,
+        },
+        _ => MovPuzzle {
+            title: "The ticket calculator",
+            goal: "R0 riders · R1 seats per car · R2 price per rider · R3 cash paid. Charge everyone. Return full cars in R4, leftover riders in R0, total price in R2 and change in R3. Keep R1.",
+            hint: "Which calculations still need the original rider count? Which one needs the final price?",
+            size: 5, minimum: 4,
+        },
+    };
+};
+
+defn masteryInputs(job: Int, sample: Int) -> List<Int> {
+    let riders: List<Int> = [17,0,12,1,7,8,23,2];
+    let seats: List<Int> = [5,4,4,6,1,8,7,5];
+    let price: List<Int> = [3,7,2,5,0,4,3,9];
+    let cash: List<Int> = [60,20,24,10,5,40,100,18];
+    let a: Int = riders[sample];
+    let b: Int = seats[sample];
+    let c: Int = price[sample];
+    when job == 138 { term [a,b,c,cash[sample],0]; };
+    when job == 137 {
+        let discount: List<Int> = [5,0,3,1,0,8,0,9];
+        term [a,b,c,discount[sample],0];
+    };
+    term [a,b,c,cash[sample],sample];
+};
+
+defn masteryTargets(job: Int, initial: List<Int>) -> List<Int> {
+    let a: Int = initial[0];
+    let b: Int = initial[1];
+    let c: Int = initial[2];
+    let d: Int = initial[3];
+    when b != 0 {
+        when job == 138 { term [a % b,b,a * c,d - a * c,a / b]; };
+    };
+    term match job {
+        134 => [b,a,d,c,c],
+        135 => [a,a * 3,a * 9],
+        136 => [a - b,a + b],
+        137 => [initial[0],b,c,d,(a + b) * c - d],
+        _ => initial,
+    };
+};

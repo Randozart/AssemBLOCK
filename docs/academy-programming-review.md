@@ -201,7 +201,7 @@ Show the actual measurements after Run. Keep correct slower programs playable. M
 1. **Toolbox and grader.** Unify operation access, explicit constraints and flexible grading. Test direct entry, earlier replays, restricted jobs, equivalent solutions, export and saved drafts. Preserve existing IDs for unchanged assignments. Version changed contracts so old drafts remain recoverable and old stars cannot certify a different task.
 2. **Rebuild Chapters 13–17.** Pilot the PC timeline and a blank conditional program before expanding. Exercise both paths, exact thresholds, faults, signed boundaries and unsigned wrap. Verify the median and dual maximum fit the actual editor. Test on desktop and in portrait.
 3. **Strengthen Chapters 6–12.** Prioritise XOR exchange, the sensor and decoder, and high-product applications. Verify the display, stepped values and exported semantics agree.
-4. **Enrich Chapters 1–5.** Add optional mastery puzzles and the calculator graduation without disturbing the successful opening pace.
+4. **Chapters 1–5 implemented.** Five optional [mastery programs](academy-design.md) include a blank ticket calculator. The 44 core assignments and their completion count stay unchanged.
 5. **Resume Chapter 18.** Teach SLT and SLTU by revisiting a program where a comparison result would be useful as data. Carry the same authoring principles into flags, loops and later volumes.
 
 For each leg, retain model tests, negative cases, browser replay, save and export checks and applicable target execution gates from the [acceptance guide](implementation/ACCEPTANCE.md). Automated passes establish behavior on tested cases. They cannot establish enjoyment.

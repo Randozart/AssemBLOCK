@@ -283,3 +283,7 @@ Chapters 13–17 now have 36 editable assignments, including a timing strip, det
 ## 2026-12-29 · Processor programs
 
 Volume II grows from 42 to 54 assignments. Two solved ADD traces become blank sensor programs. Players can now change cases, swap without arithmetic, decode two controller layouts, scale a fractional fare and save the old mode during a panel repair. Existing compatible IDs keep their programs. See the [course design](docs/academy-design.md) and [implementation plan](docs/plans/2026-12-29-153937-processor-programs.md).
+
+## 2026-12-29 · Optional register mastery
+
+Volume I now offers five independent programs alongside the original 44 assignments. Each uses the chapter’s tools and keeps its own draft and stars. The final ticket calculator returns four results while preserving the car capacity. See the [register contract](docs/academy-design.md) and [implementation plan](docs/plans/2026-12-29-162346-register-mastery.md).

@@ -1,3 +1,4 @@
+import { MASTERY_FIRST, masteryStage } from "./mastery_jobs.bv";
 import { MovPuzzle } from "./flow_jobs.bv";
 import { signExtend } from "./memory.bv";
 
@@ -33,6 +34,7 @@ defn coursePosition(job: Int) -> Int {
 
 // New jobs inherit the tools already taught at this point in the original sequence.
 defn toolStage(job: Int) -> Int {
+    when job >= MASTERY_FIRST { term masteryStage(job); };
     term match job {
         122 => 50, 123 => 52, 124 => 58, 125 => 62, 126 => 68, 127 => 69,
         128 => 73, 129 => 81, 130 => 81, 131 => 84, 132 => 84, 133 => 85, _ => job,
