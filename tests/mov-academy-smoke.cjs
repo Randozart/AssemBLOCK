@@ -981,10 +981,7 @@ async function unsignedTerritory(page) {
     await page.locator('#unsignedStages button').first().click();
     assert.equal(await blocks.first().textContent(), 'JLO R0, R1, finish');
     assert.deepEqual(await page.locator('.academyRegisterBits').allTextContents(), ['11111100','00000001']);
-    await page.locator('#movAdd').click();
-    await page.locator('#academyToolQuery').fill('jLt');
-    assert.deepEqual(await page.locator('.academyOperationChoices button').allTextContents(), ['JLT']);
-    await page.getByRole('button', {name:'Cancel',exact:true}).click();
+    assert(await page.locator('#movAdd').isHidden());
     await blocks.last().click();
     assert(await step.isHidden());
     await blocks.nth(1).click();
