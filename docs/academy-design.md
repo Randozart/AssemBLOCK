@@ -1,5 +1,7 @@
 # AssemBLOCK Academy · From your first instruction to your own machine
 
+**29 December 2026 · Proposed revision.** Read the [review of Chapters 1–17](academy-programming-review.md) before planning Chapter 18. It covers independent programming, cumulative tools, grading and the proposed replacement for the first five flow chapters. The current assignments remain playable.
+
 **Accepted design direction · 26 December 2026 · Implementation and playtesting pending**
 
 [Product decision](decisions/2026-12-26-academy-workbench.md) · [Detailed exercises and graduation criteria](academy-curriculum.md) · [Delivery handbook](implementation/ACADEMY.md)

@@ -1,5 +1,7 @@
 # Academy · From one register to a working machine
 
+**29 December 2026 · Proposed revision.** Read the [review of Chapters 1–17](academy-programming-review.md) before planning Chapter 18. It covers independent programming, cumulative tools, grading and the proposed replacement for the first five flow chapters. The current assignments remain playable.
+
 [Implementation roadmap and DeepSeek handoff](implementation/ACADEMY.md) · [Checked package queue](implementation/DEPENDENCIES.md)
 
 **26 December 2026 update.** The [seven-volume Academy design](academy-design.md) now governs player progression, interface and pilot scope. Keep the earlier sequences below as an exercise bank and detailed acceptance material. The thirteen MOV puzzles precede ADD. Guess graduates Volume III. The redesigned campaign starts fresh. The progress-preservation guidance below describes the previous campaign.

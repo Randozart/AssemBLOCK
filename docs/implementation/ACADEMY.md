@@ -1,5 +1,7 @@
 # Academy delivery handbook
 
+**29 December 2026 · Proposed revision.** Read the [review of Chapters 1–17](../academy-programming-review.md) before planning Chapter 18. It covers independent programming, cumulative tools, grading and the proposed replacement for the first five flow chapters. The current assignments remain playable.
+
 [Curriculum](../academy-curriculum.md) · [Queue](DEPENDENCIES.md) · [Agent workflow](../AGENT_GUIDE.md) · [Acceptance](ACCEPTANCE.md) · [Decision history](../plans/2026-12-21-202858-academy-delivery.md)
 
 **26 December 2026 · Teaching priority.** Use the [accepted Academy design](../academy-design.md) for the learner journey. Build and playtest the thirteen-puzzle MOV chapter before expanding the beginner route. Earlier package sequences below describe engineering dependencies and reusable work. Start the new campaign in a fresh save namespace and retain dedicated Workbench access.
