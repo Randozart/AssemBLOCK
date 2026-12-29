@@ -1825,6 +1825,11 @@ txn mov_select(n: Int) [n >= 0 && n < ACADEMY_JOB_COUNT][movPuzzleIndex == n] {
     term;
 };
 
+txn mov_try_mastery [movPassed && masteryOffer >= MASTERY_FIRST][movPuzzleIndex >= MASTERY_FIRST] {
+    mov_select(masteryOffer);
+    term;
+};
+
 txn mov_next [movHasNext][movPuzzleIndex >= 0 && movPuzzleIndex < ACADEMY_JOB_COUNT] {
     let after: Int = courseJob(coursePosition(movPuzzleIndex) + 1);
     when movPuzzleIndex >= MASTERY_FIRST { after = toolStage(movPuzzleIndex) + 1; };
@@ -12080,7 +12085,7 @@ hold true { reside; };
 <small id="academyResult" b-show="academyResult != ''" b-text="academyResult"></small>
 </div>
 <button id="movMastery" type="button" b-show="movPassed && masteryOffer > 0"
-    b-on:click="mov_select(masteryOffer)">Try optional mastery</button>
+    b-on:click="mov_try_mastery">Try optional mastery</button>
 <button id="movNext" type="button" b-show="movPassed && movHasNext"
     b-on:click="mov_next" b-text="movNextText"></button>
 </div>
