@@ -20,12 +20,16 @@ async function add(page, destination, source, number) {
     await page.locator('#movEditor').waitFor({ state: 'hidden' });
 }
 
+async function chooseTool(page, operation) {
+    const choices = page.getByRole('group', {name:'Instruction'});
+    const button = choices.getByRole('button', {name:operation, exact:true});
+    if (!await button.isVisible()) await page.locator('#academyToolQuery').fill(operation.toLowerCase());
+    await button.click();
+}
+
 async function addSum(page, dst, left, right, operation) {
     await page.locator('#movAdd').click();
-    if (operation) {
-        const choices = page.getByRole('group', {name:'Instruction'});
-        await choices.getByRole('button', {name:operation,exact:true}).click();
-    }
+    if (operation) await chooseTool(page, operation);
     await page.locator('#movDestination').selectOption(String(dst));
     await page.locator('#academyAddLeft').selectOption(String(left));
     await page.locator('#academyAddRight').selectOption(String(right));
@@ -611,6 +615,17 @@ async function addNop(page) {
     await page.locator('#movAdd').click();
     const group = page.getByRole('group', {name:'Instruction'});
     assert.deepEqual(await group.locator('button:visible').allTextContents(), ['NOP','MOV','ADD','SUB']);
+    const query = page.locator('#academyToolQuery');
+    await query.fill('mUL');
+    assert.deepEqual(await group.locator('button:visible').allTextContents(), ['MUL','MULHIU','MULHI']);
+    await query.fill('');
+    await page.locator('#academyToolGroup').selectOption('3');
+    assert.equal(await query.inputValue(), '');
+    assert.deepEqual(await group.locator('button:visible').allTextContents(), ['AND','OR','NOT','XOR']);
+    await page.locator('#academyToolGroup').selectOption('0');
+    await query.fill('jlt');
+    assert.equal(await group.locator('button:visible').count(), 0);
+    await query.fill('nop');
     await group.getByRole('button', {name:'NOP'}).click();
     assert(await page.locator('#movDestination').isHidden());
     await page.locator('#movPlace').click();
@@ -777,6 +792,7 @@ async function goingElsewhere(page) {
     await run.click();
     assert.match(await status.textContent(),/Chapter complete/);
     assert.deepEqual(await page.locator('.movMachine output').allTextContents(),['5','1']);
+    assert.match(await page.locator('#academyResult').textContent(), /3\/3 ★ · 5 blocks · 2 steps max/);
     assert.match(await next.textContent(), /Equal or different/);
     await page.locator('#movPuzzleMenu').click();
     assert.match(await page.locator('[aria-controls="jumpStages"]').textContent(), /4\/4 solved/);
@@ -964,6 +980,11 @@ async function unsignedTerritory(page) {
     await unsigned.click();
     await page.locator('#unsignedStages button').first().click();
     assert.equal(await blocks.first().textContent(), 'JLO R0, R1, finish');
+    assert.deepEqual(await page.locator('.academyRegisterBits').allTextContents(), ['11111100','00000001']);
+    await page.locator('#movAdd').click();
+    await page.locator('#academyToolQuery').fill('jLt');
+    assert.deepEqual(await page.locator('.academyOperationChoices button').allTextContents(), ['JLT']);
+    await page.getByRole('button', {name:'Cancel',exact:true}).click();
     await blocks.last().click();
     assert(await step.isHidden());
     await blocks.nth(1).click();
@@ -985,6 +1006,11 @@ async function unsignedTerritory(page) {
     await next.click();
 
     assert.equal(await blocks.first().textContent(), 'JLO R0, R1, finish');
+    assert.deepEqual(await page.locator('.academyRegisterBits').allTextContents(), ['11111100','00000001']);
+    await page.locator('#movAdd').click();
+    await page.locator('#academyToolQuery').fill('jLt');
+    assert.deepEqual(await page.locator('.academyOperationChoices button').allTextContents(), ['JLT']);
+    await page.getByRole('button', {name:'Cancel',exact:true}).click();
     await run.click();
     assert.match(await status.textContent(), /R0 needed -4.*left 0/);
     await blocks.first().click();
@@ -1052,7 +1078,7 @@ async function addNot(page, destination, source) {
 
 async function addAcademyUnary(page, destination, source, operation) {
     await page.locator('#movAdd').click();
-    await page.getByRole('group', {name:'Instruction'}).getByRole('button', {name:operation, exact:true}).click();
+    await chooseTool(page, operation);
     await page.locator('#movDestination').selectOption(String(destination));
     await page.locator('#academyAddLeft').selectOption(String(source));
     assert(await page.locator('#academyAddRight').isHidden());
@@ -1155,6 +1181,36 @@ async function sharedBlueprint(page) {
     assert.equal(await page.locator('#workbenchTheme').inputValue(), '0');
 }
 
+async function learnedReplay(page) {
+    await page.goto(url);
+    await visible(page.locator('#academyContinue'));
+    // A profile from before the toolbox update may never have opened the NEG demo.
+    await page.evaluate(() => {
+        localStorage.setItem('assemblock:academy:mov:v1:0:current', '28');
+        localStorage.setItem('assemblock:academy:mov:v1:59:best', 'mov1|1006');
+    });
+    await page.reload();
+    await page.locator('#academyContinue').click();
+    for (const dst of [0,1,0]) await addSum(page, dst, 0, 1, 'XOR');
+    await page.locator('#movRun').click();
+    assert.match(await page.locator('#academyResult').textContent(), /3\/3 ★ · 3 blocks · 3 steps max/);
+    await page.reload();
+    await page.locator('#academyContinue').click();
+    assert.deepEqual(await page.locator('.movBlockName').allTextContents(),
+        ['XOR R0, R0, R1', 'XOR R1, R0, R1', 'XOR R0, R0, R1']);
+    assert.match(await page.locator('.movStars').textContent(), /3\/3/);
+    await page.locator('.movBlockName').first().click();
+    assert.equal(await page.locator('#academyToolQuery').inputValue(), '');
+    assert.equal(await page.locator('.academyOperationChoices .movHere').textContent(), 'XOR');
+    await page.locator('#academyToolQuery').fill('xor');
+    await page.locator('#academyToolQuery').press('Enter');
+    assert(await page.locator('#movEditor').isVisible());
+    for (const width of [320, 390, 1280]) {
+        await page.setViewportSize({width, height: 780});
+        assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    }
+}
+
 async function main() {
     const browser = await chromium.launch();
     try {
@@ -1166,6 +1222,10 @@ async function main() {
             await theme.goto(url);
             await sharedBlueprint(theme);
             await theme.close();
+            const replay = await browser.newPage({viewport: {width: 320, height: 760}});
+            replay.setDefaultTimeout(5000);
+            await learnedReplay(replay);
+            await replay.close();
         }
         const page = await browser.newPage({ viewport: { width: 360, height: 760 }, hasTouch: true });
         page.setDefaultTimeout(5000);

@@ -4,11 +4,13 @@
 </head>
 import "styles/assemblock.css";
 import "styles/mov-academy.css";
+import { AcademyTool, academyTools } from "./src/view/academy_tools.bv";
 import {
     ADD_FIRST_PUZZLE, SUB_FIRST_PUZZLE, NEG_FIRST_PUZZLE, MUL_FIRST_PUZZLE,
     DIV_FIRST_PUZZLE, MOD_FIRST_PUZZLE, BITS_FIRST_PUZZLE, academyBitPractice,
     SWITCH_FIRST_PUZZLE, OR_FIRST_PUZZLE, NOT_FIRST_PUZZLE, academyUnary,
-    XOR_FIRST_PUZZLE, SHIFT_FIRST_PUZZLE, SHR_FIRST_PUZZLE, academyOperationAvailable,
+    XOR_FIRST_PUZZLE, SHIFT_FIRST_PUZZLE, SHR_FIRST_PUZZLE, academyToolAllowed,
+    academyAward, academyRestriction, academyBudgetGoal, academyWorstSteps, academyDraft,
     SIGNED_FIRST_PUZZLE, SAR_FIRST_PUZZLE, SIGNED_HALF_PUZZLE, CONTAINERS_FIRST_PUZZLE,
     SEXTB_FIRST_PUZZLE, ZEXTH_FIRST_PUZZLE, SEXTH_FIRST_PUZZLE, academyByteAddText, academySignedReadout,
     EQUALITY_FIRST_PUZZLE, ORDER_FIRST_PUZZLE, ORDER_CAPSTONE_PUZZLE,
@@ -23,8 +25,8 @@ import {
     academyBinary, academyRegisterInstruction, academyChapterStart, academyChapterLength,
     MovPuzzle, MovBlockRow, MovRegisterRow, MovStageRow, movPuzzle, movInputs, movTargets,
     academyStepText, academyShift, academyHighMultiply, academyHighProduct, academySignedWord,
-    movStep, movFailure, movStars, movWord, movRegisterName,
-    movDraft, movEncode, emptyMovDocument, movBlockRows,
+    movStep, movFailure, movWord, movRegisterName,
+    movEncode, emptyMovDocument, movBlockRows,
     movRegisterRows, movStoredStars, movStageRow, movInstruction
 } from "./src/mov_academy.bv";
 import { AcademyBitPair, academyBitPairs, AcademySwitch, academySwitches, academyBitSum } from "./src/view/academy_bits.bv";
@@ -1081,8 +1083,19 @@ let autosaveTimer: Int = 0;
 
 let movPuzzleIndex: Int = 0;
 let movSize: Int = 1;
-let movMinimum: Int = 1;
-let movTwoStar: Int = 2;
+let academyLearned: Int = 0;
+let academyPalette: Bool = false;
+let academyRoutes: Bool = false;
+let academyToolQuery: String = "";
+let academyToolGroup: Int = 0;
+let academyToolRows: List<AcademyTool> = [];
+let academySelectedName: String = "MOV";
+let academyToolEmpty: Bool = false;
+let academyToolBrowse: Bool = false;
+let academyToolStage: Int = 0;
+let academyBudgetText: String = "";
+let academyConstraint: String = "";
+let academyResult: String = "";
 let movPage: Int = 1;
 let movChapterTotal: Int = 13;
 let movChapterName: String = "The art of moving";
@@ -1159,7 +1172,6 @@ let flowPrompt: String = "";
 let highProductStages: List<MovStageRow> = [];
 let academyHighProductOpen: Bool = false;
 let academyHighProductProgress: String = "";
-let academyHasMulhi: Bool = false;
 let academyHasMulhiu: Bool = false;
 let academyIsControlPanel: Bool = false;
 let containerStages: List<MovStageRow> = [];
@@ -1172,7 +1184,6 @@ let academyHasZextb: Bool = false;
 let academyHasSextb: Bool = false;
 let academyHasZexth: Bool = false;
 let academyHasSexth: Bool = false;
-let academyHalfOnly: Bool = false;
 let shiftStages: List<MovStageRow> = [];
 let academyXorOpen: Bool = false;
 let academyShiftOpen: Bool = false;
@@ -1327,17 +1338,18 @@ txn mov_refresh [true][movCursor >= 0] {
     traceVisible = bitPairs::Length > 0;
     let tape: List<Instruction> = movDocuments[0].bodies[0].instructions;
     routeFault = "";
-    when jumpActive { routeFault = academyRouteFaultFor(tape, movPuzzleIndex); };
+    when academyRoutes { routeFault = academyRouteFaultFor(tape, movPuzzleIndex); };
     movExport = "";
     when routeFault == "" { movExport = download_url(academySource(tape, movPuzzleIndex)); };
     movHasBlocks = movRows::Length > 0;
     movCanStep = movCursor < movRows::Length;
     flowPC = match movCanStep { true => to_string(movCursor), _ => "END" };
-    when jumpActive && movCanStep { flowPC = movRows[movCursor].address; };
+    when academyRoutes && movCanStep { flowPC = movRows[movCursor].address; };
     when routeFault != "" { movCanStep = false; flowPC = "–"; };
     when !movHasBlocks { flowPC = "–"; };
     movCanAdd = movRows::Length < 32 && !flowFixed;
-    academyShowBlockButton = movCanAdd && !bitPractice && (movDiscovered || academyArithmetic) && !academyGuidedEntry;
+    academyShowBlockButton = movCanAdd && !bitPractice && (movDiscovered || academyPalette)
+        && !academyGuidedEntry;
     movUndoReady = historyCanUndo(movHistory[0]);
     let firstLogic: Bool = movPuzzleIndex == SWITCH_FIRST_PUZZLE
         || movPuzzleIndex == OR_FIRST_PUZZLE || movPuzzleIndex == NOT_FIRST_PUZZLE
@@ -1351,7 +1363,7 @@ txn mov_refresh [true][movCursor >= 0] {
 };
 
 txn mov_read_progress [true][movCompleted >= 0 && movCompleted <= 3] {
-    movCompleted = movStoredStars(local_get(movStorageKey(movPuzzleIndex, "best"), ""), movPuzzleIndex);
+    movCompleted = movStoredStars(local_get(movStorageKey(movPuzzleIndex, "best"), ""), movPuzzleIndex, academyLearned);
     movHasNext = movCompleted > 0 && movPuzzleIndex + 1 < ACADEMY_OPENING_COUNT;
     let moving: List<MovStageRow> = [];
     let adding: List<MovStageRow> = [];
@@ -1388,7 +1400,7 @@ txn mov_read_progress [true][movCompleted >= 0 && movCompleted <= 3] {
     let solvedProducts: Int = 0;
     let solvedQuotients: Int = 0;
     foreach i in 0..ACADEMY_OPENING_COUNT {
-        let best: Int = movStoredStars(local_get(movStorageKey(i, "best"), ""), i);
+        let best: Int = movStoredStars(local_get(movStorageKey(i, "best"), ""), i, academyLearned);
         when {
             i < ADD_FIRST_PUZZLE => {
                 moving <- movStageRow(i, best, movPuzzleIndex);
@@ -1652,6 +1664,7 @@ txn academy_update_discovery [true][academyDiscoverKind >= 0] {
     when academyHasDiv && !academyDivSeen && !academyHasMod { academyDiscoverKind = 25; };
     when academyHasMod && !showBits && !academyModSeen { academyDiscoverKind = 26; };
     when academyArithmetic && !academyHasSub && !academyAddSeen { academyDiscoverKind = 2; };
+    when academyLearned > movPuzzleIndex { academyDiscoverKind = 0; };
     academyGuidedEntry = academyDiscoverKind != 0;
     term;
 };
@@ -1663,7 +1676,7 @@ txn academy_other_pair [comparisonActive && !flowFixed][movCursor >= 0] {
 
 txn mov_reset_machine(sample: Int)
     [sample >= 0 && sample <= ACADEMY_LAST_SAMPLE]
-    [movCursor >= 0 && movCursor <= movRows::Length && (jumpActive || movCursor == 0)] {
+    [movCursor >= 0 && movCursor <= movRows::Length && (academyRoutes || movCursor == 0)] {
     flowPredict = movPuzzleIndex == 87;
     flowPrompt = "";
     when movPuzzleIndex == 86 { flowPrompt = "Press Step to execute block 0."; };
@@ -1671,7 +1684,7 @@ txn mov_reset_machine(sample: Int)
     movSample = sample;
     movRegisters = movInputs(movPuzzleIndex, sample);
     movCursor = 0;
-    when jumpActive {
+    when academyRoutes {
         movCursor = academyExecutable(movDocuments[0].bodies[0].instructions, 0);
         when flowFixed { flowPredict = true; flowPrompt = "Tap the next instruction after the jump."; };
         when equalityActive && flowFixed { flowPrompt = "Tap the instruction that follows JEQ for this pair."; };
@@ -1681,6 +1694,7 @@ txn mov_reset_machine(sample: Int)
     movLastSource = 0 - 1;
     academySecondRead = 0 - 1;
     movLastDestination = 0 - 1;
+    academyResult = "";
     movPassed = false;
     movStatus = "";
     mov_refresh();
@@ -1695,8 +1709,13 @@ txn mov_select(n: Int) [n >= 0 && n < ACADEMY_OPENING_COUNT][movPuzzleIndex == n
     movGoal = puzzle.goal;
     movHint = puzzle.hint;
     movSize = puzzle.size;
-    movMinimum = puzzle.minimum;
-    movTwoStar = puzzle.minimum + 1;
+    academyToolStage = n;
+    when academyLearned > n { academyToolStage = academyLearned; };
+    academyPalette = academyToolAllowed(2, n, academyLearned);
+    academyRoutes = academyToolAllowed(108, n, academyLearned);
+    academyToolBrowse = academyToolStage >= SUB_FIRST_PUZZLE && n != 68 && n != SIGNED_HALF_PUZZLE;
+    academyConstraint = academyRestriction(n, academyLearned);
+    academyBudgetText = academyBudgetGoal(n);
     flowActive = n >= FLOW_FIRST_PUZZLE;
     jumpActive = n >= JUMP_FIRST_PUZZLE;
     equalityActive = n >= EQUALITY_FIRST_PUZZLE && n < ORDER_FIRST_PUZZLE;
@@ -1716,14 +1735,12 @@ txn mov_select(n: Int) [n >= 0 && n < ACADEMY_OPENING_COUNT][movPuzzleIndex == n
     academyHasShl = n >= SHIFT_FIRST_PUZZLE && !flowActive;
     academyHasShr = n >= SHR_FIRST_PUZZLE && !flowActive;
     academyShiftOnly = n == 68;
-    academyHalfOnly = n == SIGNED_HALF_PUZZLE;
     academyHasSar = n >= SAR_FIRST_PUZZLE && !flowActive;
     academyHasZextb = n >= CONTAINERS_FIRST_PUZZLE && !flowActive;
     academyHasSextb = n >= SEXTB_FIRST_PUZZLE && !flowActive;
     academyHasZexth = n >= ZEXTH_FIRST_PUZZLE && !flowActive;
     academyHasSexth = n >= SEXTH_FIRST_PUZZLE && !flowActive;
     academyHasMulhiu = n >= HIGH_PRODUCT_FIRST_PUZZLE && !flowActive;
-    academyHasMulhi = n >= SIGNED_PRODUCT_FIRST_PUZZLE && !flowActive;
     academyIsControlPanel = n == CONTROL_PANEL_PUZZLE;
     academyArithmetic = n >= ADD_FIRST_PUZZLE;
     academyHasSub = n >= SUB_FIRST_PUZZLE;
@@ -1770,7 +1787,7 @@ txn mov_select(n: Int) [n >= 0 && n < ACADEMY_OPENING_COUNT][movPuzzleIndex == n
     when n + 1 == EQUALITY_FIRST_PUZZLE { movNextText = "Next chapter · Equal or different →"; };
     when n + 1 == ORDER_FIRST_PUZZLE { movNextText = "Next chapter · Greater and smaller →"; };
     when n + 1 == UNSIGNED_FIRST_PUZZLE { movNextText = "Next chapter · Unsigned territory →"; };
-    movDocuments = [movDraft(local_get(movStorageKey(n, "draft"), ""), n)];
+    movDocuments = [academyDraft(local_get(movStorageKey(n, "draft"), ""), n, academyLearned)];
     movHistory = [historyNew()];
     movSelected = 0 - 1;
     movComposer = false;
@@ -1803,6 +1820,16 @@ txn mov_enter [true][mode == 0] {
     academyDivSeen = local_get(movStorageKey(0, "discovered-div"), "") == "1";
     academyModSeen = local_get(movStorageKey(0, "discovered-mod"), "") == "1";
     movDiscovered = local_get(movStorageKey(0, "discovered"), "") == "1";
+    academyLearned = to_int(local_get(movStorageKey(0, "learned"), "0"));
+    when academyLearned < 0 || academyLearned >= ACADEMY_OPENING_COUNT { academyLearned = 0; };
+    // Existing profiles predate the learned marker. Recover from the highest validated solution.
+    foreach distance in 1..ACADEMY_OPENING_COUNT {
+        let candidate: Int = ACADEMY_OPENING_COUNT - distance;
+        when candidate > academyLearned {
+            let best: String = local_get(movStorageKey(candidate, "best"), "");
+            when movStoredStars(best, candidate, candidate) > 0 { academyLearned = candidate; };
+        };
+    };
     mov_select(current);
     when savedIndex == "" { academyResume = "Start"; };
     academy_map();
@@ -1862,6 +1889,8 @@ txn mov_open_editor(row: Int) [row >= 0 - 1 && row < movRows::Length][movCompose
         when instruction.kind == 9 { sourceRegister = instruction.lhs; };
         number = to_string(instruction.literal);
     };
+    set_academy_tool_group(0);
+    set_academy_tool_query("");
     set_academy_add_left(academyLeftDefault);
     set_academy_add_right(academyRightDefault);
     set_mov_dst(destinationRegister);
@@ -1901,16 +1930,39 @@ txn academy_set_edit_kind(kind: Int) [true][academyEditKind == kind] {
     comparisonEditor = academyConditional(kind);
     routeEditor = kind == 107 || kind == 108 || comparisonEditor;
     academyEditKind = kind;
+    academySelectedName = academyMnemonic(kind);
     academyEditBinary = academyBinary(kind) || comparisonEditor;
     academyEditRegisters = academyEditBinary || academyUnary(kind);
     term;
 };
 
+txn academy_refresh_tools [true][academyToolGroup >= 0] {
+    let choices: List<AcademyTool> = academyTools(
+        movPuzzleIndex, academyLearned, academyEditKind, academyToolGroup, academyToolQuery
+    );
+    academyToolRows = choices;
+    academyToolEmpty = choices::Length == 0;
+    term;
+};
+
+txn set_academy_tool_query(text: String) [true][academyToolQuery == text] {
+    academyToolQuery = text;
+    academy_refresh_tools();
+    term;
+};
+
+txn set_academy_tool_group(group: Int) [group >= 0 && group <= 7][academyToolGroup == group] {
+    academyToolGroup = group;
+    academy_refresh_tools();
+    term;
+};
+
 txn academy_choose_operation(kind: Int)
-    [movComposer && academyArithmetic && academyOperationAvailable(kind, movPuzzleIndex)]
+    [movComposer && academyPalette && academyToolAllowed(kind, movPuzzleIndex, academyLearned)]
     [academyEditKind == kind]
 {
     academy_set_edit_kind(kind);
+    academy_refresh_tools();
     term;
 };
 
@@ -1928,12 +1980,13 @@ txn mov_place [movComposer][movCursor >= 0] {
     let moveNumber: Int = to_int(movNumber);
     let valid: Bool = movDst >= 0 && movDst < movSize;
     when academyEditRegisters {
-        valid = valid && academyArithmetic && academyAddLeft >= 0 && academyAddLeft < movSize;
+        valid = valid && academyPalette && academyAddLeft >= 0 && academyAddLeft < movSize;
         when academyEditBinary { valid = valid && academyAddRight >= 0 && academyAddRight < movSize; };
-        valid = valid && academyOperationAvailable(academyEditKind, movPuzzleIndex);
     };
-    when academyEditKind == 106 { valid = flowActive; };
-    when routeEditor { valid = valid && jumpActive && routeSlot >= 0 && routeSlot <= 2; };
+    valid = valid && academyToolAllowed(academyEditKind, movPuzzleIndex, academyLearned);
+    when routeEditor {
+        valid = valid && academyRoutes && routeSlot >= 0 && (routeSlot <= 1 || (multiJoin && routeSlot == 2));
+    };
     when !academyEditRegisters && academyEditKind != 106 && !routeEditor {
         valid = valid && movSrc >= 0 - 1 && movSrc < movSize;
         when movSrc < 0 && (moveNumber < 0 || moveNumber > 9999 || to_string(moveNumber) != movNumber) {
@@ -2032,7 +2085,7 @@ txn academy_trace_word(instruction: Instruction, word: Int) [movCanStep][movCanS
     let kind: Int = instruction.kind;
     productWrite = "";
     bitPairs = [];
-    when academyHasMulhiu && (kind == 24 || academyHighMultiply(kind)) {
+    when (academyToolStage >= HIGH_PRODUCT_FIRST_PUZZLE && kind == 24) || academyHighMultiply(kind) {
         let left: Int = movRegisters[instruction.lhs];
         let right: Int = movRegisters[instruction.rhs];
         productUpper = kind != 24;
@@ -2140,6 +2193,7 @@ txn mov_step [movCanStep && !flowPredict][movCursor >= 0] {
         };
     };
     when fault != "" { movStatus = academyFaultText(instruction, fault, movCursor); };
+    academyResult = "";
     movPassed = false;
     mov_refresh();
     when flowFixed && !movCanStep {
@@ -2169,6 +2223,7 @@ txn mov_run [!flowFixed || (!flowPredict && !movCanStep)][movCursor >= 0] {
     movLastSource = 0 - 1;
     academySecondRead = 0 - 1;
     movLastDestination = 0 - 1;
+    academyResult = "";
     movPassed = failure < 0;
     when movPassed {
         movRegisters = academyRun(instructions, initial).registers;
@@ -2251,7 +2306,16 @@ txn mov_run [!flowFixed || (!flowPredict && !movCanStep)][movCursor >= 0] {
         };
         when movPuzzleIndex == 93 { movStatus = "Chapter complete. Both clears were skipped across all eight inputs."; };
         when movPuzzleIndex == 89 { movStatus = "Chapter complete. The sum held for three steps, then the values swapped."; };
-        let stars: Int = movStars(instructions, movPuzzleIndex);
+        let steps: Int = academyWorstSteps(instructions, movPuzzleIndex);
+        let stars: Int = academyAward(movPuzzleIndex, instructions::Length, steps);
+        when !flowFixed && !bitPractice {
+            academyResult = to_string(stars) + "/3 ★ · " + to_string(instructions::Length)
+                + " blocks · " + to_string(steps) + " steps max";
+        };
+        when movPuzzleIndex > academyLearned {
+            academyLearned = movPuzzleIndex;
+            local_set(movStorageKey(0, "learned"), to_string(academyLearned));
+        };
         when stars > movCompleted {
             when local_set(movStorageKey(movPuzzleIndex, "best"), movEncode(movDocuments[0])) {
                 mov_read_progress();
@@ -2280,6 +2344,7 @@ txn mov_run [!flowFixed || (!flowPredict && !movCanStep)][movCursor >= 0] {
                 movStatus = "R0 ended where it started. Make it visit the flipped lineup along the way.";
             };
         };
+        when routeFault != "" { movStatus = routeFault; };
         when movPuzzleIndex >= FLOW_EDIT_FIRST {
             let problem: String = academyFlowProblem(instructions, movPuzzleIndex, initial);
             when problem != "" { movStatus = problem + " Step to replay this case."; };
@@ -11811,7 +11876,7 @@ hold true { reside; };
 </div>
 </details>
 </section>
-<div class="academyPlay" b-class="{ 'equalityActive': equalityActive, 'orderingActive': orderingActive, 'unsignedActive': unsignedActive, 'jumpActive': jumpActive, 'flowActive': flowActive, 'flowFixed': flowFixed, 'flowPredict': flowPredict }" b-show="!academyMapOpen">
+<div class="academyPlay" b-class="{ 'equalityActive': equalityActive, 'orderingActive': orderingActive, 'unsignedActive': unsignedActive, 'jumpActive': academyRoutes, 'flowActive': flowActive, 'flowFixed': flowFixed, 'flowPredict': flowPredict }" b-show="!academyMapOpen">
 <div class="movHeading" id="movHeading">
 <div>
 <small class="movChapterName" b-text="movChapterName"></small>
@@ -11820,6 +11885,7 @@ hold true { reside; };
 <button id="movPuzzleMenu" type="button" b-on:click="academy_map">Puzzles <span b-text="movPage"></span>/<span b-text="movChapterTotal"></span></button>
 </div>
 <p class="movGoal" b-text="movGoal"></p>
+<small class="academyConstraint" b-show="academyConstraint != ''" b-text="academyConstraint"></small>
 <p class="bitSum" b-show="academyIsControlPanel">R0 wiring · Bits 6–4 mode · Bit 0 power · All other bits reserved</p>
 <div class="movMachine" role="group" aria-label="Registers" b-class="{ 'expandedByte': showBits }">
 <div id="flowPC" b-show="flowActive" aria-label="Program counter"><small>PC</small><strong b-text="flowPC"></strong></div>
@@ -11875,7 +11941,7 @@ hold true { reside; };
 <div b-each:blockrow="movRows" b-key="blockrow.id">
 <div class="movBlock" b-class="{ 'movCurrent': blockrow.current, 'jumpBlock': blockrow.jump, 'labelBlock': blockrow.marker, 'bypassBlock': blockrow.bypass, 'landingBlock': blockrow.landing }">
 <span class="pcGutter" b-text="blockrow.address"></span>
-<button class="movBlockName" type="button"
+<button class="movBlockName" type="reset" form="academyFilter"
     b-on:click="academy_pick_row(blockrow.ordinal)" b-text="blockrow.line"></button>
 <div class="movRowActions">
 <button type="button" title="Move block up" aria-label="Move block up"
@@ -11888,10 +11954,10 @@ hold true { reside; };
 </div>
 </div>
 </div>
-<button id="movAdd" type="button" class="movAdd" b-show="academyShowBlockButton"
+<button id="movAdd" type="reset" form="academyFilter" class="movAdd" b-show="academyShowBlockButton"
     b-class="{ 'movPulse': movHighlightAdd }"
     b-on:click="mov_open_editor(-1)">＋ Add block</button>
-<button id="movDiscover" type="button" class="movAdd movPulse" b-show="!movDiscovered && !academyArithmetic"
+<button id="movDiscover" type="button" class="movAdd movPulse" b-show="!movDiscovered && !academyPalette"
     popovertarget="movDemo">Discover MOV</button>
 <button id="academyDiscoverAdd" type="button" class="movAdd movPulse" b-show="academyDiscoverKind == 2"
     b-on:click="academy_open_demo(2)" popovertarget="academyAddDemo">Discover ADD</button>
@@ -11906,85 +11972,42 @@ hold true { reside; };
 <button id="academyDiscoverMod" type="button" class="movAdd movPulse" b-show="academyDiscoverKind == 26"
     b-on:click="academy_open_demo(26)" popovertarget="academyAddDemo">Discover MOD</button>
 <section id="movEditor" class="movPanel movEditor" b-show="movComposer && mode == 0" role="group" aria-label="Edit block">
-<div class="academyOperationChoices" b-show="academyArithmetic" role="group" aria-label="Instruction">
-<button type="button" class="compareChoice" b-show="comparisonActive" b-class="{ 'movHere': academyEditKind == 109 }"
-    b-on:click="academy_choose_operation(109)">JEQ</button>
-<button type="button" class="compareChoice" b-show="comparisonActive" b-class="{ 'movHere': academyEditKind == 110 }"
-    b-on:click="academy_choose_operation(110)">JNE</button>
-<button type="button" class="compareChoice" b-show="orderingActive" b-class="{ 'movHere': academyEditKind == 111 }"
-    b-on:click="academy_choose_operation(111)">JLT</button>
-<button type="button" class="compareChoice" b-show="orderingActive" b-class="{ 'movHere': academyEditKind == 112 }"
-    b-on:click="academy_choose_operation(112)">JLE</button>
-<button type="button" class="compareChoice" b-show="orderingActive" b-class="{ 'movHere': academyEditKind == 113 }"
-    b-on:click="academy_choose_operation(113)">JGT</button>
-<button type="button" class="compareChoice" b-show="orderingActive" b-class="{ 'movHere': academyEditKind == 114 }"
-    b-on:click="academy_choose_operation(114)">JGE</button>
-<button type="button" class="compareChoice" b-show="unsignedActive" b-class="{ 'movHere': academyEditKind == 115 }"
-    b-on:click="academy_choose_operation(115)">JLO</button>
-<button type="button" class="compareChoice" b-show="unsignedActive" b-class="{ 'movHere': academyEditKind == 116 }"
-    b-on:click="academy_choose_operation(116)">JLS</button>
-<button type="button" class="compareChoice" b-show="unsignedActive" b-class="{ 'movHere': academyEditKind == 117 }"
-    b-on:click="academy_choose_operation(117)">JHI</button>
-<button type="button" class="compareChoice" b-show="unsignedActive" b-class="{ 'movHere': academyEditKind == 118 }"
-    b-on:click="academy_choose_operation(118)">JHS</button>
-<button type="button" class="jumpChoice" b-show="jumpActive" b-class="{ 'movHere': academyEditKind == 108 }"
-    b-on:click="academy_choose_operation(108)">JMP</button>
-<button type="button" class="labelChoice" b-show="jumpActive" b-class="{ 'movHere': academyEditKind == 107 }"
-    b-on:click="academy_choose_operation(107)">Label</button>
-<button type="button" b-show="flowActive" b-class="{ 'movHere': academyEditKind == 106 }"
-    b-on:click="academy_choose_operation(106)">NOP</button>
-<button type="button" b-class="{ 'movHere': academyEditKind == 1 }" b-on:click="academy_choose_operation(1)">MOV</button>
-<button type="button" b-class="{ 'movHere': academyEditKind == 2 }" b-on:click="academy_choose_operation(2)">ADD</button>
-<button type="button" b-show="academyHasSub && !academyShiftOnly && !academyHalfOnly"
-    b-class="{ 'movHere': academyEditKind == 3 }" b-on:click="academy_choose_operation(3)">SUB</button>
-<button type="button" b-show="academyHasNeg && !academyShiftOnly && !academyHalfOnly"
-    b-class="{ 'movHere': academyEditKind == 100 }" b-on:click="academy_choose_operation(100)">NEG</button>
-<button type="button" b-show="academyHasMul && !academyShiftOnly && !academyHalfOnly"
-    b-class="{ 'movHere': academyEditKind == 24 }" b-on:click="academy_choose_operation(24)">MUL</button>
-<button type="button" b-show="academyHasDiv && !academyShiftOnly && !academyHalfOnly"
-    b-class="{ 'movHere': academyEditKind == 25 }" b-on:click="academy_choose_operation(25)">DIV</button>
-<button type="button" b-show="academyHasMod && !academyShiftOnly && !academyHalfOnly"
-    b-class="{ 'movHere': academyEditKind == 26 }" b-on:click="academy_choose_operation(26)">MOD</button>
-<button type="button" b-show="academyHasAnd && !academyShiftOnly && !academyHalfOnly"
-    b-class="{ 'movHere': academyEditKind == 4 }" b-on:click="academy_choose_operation(4)">AND</button>
-<button type="button" b-show="academyHasOr && !academyShiftOnly && !academyHalfOnly"
-    b-class="{ 'movHere': academyEditKind == 5 }" b-on:click="academy_choose_operation(5)">OR</button>
-<button type="button" b-show="academyHasNot && !academyShiftOnly && !academyHalfOnly"
-    b-class="{ 'movHere': academyEditKind == 29 }" b-on:click="academy_choose_operation(29)">NOT</button>
-<button type="button" b-show="academyHasXor && !academyShiftOnly && !academyHalfOnly"
-    b-class="{ 'movHere': academyEditKind == 6 }" b-on:click="academy_choose_operation(6)">XOR</button>
-<button type="button" b-show="academyHasShl && !academyHalfOnly"
-    b-class="{ 'movHere': academyEditKind == 27 }" b-on:click="academy_choose_operation(27)">SHL</button>
-<button type="button" b-show="academyHasShr && !academyShiftOnly"
-    b-class="{ 'movHere': academyEditKind == 28 }" b-on:click="academy_choose_operation(28)">SHR</button>
-<button type="button" b-show="academyHasSar"
-    b-class="{ 'movHere': academyEditKind == 30 }" b-on:click="academy_choose_operation(30)">SAR</button>
-<button type="button" b-show="academyHasZextb"
-    b-class="{ 'movHere': academyEditKind == 101 }" b-on:click="academy_choose_operation(101)">ZEXTB</button>
-<button type="button" b-show="academyHasSextb"
-    b-class="{ 'movHere': academyEditKind == 102 }" b-on:click="academy_choose_operation(102)">SEXTB</button>
-<button type="button" b-show="academyHasZexth"
-    b-class="{ 'movHere': academyEditKind == 103 }" b-on:click="academy_choose_operation(103)">ZEXTH</button>
-<button type="button" b-show="academyHasSexth"
-    b-class="{ 'movHere': academyEditKind == 7 }" b-on:click="academy_choose_operation(7)">SEXTH</button>
-<button type="button" b-show="academyHasMulhiu"
-    b-class="{ 'movHere': academyEditKind == 105 }" b-on:click="academy_choose_operation(105)">MULHIU</button>
-<button type="button" b-show="academyHasMulhi"
-    b-class="{ 'movHere': academyEditKind == 104 }" b-on:click="academy_choose_operation(104)">MULHI</button>
+<form id="academyFilter"><button type="submit" disabled hidden></button></form>
+<div class="academyToolFilter" b-show="academyToolBrowse">
+<select id="academyToolGroup" form="academyFilter" aria-label="Tool group" b-bind:value="academyToolGroup">
+<option value="0">Quick picks</option>
+<option value="1">Movement</option>
+<option value="2">Arithmetic</option>
+<option value="3" b-show="academyToolStage >= 52">Bitwise</option>
+<option value="4" b-show="academyToolStage >= 63">Shifts</option>
+<option value="5" b-show="academyToolStage >= 75">Conversion</option>
+<option value="6" b-show="academyToolStage >= 82">Wide products</option>
+<option value="7" b-show="academyToolStage >= 86">Control flow</option>
+</select>
+<input id="academyToolQuery" form="academyFilter" type="search" placeholder="Find a block" aria-label="Search learned blocks"
+    b-bind:value="academyToolQuery" />
 </div>
-<h2 b-show="!academyArithmetic">MOV</h2>
+<div class="academyOperationChoices" b-show="academyPalette" role="group" aria-label="Instruction">
+<div b-each:tool="academyToolRows" b-key="tool.id">
+<button type="button" b-class="{ 'movHere': tool.active, 'freshTool': tool.fresh, 'compareChoice': tool.compare, 'jumpChoice': tool.jump, 'labelChoice': tool.marker }"
+    b-on:click="academy_choose_operation(tool.kind)" b-text="tool.label"></button>
+</div>
+</div>
+<small class="academySelection" b-show="academyToolBrowse">Editing <b b-text="academySelectedName"></b> · Green edge marks this chapter’s tools</small>
+<p role="status" b-show="academyToolEmpty">No matching blocks here. Try a mnemonic or a group name.</p>
+<h2 b-show="!academyPalette">MOV</h2>
 <p b-show="academyEditKind == 108">JMP skips ahead to the instruction below the matching flag.</p>
 <p b-show="academyEditKind == 107">A label names the instruction below it. Move the flag to change where JMP lands.</p>
 <p b-show="academyEditKind == 109">Equal → jump. Different → next block. Neither register changes.</p>
 <p b-show="academyEditKind == 110">Different → jump. Equal → next block. Neither register changes.</p>
-<p b-show="academyEditKind == 111">Signed R0 &lt; R1 → jump. Otherwise fall through. Neither register changes.</p>
-<p b-show="academyEditKind == 112">Signed R0 ≤ R1 → jump. Equality counts as below. Neither register changes.</p>
-<p b-show="academyEditKind == 113">Signed R0 &gt; R1 → jump. Equality falls through. Neither register changes.</p>
-<p b-show="academyEditKind == 114">Signed R0 ≥ R1 → jump. Equality counts as above. Neither register changes.</p>
-<p b-show="academyEditKind == 115">Unsigned R0 &lt; R1 → jump. Negative-looking bits are large unsigned values.</p>
-<p b-show="academyEditKind == 116">Unsigned R0 ≤ R1 → jump. Equality counts as below. Neither register changes.</p>
-<p b-show="academyEditKind == 117">Unsigned R0 &gt; R1 → jump. Equality falls through. Neither register changes.</p>
-<p b-show="academyEditKind == 118">Unsigned R0 ≥ R1 → jump. Equality counts as above. Neither register changes.</p>
+<p b-show="academyEditKind == 111">Signed first &lt; second → jump. Otherwise fall through. Neither register changes.</p>
+<p b-show="academyEditKind == 112">Signed first ≤ second → jump. Equality counts as below. Neither register changes.</p>
+<p b-show="academyEditKind == 113">Signed first &gt; second → jump. Equality falls through. Neither register changes.</p>
+<p b-show="academyEditKind == 114">Signed first ≥ second → jump. Equality counts as above. Neither register changes.</p>
+<p b-show="academyEditKind == 115">Unsigned first &lt; second → jump. Negative-looking bits are large unsigned values.</p>
+<p b-show="academyEditKind == 116">Unsigned first ≤ second → jump. Equality counts as below. Neither register changes.</p>
+<p b-show="academyEditKind == 117">Unsigned first &gt; second → jump. Equality falls through. Neither register changes.</p>
+<p b-show="academyEditKind == 118">Unsigned first ≥ second → jump. Equality counts as above. Neither register changes.</p>
 <label class="routeField" b-show="routeEditor"><span b-show="comparisonEditor">Jump to</span><span b-show="academyEditKind == 108">Jump to</span>
 <span b-show="academyEditKind == 107">Label name</span>
 <select id="routeSlot" b-bind:value="routeSlot"><option value="0">finish</option><option value="1">relay</option><option value="2" b-show="multiJoin">check</option></select>
@@ -12078,6 +12101,7 @@ hold true { reside; };
 </div>
 </div>
 <span b-class="{ 'productSummary': productWrite != '' }" b-text="movStatus"></span>
+<small id="academyResult" b-show="academyResult != ''" b-text="academyResult"></small>
 </div>
 <button id="movNext" type="button" b-show="movPassed && movHasNext"
     b-on:click="mov_next" b-text="movNextText"></button>
@@ -12106,7 +12130,7 @@ hold true { reside; };
 <details class="movStars">
 <summary>Stars <span b-text="movCompleted"></span>/3</summary>
 <p b-show="flowFixed">Predict the next block and step to END for three stars. Retries are free.</p>
-<p b-show="!flowFixed">Earn one star for solving all cases, two for at most <b b-text="movTwoStar"></b> instructions and three for at most <b b-text="movMinimum"></b>.</p>
+<p b-show="!flowFixed" b-text="academyBudgetText"></p>
 </details>
 </div>
 

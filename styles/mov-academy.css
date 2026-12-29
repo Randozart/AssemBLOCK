@@ -706,7 +706,7 @@
 /* The gutter numbers Academy blocks, independently of target instruction size. */
 .pcGutter, .flowFixed .movRowActions, .flowFixed .movControls button:disabled,
 .flowFixed .movFoot button, .flowFixed .movExport { display: none; }
-.flowActive .movMachine { grid-template-columns: repeat(2, minmax(0, 82px)) 68px; }
+.flowActive .movMachine { grid-template-columns: repeat(auto-fit, minmax(56px, 1fr)); max-width: 430px; }
 #flowPC {
     order: 1;
     display: grid;
@@ -810,3 +810,28 @@
     .unsignedActive .movControls { flex-wrap: wrap; gap: 5px; }
     .movControls #otherPair { order: -1; flex-basis: 100%; }
 }
+
+.academyToolFilter {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+    gap: 6px;
+    margin-bottom: 8px;
+}
+.academyToolFilter :is(select, input) {
+    box-sizing: border-box;
+    min-width: 0;
+    width: 100%;
+    padding: 7px;
+    background: white;
+    color: #173b63;
+    border: 1px solid #799abd;
+    border-radius: 6px;
+    font: 1rem system-ui, sans-serif;
+}
+.academyOperationChoices .freshTool { border-bottom: 3px solid #147c6c; }
+.academyOperationChoices .movHere { box-shadow: inset 0 0 0 1px #154181; }
+.academyConstraint, #academyResult { display: block; color: #24577c; font-weight: 650; }
+.flowActive .academyRegisterBits { display: block; font-size: .68rem; overflow-wrap: anywhere; }
+.flowActive .movRegister output { font-size: .95rem; }
+.academySelection { display: block; color: #35567a; font: 500 .78rem system-ui, sans-serif; }
+.academySelection b { color: #10479d; }

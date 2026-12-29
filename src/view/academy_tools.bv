@@ -1,0 +1,59 @@
+import { contains, to_lower_str, to_string, trim_str } from "std/string";
+import { academyToolAllowed, academyToolStart, academyChapterStart, academyMnemonic } from "../mov_academy.bv";
+
+struct AcademyTool {
+    id: String;
+    kind: Int;
+    label: String;
+    active: Bool;
+    fresh: Bool;
+    compare: Bool;
+    jump: Bool;
+    marker: Bool;
+};
+
+defn academyToolFamily(kind: Int) -> Int {
+    when kind == 1 { term 1; };
+    when kind >= 106 { term 7; };
+    when kind == 104 || kind == 105 { term 6; };
+    when kind == 7 || kind >= 101 { term 5; };
+    when kind == 27 || kind == 28 || kind == 30 { term 4; };
+    when kind == 29 || (kind >= 4 && kind <= 6) { term 3; };
+    term 2;
+};
+
+defn academyFamilyName(family: Int) -> String {
+    term match family {
+        1 => "Movement", 2 => "Arithmetic", 3 => "Bitwise", 4 => "Shifts",
+        5 => "Conversion", 6 => "Wide products", 7 => "Control flow", _ => "This chapter",
+    };
+};
+
+defn academyTools(puzzle: Int, learned: Int, selected: Int, family: Int, text: String) -> List<AcademyTool> {
+    let kinds: List<Int> = [109,110,111,112,113,114,115,116,117,118,108,107,106,
+        1,2,3,100,24,25,26,4,5,29,6,27,28,30,101,102,103,7,105,104];
+    let tools: List<AcademyTool> = [];
+    let query: String = to_lower_str(trim_str(text));
+    let chapter: Int = academyChapterStart(puzzle);
+    foreach kind in kinds {
+        when academyToolAllowed(kind, puzzle, learned) {
+            let group: Int = academyToolFamily(kind);
+            let name: String = match kind == 107 { true => "Label", _ => academyMnemonic(kind) };
+            let first: Int = academyToolStart(kind);
+            let fresh: Bool = first >= chapter && first <= puzzle;
+            let quick: Bool = puzzle == 74 || fresh || kind == selected || kind <= 3 || (kind >= 106 && kind <= 108);
+            let visible: Bool = match family == 0 { true => quick, _ => group == family };
+            when query != "" {
+                visible = (family == 0 || family == group)
+                    && contains(to_lower_str(name + " " + academyFamilyName(group)), query);
+            };
+            when visible {
+                tools <- AcademyTool {
+                    id: to_string(kind), kind: kind, label: name, active: kind == selected,
+                    fresh: fresh, compare: kind >= 109, jump: kind == 108, marker: kind == 107,
+                };
+            };
+        };
+    };
+    term tools;
+};

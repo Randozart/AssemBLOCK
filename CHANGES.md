@@ -266,3 +266,12 @@ It reuses the Chapter 16 boundary pairs so the same bits produce opposing
 verdicts. Step reports full unsigned decimals alongside the branch choice.
 The blank-track capstone classifies unsigned order into R2 and rejoins.
 Earlier assignment IDs and scores remain unchanged.
+
+## 2026-12-29 · Academy toolbox and execution budgets
+
+Add block now offers quick picks, grouped operations and case-insensitive
+search. Solving a later puzzle carries its tools into earlier puzzles, subject
+to the displayed restrictions. Flow retains binary register previews.
+The emergency bypass, Reverse the gate and Settle the accounts award stars
+for the longest executed path across eight cases. Other editable puzzles
+keep their existing block targets. No assignment IDs changed.

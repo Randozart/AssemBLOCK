@@ -510,3 +510,32 @@ fixture pairs therefore produce visibly different verdicts. Signed −4 is
 smaller than 1. Unsigned −4 is 4,294,967,292 and is greater than 1. Labels
 take no step, and unfinished routes remain editable without execution or
 export.
+
+### Cumulative tools and cost goals · 29 December 2026
+
+The first leg of the [programming review](academy-programming-review.md)
+retains the current assignment IDs. A direct start includes the tools
+introduced through that assignment. Solve it to carry those tools back
+to earlier jobs on this browser. The previous best programs supply the
+starting point for profiles saved before this change. The picker offers
+quick picks and a group filter. Search quick picks to find any learned
+mnemonic or category. Search within a selected family to narrow it.
+
+The switch exercises still edit one literal. Ten tickets without MUL and
+Half the adjustment show their explicit subsets. Flip it back and the two
+timing jobs require linear execution because the intermediate state is
+part of the assignment. Fixed prediction exercises remain fixed until
+the chapter redesign. Forward routes retain their published limits.
+
+| Assignment | Maximum steps for two stars | Maximum steps for three stars |
+|---|---:|---:|
+| The emergency bypass | 3 | 2 |
+| Reverse the gate | 4 | 3 |
+| Settle the accounts | 5 | 4 |
+
+Correct programs earn at least one star. These three jobs measure the
+longest executed path across eight input pairs. Labels and skipped blocks
+take zero steps. NOP costs one. Other editable jobs use stored block count,
+including labels. The result shows both measurements. Neither measures
+native processor cycles. Additional resource goals and the replacement
+flow assignments remain planned.

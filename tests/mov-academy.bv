@@ -1,6 +1,8 @@
+import { AcademyTool, academyTools } from "../src/view/academy_tools.bv";
 import { AcademyBitPair, academyBitPairs } from "../src/view/academy_bits.bv";
 import { Document, Instruction } from "../src/program.bv";
 import {
+    academyToolAllowed, academyDraft, academyWorstSteps, movStoredStars,
     AcademyRun, academyRun, academyHighProduct, academySource, academySampleMismatch,
     academySignedReadout, academyByteAddText, academyDecode, academyStepText,
     academyComparison, academyDecision, academyTakesBranch, academyOrderProblem,
@@ -712,4 +714,40 @@ test unsigned_codec_unlocks_with_its_chapter_and_exports {
     );
     expect academySource(capstone.bodies[0].instructions, 105)
         == "section .text\nglobal shipment\nshipment:\n    jhs r0, r1, check\n    mov r2, 1\n    jmp finish\ncheck:\n    jhi r0, r1, relay\n    mov r2, 0\n    jmp finish\nrelay:\n    mov r2, 2\nfinish:\n    nop\n    ret\n";
+};
+
+test toolbox_preserves_prior_operations_and_assignment_constraints {
+    let groups: List<Int> = [1,2,3,100,24,25,26,4,5,29,6,27,28,30,101,102,103,7,105,104,106,107,108,109,110,111,114];
+    foreach kind in groups { expect academyToolAllowed(kind, 103, 0); };
+    expect !academyToolAllowed(115, 99, 0);
+    expect !academyToolAllowed(24, 68, 105);
+    expect !academyToolAllowed(108, 89, 105);
+    expect !academyToolAllowed(27, 74, 105);
+    expect !academyToolAllowed(9, 44, 105);
+    let matches: List<AcademyTool> = academyTools(103, 0, 1, 0, " jLt ");
+    expect matches::Length == 1 && matches[0].kind == 111;
+    let locked: List<AcademyTool> = academyTools(68, 105, 1, 0, "mul");
+    expect locked::Length == 0;
+};
+
+test learned_xor_round_trips_on_an_earlier_swap {
+    let raw: String = "mov1|1006|1016|1006";
+    expect movEncode(movDraft(raw, 28)) == "mov1";
+    let replay: Document = academyDraft(raw, 28, 59);
+    expect movEncode(replay) == raw;
+    expect movStoredStars(raw, 28, 59) == 3;
+    expect movStoredStars(raw, 28, 58) == 0;
+    expect academySource(replay.bodies[0].instructions, 28)
+        == "section .text\nglobal shipment\nshipment:\n    xor r0, r0, r1\n    xor r1, r0, r1\n    xor r0, r0, r1\n    ret\n";
+};
+
+test execution_budget_distinguishes_skipped_work_and_checks_every_path {
+    let fast: Document = movDraft("mov1|1004011|11|1|1003000|1004001|102", 93);
+    let slow: Document = movDraft("mov1|1004011|11|1|1004001|1003000|102", 93);
+    expect academyWorstSteps(fast.bodies[0].instructions, 93) == 2;
+    expect movStars(fast.bodies[0].instructions, 93) == 3;
+    expect movStars(slow.bodies[0].instructions, 93) == 2;
+    let other: Document = movDraft("mov1|1005011|1003|1004010|1004001|2|1004000|1003000", 97);
+    expect academyRun(other.bodies[0].instructions, movInputs(97, 0)).steps == 3;
+    expect academyWorstSteps(other.bodies[0].instructions, 97) == 4;
 };
