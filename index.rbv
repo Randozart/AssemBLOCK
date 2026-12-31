@@ -10489,6 +10489,7 @@ hold true { reside; };
 <option value="2">Digital Field Manual</option>
 </select>
 </label>
+<button id="openPipeline" type="button" b-show="mode == 1" popovertarget="pipeLab" b-on:click="pipe_open(document.getElementById('pipeInputs').reset() || 0)">Pipeline</button>
 <div class="local"><i></i><span b-text="autosaveShort"></span></div></header>
 <div class="workspaceTools" b-show="mode == 1">
 <div class="workspaceTabs" role="group" aria-label="Workspace panels">
@@ -10496,7 +10497,6 @@ hold true { reside; };
 <button id="workspaceProgram" type="button" aria-controls="programPanel" b-attr="aria-pressed: workspaceProgramVisible" b-class="{ 'chosen': workspaceProgramVisible }" b-on:click="toggle_workspace_panel(1)">Program</button>
 <button id="workspaceBlocks" type="button" aria-controls="blocksPanel" b-attr="aria-pressed: workspaceBlocksVisible" b-class="{ 'chosen': workspaceBlocksVisible }" b-on:click="toggle_workspace_panel(2)">Blocks</button>
 <button id="workspaceInspect" type="button" aria-controls="inspectPanel" b-attr="aria-pressed: workspaceInspectVisible" b-class="{ 'chosen': workspaceInspectVisible }" b-on:click="toggle_workspace_panel(3)">Inspect</button>
-<button id="openPipeline" type="button" popovertarget="pipeLab" b-on:click="pipe_open(document.getElementById('pipeInputs').reset() || 0)">Pipeline</button>
 </div>
 <div class="workspaceZoom" role="group" aria-label="Workspace zoom">
 <button id="workspaceZoomOut" type="button" aria-label="Zoom out" b-on:click="zoom_workspace(2)">−</button>

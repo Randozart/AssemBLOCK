@@ -74,3 +74,14 @@
 @media (max-width: 700px) {
     #pipeLab .pipeGrid { grid-template-columns: 1fr }
 }
+.studio #openPipeline {
+    color: var(--ink);
+    background: var(--sheet);
+    border: 1px solid var(--rule);
+    border-radius: 8px;
+    min-height: 38px;
+    padding: 4px 8px;
+}
+@media (max-width: 740px) {
+    .studio .workspaceChrome .themePicker { width: auto; margin-right: auto }
+}

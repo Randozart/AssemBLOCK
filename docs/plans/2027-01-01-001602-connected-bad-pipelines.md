@@ -38,3 +38,5 @@ Record actual outcomes, affected contracts/docs, commits and evidence links as w
 - 2027-01-01T00:16:02+01:00 — Plan created before implementation.
 
 - 2027-01-01T00:28:11+01:00 — Implemented scalar and four-lane drafts with separate browser keys, optional lane mask, register reuse predictions and exact generated .bad round trips. Kept the app compiler pin and checked export semantics against Briev 189ff538d. DeepSeek Flash contributed arithmetic, test and layout proposals. Verify with make test, praetor validate --warn, changed-scope evidence runner from 1789631, 39 native/QEMU comparisons, desktop and 320 px Chromium, then public asset hashes and browser checks. Evidence in the private assemblock-pipeline35 cache. Keep shared build and compiler outputs.
+
+- 2027-01-01T00:46:30+01:00 — The full componentThemes check found a new zoom row at 390 px, lowering the canvas from 318 to 362 px. Move the launcher into spare header space beside the theme selector and rerun the unchanged layout gate and complete suite.
