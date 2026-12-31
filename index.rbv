@@ -5,6 +5,8 @@ import { DECISION_FIRST, DECISION_LAST, FLAGS_FIRST, ACADEMY_JOB_COUNT } from ".
 </head>
 import "styles/assemblock.css";
 import "styles/mov-academy.css";
+import "styles/pipeline.css";
+import { PipeRow, pipeByte, pipeEdit, pipeParse, pipeRowsFor, pipeSample, pipeSource, pipeValues } from "./src/pipeline.bv";
 import { MASTERY_FIRST, MASTERY_END, isMastery, masteryJob } from "./src/mastery_jobs.bv";
 import { courseJob, coursePosition, toolStage } from "./src/processor_jobs.bv";
 import { MovPuzzle, flowSaveId, flowLegacyPosition, FlowBeatRow, flowTimeline } from "./src/flow_jobs.bv";
@@ -670,6 +672,22 @@ let stepTrace: String = "";
 let stepNext: String = "";
 // Program and execution view state. `slot` is the active 1-based anchor in
 // the full ordered program, not a fixed visual slot.
+let pipeDraft: List<Int> = [0, 3, 2];
+let pipeRows: List<PipeRow> = [];
+let pipeMode: Int = 0;
+let pipeAt: Int = 2;
+let pipeCount: Int = 1;
+let pipeDown: Bool = false;
+let pipeOperation: Int = 0;
+let pipeKind: Int = 0;
+let pipeNumber: String = "2";
+let pipeSeed: String = "3";
+let pipeStart: String = "";
+let pipeText: String = "";
+let pipeUrl: String = "";
+let pipeMessage: String = "";
+let pipePaste: String = "";
+
 let mode: Int = 0;
 let workbenchTheme: Int = 1;
 let tutorialMotion: Int = 1;
@@ -5428,6 +5446,117 @@ defn digit(n: Int) -> String {
         12 => "C", 13 => "D", 14 => "E", _ => "F",
     };
 }
+txn set_pipe_number(text: String) [true][pipeNumber == text] {
+    pipeNumber = text;
+    term;
+};
+
+txn set_pipe_seed(text: String) [true][pipeSeed == text] {
+    pipeSeed = text;
+    term;
+};
+
+txn set_pipe_paste(text: String) [true][pipePaste == text] {
+    pipePaste = text;
+    term;
+};
+
+txn set_pipe_operation(n: Int) [n >= 0 && n < 6][pipeOperation == n] {
+    pipeOperation = n;
+    term;
+};
+
+txn set_pipe_kind(n: Int) [n >= 0 && n <= 1][pipeKind == n] {
+    pipeKind = n;
+    term;
+};
+
+txn pipe_select(n: Int) [n >= 2 && n < pipeDraft::Length][pipeAt == n] {
+    pipeAt = n;
+    pipeCount = pipeDraft::Length - 2;
+    pipeDown = n <= pipeCount;
+    pipeMode = pipeDraft[0];
+    pipeRows = pipeRowsFor(pipeDraft, n);
+    pipeStart = pipeValues(pipeDraft, 1);
+    pipeText = pipeSource(pipeDraft);
+    pipeUrl = download_url(pipeText);
+    set_pipe_seed(to_string(pipeDraft[1]));
+    set_pipe_operation(pipeDraft[n] / 300);
+    set_pipe_number(to_string(pipeDraft[n] % 300));
+    set_pipe_kind(0);
+    when pipeNumber == "256" { set_pipe_kind(1); set_pipe_number("2"); };
+    select_value("pipeOperation", to_string(pipeOperation));
+    select_value("pipeKind", to_string(pipeKind));
+    pipeMessage = "";
+    term;
+};
+
+txn pipe_open(group: Int) [true][pipeCount >= 1 && pipeCount <= 8] {
+    let saved: String = local_get("assemblock:pipeline:v1:" + to_string(group), "");
+    let restored: List<Int> = pipeParse(saved);
+    pipeDraft = pipeSample(group);
+    when restored::Length >= 3 {
+        when (restored[0] == 0) == (group == 0) { pipeDraft = restored; };
+    };
+    pipe_select(2);
+    when saved != "" && restored::Length == 0 { pipeMessage = "Could not read saved pipeline. Showing an example."; };
+    term;
+};
+
+txn pipe_save(n: Int) [true][pipeCount >= 1 && pipeCount <= 8] {
+    pipe_select(n);
+    let key: String = "assemblock:pipeline:v1:0";
+    when pipeMode > 0 { key = "assemblock:pipeline:v1:1"; };
+    when !local_set(key, pipeText) { pipeMessage = "Browser storage unavailable. Download your draft before switching."; };
+    term;
+};
+
+txn pipe_import() [true][pipeCount >= 1 && pipeCount <= 8] {
+    let parsed: List<Int> = pipeParse(pipePaste);
+    when {
+        parsed::Length < 3 => {
+            pipeMessage = "Use an exported pipeline with 1–8 operations and values from 0 to 255.";
+        },
+        _ => {
+            pipeDraft = parsed;
+            pipe_save(2);
+        },
+    };
+    term;
+};
+
+txn pipe_apply_edit(action: Int) [true][pipeCount >= 1 && pipeCount <= 8] {
+    let next: Int = pipeAt;
+    let value: Int = 0;
+    when action <= 1 {
+        value = pipeOperation * 300 + 256;
+        when pipeKind == 0 { value = pipeOperation * 300 + to_int(pipeNumber); };
+    };
+    when action == 5 {
+        pipeDraft = pipeEdit(pipeDraft, 1, 0, to_int(pipeSeed));
+    };
+    when action == 6 && pipeMode > 0 { pipeDraft = pipeEdit(pipeDraft, 0, 0, 3 - pipeMode); };
+    when action < 5 { pipeDraft = pipeEdit(pipeDraft, pipeAt, action, value); };
+    when action == 2 && next > 2 { next -= 1; };
+    when action == 1 || action == 3 { next += 1; };
+    when next >= pipeDraft::Length { next = pipeDraft::Length - 1; };
+    pipe_save(next);
+    term;
+};
+
+txn pipe_change(action: Int) [true][pipeCount >= 1 && pipeCount <= 8] {
+    when {
+        action <= 1 && pipeKind == 0 && !pipeByte(pipeNumber) => {
+            pipeMessage = "Enter a whole number from 0 to 255.";
+        },
+        action == 5 && !pipeByte(pipeSeed) => {
+            pipeMessage = "Start with a whole number from 0 to 255.";
+        },
+        _ => { pipe_apply_edit(action); },
+    };
+    term;
+};
+
 txn open_lab(n: Int) [true][mode == n] {
     when n == 1 { mov_cancel_editor(); };
     when inventoryScanOpen { inventory_close_search(); };
@@ -10367,6 +10496,7 @@ hold true { reside; };
 <button id="workspaceProgram" type="button" aria-controls="programPanel" b-attr="aria-pressed: workspaceProgramVisible" b-class="{ 'chosen': workspaceProgramVisible }" b-on:click="toggle_workspace_panel(1)">Program</button>
 <button id="workspaceBlocks" type="button" aria-controls="blocksPanel" b-attr="aria-pressed: workspaceBlocksVisible" b-class="{ 'chosen': workspaceBlocksVisible }" b-on:click="toggle_workspace_panel(2)">Blocks</button>
 <button id="workspaceInspect" type="button" aria-controls="inspectPanel" b-attr="aria-pressed: workspaceInspectVisible" b-class="{ 'chosen': workspaceInspectVisible }" b-on:click="toggle_workspace_panel(3)">Inspect</button>
+<button id="openPipeline" type="button" popovertarget="pipeLab" b-on:click="pipe_open(document.getElementById('pipeInputs').reset() || 0)">Pipeline</button>
 </div>
 <div class="workspaceZoom" role="group" aria-label="Workspace zoom">
 <button id="workspaceZoomOut" type="button" aria-label="Zoom out" b-on:click="zoom_workspace(2)">−</button>
@@ -11601,6 +11731,70 @@ hold true { reside; };
 </article>
 </aside>
 </div>
+<section id="pipeLab" popover="auto" role="dialog" aria-labelledby="pipeTitle">
+<div class="pipeBar">
+<strong id="pipeTitle">Pipeline · 32 bit</strong>
+<button popovertarget="pipeLab" popovertargetaction="hide" aria-label="Close pipeline">×</button>
+</div>
+<div class="pipeBar">
+<button type="reset" form="pipeInputs" b-class="{ 'picked': pipeMode == 0 }" b-on:click="pipe_open(0)">Scalar</button>
+<button type="reset" form="pipeInputs" b-class="{ 'picked': pipeMode > 0 }" b-on:click="pipe_open(1)">Four lanes</button>
+<button b-show="pipeMode > 0" b-class="{ 'picked': pipeMode == 2 }" b-on:click="pipe_change(6)">Skip lane 2</button>
+</div>
+<form id="pipeInputs"></form>
+<div class="pipeGrid">
+<div>
+<div class="pipeBar">
+<label>Seed <input form="pipeInputs" id="pipeSeed" inputmode="numeric" maxlength="3" b-attr="value: pipeSeed" b-bind:value="pipeSeed" /></label>
+<button type="reset" form="pipeInputs" b-on:click="pipe_change(5)">Set start</button>
+</div>
+<div class="pipeTrack">
+<div>Start · <span b-text="pipeStart"></span></div>
+<div class="pipeLinks">
+<div b-each:link="pipeRows" b-key="link.id">
+<button type="reset" form="pipeInputs" class="pipeStage" b-class="{ 'picked': link.active }" b-on:click="pipe_select(link.ordinal)">
+<strong b-text="link.line"></strong>
+<span b-text="link.value"></span>
+<small b-text="link.reuse"></small>
+</button>
+</div>
+</div>
+</div>
+</div>
+<div>
+<strong>Select a block to edit</strong>
+<div class="pipeBar">
+<select id="pipeOperation" aria-label="Operation" b-bind:value="pipeOperation">
+<option value="0">ADD</option><option value="1">SUB</option><option value="2">MUL</option>
+<option value="3">AND</option><option value="4">OR</option><option value="5">XOR</option>
+</select>
+<select id="pipeKind" aria-label="Operand type" b-show="pipeMode > 0" b-bind:value="pipeKind">
+<option value="0">Number</option><option value="1">[delta]</option>
+</select>
+<input form="pipeInputs" id="pipeNumber" b-show="pipeKind == 0" aria-label="Operand" inputmode="numeric" maxlength="3"
+    b-attr="value: pipeNumber" b-bind:value="pipeNumber" />
+</div>
+<div class="pipeBar">
+<button type="reset" form="pipeInputs" b-on:click="pipe_change(0)" class="picked">Update</button>
+<button type="reset" form="pipeInputs" b-on:click="pipe_change(1)" b-show="pipeCount < 8">+ Insert after</button>
+</div>
+<div class="pipeBar">
+<button type="reset" form="pipeInputs" b-on:click="pipe_change(2)" b-show="pipeAt > 2">↑ Up</button>
+<button type="reset" form="pipeInputs" b-on:click="pipe_change(3)" b-show="pipeDown">↓ Down</button>
+<button type="reset" form="pipeInputs" b-on:click="pipe_change(4)" b-show="pipeCount > 1">Remove</button>
+</div>
+<p b-show="pipeMode == 0">Each block passes its result to the next. Select Four lanes to explore register reuse.</p>
+<p b-show="pipeMode > 0">Numbers apply to every active lane. [delta] supplies 2, 3, 4 and 5. Reuse predicts which CPUs keep a repeated operand in a register.</p>
+<div class="pipeBar"><strong>Source</strong><a download="pipeline.bad" b-attr="href: pipeUrl">Download .bad</a></div>
+<pre id="pipeSource" b-text="pipeText"></pre>
+<details><summary>Import a pipeline</summary>
+<textarea id="pipePaste" aria-label="Paste exported pipeline" rows="4" maxlength="1025" b-bind:value="pipePaste"></textarea>
+<button type="reset" form="pipeInputs" b-on:click="pipe_import()">Replace from .bad</button>
+</details>
+</div>
+</div>
+<div role="status" b-text="pipeMessage"></div>
+</section>
 <section id="blockPicker" class="blockPicker" popover="auto" role="dialog" b-on:beforetoggle="reset_fields(document.getElementById('draftFields').reset() || 0)" b-on:toggle="picker_toggled(document.getElementById('blockPicker').checkVisibility() || 0)" aria-labelledby="blockPickerTitle">
 <div class="blockPickerHead">
 <h2 id="blockPickerTitle" b-text="composeTitle">Add a block</h2>

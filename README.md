@@ -4,6 +4,14 @@ Open **Academy** to learn assembly or **Workbench** to build a project. Academy 
 
 Academy and Workspace share the Blueprint look by default. The Workspace theme menu also offers Field Manual and Digital Field Manual and remembers your choice in this browser.
 
+## Building a value pipeline
+
+Open **Workbench → Pipeline**. The first example starts at 3. ADD 2 passes 5 to MUL 8, then XOR 2 turns 40 into 42. Select MUL and move it up to see why the order matters. Set a seed or operand from 0 to 255, choose ADD, SUB, MUL, AND, OR or XOR, then **Update** or **Insert after**. Each of the 1–8 blocks displays its unsigned 32-bit result.
+
+**Four lanes** starts with four consecutive numbers. A number applies across the lanes, while `[delta]` supplies 2, 3, 4 and 5 respectively. **Skip lane 2** keeps the second value untouched. Reuse captions predict which targets keep a repeated right-hand operand in a register for this four-element example. The current Briev backend reloads arrays on direct RV64 chains with at most two distinct operands. Mixed masks leave no spare x86-64 operand register. These are compiler-specific predictions. The browser evaluates values locally and does not run a native compiler.
+
+Scalar and four-lane edits save separately in this browser, outside project JSON and Academy progress. **Import a pipeline** replaces the corresponding draft and accepts the exact exported layout with editable values and stages. **Download .bad** exports a standalone script. Running it requires a Briev compiler with BAD-009 pipeline support (tested with `189ff538d`, newer than the app build pin). Run `brievc bad pipeline.bad --target x86_64 --run` and check the process exit status for the low byte of the first result.
+
 Run `make build` with Git, Bash, GNU Make, flock, tar and Rust installed. The first run builds the commit in `briev.lock` from the local Git history of `../briev-lang` into `target/briev/<revision>`. Set `BRIEV_REPO` to use another clone. Run `make compiler` to prepare it separately or `make build BRIEV_ROOT=/path/to/briev-lang` to test an existing release build. Run `make test` before promoting a new pin. Browser tests also use Playwright from `../briev-lang/node_modules`. Open `build/index.html` locally. For hosting, serve that file and the six files copied from `identity/` together over HTTPS. The manifest supports standalone launch on compatible browsers. Opening the app requires a connection.
 
 ## Earlier prototype and regression fixtures

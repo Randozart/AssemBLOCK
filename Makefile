@@ -85,6 +85,7 @@ test: build format-check
 	$(BRIEVC) test $(CURDIR)/tests/memory/inventory-search.bv
 	$(BRIEVC) test $(CURDIR)/tests/memory/inventory-scan-program.bv
 	$(BRIEVC) test $(CURDIR)/tests/machine.bv
+	$(BRIEVC) test $(CURDIR)/tests/pipeline.bv
 	$(BRIEVC) test $(CURDIR)/tests/framebuffer.bv
 	$(BRIEVC) test $(CURDIR)/tests/input.bv
 	$(BRIEVC) test $(CURDIR)/tests/pixel-lesson.bv
@@ -110,3 +111,4 @@ test: build format-check
 	BRIEVC=$(BRIEVC) node --test $(CURDIR)/tests/isolation/host.test.cjs $(CURDIR)/tests/isolation/native.test.cjs
 	NODE_PATH=$(abspath ../briev-lang)/node_modules BRIEVC=$(BRIEVC) node smoke.cjs
 	NODE_PATH=$(abspath ../briev-lang)/node_modules node tests/mov-academy-smoke.cjs
+	NODE_PATH=$(abspath ../briev-lang)/node_modules node tests/pipeline-smoke.cjs

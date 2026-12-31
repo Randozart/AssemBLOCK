@@ -1,0 +1,76 @@
+#pipeLab {
+    position: fixed;
+    inset: 0;
+    margin: auto;
+    width: min(840px, 96vw);
+    max-height: 94dvh;
+    padding: clamp(12px, 2vw, 22px);
+    overflow: auto;
+    overscroll-behavior: contain;
+    color: #112e52;
+    background: #f7fbff;
+    border: 1px solid #8daacf;
+    border-radius: 16px;
+    box-shadow: 0 16px 70px #00153155;
+    font: 15px/1.45 system-ui, sans-serif;
+}
+#pipeLab::backdrop { background: #061d3a80 }
+#pipeLab .pipeBar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 10px }
+#pipeTitle { font-size: 21px; margin-right: auto }
+#pipeLab :is(button,input,select,a,textarea) {
+    background: white;
+    color: #123864;
+    min-height: 42px;
+    border: 1px solid #a3bddb;
+    border-radius: 8px;
+    font: 600 14px/1.3 system-ui, sans-serif;
+    padding: 9px;
+    width: auto;
+    text-transform: none;
+    letter-spacing: normal;
+    box-shadow: none;
+}
+#pipeLab input { width: 62px; font-size: 16px }
+#pipeLab textarea { width: 100%; font: 14px monospace }
+#pipeLab button:hover { border-color: #1860ae; filter: none; opacity: 1 }
+#pipeLab button.picked { background: #155eb0; color: white }
+#pipeLab .pipeGrid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px }
+#pipeLab .pipeGrid > div { min-width: 0 }
+#pipeLab .pipeTrack {
+    background-color: #104990;
+    background-image: linear-gradient(#ffffff12 1px, transparent 1px), linear-gradient(90deg, #ffffff12 1px, transparent 1px);
+    background-size: 18px 18px;
+    padding: 14px;
+    color: white;
+    border-radius: 12px;
+    font: 14px/1.4 monospace;
+    overflow-wrap: anywhere;
+}
+#pipeLab .pipeStage {
+    display: flex;
+    position: relative;
+    align-items: center;
+    justify-content: space-between;
+    gap: 4px;
+    flex-wrap: wrap;
+    width: 100%;
+    margin-top: 16px;
+    font: 15px/1.4 monospace;
+}
+#pipeLab .pipeStage::before {
+    content: "";
+    position: absolute;
+    top: -17px;
+    left: 20px;
+    height: 16px;
+    border-left: 4px solid #ffbd46;
+}
+#pipeLab .pipeStage.picked { color: #102749; background: #ffda84; border-color: #ffbb33 }
+#pipeLab small { width: 100%; font: 600 12px system-ui; text-align: left }
+#pipeLab small:empty { display: none }
+#pipeLab #pipeSource { min-height: 0; height: auto; max-height: none; margin: 0; background: #e6eff9; color: #112e52; padding: 10px; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.45 monospace }
+#pipeLab summary { cursor: pointer; padding: 10px 0 }
+#pipeLab [role=status]:not(:empty) { position: sticky; bottom: 0; background: #fff1cd; color: #772800; padding: 10px }
+@media (max-width: 700px) {
+    #pipeLab .pipeGrid { grid-template-columns: 1fr }
+}

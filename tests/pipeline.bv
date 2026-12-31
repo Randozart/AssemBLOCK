@@ -1,0 +1,56 @@
+import { pipeApply, pipeEdit, pipeLane, pipeParse, pipeReuse, pipeSample, pipeSource, pipeValues } from "../src/pipeline.bv";
+
+test pipeline_words {
+    expect pipeApply(0, 4294967295, 1) == 0;
+    expect pipeApply(1, 0, 1) == 4294967295;
+    expect pipeApply(2, 4294967295, 4294967295) == 1;
+    expect pipeApply(3, 12, 10) == 8;
+    expect pipeApply(4, 12, 10) == 14;
+    expect pipeApply(5, 12, 10) == 6;
+};
+
+test pipeline_edits {
+    let d: List<Int> = pipeSample(0);
+    expect pipeValues(d, 4) == "42";
+    let moved: List<Int> = pipeEdit(d, 3, 2, 0);
+    expect pipeLane(moved, 4, 0) == 24;
+    let back: List<Int> = pipeEdit(moved, 2, 3, 0);
+    expect pipeSource(back) == pipeSource(d);
+    let extended: List<Int> = pipeEdit(back, 4, 1, 300 + 1);
+    expect pipeLane(extended, 5, 0) == 41;
+    expect pipeSource(pipeEdit(extended, 5, 4, 0)) == pipeSource(d);
+    expect pipeLane(pipeSample(2), 5, 1) == 4;
+    expect pipeLane(pipeSample(1), 5, 1) == 61;
+};
+
+test pipeline_roundtrip {
+    foreach i in 0..3 {
+        let source: String = pipeSource(pipeSample(i));
+        let parsed: List<Int> = pipeParse(source);
+        expect parsed::Length >= 5;
+        expect pipeSource(parsed) == source;
+        let invalid: List<Int> = pipeParse(source + "endprogram 9");
+        expect invalid::Length == 0;
+    };
+};
+
+test pipeline_limits {
+    let single: List<Int> = [0, 0, 301];
+    expect pipeSource(pipeEdit(single, 2, 4, 0)) == pipeSource(single);
+    expect pipeSource(pipeEdit(single, 2, 2, 0)) == pipeSource(single);
+    expect pipeSource(pipeEdit(single, 2, 3, 0)) == pipeSource(single);
+    let full: List<Int> = [1, 255, 1, 1, 1, 1, 1, 1, 1, 1];
+    expect pipeSource(pipeEdit(full, 2, 1, 4)) == pipeSource(full);
+    let badOp: List<Int> = pipeParse("MOV startValue, 0\nanswer = startValue\n    |> BAD.32 1\nendprogram answer");
+    expect badOp::Length == 0;
+    let badNum: List<Int> = pipeParse("MOV startValue, -1\nanswer = startValue\n    |> ADD.32 1\nendprogram answer");
+    expect badNum::Length == 0;
+};
+
+test pipeline_operand_reuse {
+    expect pipeReuse(pipeSample(0), 4) == "";
+    expect pipeReuse(pipeSample(1), 2) == "";
+    expect pipeReuse(pipeSample(1), 5) == "Reuse · x86-64 / ARM64 / RV64";
+    expect pipeReuse(pipeSample(2), 5) == "Reuse · ARM64 / RV64";
+    expect pipeReuse([1, 3, 256, 608, 256], 4) == "Reuse · x86-64 / ARM64";
+};

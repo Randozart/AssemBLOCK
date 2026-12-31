@@ -1,0 +1,190 @@
+// A draft stores the mode and seed first, then one opcode/operand per link.
+// 256 denotes the per-lane input. All other operands are unsigned bytes.
+import { split, to_int, to_string, trim_str } from "std/string";
+
+struct PipeRow {
+    id: String;
+    ordinal: Int;
+    line: String;
+    value: String;
+    active: Bool;
+    reuse: String;
+};
+
+defn pipeOp(op: Int) -> String {
+    term match op { 0 => "ADD", 1 => "SUB", 2 => "MUL", 3 => "AND", 4 => "OR", _ => "XOR" };
+};
+
+defn pipeOperand(n: Int) -> String {
+    when n == 256 { term "[delta]"; };
+    term to_string(n);
+};
+
+defn pipeApply(op: Int, x: Int, y: Int) -> Int {
+    // Split the product so even two full words fit signed Int intermediates.
+    let low: Int = (x & 65535) * (y & 65535);
+    let cross: Int = (x >> 16) * (y & 65535) + (x & 65535) * (y >> 16);
+    term match op {
+        0 => (x + y) & 4294967295,
+        1 => (x - y) & 4294967295,
+        2 => (low + (cross << 16)) & 4294967295,
+        3 => x & y, 4 => x | y, _ => x ^ y
+    };
+};
+
+defn pipeSample(mode: Int) -> List<Int> {
+    when mode == 0 { term [0, 3, 2, 608, 1502]; };
+    term [mode, 3, 256, 608, 1502, 256];
+};
+
+defn pipeByte(text: String) -> Bool {
+    when text::Length == 0 || text::Length > 3 { term false; };
+    let n: Int = to_int(text);
+    term n >= 0 && n <= 255 && to_string(n) == text;
+};
+
+defn pipeSeed(n: Int) -> String {
+    term "[" + to_string(n) + ", " + to_string(n + 1) + ", " + to_string(n + 2) + ", " + to_string(n + 3) + "]";
+};
+
+defn pipeSource(draft: List<Int>) -> String {
+    let n: String = to_string(draft[1]);
+    let text: String = "MOV startValue, " + n + "\nanswer = startValue";
+    let ending: String = "\nendprogram answer\n";
+    when draft[0] > 0 {
+        text = "import std.simd\ndata {\n    position.32[4] = " + pipeSeed(draft[1])
+            + "\n    const delta.32[4] = [2, 3, 4, 5]\n";
+        when draft[0] == 2 { text += "    const active.32[4] = [1, 0, 1, 1]\n"; };
+        text += "}\n[position]";
+        when draft[0] == 2 { text += ", 4, [active]"; };
+        text += " = [position]";
+        ending = "\nLOAD.32 answer, position[0]\nendprogram answer\n";
+    };
+    foreach i in 2..draft::Length {
+        text += "\n    |> " + pipeOp(draft[i] / 300);
+        when draft[0] == 0 { text += ".32"; };
+        text += " " + pipeOperand(draft[i] % 300);
+    };
+    term text + ending;
+};
+
+// Parse the complete generated script. Refuse changes outside its editable fields.
+defn pipeParse(raw: String) -> List<Int> {
+    let invalid: List<Int> = [];
+    when raw::Length == 0 || raw::Length > 1024 { term invalid; };
+    let text: String = trim_str(raw);
+    let lines: List<String> = split(text, "\n");
+    when lines::Length < 4 { term invalid; };
+    let mode: Int = 0;
+    let start: Int = 2;
+    let seed: String = "";
+    when lines[0] == "import std.simd" {
+        when lines::Length < 9 { term invalid; };
+        mode = 1;
+        start = 6;
+        when lines[4] != "}" { mode = 2; start = 7; };
+        let parts: List<String> = split(lines[2], "[");
+        when parts::Length != 3 { term invalid; };
+        let values: List<String> = split(parts[2], ",");
+        when values::Length != 4 { term invalid; };
+        seed = values[0];
+    };
+    when mode == 0 {
+        let fields: List<String> = split(lines[0], " ");
+        when fields::Length != 3 { term invalid; };
+        seed = fields[2];
+    };
+    when !pipeByte(seed) { term invalid; };
+    let draft: List<Int> = [mode, to_int(seed)];
+    let end: Int = lines::Length - 1;
+    when mode > 0 { end -= 1; };
+    when end <= start || end > start + 8 { term invalid; };
+    foreach i in start..end {
+        let tokens: List<String> = split(trim_str(lines[i]), " ");
+        when tokens::Length != 3 { term invalid; };
+        let op: Int = 0;
+        foreach k in 0..6 {
+            let name: String = pipeOp(k);
+            when mode == 0 { name += ".32"; };
+            when tokens[1] == name { op = k; };
+        };
+        let rhs: Int = 256;
+        when tokens[2] != "[delta]" {
+            when !pipeByte(tokens[2]) { term invalid; };
+            rhs = to_int(tokens[2]);
+        };
+        when mode == 0 && rhs == 256 { term invalid; };
+        draft <- op * 300 + rhs;
+    };
+    when trim_str(pipeSource(draft)) != text { term invalid; };
+    term draft;
+};
+
+defn pipeEdit(draft: List<Int>, at: Int, action: Int, value: Int) -> List<Int> {
+    let result: List<Int> = [];
+    foreach i in 0..draft::Length {
+        let item: Int = draft[i];
+        when i == at && action == 0 { item = value; };
+        when action == 2 && at > 2 {
+            when i == at { item = draft[i - 1]; };
+            when i + 1 == at { item = draft[at]; };
+        };
+        when action == 3 && at + 1 < draft::Length {
+            when i == at { item = draft[i + 1]; };
+            when i == at + 1 { item = draft[at]; };
+        };
+        when !(action == 4 && i == at && draft::Length > 3) { result <- item; };
+        when action == 1 && i == at && draft::Length < 10 { result <- value; };
+    };
+    term result;
+};
+
+defn pipeLane(draft: List<Int>, through: Int, lane: Int) -> Int {
+    let x: Int = draft[1] + lane;
+    when draft[0] == 2 && lane == 1 { term x; };
+    foreach i in 2..(through + 1) {
+        let rhs: Int = draft[i] % 300;
+        when rhs == 256 { rhs = lane + 2; };
+        x = pipeApply(draft[i] / 300, x, rhs);
+    };
+    term x;
+};
+
+defn pipeValues(draft: List<Int>, through: Int) -> String {
+    let first: String = to_string(pipeLane(draft, through, 0));
+    when draft[0] == 0 { term first; };
+    term first + " · " + to_string(pipeLane(draft, through, 1)) + " · "
+        + to_string(pipeLane(draft, through, 2)) + " · " + to_string(pipeLane(draft, through, 3));
+};
+
+defn pipeSeen(draft: List<Int>, at: Int) -> Bool {
+    foreach i in 2..at {
+        when draft[i] % 300 == draft[at] % 300 { term true; };
+    };
+    term false;
+};
+
+// Within eight links at most four operands can simultaneously need another use.
+// The mixed mask takes scalar paths. Direct RV64 reloads arrays on each use.
+defn pipeReuse(draft: List<Int>, at: Int) -> String {
+    when draft[0] == 0 || !pipeSeen(draft, at) { term ""; };
+    when draft[0] == 2 { term "Reuse · ARM64 / RV64"; };
+    let distinct: Int = 0;
+    foreach i in 2..draft::Length {
+        when !pipeSeen(draft, i) { distinct += 1; };
+    };
+    when distinct <= 2 && draft[at] % 300 == 256 { term "Reuse · x86-64 / ARM64"; };
+    term "Reuse · x86-64 / ARM64 / RV64";
+};
+
+defn pipeRowsFor(draft: List<Int>, at: Int) -> List<PipeRow> {
+    let rows: List<PipeRow> = [];
+    foreach i in 2..draft::Length {
+        rows <- PipeRow {
+            id: to_string(i), ordinal: i, active: i == at,
+            line: pipeOp(draft[i] / 300) + " " + pipeOperand(draft[i] % 300),
+            value: pipeValues(draft, i), reuse: pipeReuse(draft, i),
+        };
+    };
+    term rows;
+};
